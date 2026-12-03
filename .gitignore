@@ -1,0 +1,6 @@
+target/
+*.log
+*.bak*
+*.pem
+.env
+salida/

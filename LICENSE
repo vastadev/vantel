@@ -1,0 +1,58 @@
+Licencia de Código Visible de Vantel (Vantel Source-Available License) — versión 1.0
+Copyright (c) 2026 capataz.cl. Todos los derechos reservados.
+
+Este repositorio es público para que cualquiera pueda LEER y AUDITAR el código de Vantel.
+Publicarlo NO lo convierte en software libre ni open source. Salvo lo que esta licencia
+permite expresamente, todos los derechos quedan reservados.
+
+1. LO QUE PUEDES HACER
+   a) Descargar e instalar Vantel desde sus canales oficiales (vantel.capataz.cl y las
+      Releases de este repositorio) y usarlo gratis, en cualquier cantidad de equipos,
+      con fines personales o laborales.
+   b) Leer, estudiar y revisar el código fuente para entender cómo funciona o auditar su
+      seguridad y privacidad.
+   c) Compilar el código en tu propio equipo SOLO para verificar que coincide con los
+      binarios oficiales o para preparar una contribución a este repositorio. Esa copia
+      compilada no puede distribuirse.
+   d) Hacer un "fork" dentro de GitHub únicamente para enviar pull requests a este
+      repositorio, como lo permiten los Términos de Servicio de GitHub.
+   e) Citar fragmentos breves del código con fines de comentario, enseñanza o reporte de
+      errores, indicando la fuente.
+
+2. LO QUE NO PUEDES HACER (sin permiso previo y por escrito de capataz.cl)
+   a) Modificar el código para crear versiones, derivados o productos basados en Vantel,
+      salvo para contribuir a este repositorio según 1(c) y 1(d).
+   b) Copiar, redistribuir, publicar, vender, arrendar, sublicenciar o poner a disposición
+      de terceros el código o los binarios, completos o en partes sustanciales, incluidos
+      instaladores o espejos no oficiales.
+   c) Reutilizar el código, sus partes o su diseño en otros proyectos, públicos o privados.
+   d) Usar el nombre "Vantel", su logo o su identidad visual.
+   e) Eliminar o alterar avisos de autoría, de marca o esta licencia.
+
+3. CONTRIBUCIONES
+   Al enviar un pull request, un parche o cualquier aporte, confirmas que es obra tuya y
+   otorgas a capataz.cl una licencia perpetua, mundial, gratuita, irrevocable y
+   sublicenciable para usar, modificar, distribuir y relicenciar ese aporte como parte de
+   Vantel o de cualquier otro producto.
+
+4. COMPONENTES DE TERCEROS
+   Los componentes de terceros incluidos (por ejemplo, las fuentes de íconos en
+   assets/iconos) mantienen sus propias licencias, detalladas en assets/iconos/licencias.
+   Esta licencia no limita los derechos que esas licencias te otorgan sobre esos componentes.
+
+5. TÉRMINO
+   Si incumples esta licencia, los permisos del punto 1 terminan automáticamente.
+
+6. SIN GARANTÍA
+   El software se entrega "tal cual", sin garantías de ningún tipo. En la medida que la ley
+   lo permita, capataz.cl no responde por daños derivados de su uso.
+
+Para permisos especiales: hola@capataz.cl
+
+-----------------------------------------------------------------------------------------
+ENGLISH SUMMARY (the Spanish text above prevails)
+This code is published so anyone can read and audit it. It is NOT open source. You may use
+the official Vantel builds for free, read the code, build it locally only to verify it or to
+prepare a contribution, and fork it on GitHub only to send pull requests. You may not modify
+it to make derivative works, redistribute it, reuse it in other projects, or use the Vantel
+name or logo without written permission. Contributions are licensed to capataz.cl.

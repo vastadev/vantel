@@ -1,0 +1,3660 @@
+//! Paneles que se abren al hacer clic en cada widget.
+
+use crate::render::{draw_text, icon_format, rect, rgba, text_format};
+use crate::{clima, color_plan, iconos, num, por_consumo, red, segundos_hasta, sistema, App};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_BEZIER_SEGMENT, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP, D2D1_COLOR_F, D2D_POINT_2F, D2D_RECT_F};
+use windows::core::Interface;
+use windows::Win32::Graphics::Direct2D::{ID2D1Factory, ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RenderTarget, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES};
+use windows::Win32::Graphics::Direct2D::{ID2D1DeviceContext, ID2D1Layer, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ELLIPSE, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1, D2D1_ROUNDED_RECT};
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::System::SystemInformation::GetLocalTime;
+
+thread_local! {
+    /// Puntos suspensivos de cada formato de texto (para no crearlos en cada cuadro).
+    static SIGNOS: std::cell::RefCell<std::collections::HashMap<usize, IDWriteInlineObject>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+const ANCHO: f32 = 330.0;
+const M: f32 = 18.0;
+
+pub fn tiene(id: &str) -> bool {
+    matches!(id, "cpu" | "gpu" | "ram" | "discos" | "energia" | "bateria" | "reloj" | "sonido" | "microfono" | "red" | "wifi" | "usb" | "clima" | "cuenta" | "media" | "bluetooth" | "brillo" | "inicio" | "alarmas" | "portapapeles" | "notas" | "tareas" | "procesos" | "selector" | "vantel_update")
+}
+
+fn blanco(a: f32) -> D2D1_COLOR_F {
+    crate::tema::tinta(a)
+}
+
+/// Color de acento del tema actual.
+/// El desplegable abierto esta fijado: no se cierra al hacer clic fuera (clic con la rueda lo alterna).
+pub static FIJADO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn verde() -> D2D1_COLOR_F {
+    crate::tema::acento()
+}
+
+/// Ancho y alto (en pixeles fisicos) del desplegable.
+pub fn tamano(app: &App, id: &str, d: f32) -> (f32, f32) {
+    let h = match id {
+        "cpu" => 400.0,
+        "gpu" => 470.0,
+        "ram" => 420.0 + 24.0 * app.sis.d.ram_modulos.len() as f32,
+        "discos" => 70.0 + 62.0 * app.sis.d.discos.len().max(1) as f32 + 96.0,
+        "energia" => 70.0 + 44.0 * planes_visibles(app).len().max(1) as f32,
+        "bateria" => 170.0,
+        "reloj" => alto_reloj(app),
+        "sonido" => 200.0 + 40.0 * crate::audio::dispositivos(false).len().max(1) as f32 + 46.0 * crate::audio::sesiones().len().max(1) as f32,
+        "microfono" => 170.0 + 40.0 * crate::audio::dispositivos(true).len().max(1) as f32,
+        "media" => if app.media.leer().is_some() { 330.0 } else { 120.0 },
+        "bluetooth" => 180.0 + 44.0 * app.bt.leer().len().max(1) as f32,
+        "brillo" => 80.0 + 64.0 * app.brillo.leer().len().max(1) as f32,
+        "red" | "wifi" => alto_internet(app),
+        "usb" => 70.0 + 56.0 * app.sis.d.discos.iter().filter(|k| k.tipo == 2).count().max(1) as f32,
+        "clima" => 420.0,
+        "cuenta" => 190.0,
+        "inicio" => alto_inicio(app),
+        "alarmas" => alto_alarmas(app),
+        "portapapeles" => alto_portapapeles(app),
+        "notas" => alto_notas(app),
+        "tareas" => alto_tareas(app),
+        "procesos" => M + 56.0 + 62.0 + 42.0 + 20.0 + PROC_FILA * app.procesos.lista.len().clamp(1, crate::procesos::FILAS) as f32 + 6.0 + 32.0 + M,
+        x if x.starts_with("app:") => {
+            let n = x[4..].parse::<usize>().ok().and_then(|i| app.apps.grupos.get(i)).map(|g| g.ventanas.len()).unwrap_or(0);
+            M + 56.0 + APP_TARJETA * n.max(1) as f32 + M - 10.0
+        }
+        "aviso" => 150.0,
+        "toast" => 112.0,
+        "vantel_update" => 190.0,
+        "menu" => alto_menu(app),
+        "selector" => 70.0 + SEL_FILA * ventanas_selector(app).len().clamp(1, SEL_MAX) as f32 + 8.0,
+        _ => 120.0,
+    };
+    let ancho = match id {
+        "clima" => 420.0,
+        "red" | "wifi" | "sonido" | "microfono" | "media" | "bluetooth" | "brillo" | "alarmas" | "portapapeles" | "notas" | "tareas" | "aviso" | "vantel_update" => 380.0,
+        "inicio" => 300.0,
+        "menu" => ANCHO_MENU,
+        "toast" => 360.0,
+        "selector" => 420.0,
+        "procesos" => 440.0,
+        x if x.starts_with("app:") => 400.0,
+        _ => ANCHO,
+    };
+    (ancho * d, h * d)
+}
+
+struct Lienzo<'a> {
+    app: &'a App,
+    dc: &'a ID2D1DeviceContext,
+    d: f32,
+    w: f32,
+    /// Altura de la ultima fila de datos (para separar las filas seguidas con una linea fina).
+    fila: std::cell::Cell<f32>,
+}
+
+impl Lienzo<'_> {
+    fn texto(&self, s: &str, x: f32, y: f32, w: f32, h: f32, tam: f32, negrita: bool, color: D2D1_COLOR_F, alin: DWRITE_TEXT_ALIGNMENT) {
+        let tam = escala(tam);
+        let color = tono(color);
+        if let Ok(f) = text_format(&self.app.gpu.dwrite, fuente_panel(tam), tam * self.d, negrita) {
+            unsafe {
+                // Si no cabe, se corta con puntos suspensivos en vez de cortar la letra a la mitad.
+                // El signo se crea una vez por formato y se reutiliza (los formatos ya vienen de la cache).
+                let clave = f.as_raw() as usize;
+                let signo = SIGNOS.with(|m| {
+                    let mut m = m.borrow_mut();
+                    if let Some(s) = m.get(&clave) {
+                        return Some(s.clone());
+                    }
+                    if m.len() > 300 {
+                        m.clear();
+                    }
+                    let s = self.app.gpu.dwrite.CreateEllipsisTrimmingSign(&f).ok()?;
+                    m.insert(clave, s.clone());
+                    Some(s)
+                });
+                let _ = f.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 }, signo.as_ref());
+            }
+            draw_text(self.dc, &f, s, rect(x * self.d, y * self.d, (x + w) * self.d, (y + h) * self.d), color, alin);
+        }
+    }
+
+    fn icono(&self, clave: &str, x: f32, y: f32, tam: f32, color: D2D1_COLOR_F) {
+        let estilo = &self.app.cfg.iconos.estilo;
+        if let Ok(f) = icon_format(&self.app.gpu, estilo, tam * self.d) {
+            let c = iconos::glifo(estilo, clave).to_string();
+            crate::render::draw_icono(self.dc, &self.app.gpu.dwrite, &f, &c, rect(x * self.d, y * self.d, (x + tam * 1.2) * self.d, (y + tam * 1.2) * self.d), color);
+        }
+    }
+
+    /// Icono centrado dentro de un recuadro.
+    fn icono_centrado(&self, clave: &str, x: f32, y: f32, w: f32, h: f32, tam: f32, color: D2D1_COLOR_F) {
+        let estilo = &self.app.cfg.iconos.estilo;
+        if let Ok(f) = icon_format(&self.app.gpu, estilo, tam * self.d) {
+            let c = iconos::glifo(estilo, clave).to_string();
+            crate::render::draw_icono(self.dc, &self.app.gpu.dwrite, &f, &c, rect(x * self.d, y * self.d, (x + w) * self.d, (y + h) * self.d), color);
+        }
+    }
+
+    /// Avance (0 a 1) de la animacion de hover de una zona.
+    fn hv(&self, k: &str, hover: Option<&str>) -> f32 {
+        let v = self.app.anim.valor_o(k, -1.0);
+        if v < 0.0 {
+            if hover == Some(k) { 1.0 } else { 0.0 }
+        } else {
+            v
+        }
+    }
+
+    /// Boton con profundidad: brillo arriba, borde fino y, al pasar el mouse, un halo que crece.
+    fn boton(&self, k: &str, t: &str, x: f32, y: f32, w: f32, activo: bool, hover: Option<&str>, zonas: &mut Vec<(String, D2D_RECT_F)>) {
+        let h = self.hv(k, hover);
+        let alto = 32.0;
+        if crate::tema::t().clasico {
+            self.caja(x, y, w, alto, 0.0, rgba(0.753, 0.753, 0.753, 1.0));
+            self.bisel(x, y, w, alto, activo);
+            let dy = if activo { 1.0 } else { 0.0 };
+            self.texto(t, x + dy, y + 4.0 + dy, w, 24.0, 12.0, activo, rgba(0.0, 0.0, 0.0, 1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
+            zonas.push((k.to_string(), self.zona(x, y, w, alto)));
+            return;
+        }
+        let col = if activo {
+            self.relleno_activo(x, y, w, alto, 9.0, h)
+        } else {
+            self.relleno_inactivo(x, y, w, alto, 9.0, h);
+            blanco(0.9 + 0.1 * h)
+        };
+        self.texto(t, x, y + 4.0, w, 24.0, 12.0, true, col, DWRITE_TEXT_ALIGNMENT_CENTER);
+        zonas.push((k.to_string(), self.zona(x, y, w, alto)));
+    }
+
+    /// Fondo de un control activo segun la superficie del tema. Devuelve el color del texto que va encima.
+    fn relleno_activo(&self, x: f32, y: f32, w: f32, alto: f32, r: f32, h: f32) -> D2D1_COLOR_F {
+        use crate::tema::{acento_a, sobre_acento, Superficie};
+        match crate::tema::t().superficie {
+            Superficie::Contorno => {
+                if crate::tema::t().resplandor {
+                    for i in 1..=3 {
+                        let e = i as f32 * 1.5;
+                        self.borde(x - e, y - e, w + e * 2.0, alto + e * 2.0, r + e, acento_a((0.16 - 0.045 * i as f32) * (0.7 + 0.3 * h)));
+                    }
+                }
+                self.caja(x, y, w, alto, r, acento_a(0.14 + 0.08 * h));
+                self.borde(x, y, w, alto, r, acento_a(0.8 + 0.2 * h));
+                verde()
+            }
+            Superficie::Tonal | Superficie::Plana => {
+                self.caja(x, y, w, alto, r, verde());
+                if h > 0.01 {
+                    self.caja(x, y, w, alto, r, D2D1_COLOR_F { a: 0.12 * h, ..sobre_acento() });
+                }
+                sobre_acento()
+            }
+            Superficie::Bruta => {
+                // Al pasar el mouse la sombra se achica: el bloque parece hundirse.
+                self.bloque(x, y, w, alto, r, verde(), 3.0 - 2.0 * h);
+                sobre_acento()
+            }
+            Superficie::Bisel => {
+                self.caja(x, y, w, alto, 0.0, crate::tema::t().barra);
+                self.bisel(x, y, w, alto, true);
+                blanco(1.0)
+            }
+            Superficie::Vidrio => {
+                self.caja_v(x, y, w, alto, r, rgba(1.0, 1.0, 1.0, 0.28 + 0.08 * h), rgba(1.0, 1.0, 1.0, 0.16 + 0.08 * h));
+                self.borde(x, y, w, alto, r, rgba(1.0, 1.0, 1.0, 0.42 + 0.2 * h));
+                blanco(1.0)
+            }
+            Superficie::Suave => {
+                // Relleno solido del acento; al pasar el mouse se aclara un poco.
+                self.caja(x, y, w, alto, r, verde());
+                if h > 0.01 {
+                    self.caja(x, y, w, alto, r, rgba(1.0, 1.0, 1.0, 0.14 * h));
+                }
+                sobre_acento()
+            }
+        }
+    }
+
+    /// Fondo de un control en reposo (h = avance del hover).
+    fn relleno_inactivo(&self, x: f32, y: f32, w: f32, alto: f32, r: f32, h: f32) {
+        use crate::tema::{acento_a, Superficie};
+        match crate::tema::t().superficie {
+            Superficie::Contorno => {
+                self.caja(x, y, w, alto, r, blanco(0.02 + 0.05 * h));
+                self.borde(x, y, w, alto, r, if h > 0.01 { acento_a(0.2 + 0.4 * h) } else { blanco(0.16) });
+            }
+            Superficie::Tonal => self.caja(x, y, w, alto, r, acento_a(0.1 + 0.08 * h)),
+            Superficie::Plana => self.caja(x, y, w, alto, r, blanco(0.07 + 0.05 * h)),
+            Superficie::Vidrio => {
+                self.caja_v(x, y, w, alto, r, rgba(1.0, 1.0, 1.0, 0.1 + 0.06 * h), rgba(1.0, 1.0, 1.0, 0.05 + 0.05 * h));
+                self.borde(x, y, w, alto, r, rgba(1.0, 1.0, 1.0, 0.16 + 0.1 * h));
+            }
+            Superficie::Bruta => {
+                self.bloque(x, y, w, alto, r, rgba(1.0, 1.0, 1.0, 1.0), 2.0 - h);
+                if h > 0.01 {
+                    let g = crate::tema::t().grosor;
+                    let rosa = crate::tema::t().acento2;
+                    self.caja(x + g, y + g, w - 2.0 * g, alto - 2.0 * g, 0.0, D2D1_COLOR_F { a: 0.55 * h, ..rosa });
+                }
+            }
+            Superficie::Bisel => {
+                self.caja(x, y, w, alto, 0.0, crate::tema::t().barra);
+                self.bisel(x, y, w, alto, false);
+            }
+            Superficie::Suave => self.caja(x, y, w, alto, r, blanco(0.08 + 0.06 * h)),
+        }
+    }
+
+    /// Borde fino de 1 px alrededor de un rectangulo redondeado.
+    fn borde(&self, x: f32, y: f32, w: f32, h: f32, r: f32, color: D2D1_COLOR_F) {
+        unsafe {
+            if let Ok(b) = crate::render::pincel(self.dc, &color) {
+                let d = self.d;
+                let r = r * crate::tema::t().radio.min(1.6);
+                let rr = D2D1_ROUNDED_RECT { rect: rect(x * d + 0.5, y * d + 0.5, (x + w) * d - 0.5, (y + h) * d - 0.5), radiusX: r * d, radiusY: r * d };
+                self.dc.DrawRoundedRectangle(&rr, &b, 1.0, None);
+            }
+        }
+    }
+
+    /// Contorno de grosor `g` (en unidades logicas).
+    fn trazo(&self, x: f32, y: f32, w: f32, h: f32, r: f32, color: D2D1_COLOR_F, g: f32) {
+        unsafe {
+            if let Ok(b) = crate::render::pincel(self.dc, &color) {
+                let d = self.d;
+                let gp = (g * d).round().max(1.0);
+                let r = r * crate::tema::t().radio.min(1.6);
+                let rr = D2D1_ROUNDED_RECT { rect: rect(x * d + gp / 2.0, y * d + gp / 2.0, (x + w) * d - gp / 2.0, (y + h) * d - gp / 2.0), radiusX: r * d, radiusY: r * d };
+                self.dc.DrawRoundedRectangle(&rr, &b, gp, None);
+            }
+        }
+    }
+
+    /// Bloque neo brutalista: sombra dura corrida `sombra` px, relleno plano y borde grueso en tinta.
+    fn bloque(&self, x: f32, y: f32, w: f32, h: f32, r: f32, relleno: D2D1_COLOR_F, sombra: f32) {
+        let tm = crate::tema::t();
+        let tinta = D2D1_COLOR_F { a: 1.0, ..tm.texto };
+        if sombra > 0.2 {
+            self.caja(x + sombra, y + sombra, w, h, r, tinta);
+        }
+        self.caja(x, y, w, h, r, relleno);
+        self.trazo(x, y, w, h, r, tinta, tm.grosor);
+    }
+
+    /// Tarjeta tipo bento: fondo apenas mas claro, brillo arriba y borde fino.
+    fn tarjeta(&self, x: f32, y: f32, w: f32, h: f32) {
+        if crate::tema::t().clasico {
+            self.caja(x, y, w, h, 0.0, rgba(0.753, 0.753, 0.753, 1.0));
+            self.bisel(x, y, w, h, true);
+            return;
+        }
+        use crate::tema::{acento_a, Superficie};
+        let tm = crate::tema::t();
+        match tm.superficie {
+            Superficie::Contorno => {
+                self.caja(x, y, w, h, 12.0, blanco(0.02));
+                self.borde(x, y, w, h, 12.0, acento_a(0.24));
+            }
+            Superficie::Tonal => self.caja(x, y, w, h, 12.0, acento_a(0.07)),
+            Superficie::Plana => {
+                if tm.claro {
+                    self.caja(x, y, w, h, 12.0, rgba(1.0, 1.0, 1.0, 0.92));
+                    self.borde(x, y, w, h, 12.0, blanco(0.09));
+                } else {
+                    self.caja(x, y, w, h, 12.0, blanco(0.055));
+                }
+            }
+            Superficie::Vidrio => {
+                self.caja_v(x, y, w, h, 12.0, rgba(1.0, 1.0, 1.0, 0.1), rgba(1.0, 1.0, 1.0, 0.04));
+                self.borde(x, y, w, h, 12.0, rgba(1.0, 1.0, 1.0, 0.16));
+            }
+            Superficie::Bruta => self.bloque(x, y, w, h, 12.0, rgba(1.0, 1.0, 1.0, 1.0), 4.0),
+            Superficie::Suave => self.caja(x, y, w, h, 12.0, blanco(0.05)),
+            // Clasico ya salio arriba con su bisel hundido.
+            Superficie::Bisel => {}
+        }
+    }
+
+    /// Campo de texto con cursor; se desplaza solo para que el cursor quede a la vista.
+    fn campo(&self, c: &crate::campo::Campo, x: f32, y: f32, w: f32, h: f32, pista: &str) {
+        use windows::Win32::Graphics::Direct2D::{D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT};
+        let d = self.d;
+        self.relleno_inactivo(x, y, w, h, 9.0, 0.0);
+        self.caja(x + 10.0, y + h - 2.0, w - 20.0, 2.0, 1.0, verde());
+        let (px, py, iw, ih) = (x + 10.0, y + 8.0, w - 20.0, h - 14.0);
+        if c.texto.is_empty() {
+            self.texto(pista, px + 3.0, py, iw - 3.0, 20.0, CAMPO_TAM, false, blanco(0.35), DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+        // Misma letra que el resto del panel (antes usaba la de la barra).
+        let Ok(f) = text_format(&self.app.gpu.dwrite, fuente_panel(CAMPO_TAM), CAMPO_TAM * d, false) else { return };
+        unsafe {
+            let _ = f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+            let w16: Vec<u16> = c.texto.encode_utf16().collect();
+            let Ok(lay) = self.app.gpu.dwrite.CreateTextLayout(&w16, &f, iw * d, 100_000.0) else { return };
+            let (mut cx, mut cy) = (0.0f32, 0.0f32);
+            let mut m = DWRITE_HIT_TEST_METRICS::default();
+            let _ = lay.HitTestTextPosition(c.cursor_utf16(), windows::Win32::Foundation::BOOL(0), &mut cx, &mut cy, &mut m);
+            let alto_linea = if m.height > 0.0 { m.height } else { CAMPO_TAM * 1.35 * d };
+            let off = (cy + alto_linea - ih * d).max(0.0);
+            let clip = rect(px * d, py * d, (px + iw) * d, (py + ih) * d);
+            self.dc.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            if let Ok(br) = crate::render::pincel(self.dc, &blanco(0.95)) {
+                self.dc.DrawTextLayout(D2D_POINT_2F { x: px * d, y: py * d - off }, &lay, &br, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            }
+            if c.cursor_visible() {
+                if let Ok(br) = crate::render::pincel(self.dc, &verde()) {
+                    let r = rect(px * d + cx, py * d + cy - off, px * d + cx + 1.6 * d, py * d + cy - off + alto_linea);
+                    self.dc.FillRectangle(&r, &br);
+                }
+            }
+            self.dc.PopAxisAlignedClip();
+        }
+    }
+
+    /// Selector con botones menos y mas; la rueda del mouse sobre el valor tambien lo cambia.
+    fn paso(&self, k: &str, valor: &str, x: f32, y: f32, w: f32, hover: Option<&str>, zonas: &mut Vec<(String, D2D_RECT_F)>) {
+        let (km, kp, kv) = (format!("pasom:{k}"), format!("pasop:{k}"), format!("paso:{k}"));
+        let sobre = [km.as_str(), kp.as_str(), kv.as_str()].contains(&hover.unwrap_or(""));
+        self.relleno_inactivo(x, y, w, 32.0, 9.0, if sobre { 0.5 } else { 0.0 });
+        for (kk, ic, bx) in [(&km, "−", x), (&kp, "+", x + w - 32.0)] {
+            if hover == Some(kk.as_str()) {
+                self.caja(bx + 3.0, y + 3.0, 26.0, 26.0, 7.0, crate::tema::acento_a(0.22));
+            }
+            self.texto(ic, bx, y + 2.0, 32.0, 26.0, 16.0, true, blanco(0.85), DWRITE_TEXT_ALIGNMENT_CENTER);
+            zonas.push((kk.to_string(), self.zona(bx, y, 32.0, 32.0)));
+        }
+        self.texto(valor, x + 32.0, y + 5.0, w - 64.0, 22.0, 13.0, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_CENTER);
+        zonas.push((kv, self.zona(x + 32.0, y, w - 64.0, 32.0)));
+    }
+
+    /// Grafico doble (bajada en verde, subida en azul) escalado al maximo de la ventana.
+    fn grafico_red(&self, y: f32, baj: &std::collections::VecDeque<f64>, sub: &std::collections::VecDeque<f64>) {
+        let (x0, w, h) = (M - 10.0, self.w - M * 2.0 + 20.0, 70.0);
+        let (gx, gy, gw, gh) = (x0 + 10.0, y + 10.0, w - 20.0, h - 18.0);
+        self.fondo_grafico(x0, y, w, h, gx, gy, gw, gh);
+        let max = baj.iter().chain(sub.iter()).cloned().fold(1.0f64, f64::max) as f32;
+        // Escala: el pico de la ventana, para saber cuanto representa lo alto del grafico.
+        let pico = format!("máx. {}", red::velocidad(max as f64));
+        let col_pico = if crate::tema::t().grafico == crate::tema::Grafico::Monitor { rgba(0.0, 1.0, 0.0, 0.8) } else { blanco(0.45) };
+        self.texto(&pico, x0 + 10.0, y + 4.0, w - 20.0, 16.0, 10.0, false, col_pico, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        for (serie, color, principal) in [(sub, self.color_serie(crate::tema::contraste(), true), false), (baj, self.color_serie(verde(), false), true)] {
+            let mut v: Vec<f32> = vec![0.0; 60usize.saturating_sub(serie.len())];
+            v.extend(serie.iter().map(|x| *x as f32));
+            self.curva(gx, gy, gw, gh, &v, max * 1.1, color, principal);
+        }
+    }
+
+    /// Pincel con degradado lineal entre dos puntos (en pixeles reales).
+    fn degradado(&self, p0: (f32, f32), p1: (f32, f32), c0: D2D1_COLOR_F, c1: D2D1_COLOR_F) -> Option<ID2D1LinearGradientBrush> {
+        unsafe {
+            let rt: ID2D1RenderTarget = self.dc.cast().ok()?;
+            let paradas = [D2D1_GRADIENT_STOP { position: 0.0, color: c0 }, D2D1_GRADIENT_STOP { position: 1.0, color: c1 }];
+            let col = rt.CreateGradientStopCollection(&paradas, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP).ok()?;
+            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: D2D_POINT_2F { x: p0.0, y: p0.1 }, endPoint: D2D_POINT_2F { x: p1.0, y: p1.1 } };
+            rt.CreateLinearGradientBrush(&props, None, &col).ok()
+        }
+    }
+
+    /// Rectangulo redondeado con degradado vertical (c0 arriba, c1 abajo).
+    fn caja_v(&self, x: f32, y: f32, w: f32, h: f32, r: f32, c0: D2D1_COLOR_F, c1: D2D1_COLOR_F) {
+        let d = self.d;
+        if let Some(b) = self.degradado((0.0, y * d), (0.0, (y + h) * d), c0, c1) {
+            unsafe {
+                let r = r * crate::tema::t().radio.min(1.6);
+                let rr = D2D1_ROUNDED_RECT { rect: rect(x * d, y * d, (x + w) * d, (y + h) * d), radiusX: r * d, radiusY: r * d };
+                self.dc.FillRoundedRectangle(&rr, &b);
+            }
+        }
+    }
+
+    /// Rectangulo redondeado con degradado horizontal (c0 izquierda, c1 derecha).
+    fn caja_h(&self, x: f32, y: f32, w: f32, h: f32, r: f32, c0: D2D1_COLOR_F, c1: D2D1_COLOR_F) {
+        let d = self.d;
+        if w <= 0.0 {
+            return;
+        }
+        if let Some(b) = self.degradado((x * d, 0.0), ((x + w) * d, 0.0), c0, c1) {
+            unsafe {
+                let r = r * crate::tema::t().radio.min(1.6);
+                let rr = D2D1_ROUNDED_RECT { rect: rect(x * d, y * d, (x + w) * d, (y + h) * d), radiusX: r * d, radiusY: r * d };
+                self.dc.FillRoundedRectangle(&rr, &b);
+            }
+        }
+    }
+
+    /// Ancho que ocupa un texto (en unidades logicas).
+    fn medir(&self, s: &str, tam: f32, negrita: bool) -> f32 {
+        let tam = escala(tam);
+        let Ok(f) = text_format(&self.app.gpu.dwrite, fuente_panel(tam), tam, negrita) else { return 0.0 };
+        unsafe {
+            let w16: Vec<u16> = s.encode_utf16().collect();
+            let Ok(lay) = self.app.gpu.dwrite.CreateTextLayout(&w16, &f, 10_000.0, 1_000.0) else { return 0.0 };
+            let mut m = DWRITE_TEXT_METRICS::default();
+            let _ = lay.GetMetrics(&mut m);
+            m.widthIncludingTrailingWhitespace
+        }
+    }
+
+    /// Barra de progreso: pista tenue y relleno con degradado que se aclara hacia la punta.
+    fn progreso(&self, x: f32, y: f32, w: f32, h: f32, pct: f32, color: D2D1_COLOR_F) {
+        use crate::tema::Superficie;
+        let tm = crate::tema::t();
+        let lleno = (w * pct / 100.0).clamp(0.0, w);
+        match tm.superficie {
+            // Windows 98: canal hundido y bloques separados.
+            Superficie::Bisel => {
+                let hh = h.max(8.0);
+                let yy = y + (h - hh) / 2.0;
+                self.caja(x, yy, w, hh, 0.0, rgba(1.0, 1.0, 1.0, 1.0));
+                self.bisel(x, yy, w, hh, true);
+                let (bw, paso) = (6.0, 8.0);
+                let fin = x + 2.0 + (lleno - 4.0).max(0.0);
+                let mut bx = x + 2.0;
+                while bx + bw <= fin {
+                    self.caja(bx, yy + 2.0, bw, hh - 4.0, 0.0, color);
+                    bx += paso;
+                }
+            }
+            // Bruto: canal blanco con borde en tinta y relleno plano.
+            Superficie::Bruta => {
+                let hh = h.max(8.0);
+                let yy = y + (h - hh) / 2.0;
+                self.caja(x, yy, w, hh, 0.0, rgba(1.0, 1.0, 1.0, 1.0));
+                if lleno > 0.5 {
+                    self.caja(x, yy, lleno, hh, 0.0, color);
+                }
+                self.trazo(x, yy, w, hh, 0.0, blanco(1.0), tm.grosor);
+            }
+            _ => {
+                self.caja(x, y, w, h, h / 2.0, blanco(0.09));
+                if lleno > 0.5 {
+                    self.caja(x, y, lleno.max(h), h, h / 2.0, color);
+                }
+            }
+        }
+    }
+
+    /// Deslizador: pista, relleno con degradado y perilla blanca con sombra y centro de color.
+    fn deslizador(&self, x: f32, cy: f32, w: f32, pct: f32, color: D2D1_COLOR_F, grueso: f32) {
+        self.progreso(x, cy - grueso / 2.0, w, grueso, pct, color);
+        let kx = x + w * pct.clamp(0.0, 100.0) / 100.0;
+        let r = grueso + 3.0;
+        let tm = crate::tema::t();
+        match tm.superficie {
+            // Pulgar rectangular con bisel, como en Windows 98.
+            crate::tema::Superficie::Bisel => {
+                self.caja(kx - 5.0, cy - 10.0, 10.0, 20.0, 0.0, tm.barra);
+                self.bisel(kx - 5.0, cy - 10.0, 10.0, 20.0, false);
+            }
+            crate::tema::Superficie::Bruta => self.bloque(kx - 7.0, cy - 9.0, 14.0, 18.0, 0.0, rgba(1.0, 1.0, 1.0, 1.0), 2.0),
+            _ if tm.claro => {
+                // En temas claros una perilla blanca se pierde: aro de tinta y centro del color del panel.
+                self.circulo(kx, cy, r, blanco(0.9));
+                self.circulo(kx, cy, r - 2.0, tm.panel_arriba);
+            }
+            _ => {
+                self.circulo(kx, cy + 1.0, r + 1.5, rgba(0.0, 0.0, 0.0, 0.25));
+                self.circulo(kx, cy, r, rgba(1.0, 1.0, 1.0, 1.0));
+            }
+        }
+    }
+
+    /// Elemento elegido de una lista: tinte suave, borde fino y barrita de acento a la izquierda.
+    fn seleccion(&self, x: f32, y: f32, w: f32, h: f32, r: f32) {
+        use crate::tema::{acento_a, Superficie};
+        match crate::tema::t().superficie {
+            Superficie::Contorno => {
+                self.caja(x, y, w, h, r, acento_a(0.09));
+                self.borde(x, y, w, h, r, acento_a(0.6));
+            }
+            Superficie::Tonal => self.caja(x, y, w, h, r, acento_a(0.2)),
+            Superficie::Plana => {
+                self.caja(x, y, w, h, r, acento_a(0.12));
+                self.caja(x + 1.0, y + h * 0.25, 3.0, h * 0.5, 1.5, verde());
+            }
+            Superficie::Vidrio => {
+                self.caja(x, y, w, h, r, rgba(1.0, 1.0, 1.0, 0.14));
+                self.borde(x, y, w, h, r, rgba(1.0, 1.0, 1.0, 0.26));
+            }
+            Superficie::Bruta => self.bloque(x, y, w, h, r, verde(), 0.0),
+            Superficie::Bisel => self.caja(x, y, w, h, 0.0, verde()),
+            Superficie::Suave => self.caja(x, y, w, h, r, acento_a(0.17)),
+        }
+    }
+
+    /// Ficha pequena con icono y texto (por ejemplo la temperatura).
+    fn ficha(&self, icono: &str, texto: &str, xd: f32, y: f32, color: D2D1_COLOR_F) {
+        let tw = self.medir(texto, 13.0, true);
+        let w = tw + 40.0;
+        let x = xd - w;
+        self.caja(x, y, w, 28.0, 14.0, D2D1_COLOR_F { a: 0.14, ..color });
+        self.borde(x, y, w, 28.0, 14.0, D2D1_COLOR_F { a: 0.3, ..color });
+        self.icono_centrado(icono, x + 6.0, y, 20.0, 28.0, 14.0, color);
+        self.texto(texto, x + 28.0, y + 2.0, tw + 6.0, 24.0, 13.0, true, color, DWRITE_TEXT_ALIGNMENT_LEADING);
+    }
+
+    /// Geometria de una serie (en pixeles reales). `forma`: 0 suave, 1 recta, 2 escalones.
+    /// Con `base`, la figura se cierra hasta esa altura para poder rellenarla.
+    fn trazado(&self, pts: &[D2D_POINT_2F], forma: u8, base: Option<f32>) -> Option<ID2D1PathGeometry> {
+        if pts.len() < 2 {
+            return None;
+        }
+        unsafe {
+            let fab: ID2D1Factory = self.dc.GetFactory().ok()?;
+            let g = fab.CreatePathGeometry().ok()?;
+            let s = g.Open().ok()?;
+            s.BeginFigure(pts[0], if base.is_some() { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
+            for i in 1..pts.len() {
+                let (a, b) = (pts[i - 1], pts[i]);
+                match forma {
+                    2 => {
+                        s.AddLine(D2D_POINT_2F { x: b.x, y: a.y });
+                        s.AddLine(b);
+                    }
+                    1 => s.AddLine(b),
+                    _ => {
+                        let mx = (a.x + b.x) / 2.0;
+                        s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: D2D_POINT_2F { x: mx, y: a.y }, point2: D2D_POINT_2F { x: mx, y: b.y }, point3: b });
+                    }
+                }
+            }
+            if let Some(y) = base {
+                s.AddLine(D2D_POINT_2F { x: pts[pts.len() - 1].x, y });
+                s.AddLine(D2D_POINT_2F { x: pts[0].x, y });
+            }
+            s.EndFigure(if base.is_some() { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
+            s.Close().ok()?;
+            Some(g)
+        }
+    }
+
+    /// Rellena una geometria con un color plano.
+    fn llenar(&self, g: &ID2D1PathGeometry, c: D2D1_COLOR_F) {
+        unsafe {
+            if let Ok(b) = crate::render::pincel(self.dc, &c) {
+                self.dc.FillGeometry(g, &b, None);
+            }
+        }
+    }
+
+    /// Rellena una geometria con un degradado vertical entre `y0` y `y1` (en pixeles reales).
+    fn llenar_v(&self, g: &ID2D1PathGeometry, y0: f32, y1: f32, c0: D2D1_COLOR_F, c1: D2D1_COLOR_F) {
+        if let Some(b) = self.degradado((0.0, y0), (0.0, y1), c0, c1) {
+            unsafe {
+                self.dc.FillGeometry(g, &b, None);
+            }
+        }
+    }
+
+    /// Traza una geometria con un color plano y el grosor dado (en pixeles reales).
+    fn trazar(&self, g: &ID2D1PathGeometry, c: D2D1_COLOR_F, grosor: f32) {
+        unsafe {
+            if let Ok(b) = crate::render::pincel(self.dc, &c) {
+                self.dc.DrawGeometry(g, &b, grosor, None);
+            }
+        }
+    }
+
+    /// Punto en pixeles reales.
+    fn punto(&self, p: D2D_POINT_2F, r: f32, c: D2D1_COLOR_F) {
+        unsafe {
+            if let Ok(b) = crate::render::pincel(self.dc, &c) {
+                self.dc.FillEllipse(&D2D1_ELLIPSE { point: p, radiusX: r, radiusY: r }, &b);
+            }
+        }
+    }
+
+    /// Una serie del grafico de historial, dibujada segun el estilo del tema.
+    /// `principal`: la serie de arriba (la que se rellena); la secundaria va solo con linea.
+    fn curva(&self, x0: f32, y0: f32, w: f32, h: f32, valores: &[f32], max: f32, color: D2D1_COLOR_F, principal: bool) {
+        use crate::tema::Grafico;
+        if valores.len() < 2 {
+            return;
+        }
+        let d = self.d;
+        let tm = crate::tema::t();
+        let n = valores.len();
+        let paso = w / (n - 1) as f32;
+        let alto = |v: f32| (v / max).clamp(0.0, 1.0) * h;
+        let pts: Vec<D2D_POINT_2F> = valores.iter().enumerate().map(|(i, v)| D2D_POINT_2F { x: (x0 + i as f32 * paso) * d, y: (y0 + h - alto(*v)) * d }).collect();
+        let base = (y0 + h) * d;
+        let (arriba, abajo) = (y0 * d, base);
+        let ultimo = pts[n - 1];
+        let mas_claro = |c: D2D1_COLOR_F, k: f32| D2D1_COLOR_F { r: c.r + (1.0 - c.r) * k, g: c.g + (1.0 - c.g) * k, b: c.b + (1.0 - c.b) * k, a: c.a };
+        match tm.grafico {
+            // Linea fina y area con degradado largo; el valor actual lleva un aro.
+            Grafico::Fino => {
+                if principal {
+                    // El area arranca en la altura del valor mas alto (no en el techo del grafico): asi
+                    // el degradado se ve completo aunque el uso sea bajo.
+                    let tope = pts.iter().map(|p| p.y).fold(abajo, f32::min);
+                    if let Some(g) = self.trazado(&pts, 0, Some(base)) {
+                        self.llenar_v(&g, tope, abajo, D2D1_COLOR_F { a: 0.34, ..color }, D2D1_COLOR_F { a: 0.0, ..color });
+                    }
+                }
+                if let Some(g) = self.trazado(&pts, 0, None) {
+                    if principal {
+                        self.trazar(&g, D2D1_COLOR_F { a: 0.14, ..color }, 6.0 * d);
+                    }
+                    self.trazar(&g, D2D1_COLOR_F { a: if principal { 1.0 } else { 0.75 }, ..color }, if principal { 1.8 * d } else { 1.3 * d });
+                }
+                if principal {
+                    // Guia vertical tenue hasta el valor actual y marca con aro.
+                    if let Ok(b) = crate::render::pincel(self.dc, &D2D1_COLOR_F { a: 0.25, ..color }) {
+                        unsafe {
+                            self.dc.FillRectangle(&rect(ultimo.x - 0.5, ultimo.y, ultimo.x + 0.5, base), &b);
+                        }
+                    }
+                    self.punto(ultimo, 8.0 * d, D2D1_COLOR_F { a: 0.14, ..color });
+                    self.punto(ultimo, 4.2 * d, color);
+                    self.punto(ultimo, 2.0 * d, tm.panel_abajo);
+                }
+            }
+            // El trazo lleva el degradado cian a verde de punta a punta, con brillo debajo.
+            Grafico::Degradado => {
+                let (c0, c1) = (rgba(0.2, 0.8, 1.0, 1.0), rgba(0.0, 1.0, 0.6, 1.0));
+                let (izq, der) = (x0 * d, (x0 + w) * d);
+                if principal {
+                    if let Some(g) = self.trazado(&pts, 0, Some(base)) {
+                        self.llenar_v(&g, arriba, abajo, D2D1_COLOR_F { a: 0.2, ..c0 }, D2D1_COLOR_F { a: 0.0, ..c1 });
+                    }
+                }
+                if let Some(g) = self.trazado(&pts, 0, None) {
+                    let (a0, a1) = if principal { (c0, c1) } else { (D2D1_COLOR_F { a: 0.7, ..color }, D2D1_COLOR_F { a: 0.7, ..color }) };
+                    unsafe {
+                        if principal {
+                            if let Some(b) = self.degradado((izq, 0.0), (der, 0.0), D2D1_COLOR_F { a: 0.22, ..a0 }, D2D1_COLOR_F { a: 0.22, ..a1 }) {
+                                self.dc.DrawGeometry(&g, &b, 5.0 * d, None);
+                            }
+                        }
+                        if let Some(b) = self.degradado((izq, 0.0), (der, 0.0), a0, a1) {
+                            self.dc.DrawGeometry(&g, &b, if principal { 2.0 * d } else { 1.3 * d }, None);
+                        }
+                    }
+                }
+                if principal {
+                    self.punto(ultimo, 3.2 * d, c1);
+                }
+            }
+            // Area tonal maciza con borde grueso: se lee como un relieve.
+            Grafico::Tonal => {
+                if principal {
+                    if let Some(g) = self.trazado(&pts, 0, Some(base)) {
+                        self.llenar(&g, D2D1_COLOR_F { a: 0.3, ..color });
+                    }
+                }
+                if let Some(g) = self.trazado(&pts, 0, None) {
+                    self.trazar(&g, color, if principal { 3.0 * d } else { 2.0 * d });
+                }
+                if principal {
+                    self.punto(ultimo, 4.5 * d, color);
+                }
+            }
+            // Tramos rectos, relleno plano y parejo.
+            Grafico::Cuadricula => {
+                if principal {
+                    if let Some(g) = self.trazado(&pts, 1, Some(base)) {
+                        self.llenar(&g, D2D1_COLOR_F { a: 0.18, ..color });
+                    }
+                }
+                if let Some(g) = self.trazado(&pts, 1, None) {
+                    self.trazar(&g, color, 1.5 * d);
+                }
+            }
+            // Linea blanca luminosa sobre area esmerilada.
+            Grafico::Vidrio => {
+                let c = if principal { rgba(1.0, 1.0, 1.0, 1.0) } else { color };
+                if principal {
+                    if let Some(g) = self.trazado(&pts, 0, Some(base)) {
+                        self.llenar_v(&g, arriba, abajo, rgba(1.0, 1.0, 1.0, 0.24), rgba(1.0, 1.0, 1.0, 0.02));
+                    }
+                }
+                if let Some(g) = self.trazado(&pts, 0, None) {
+                    self.trazar(&g, D2D1_COLOR_F { a: 0.22, ..c }, 4.0 * d);
+                    self.trazar(&g, c, 1.4 * d);
+                }
+                if principal {
+                    self.punto(ultimo, 3.0 * d, c);
+                }
+            }
+            // Administrador de tareas: escalones de un pixel, sin relleno.
+            Grafico::Monitor => {
+                if let Some(g) = self.trazado(&pts, 2, None) {
+                    self.trazar(&g, color, 1.0f32.max(d.round()));
+                }
+            }
+            // Linea encendida (tres pasadas de brillo) y area de magenta a cian.
+            Grafico::Synth => {
+                if principal {
+                    if let Some(g) = self.trazado(&pts, 0, Some(base)) {
+                        self.llenar_v(&g, arriba, abajo, D2D1_COLOR_F { a: 0.32, ..tm.acento }, D2D1_COLOR_F { a: 0.0, ..tm.acento2 });
+                    }
+                }
+                if let Some(g) = self.trazado(&pts, 0, None) {
+                    self.trazar(&g, D2D1_COLOR_F { a: 0.12, ..color }, 9.0 * d);
+                    self.trazar(&g, D2D1_COLOR_F { a: 0.3, ..color }, 4.0 * d);
+                    self.trazar(&g, mas_claro(color, 0.45), 1.4 * d);
+                }
+                if principal {
+                    self.punto(ultimo, 6.0 * d, D2D1_COLOR_F { a: 0.25, ..color });
+                    self.punto(ultimo, 2.4 * d, mas_claro(color, 0.6));
+                }
+            }
+            // Grafico impreso: tinta fina, un punto cada 10 segundos, sin relleno.
+            Grafico::Tinta => {
+                if let Some(g) = self.trazado(&pts, 1, None) {
+                    self.trazar(&g, color, if principal { 1.3 * d } else { 1.0 * d });
+                }
+                if principal {
+                    for (i, p) in pts.iter().enumerate() {
+                        if (n - 1 - i) % 10 == 0 {
+                            self.punto(*p, 2.6 * d, tm.panel_arriba);
+                            self.punto(*p, 1.8 * d, color);
+                        }
+                    }
+                }
+            }
+            // Osciloscopio: trama de lineas verticales bajo la curva y escalones con brillo.
+            Grafico::Fosforo => {
+                if principal {
+                    if let Ok(b) = crate::render::pincel(self.dc, &D2D1_COLOR_F { a: 0.22, ..color }) {
+                        for (i, p) in pts.iter().enumerate() {
+                            if i % 2 == 0 {
+                                unsafe {
+                                    self.dc.FillRectangle(&rect(p.x.round(), p.y, p.x.round() + 1.0, base), &b);
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(g) = self.trazado(&pts, 2, None) {
+                    self.trazar(&g, D2D1_COLOR_F { a: 0.25, ..color }, 4.0 * d);
+                    self.trazar(&g, mas_claro(color, 0.25), 1.0f32.max(d.round()));
+                }
+            }
+            // Columnas macizas con borde de tinta; la serie secundaria, solo la tapa.
+            Grafico::Columnas => {
+                let tinta = D2D1_COLOR_F { a: 1.0, ..tm.texto };
+                let cw = (paso - 1.5).max(1.0);
+                for (i, v) in valores.iter().enumerate() {
+                    let hh = alto(*v);
+                    if hh < 0.5 {
+                        continue;
+                    }
+                    let xx = (x0 + i as f32 * paso - cw / 2.0).max(x0);
+                    if principal {
+                        self.caja(xx, y0 + h - hh, cw, hh, 0.0, color);
+                        self.caja(xx, y0 + h - hh, cw, 1.0, 0.0, tinta);
+                    } else {
+                        self.caja(xx, y0 + h - hh - 1.0, cw, 2.5, 0.0, color);
+                    }
+                }
+                self.caja(x0, y0 + h, w, 2.0, 0.0, tinta);
+            }
+        }
+    }
+
+    /// Fondo y cuadricula de un grafico segun el tema. (x, y, w, h) es la tarjeta; (gx, gy, gw, gh) el area de datos.
+    /// `escala`: Some(max) para escribir la escala al costado (Papel).
+    fn fondo_grafico(&self, x: f32, y: f32, w: f32, h: f32, gx: f32, gy: f32, gw: f32, gh: f32) {
+        use crate::tema::Grafico;
+        let tm = crate::tema::t();
+        let linea = |x: f32, y: f32, w: f32, hh: f32, c: D2D1_COLOR_F| self.caja(x, y, w, hh, 0.0, c);
+        match tm.grafico {
+            Grafico::Monitor => {
+                self.caja(x, y, w, h, 0.0, rgba(0.0, 0.0, 0.0, 1.0));
+                self.bisel(x, y, w, h, true);
+                let c = rgba(0.0, 0.5, 0.25, 1.0);
+                for k in 1..4 {
+                    linea(gx, gy + gh * k as f32 / 4.0, gw, 1.0, c);
+                }
+                for k in 1..12 {
+                    linea(gx + gw * k as f32 / 12.0, gy, 1.0, gh, c);
+                }
+            }
+            Grafico::Synth => {
+                // Cielo oscuro y suelo con cuadricula que se aleja hacia el horizonte.
+                self.caja_v(x, y, w, h, 12.0, rgba(0.1, 0.03, 0.18, 0.95), rgba(0.02, 0.02, 0.07, 0.95));
+                self.borde(x, y, w, h, 12.0, crate::tema::acento_a(0.35));
+                let horizonte = gy + gh * 0.45;
+                let c = D2D1_COLOR_F { a: 0.22, ..tm.acento2 };
+                let mut t = 0.0f32;
+                for _ in 0..6 {
+                    t = t * 0.6 + 0.4;
+                    let yy = horizonte + (gy + gh - horizonte) * t;
+                    linea(gx, yy, gw, 1.0, c);
+                }
+                linea(gx, horizonte, gw, 1.0, D2D1_COLOR_F { a: 0.5, ..tm.acento });
+                let cx = gx + gw / 2.0;
+                unsafe {
+                    if let Ok(b) = crate::render::pincel(self.dc, &c) {
+                        let d = self.d;
+                        for k in -6..=6 {
+                            let xb = cx + k as f32 * gw / 9.0;
+                            let xt = cx + k as f32 * gw / 40.0;
+                            self.dc.DrawLine(D2D_POINT_2F { x: xt * d, y: horizonte * d }, D2D_POINT_2F { x: xb * d, y: (gy + gh) * d }, &b, 1.0, None);
+                        }
+                    }
+                }
+            }
+            Grafico::Fino => {
+                self.tarjeta(x, y, w, h);
+                linea(gx, gy + gh / 2.0, gw, 1.0, blanco(0.05));
+                linea(gx, gy + gh, gw, 1.0, blanco(0.1));
+            }
+            Grafico::Degradado => {
+                self.tarjeta(x, y, w, h);
+                // Reticula de puntos.
+                for f in 1..4 {
+                    for c in 0..=12 {
+                        self.circulo(gx + gw * c as f32 / 12.0, gy + gh * f as f32 / 4.0, 0.9, crate::tema::acento_a(0.3));
+                    }
+                }
+            }
+            Grafico::Tonal => self.tarjeta(x, y, w, h),
+            Grafico::Cuadricula => {
+                self.tarjeta(x, y, w, h);
+                for k in 1..4 {
+                    linea(gx, gy + gh * k as f32 / 4.0, gw, 1.0, blanco(0.07));
+                }
+                for k in 1..8 {
+                    linea(gx + gw * k as f32 / 8.0, gy, 1.0, gh, blanco(0.07));
+                }
+            }
+            Grafico::Vidrio => {
+                self.tarjeta(x, y, w, h);
+                for k in 1..4 {
+                    linea(gx, gy + gh * k as f32 / 4.0, gw, 1.0, rgba(1.0, 1.0, 1.0, 0.1));
+                }
+            }
+            Grafico::Tinta => {
+                self.tarjeta(x, y, w, h);
+                // Guias punteadas y linea base de tinta.
+                for k in 1..4 {
+                    let yy = gy + gh * k as f32 / 4.0;
+                    let mut xx = gx;
+                    while xx < gx + gw {
+                        linea(xx, yy, 3.0f32.min(gx + gw - xx), 1.0, blanco(0.2));
+                        xx += 7.0;
+                    }
+                }
+                linea(gx, gy + gh, gw, 1.0, blanco(0.7));
+            }
+            Grafico::Fosforo => {
+                self.tarjeta(x, y, w, h);
+                for k in 1..4 {
+                    let yy = gy + gh * k as f32 / 4.0;
+                    let mut xx = gx;
+                    while xx < gx + gw {
+                        linea(xx, yy, 1.0, 1.0, crate::tema::acento_a(0.3));
+                        xx += 4.0;
+                    }
+                }
+            }
+            Grafico::Columnas => {
+                self.tarjeta(x, y, w, h);
+                for k in 1..4 {
+                    linea(gx, gy + gh * k as f32 / 4.0, gw, 1.0, blanco(0.14));
+                }
+            }
+        }
+    }
+
+    /// Color de una serie del grafico: en Clasico el verde y el amarillo del Administrador de tareas.
+    fn color_serie(&self, c: D2D1_COLOR_F, segunda: bool) -> D2D1_COLOR_F {
+        if crate::tema::t().grafico == crate::tema::Grafico::Monitor {
+            if segunda { rgba(1.0, 1.0, 0.0, 1.0) } else { rgba(0.0, 1.0, 0.0, 1.0) }
+        } else {
+            c
+        }
+    }
+
+    /// Escala al costado del grafico (solo en Papel, como en un grafico impreso).
+    fn escala_grafico(&self, gx: f32, gy: f32, gw: f32, gh: f32, arriba: &str, medio: &str) {
+        if crate::tema::t().grafico != crate::tema::Grafico::Tinta {
+            return;
+        }
+        self.texto(arriba, gx, gy - 7.0, gw, 14.0, 9.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_TRAILING);
+        if !medio.is_empty() {
+            self.texto(medio, gx, gy + gh / 2.0 - 7.0, gw, 14.0, 9.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_TRAILING);
+        }
+    }
+
+    fn caja(&self, x: f32, y: f32, w: f32, h: f32, r: f32, color: D2D1_COLOR_F) {
+        unsafe {
+            if let Ok(b) = crate::render::pincel(self.dc, &color) {
+                let r = r * crate::tema::t().radio.min(1.6);
+                let rr = D2D1_ROUNDED_RECT { rect: rect(x * self.d, y * self.d, (x + w) * self.d, (y + h) * self.d), radiusX: r * self.d, radiusY: r * self.d };
+                self.dc.FillRoundedRectangle(&rr, &b);
+            }
+        }
+    }
+
+    fn circulo(&self, cx: f32, cy: f32, r: f32, color: D2D1_COLOR_F) {
+        unsafe {
+            if let Ok(b) = crate::render::pincel(self.dc, &color) {
+                self.dc.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: cx * self.d, y: cy * self.d }, radiusX: r * self.d, radiusY: r * self.d }, &b);
+            }
+        }
+    }
+
+    fn zona(&self, x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
+        rect(x * self.d, y * self.d, (x + w) * self.d, (y + h) * self.d)
+    }
+
+    /// Bisel 3D de Windows clasico: luz arriba e izquierda, sombra abajo y derecha (al reves si va hundido).
+    fn bisel(&self, x: f32, y: f32, w: f32, h: f32, hundido: bool) {
+        let (luz, medio, sombra) = (rgba(1.0, 1.0, 1.0, 1.0), rgba(0.5, 0.5, 0.5, 1.0), rgba(0.0, 0.0, 0.0, 1.0));
+        let (a1, a2, b1, b2) = if hundido { (medio, sombra, luz, rgba(0.875, 0.875, 0.875, 1.0)) } else { (luz, rgba(0.875, 0.875, 0.875, 1.0), sombra, medio) };
+        let linea = |x: f32, y: f32, w: f32, h: f32, c: D2D1_COLOR_F| unsafe {
+            if let Ok(b) = crate::render::pincel(self.dc, &c) {
+                let d = self.d;
+                self.dc.FillRectangle(&rect((x * d).round(), (y * d).round(), ((x + w) * d).round().max((x * d).round() + 1.0), ((y + h) * d).round().max((y * d).round() + 1.0)), &b);
+            }
+        };
+        let p = 1.0 / self.d;
+        linea(x, y, w, p, a1);
+        linea(x, y, p, h, a1);
+        linea(x + p, y + p, w - 2.0 * p, p, a2);
+        linea(x + p, y + p, p, h - 2.0 * p, a2);
+        linea(x, y + h - p, w, p, b1);
+        linea(x + w - p, y, p, h, b1);
+        linea(x + p, y + h - 2.0 * p, w - 2.0 * p, p, b2);
+        linea(x + w - 2.0 * p, y + p, p, h - 2.0 * p, b2);
+    }
+
+    fn encabezado(&self, clave: &str, titulo: &str, sub: &str) -> f32 {
+        if crate::tema::t().clasico {
+            // Barra de titulo azul degradada, texto blanco en negrita.
+            let t = crate::tema::t();
+            self.caja_h(4.0, 4.0, self.w - 8.0, 24.0, 0.0, t.acento, t.acento2);
+            self.icono_centrado(clave, 8.0, 4.0, 20.0, 24.0, 13.0, rgba(1.0, 1.0, 1.0, 1.0));
+            self.texto(titulo, 30.0, 4.0, self.w - 40.0, 24.0, 12.0, true, rgba(1.0, 1.0, 1.0, 1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+            if !sub.is_empty() {
+                self.texto(sub, M, M + 20.0, self.w - M * 2.0, 20.0, 11.0, false, blanco(0.75), DWRITE_TEXT_ALIGNMENT_LEADING);
+                return M + 48.0;
+            }
+            return M + 30.0;
+        }
+        {
+            use crate::tema::{acento_a, sobre_acento, Superficie};
+            let (tx, ty, ts) = (M - 4.0, M - 5.0, 30.0);
+            let tm = crate::tema::t();
+            let ico = match tm.superficie {
+                Superficie::Contorno => {
+                    if tm.resplandor {
+                        self.borde(tx - 2.0, ty - 2.0, ts + 4.0, ts + 4.0, 11.0, acento_a(0.14));
+                    }
+                    self.caja(tx, ty, ts, ts, 9.0, acento_a(0.08));
+                    self.borde(tx, ty, ts, ts, 9.0, acento_a(0.6));
+                    verde()
+                }
+                Superficie::Tonal => {
+                    self.caja(tx, ty, ts, ts, 15.0, verde());
+                    sobre_acento()
+                }
+                Superficie::Plana => {
+                    self.caja(tx, ty, ts, ts, 9.0, acento_a(0.13));
+                    verde()
+                }
+                Superficie::Vidrio => {
+                    self.caja_v(tx, ty, ts, ts, 9.0, rgba(1.0, 1.0, 1.0, 0.2), rgba(1.0, 1.0, 1.0, 0.08));
+                    self.borde(tx, ty, ts, ts, 9.0, rgba(1.0, 1.0, 1.0, 0.24));
+                    blanco(1.0)
+                }
+                Superficie::Bruta => {
+                    // Rosa en el icono del titulo: el amarillo queda para lo activo.
+                    self.bloque(tx, ty, ts, ts, 9.0, tm.acento2, 2.0);
+                    blanco(1.0)
+                }
+                Superficie::Bisel => {
+                    self.caja(tx, ty, ts, ts, 0.0, acento_a(0.16));
+                    verde()
+                }
+                Superficie::Suave => {
+                    self.caja_v(tx, ty, ts, ts, 9.0, tm.acento2, tm.acento);
+                    sobre_acento()
+                }
+            };
+            self.icono_centrado(clave, tx, ty, ts, ts, 16.0, ico);
+        }
+        self.texto(&crate::tema::titulo(titulo), M + 34.0, M - 2.0, self.w - M * 2.0 - 34.0, 26.0, 15.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+        let fin = if !sub.is_empty() {
+            self.texto(sub, M, M + 28.0, self.w - M * 2.0, 20.0, 11.5, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+            M + 56.0
+        } else {
+            M + 38.0
+        };
+        let tm = crate::tema::t();
+        if tm.superficie == crate::tema::Superficie::Bruta {
+            self.caja(M - 10.0, fin - 9.0, self.w - M * 2.0 + 20.0, tm.grosor, 0.0, blanco(1.0));
+        }
+        fin
+    }
+
+    fn grafico(&self, y: f32, hist: &std::collections::VecDeque<f32>, color: D2D1_COLOR_F) {
+        let (x0, w, h) = (M - 10.0, self.w - M * 2.0 + 20.0, 78.0);
+        let (gx, gy, gw, gh) = (x0 + 10.0, y + 10.0, w - 20.0, h - 18.0);
+        self.fondo_grafico(x0, y, w, h, gx, gy, gw, gh);
+        self.escala_grafico(gx, gy, gw, gh, "100 %", "50 %");
+        let color = self.color_serie(color, false);
+        // Se completa con ceros a la izquierda para que la curva siempre ocupe el ancho completo.
+        let mut v: Vec<f32> = vec![0.0; sistema::HISTORIAL.saturating_sub(hist.len())];
+        v.extend(hist.iter().copied());
+        self.curva(gx, gy, gw, gh, &v, 100.0, color, true);
+    }
+
+    /// Titulo de una seccion del panel: etiqueta corta en el tono tenue y una linea fina hasta el borde.
+    fn seccion(&self, titulo: &str, y: f32) {
+        let tm = crate::tema::t();
+        let ancho = self.w - M * 2.0;
+        let t = crate::tema::titulo(titulo);
+        let tw = self.medir(&t, 10.5, true);
+        let color = if tm.superficie == crate::tema::Superficie::Bruta { blanco(0.85) } else { blanco(0.45) };
+        self.texto(&t, M, y, tw + 6.0, 18.0, 10.5, true, color, DWRITE_TEXT_ALIGNMENT_LEADING);
+        if tw + 14.0 < ancho {
+            let grosor = if tm.superficie == crate::tema::Superficie::Bruta { tm.grosor } else { 1.0 };
+            self.caja(M + tw + 10.0, y + 9.0, ancho - tw - 10.0, grosor, 0.0, blanco(if tm.superficie == crate::tema::Superficie::Bruta { 0.85 } else { 0.08 }));
+        }
+    }
+
+    /// Linea bajo un grafico de porcentaje: el periodo a la izquierda; promedio y maximo a la derecha.
+    fn resumen_grafico(&self, y: f32, hist: &std::collections::VecDeque<f32>) {
+        let ancho = self.w - M * 2.0;
+        self.texto("Último minuto", M, y, ancho, 18.0, 11.0, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_LEADING);
+        if hist.is_empty() {
+            return;
+        }
+        let prom = hist.iter().sum::<f32>() / hist.len() as f32;
+        let max = hist.iter().cloned().fold(0.0f32, f32::max);
+        let partes = [("máx.", format!("{} %", max.round())), ("prom.", format!("{} %", prom.round()))];
+        let mut x = M + ancho;
+        for (etq, val) in partes {
+            let wv = self.medir(&val, 11.0, true);
+            x -= wv;
+            self.texto(&val, x, y, wv + 4.0, 18.0, 11.0, true, blanco(0.75), DWRITE_TEXT_ALIGNMENT_LEADING);
+            let we = self.medir(etq, 11.0, false);
+            x -= we + 5.0;
+            self.texto(etq, x, y, we + 4.0, 18.0, 11.0, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_LEADING);
+            x -= 14.0;
+        }
+    }
+
+    fn dato(&self, y: f32, etiqueta: &str, valor: &str) {
+        let anterior = self.fila.replace(y);
+        if (y - anterior - 24.0).abs() < 0.5 {
+            self.caja(M, y - 2.5, self.w - M * 2.0, 1.0, 0.0, blanco(if crate::tema::t().claro { 0.08 } else { 0.06 }));
+        }
+        self.texto(etiqueta, M, y, 150.0, 22.0, 12.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+        self.texto(valor, M + 120.0, y, self.w - M * 2.0 - 120.0, 22.0, 12.5, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_TRAILING);
+    }
+}
+
+/// Dibuja el desplegable y devuelve las zonas clicables.
+pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f32, d: f32, hover: Option<&str>, entrada: f32) -> Vec<(String, D2D_RECT_F)> {
+    // Pegado a la barra: la ventana es mas ancha que el panel para que quepan las orejas.
+    let pegado = es_pegado(app, id);
+    let oreja = if pegado { OREJA * d } else { 0.0 };
+    let w = w_total - 2.0 * oreja;
+    let mut zonas = Vec::new();
+    let l = Lienzo { app, dc, d, w: w / d, fila: std::cell::Cell::new(-100.0) };
+    let sd = &app.sis.d;
+    let consumo = app.cfg.iconos.modo_color == "consumo";
+    let acento = |v: f32| if consumo { por_consumo(v) } else { verde() };
+    unsafe {
+        dc.BeginDraw();
+        dc.Clear(Some(&rgba(0.0, 0.0, 0.0, 0.0)));
+        let tm = crate::tema::t();
+        let (arriba, abajo) = (tm.panel_arriba, tm.panel_abajo);
+        let rad = 16.0 * d * tm.radio.min(1.4);
+        // Entrada: el panel aparece con un fundido y baja unos pixeles.
+        let apertura = app.cfg.animacion.apertura.as_str();
+        let recorte = entrada < 0.999 && apertura == "desplegar" && !pegado;
+        if pegado {
+            // La forma (cuerpo + orejas) se rellena con el color de la barra, asi barra y panel
+            // se ven como una sola pieza. Despues el contenido se dibuja dentro de esa forma.
+            let k = entrada.clamp(0.0, 1.0);
+            let f = forma_pegada(w, h, d, rad, k);
+            if let Some(geo) = geometria_pegada(dc, oreja, f) {
+                if let Ok(b) = crate::render::pincel(dc, &color_barra(app)) {
+                    dc.FillGeometry(&geo, &b, None);
+                }
+                if k < 0.999 {
+                    // El contenido aparece cuando la forma ya casi tomo su tamano, y baja apenas al llegar.
+                    let alfa = ((k - 0.35) / 0.65).clamp(0.0, 1.0);
+                    let alfa = alfa * alfa * (3.0 - 2.0 * alfa);
+                    let capa = D2D1_LAYER_PARAMETERS1 {
+                        contentBounds: rect(-10000.0, -10000.0, 10000.0, 10000.0),
+                        geometricMask: std::mem::ManuallyDrop::new(Some(geo.clone().into())),
+                        maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        maskTransform: windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 },
+                        opacity: alfa,
+                        opacityBrush: std::mem::ManuallyDrop::new(None),
+                        layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+                    };
+                    dc.PushLayer(&capa, None::<&ID2D1Layer>);
+                    drop(std::mem::ManuallyDrop::into_inner(capa.geometricMask));
+                }
+            }
+            let baja = -(1.0 - k) * 8.0 * d;
+            dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: oreja, M32: baja });
+        } else if entrada < 0.999 {
+            // Todas crecen un poco desde el borde de la barra (arriba al centro), que es de donde sale el panel.
+            let escala = |e: f32, baja: f32| windows::Foundation::Numerics::Matrix3x2 { M11: e, M12: 0.0, M21: 0.0, M22: e, M31: (1.0 - e) * w / 2.0, M32: -baja };
+            let m = match apertura {
+                // Crece desde el borde de la barra, como un menu de macOS.
+                "escalar" => escala(0.86 + 0.14 * entrada, 0.0),
+                "fundido" | "desplegar" | "fluido" => escala(1.0, 0.0),
+                // Deslizar: baja unos pixeles y se agranda apenas mientras aparece.
+                _ => escala(0.96 + 0.04 * entrada, (1.0 - entrada) * 10.0 * d),
+            };
+            dc.SetTransform(&m);
+            // Fluido: el panel sale del borde de la barra como una gota que se estira. Primero baja
+            // angosto y muy redondeado; despues se ensancha hasta su forma final. Al cerrar, el
+            // mismo camino al reves: se encoge y se recoge hacia la barra.
+            let mascara: Option<windows::Win32::Graphics::Direct2D::ID2D1Geometry> = if apertura == "fluido" {
+                let k = entrada.clamp(0.0, 1.0);
+                // El alto va adelante y el ancho lo sigue, como un liquido que cae y despues se expande.
+                let eh = (k * 1.25).min(1.0);
+                let ew = k * k * (3.0 - 2.0 * k);
+                let sw = w * (0.22 + 0.78 * ew);
+                let sh = (h * eh).max(4.0 * d);
+                let x0 = (w - sw) / 2.0;
+                let radio = (sw.min(sh) / 2.0) * (1.0 - k) + rad * k;
+                dc.GetFactory().ok().and_then(|f| f.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT { rect: rect(x0, 0.0, x0 + sw, sh), radiusX: radio, radiusY: radio }).ok()).and_then(|g| g.cast::<windows::Win32::Graphics::Direct2D::ID2D1Geometry>().ok())
+            } else {
+                None
+            };
+            let capa = D2D1_LAYER_PARAMETERS1 {
+                contentBounds: rect(-10000.0, -10000.0, 10000.0, 10000.0),
+                geometricMask: std::mem::ManuallyDrop::new(mascara),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 },
+                opacity: match apertura {
+                    "desplegar" => 0.6 + 0.4 * entrada,
+                    // La forma se ve casi entera desde el principio; el contenido no "aparece", se descubre.
+                    "fluido" => (entrada * 3.0).min(1.0),
+                    _ => entrada,
+                },
+                opacityBrush: std::mem::ManuallyDrop::new(None),
+                layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+            };
+            dc.PushLayer(&capa, None::<&ID2D1Layer>);
+            // La capa ya tomo su referencia a la mascara: se suelta la nuestra para no dejarla perdida.
+            drop(std::mem::ManuallyDrop::into_inner(capa.geometricMask));
+            // Desplegar: se va descubriendo de arriba hacia abajo, como una cortina.
+            if recorte {
+                dc.PushAxisAlignedClip(&rect(0.0, 0.0, w, h * entrada.max(0.05)), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            }
+        }
+        if !pegado {
+        if let Ok(col) = dc.cast::<windows::Win32::Graphics::Direct2D::ID2D1RenderTarget>().and_then(|rt| {
+            let paradas = [D2D1_GRADIENT_STOP { position: 0.0, color: arriba }, D2D1_GRADIENT_STOP { position: 1.0, color: abajo }];
+            let c = rt.CreateGradientStopCollection(&paradas, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+            rt.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: D2D_POINT_2F { x: 0.0, y: 0.0 }, endPoint: D2D_POINT_2F { x: 0.0, y: h } }, None, &c)
+        }) {
+            dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(0.0, 0.0, w, h), radiusX: rad, radiusY: rad }, &col);
+        }
+        match tm.panel_borde {
+            crate::tema::Borde::Color(c) => {
+                if let Ok(b) = crate::render::pincel(dc, &c) {
+                    let g = (tm.grosor * d).round().max(1.0);
+                    dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(g / 2.0, g / 2.0, w - g / 2.0, h - g / 2.0), radiusX: rad, radiusY: rad }, &b, g, None);
+                }
+            }
+            crate::tema::Borde::Hype => {
+                if let Some(g) = crate::render::pincel_hype(dc, rect(0.0, 0.0, w, h), 0.93) {
+                    let t = 2.0 * d;
+                    dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(t / 2.0, t / 2.0, w - t / 2.0, h - t / 2.0), radiusX: rad, radiusY: rad }, &g, t, None);
+                }
+            }
+            crate::tema::Borde::Bisel => l.bisel(0.0, 0.0, w / d, h / d, false),
+            crate::tema::Borde::Ninguno => {}
+        }
+        // Linea de luz en el borde de arriba, mas intensa al centro: blanca, o del acento en los temas con resplandor.
+        if !tm.clasico && !tm.claro {
+            let luz = if tm.resplandor { D2D1_COLOR_F { a: 0.7, ..tm.acento } } else if tm.superficie == crate::tema::Superficie::Suave { rgba(1.0, 1.0, 1.0, 0.09) } else { rgba(1.0, 1.0, 1.0, 0.16) };
+            if let Ok(col) = dc.cast::<windows::Win32::Graphics::Direct2D::ID2D1RenderTarget>().and_then(|rt| {
+                let paradas = [D2D1_GRADIENT_STOP { position: 0.0, color: D2D1_COLOR_F { a: 0.0, ..luz } }, D2D1_GRADIENT_STOP { position: 0.5, color: luz }, D2D1_GRADIENT_STOP { position: 1.0, color: D2D1_COLOR_F { a: 0.0, ..luz } }];
+                let c = rt.CreateGradientStopCollection(&paradas, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+                rt.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: D2D_POINT_2F { x: 0.0, y: 0.0 }, endPoint: D2D_POINT_2F { x: w, y: 0.0 } }, None, &c)
+            }) {
+                dc.FillRectangle(&rect(rad, 0.5, w - rad, 1.5), &col);
+            }
+        }
+        // Lineas de barrido CRT (estaticas): solo en los temas retro.
+        if tm.barrido {
+            if let Ok(lb) = crate::render::pincel(dc, &rgba(0.0, 0.0, 0.0, 0.2)) {
+                let paso = (3.0 * d).round().max(2.0);
+                let mut yy = 1.0f32;
+                while yy < h {
+                    dc.FillRectangle(&rect(0.0, yy, w, yy + 1.0), &lb);
+                    yy += paso;
+                }
+            }
+        }
+        }
+    }
+    let ancho = l.w - M * 2.0;
+    match id {
+        "cpu" => {
+            let y = l.encabezado("cpu", "Procesador", &sd.cpu_nombre);
+            cifra(&l, y, &sd.cpu.round().to_string(), "%", "en uso");
+            temperatura_panel(&l, y, sd.cpu_temp);
+            l.grafico(y + 48.0, &sd.hist_cpu, acento(sd.cpu));
+            l.resumen_grafico(y + 130.0, &sd.hist_cpu);
+            // Sin temperatura, la ficha de arriba muestra la velocidad actual.
+            if sd.cpu_temp.is_none() && sd.cpu_ghz > 0.0 {
+                l.ficha("rayo", &format!("{} GHz", num(sd.cpu_ghz, 2)), M + ancho, y + 6.0, verde());
+            }
+            l.tarjeta(M - 10.0, y + 148.0, ancho + 20.0, 154.0);
+            let ghz = if sd.cpu_ghz > 0.0 { format!("{} GHz", num(sd.cpu_ghz, 2)) } else { "--".into() };
+            l.dato(y + 156.0, "Velocidad actual", &ghz);
+            l.dato(y + 180.0, "Velocidad base", &format!("{} GHz", num(sd.cpu_base_mhz as f32 / 1000.0, 2)));
+            l.dato(y + 204.0, "Núcleos", &format!("{} físicos · {} lógicos", sd.nucleos_fisicos, sd.nucleos));
+            if sd.l3_mb > 0.0 {
+                l.dato(y + 228.0, "Caché L3", &format!("{} MB", sd.l3_mb.round()));
+            }
+            l.dato(y + 252.0, "Procesos", &format!("{} · {} subprocesos", sd.procesos, sd.subprocesos));
+            let e = sd.encendido_s;
+            l.dato(y + 276.0, "Tiempo encendido", &format!("{} d {} h {} min", e / 86400, (e % 86400) / 3600, (e % 3600) / 60));
+        }
+        "gpu" => {
+            let y = l.encabezado("gpu", "Tarjeta gráfica", &sd.gpu_nombre);
+            match sd.gpu {
+                Some(g) => {
+                    cifra(&l, y, &g.round().to_string(), "%", "en uso");
+                    temperatura_panel(&l, y, sd.gpu_temp);
+                    l.grafico(y + 48.0, &sd.hist_gpu, acento(g));
+                }
+                None => l.texto("No se pudo leer el uso de la tarjeta gráfica.", M, y, ancho, 40.0, 12.5, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING),
+            }
+            l.resumen_grafico(y + 130.0, &sd.hist_gpu);
+            let fab = [sd.gpu_fabricante.clone(), if sd.gpu_driver.is_empty() { String::new() } else { format!("driver {}", sd.gpu_driver) }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
+            l.tarjeta(M - 10.0, y + 148.0, ancho + 20.0, 102.0);
+            l.dato(y + 156.0, "Fabricante", if fab.is_empty() { "--" } else { &fab });
+            let barra = |yy: f32, usado: f32, total: f32| {
+                if total > 0.0 {
+                    let p = (usado / total * 100.0).clamp(0.0, 100.0);
+                    l.progreso(M, yy, ancho, 6.0, p, acento(p));
+                }
+            };
+            l.dato(y + 182.0, "Memoria dedicada", &format!("{} de {} GB", num(sd.vram_usada_gb, 1), num(sd.vram_gb, 1)));
+            barra(y + 206.0, sd.vram_usada_gb, sd.vram_gb);
+            l.dato(y + 216.0, "Memoria compartida", &format!("{} de {} GB", num(sd.vram_compartida_usada_gb, 1), num(sd.vram_compartida_gb, 1)));
+            barra(y + 240.0, sd.vram_compartida_usada_gb, sd.vram_compartida_gb);
+            l.seccion("MOTORES", y + 256.0);
+            for (k, (n, v)) in [("3D", sd.gpu.unwrap_or(0.0)), ("Decodificar video", sd.gpu_decodif), ("Codificar video", sd.gpu_codif), ("Copia", sd.gpu_copia)].iter().enumerate() {
+                let yy = y + 278.0 + k as f32 * 24.0;
+                l.texto(n, M, yy, 140.0, 20.0, 11.5, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.progreso(M + 140.0, yy + 7.0, ancho - 190.0, 6.0, *v, acento(*v));
+                l.texto(&format!("{} %", v.round()), M, yy, ancho, 20.0, 11.5, true, blanco(0.85), DWRITE_TEXT_ALIGNMENT_TRAILING);
+            }
+        }
+        "ram" => {
+            let y = l.encabezado("ram", "Memoria", &format!("{} GB instalados", num(sd.ram_total_gb, 1)));
+            cifra(&l, y, &num(sd.ram_usada_gb, 1), "GB", &format!("en uso de {}", num(sd.ram_total_gb, 0)));
+            l.ficha("ram", &format!("{} %", sd.ram_pct.round()), M + ancho, y + 6.0, acento(sd.ram_pct));
+            l.grafico(y + 48.0, &sd.hist_ram, acento(sd.ram_pct));
+            l.resumen_grafico(y + 130.0, &sd.hist_ram);
+            let fin_ram = if !sd.ram_modulos.is_empty() {
+                350.0 + 24.0 * sd.ram_modulos.len() as f32 - 2.0
+            } else if sd.ram_ranuras > 0 {
+                346.0
+            } else {
+                322.0
+            };
+            l.tarjeta(M - 10.0, y + 148.0, ancho + 20.0, fin_ram - 148.0 + 8.0);
+            l.dato(y + 156.0, "Disponible", &format!("{} GB", num((sd.ram_total_gb - sd.ram_usada_gb).max(0.0), 1)));
+            l.dato(y + 180.0, "En caché", &format!("{} GB", num(sd.ram_cache_gb, 1)));
+            l.dato(y + 204.0, "Comprometida", &format!("{} de {} GB", num(sd.comprometida_gb, 1), num(sd.comprometida_max_gb, 1)));
+            l.dato(y + 228.0, "Archivo de paginación", &format!("{} GB", num((sd.comprometida_max_gb - sd.ram_total_gb).max(0.0), 1)));
+            l.dato(y + 252.0, "Procesos abiertos", &sd.procesos.to_string());
+            let tipo = if sd.ram_tipo.is_empty() { "--".to_string() } else { sd.ram_tipo.clone() };
+            let vel = match (sd.ram_mts_config, sd.ram_mts) {
+                (0, 0) => "--".to_string(),
+                (c, m) if c > 0 && c != m && m > 0 => format!("{c} MT/s (máx. {m})"),
+                (c, m) => format!("{} MT/s", c.max(m)),
+            };
+            l.dato(y + 276.0, "Tipo", &tipo);
+            l.dato(y + 300.0, "Velocidad", &vel);
+            if sd.ram_ranuras > 0 {
+                l.dato(y + 324.0, "Ranuras", &format!("{} de {} en uso", sd.ram_modulos.len(), sd.ram_ranuras));
+            }
+            for (k, m) in sd.ram_modulos.iter().enumerate() {
+                l.texto(&format!("Módulo {} · {m}", k + 1), M, y + 350.0 + k as f32 * 24.0, ancho, 20.0, 11.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+        }
+        "discos" => {
+            let mut y = l.encabezado("disco", "Discos", "");
+            for dk in &sd.discos {
+                let id = format!("disco:{}", dk.letra);
+                {
+                    let hv = l.hv(&id, hover);
+                    if hv > 0.01 {
+                        l.caja(M - 8.0, y - 6.0, ancho + 16.0, 56.0, 10.0, blanco(0.06 * hv));
+                    }
+                }
+                let usado = 100.0 * (1.0 - dk.libre_gb / dk.total_gb.max(0.01));
+                let nombre = if dk.nombre.is_empty() { format!("Disco ({})", dk.letra) } else { format!("{} ({})", dk.nombre, dk.letra) };
+                let clave = if dk.tipo == 2 { "usb" } else if dk.tipo == 4 { "nube" } else { "disco" };
+                l.icono(clave, M, y, 18.0, blanco(0.85));
+                l.texto(&nombre, M + 30.0, y - 2.0, ancho - 30.0, 22.0, 13.0, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto(&format!("{} %", usado.round()), M + 30.0, y - 2.0, ancho - 30.0, 22.0, 12.0, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                l.caja(M + 30.0, y + 24.0, ancho - 30.0, 6.0, 3.0, blanco(0.1));
+                l.caja(M + 30.0, y + 24.0, (ancho - 30.0) * usado / 100.0, 6.0, 3.0, if consumo { por_consumo(usado) } else { verde() });
+                l.texto(&format!("{} GB libres de {} GB", num(dk.libre_gb, 0), num(dk.total_gb, 0)), M + 30.0, y + 32.0, ancho - 30.0, 18.0, 11.0, false, blanco(0.45), DWRITE_TEXT_ALIGNMENT_LEADING);
+                zonas.push((id, l.zona(M - 8.0, y - 6.0, ancho + 16.0, 56.0)));
+                y += 62.0;
+            }
+            // Papelera de reciclaje al final: cuanto ocupa, abrirla o vaciarla (con confirmacion).
+            l.caja(M, y - 4.0, ancho, 1.0, 0.0, blanco(0.08));
+            y += 6.0;
+            let (n, bytes) = papelera_info();
+            l.icono("basura", M, y, 18.0, blanco(0.85));
+            l.texto("Papelera de reciclaje", M + 30.0, y - 2.0, ancho - 30.0, 22.0, 13.0, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+            let detalle = if n == 0 { "Vacía".to_string() } else { format!("{n} {} · {}", if n == 1 { "elemento" } else { "elementos" }, tamano_legible(bytes)) };
+            l.texto(&detalle, M + 30.0, y - 2.0, ancho - 30.0, 22.0, 12.0, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_TRAILING);
+            y += 30.0;
+            let bw = (ancho - 10.0) / 2.0;
+            let confirmar = app.inicio_confirmar.as_deref() == Some("papelera:vaciar");
+            l.boton("papelera:abrir", "Abrir", M, y, bw, false, hover, &mut zonas);
+            if n > 0 || confirmar {
+                if confirmar {
+                    l.caja(M + bw + 10.0, y, bw, 32.0, 8.0, crate::tema::estado_a(crate::tema::Estado::Peligro, 0.35));
+                }
+                l.boton("papelera:vaciar", if confirmar { "¿Seguro? Clic para vaciar" } else { "Vaciar" }, M + bw + 10.0, y, bw, false, hover, &mut zonas);
+            }
+        }
+        "energia" => {
+            let mut y = l.encabezado("velocimetro", "Plan de energía", "");
+            for (i, p) in planes_visibles(app) {
+                let activo = Some(p.guid) == sd.plan_activo;
+                let id = format!("plan:{i}");
+                if activo {
+                    l.seleccion(M - 8.0, y - 4.0, ancho + 16.0, 38.0, 10.0);
+                } else {
+                    let hv = l.hv(&id, hover);
+                    if hv > 0.01 {
+                        l.caja(M - 8.0, y - 4.0, ancho + 16.0, 38.0, 10.0, blanco(0.06 * hv));
+                    }
+                }
+                l.circulo(M + 6.0, y + 15.0, 5.0, color_plan(sistema::tipo_plan(&p.nombre)));
+                l.texto(&p.nombre, M + 22.0, y + 3.0, ancho - 22.0, 24.0, 13.0, activo, blanco(if activo { 1.0 } else { 0.8 }), DWRITE_TEXT_ALIGNMENT_LEADING);
+                zonas.push((id, l.zona(M - 8.0, y - 4.0, ancho + 16.0, 38.0)));
+                y += 44.0;
+            }
+        }
+        "bateria" => {
+            let y = l.encabezado("bateria", "Batería", "");
+            match sd.bateria {
+                Some((p, cargando)) => {
+                    l.texto(&format!("{p} %"), M, y, ancho, 40.0, 28.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    l.caja(M, y + 46.0, ancho, 8.0, 4.0, blanco(0.1));
+                    l.caja(M, y + 46.0, ancho * p as f32 / 100.0, 8.0, 4.0, if consumo { por_consumo(100.0 - p as f32) } else { verde() });
+                    let estado = if cargando { "Conectado y cargando".to_string() } else { "Usando la batería".to_string() };
+                    l.dato(y + 64.0, "Estado", &estado);
+                    if let (Some(m), false) = (sd.bateria_min, cargando) {
+                        l.dato(y + 88.0, "Tiempo restante", &format!("{} h {} min", m / 60, m % 60));
+                    }
+                }
+                None => l.texto("Este equipo no tiene batería.", M, y, ancho, 30.0, 13.0, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING),
+            }
+        }
+        "reloj" => calendario(&l, app, hover, &mut zonas),
+        "sonido" | "microfono" => {
+            let mic = id == "microfono";
+            let estado = if mic { app.sis.mic } else { app.sis.volumen };
+            let (clave, titulo) = if mic { ("microfono", "Micrófono") } else { ("volumen", "Volumen") };
+            let y = l.encabezado(clave, titulo, "");
+            match estado {
+                Some((v, mudo)) => {
+                    let zb = format!("mudo:{id}");
+                    let bx = M;
+                    l.relleno_inactivo(bx, y, 40.0, 40.0, 12.0, if hover == Some(zb.as_str()) { 1.0 } else { 0.0 });
+                    if mudo {
+                        l.caja(bx + 3.0, y + 3.0, 34.0, 34.0, 10.0, crate::tema::estado_a(crate::tema::Estado::Peligro, 0.25));
+                    }
+                    let ic = if mudo { if mic { "microfono_mute" } else { "volumen_mute" } } else { clave };
+                    l.icono_centrado(ic, bx, y, 40.0, 40.0, 18.0, blanco(0.95));
+                    zonas.push((zb, l.zona(bx, y, 40.0, 40.0)));
+                    let (sx, sw) = (M + 56.0, ancho - 56.0 - 46.0);
+                    l.deslizador(sx, y + 20.0, sw, v, if mudo { blanco(0.35) } else { verde() }, 6.0);
+                    l.texto(&format!("{} %", v.round()), sx + sw + 6.0, y + 8.0, 46.0, 24.0, 13.0, true, blanco(0.9), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                    zonas.push((format!("slider:{id}"), l.zona(sx - 6.0, y, sw + 12.0, 40.0)));
+                    l.texto("Usa la rueda del mouse sobre el ícono para ajustarlo.", M, y + 52.0, ancho, 18.0, 11.0, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    let mut yy = y + 82.0;
+                    l.texto(if mic { "MICRÓFONO A USAR" } else { "SALIDA DE SONIDO" }, M, yy, ancho, 18.0, 10.5, true, blanco(0.4), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    yy += 24.0;
+                    for (i, dv) in crate::audio::dispositivos(mic).iter().enumerate() {
+                        let k = format!("dev:{id}:{i}");
+                        if dv.predeterminado {
+                            l.seleccion(M - 8.0, yy - 4.0, ancho + 16.0, 34.0, 9.0);
+                        } else {
+                            let hv = l.hv(&k, hover);
+                            if hv > 0.01 {
+                                l.caja(M - 8.0, yy - 4.0, ancho + 16.0, 34.0, 9.0, blanco(0.06 * hv));
+                            }
+                        }
+                        l.texto(&dv.nombre, M, yy + 1.0, ancho, 24.0, 12.5, dv.predeterminado, blanco(if dv.predeterminado { 1.0 } else { 0.8 }), DWRITE_TEXT_ALIGNMENT_LEADING);
+                        zonas.push((k, l.zona(M - 8.0, yy - 4.0, ancho + 16.0, 34.0)));
+                        yy += 40.0;
+                    }
+                    if !mic {
+                        yy += 6.0;
+                        l.seccion("VOLUMEN POR APLICACIÓN", yy);
+                        yy += 24.0;
+                        let ses = crate::audio::sesiones();
+                        if ses.is_empty() {
+                            l.texto("Ninguna app está usando el sonido.", M, yy, ancho, 22.0, 12.0, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+                        }
+                        for se in ses {
+                            let km = format!("mudoapp:{}", se.nombre);
+                            l.relleno_inactivo(M, yy, 28.0, 28.0, 8.0, if hover == Some(km.as_str()) { 1.0 } else { 0.0 });
+                            if se.mudo {
+                                l.caja(M + 3.0, yy + 3.0, 22.0, 22.0, 6.0, crate::tema::estado_a(crate::tema::Estado::Peligro, 0.25));
+                            }
+                            l.icono_centrado(if se.mudo { "volumen_mute" } else { "volumen" }, M, yy, 28.0, 28.0, 14.0, blanco(0.85));
+                            zonas.push((km, l.zona(M, yy, 28.0, 28.0)));
+                            l.texto(&nombre_app(&se.nombre), M + 38.0, yy - 4.0, ancho - 90.0, 18.0, 11.5, true, blanco(0.85), DWRITE_TEXT_ALIGNMENT_LEADING);
+                            let (sx, sw) = (M + 38.0, ancho - 38.0 - 46.0);
+                            l.deslizador(sx, yy + 21.0, sw, se.volumen, if se.mudo { blanco(0.35) } else { verde() }, 4.0);
+                            l.texto(&format!("{} %", se.volumen.round()), sx + sw, yy + 9.0, 46.0, 22.0, 11.5, true, blanco(0.85), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                            zonas.push((format!("slider:app:{}", se.nombre), l.zona(sx - 6.0, yy + 6.0, sw + 12.0, 28.0)));
+                            yy += 46.0;
+                        }
+                    }
+                }
+                None => l.texto("No hay un dispositivo conectado.", M, y, ancho, 24.0, 13.0, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING),
+            }
+        }
+        "red" | "wifi" => {
+            let r = &app.sis.red;
+            let ra = app.radios.leer();
+            let (clave, sub) = match (&r.wifi, r.tipo) {
+                (Some(w), _) => ("wifi", format!("Conectado por Wi-Fi a {} ({} %)", w.ssid, w.senal)),
+                (None, "cable") => ("ethernet", format!("Conectado por cable · {}", r.adaptador)),
+                _ => ("wifi_off", "Sin conexión".to_string()),
+            };
+            let y = l.encabezado(clave, "Internet", &sub);
+            let mitad = ancho / 2.0;
+            for (i, (cl, nombre, v)) in [("bajada", "Bajada", r.bajada), ("subida", "Subida", r.subida)].iter().enumerate() {
+                let x = M + i as f32 * mitad;
+                let color = if i == 0 { verde() } else { crate::tema::contraste() };
+                l.icono(cl, x, y + 4.0, 14.0, color);
+                l.texto(nombre, x + 22.0, y + 1.0, 80.0, 22.0, 11.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto(&red::velocidad(*v), x, y + 22.0, mitad - 10.0, 30.0, 18.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+            l.grafico_red(y + 60.0, &r.hist_bajada, &r.hist_subida);
+            let mut y = y + 142.0;
+            if r.hay_wifi || ra.hay_wifi {
+                let bw = (ancho - 8.0) / 2.0;
+                let wifi_on = ra.wifi || r.wifi.is_some();
+                l.boton("radio:wifi", if wifi_on { "Wi-Fi: encendido" } else { "Wi-Fi: apagado" }, M, y, bw, wifi_on, hover, &mut zonas);
+                l.boton("radio:avion", if ra.modo_avion() { "Modo avión: activado" } else { "Modo avión" }, M + bw + 8.0, y, bw, ra.modo_avion(), hover, &mut zonas);
+                y += 44.0;
+                if wifi_on {
+                    l.seccion("REDES DISPONIBLES", y);
+                    y += 24.0;
+                    for (i, w) in r.redes.iter().enumerate() {
+                        let zid = format!("red:{i}");
+                        if w.conectada {
+                            l.seleccion(M - 8.0, y - 4.0, ancho + 16.0, 38.0, 10.0);
+                        } else {
+                            let hv = l.hv(&zid, hover);
+                            if hv > 0.01 {
+                                l.caja(M - 8.0, y - 4.0, ancho + 16.0, 38.0, 10.0, blanco(0.06 * hv));
+                            }
+                        }
+                        l.icono("wifi", M, y + 4.0, 16.0, blanco(0.35 + 0.65 * w.senal as f32 / 100.0));
+                        l.texto(&w.ssid, M + 28.0, y + 3.0, ancho - 110.0, 24.0, 13.0, w.conectada, blanco(0.92), DWRITE_TEXT_ALIGNMENT_LEADING);
+                        let estado = if w.conectada { "Conectado" } else if w.segura { "Segura" } else { "Abierta" };
+                        l.texto(estado, M, y + 3.0, ancho, 24.0, 11.5, false, blanco(0.45), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                        zonas.push((zid, l.zona(M - 8.0, y - 4.0, ancho + 16.0, 38.0)));
+                        y += 44.0;
+                    }
+                    if r.redes.is_empty() {
+                        l.texto("Buscando redes…", M, y, ancho, 24.0, 12.5, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+                        y += 44.0;
+                    }
+                }
+            }
+            let bw = (ancho - 8.0) / 2.0;
+            l.boton("wifi:ajustes", "Configuración de red", M, y + 4.0, if r.wifi.is_some() { bw } else { ancho }, false, hover, &mut zonas);
+            if r.wifi.is_some() {
+                l.boton("wifi:desconectar", "Desconectar", M + bw + 8.0, y + 4.0, bw, false, hover, &mut zonas);
+            }
+        }
+        "usb" => {
+            let mut y = l.encabezado("usb", "Dispositivos USB", "");
+            let usb: Vec<_> = sd.discos.iter().filter(|k| k.tipo == 2).collect();
+            if usb.is_empty() {
+                l.texto("No hay dispositivos extraíbles conectados.", M, y, ancho, 24.0, 12.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+            for dk in usb {
+                let nombre = if dk.nombre.is_empty() { format!("Unidad ({})", dk.letra) } else { format!("{} ({})", dk.nombre, dk.letra) };
+                l.icono("usb", M, y + 2.0, 18.0, blanco(0.85));
+                l.texto(&nombre, M + 30.0, y, ancho - 140.0, 22.0, 13.0, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto(&format!("{} GB libres", num(dk.libre_gb, 1)), M + 30.0, y + 20.0, ancho - 140.0, 18.0, 11.0, false, blanco(0.45), DWRITE_TEXT_ALIGNMENT_LEADING);
+                let k = format!("expulsar:{}", dk.letra);
+                let bx = M + ancho - 96.0;
+                l.boton(&k, "Expulsar", bx, y + 2.0, 96.0, true, hover, &mut zonas);
+                y += 56.0;
+            }
+        }
+        "clima" => match app.clima.leer() {
+            Some(c) => {
+                let (desc, clave) = clima::estado(c.codigo, c.es_dia);
+                let y = l.encabezado("nube", "Clima", &c.ciudad);
+                l.icono_centrado(clave, M, y - 4.0, 56.0, 56.0, 36.0, blanco(1.0));
+                l.texto(&format!("{}°", c.temp.round()), M + 64.0, y - 4.0, 110.0, 54.0, 36.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto(desc, M + 170.0, y + 2.0, ancho - 170.0, 22.0, 13.5, true, blanco(0.92), DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto(&format!("Sensación térmica {}°", c.sensacion.round()), M + 170.0, y + 24.0, ancho - 170.0, 20.0, 11.5, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+                let hoy = c.dias.first().cloned().unwrap_or_default();
+                let fichas = [
+                    ("Humedad", format!("{} %", c.humedad)),
+                    ("Viento", format!("{} km/h", c.viento.round())),
+                    ("Índice UV", format!("{}", hoy.uv.round())),
+                    ("Lluvia hoy", format!("{} mm", num(hoy.mm as f32, 1))),
+                    ("Amanecer", hoy.amanecer.clone()),
+                    ("Atardecer", hoy.atardecer.clone()),
+                ];
+                let fw = (ancho - 12.0) / 3.0;
+                for (i, (n, v)) in fichas.iter().enumerate() {
+                    let (cx, cy) = (M + (i % 3) as f32 * (fw + 6.0), y + 64.0 + (i / 3) as f32 * 52.0);
+                    l.tarjeta(cx, cy, fw, 46.0);
+                    l.texto(n, cx + 10.0, cy + 4.0, fw - 14.0, 18.0, 10.5, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    l.texto(v, cx + 10.0, cy + 20.0, fw - 14.0, 22.0, 13.5, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+                }
+                let mut yy = y + 178.0;
+                l.texto("PRÓXIMOS DÍAS", M, yy, 140.0, 18.0, 10.5, true, blanco(0.4), DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto("Prob. de lluvia", M + 160.0, yy, 120.0, 18.0, 10.5, true, blanco(0.4), DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto("Máx / mín", M, yy, ancho, 18.0, 10.5, true, blanco(0.4), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                yy += 22.0;
+                for (i, dia) in c.dias.iter().enumerate() {
+                    let nombre = if i == 0 { "Hoy".to_string() } else { nombre_dia(&dia.fecha) };
+                    let (_, ic) = clima::estado(dia.codigo, true);
+                    l.texto(&nombre, M, yy, 100.0, 22.0, 12.5, i == 0, blanco(0.88), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    l.icono_centrado(ic, M + 100.0, yy, 30.0, 22.0, 15.0, blanco(0.88));
+                    l.texto(&format!("{} %", dia.lluvia), M + 160.0, yy, 120.0, 22.0, 12.0, false, if dia.lluvia >= 40 { crate::tema::estado(crate::tema::Estado::Info) } else { blanco(0.5) }, DWRITE_TEXT_ALIGNMENT_LEADING);
+                    l.texto(&format!("{}°  /  {}°", dia.max.round(), dia.min.round()), M, yy, ancho, 22.0, 12.5, false, blanco(0.88), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                    yy += 26.0;
+                }
+            }
+            None => {
+                let y = l.encabezado("nube", "Clima", "");
+                l.texto("Obteniendo el clima…", M, y, ancho, 24.0, 12.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+        },
+        "media" => match app.media.leer() {
+            Some(m) => {
+                let y = M;
+                let tam = 120.0;
+                l.caja(M, y, tam, tam, 12.0, blanco(0.06));
+                match m.portada.as_ref().and_then(|(_, b)| crate::render::bitmap_bytes(dc, b)) {
+                    Some(bm) => crate::render::dibujar_imagen(dc, &bm, l.zona(M, y, tam, tam), 12.0 * d),
+                    None => l.icono_centrado("musica", M, y, tam, tam, 42.0, blanco(0.5)),
+                }
+                let tx = M + tam + 16.0;
+                let tw = ancho - tam - 16.0;
+                l.texto(&m.titulo, tx, y + 6.0, tw, 44.0, 15.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto(&m.artista, tx, y + 52.0, tw, 22.0, 12.5, false, blanco(0.65), DWRITE_TEXT_ALIGNMENT_LEADING);
+                if !m.app.is_empty() {
+                    let ew = (l.medir(&m.app, 11.0, true) + 20.0).min(tw);
+                    l.relleno_inactivo(tx, y + 86.0, ew, 24.0, 8.0, 0.0);
+                    l.texto(&m.app, tx + 10.0, y + 87.0, tw - 10.0, 22.0, 11.0, true, blanco(0.75), DWRITE_TEXT_ALIGNMENT_LEADING);
+                }
+                let py = y + tam + 22.0;
+                let frac = if m.duracion > 0.0 { (m.posicion / m.duracion).clamp(0.0, 1.0) as f32 } else { 0.0 };
+                if m.duracion > 0.0 {
+                    l.deslizador(M, py + 2.5, ancho, frac * 100.0, verde(), 4.0);
+                } else {
+                    l.progreso(M, py, ancho, 4.0, 0.0, verde());
+                }
+                if m.duracion > 0.0 {
+                    zonas.push(("slider:seek".into(), l.zona(M - 4.0, py - 8.0, ancho + 8.0, 20.0)));
+                    l.texto(&crate::media::tiempo(m.posicion), M, py + 10.0, 80.0, 18.0, 11.0, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    l.texto(&crate::media::tiempo(m.duracion), M, py + 10.0, ancho, 18.0, 11.0, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                }
+                let by = py + 36.0;
+                let cx = M + ancho / 2.0;
+                for (k, ic, x, t) in [("media:prev", "anterior", cx - 80.0, 44.0), ("media:play", if m.reproduciendo { "pausa" } else { "play" }, cx - 28.0, 56.0), ("media:next", "siguiente", cx + 36.0, 44.0)] {
+                    let yy = by + (56.0 - t) / 2.0;
+                    let principal = k == "media:play";
+                    let hv = l.hv(k, hover);
+                    if principal {
+                        if crate::tema::t().resplandor {
+                            l.circulo(x + t / 2.0, yy + t / 2.0, t / 2.0 + 4.0, crate::tema::acento_a(0.12 + 0.08 * hv));
+                        }
+                        l.circulo(x + t / 2.0, yy + t / 2.0, t / 2.0, verde());
+                        if hv > 0.01 {
+                            l.circulo(x + t / 2.0, yy + t / 2.0, t / 2.0, D2D1_COLOR_F { a: 0.14 * hv, ..crate::tema::sobre_acento() });
+                        }
+                    } else if hv > 0.01 {
+                        l.circulo(x + t / 2.0, yy + t / 2.0, t / 2.0, blanco(0.12 * hv));
+                    }
+                    l.icono_centrado(ic, x, yy, t, t, if principal { 22.0 } else { 18.0 }, if principal { crate::tema::sobre_acento() } else { blanco(0.9) });
+                    zonas.push((k.to_string(), l.zona(x, yy, t, t)));
+                }
+                let vy = by + 72.0;
+                if let Some((v, mudo)) = app.sis.volumen {
+                    l.icono_centrado(if mudo { "volumen_mute" } else { "volumen" }, M, vy - 10.0, 24.0, 24.0, 16.0, blanco(0.75));
+                    let (sx, sw) = (M + 34.0, ancho - 34.0 - 46.0);
+                    l.deslizador(sx, vy + 2.5, sw, v, if mudo { blanco(0.35) } else { blanco(0.85) }, 4.0);
+                    l.texto(&format!("{} %", v.round()), sx + sw, vy - 10.0, 46.0, 24.0, 12.0, true, blanco(0.85), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                    zonas.push(("slider:sonido".into(), l.zona(sx - 6.0, vy - 12.0, sw + 12.0, 28.0)));
+                }
+            }
+            None => {
+                let y = l.encabezado("musica", "Multimedia", "");
+                l.texto("No se está reproduciendo nada.", M, y, ancho, 24.0, 12.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+        },
+        "bluetooth" => {
+            let ra = app.radios.leer();
+            let lista = app.bt.leer();
+            let con = lista.iter().filter(|d| d.conectado).count();
+            let y = l.encabezado("bluetooth", "Bluetooth", &if ra.bt { format!("{con} conectado(s)") } else { "Apagado".into() });
+            let bw = (ancho - 8.0) / 2.0;
+            l.boton("bt:radio", if ra.bt { "Bluetooth: encendido" } else { "Bluetooth: apagado" }, M, y, bw, ra.bt, hover, &mut zonas);
+            l.boton("bt:agregar", "Agregar dispositivo", M + bw + 8.0, y, bw, false, hover, &mut zonas);
+            let mut yy = y + 46.0;
+            l.seccion("DISPOSITIVOS VINCULADOS", yy);
+            yy += 24.0;
+            if lista.is_empty() {
+                l.texto("No hay dispositivos vinculados.", M, yy, ancho, 24.0, 12.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+            for (i, dv) in lista.iter().enumerate() {
+                let k = format!("btdev:{i}");
+                if dv.conectado {
+                    l.seleccion(M - 8.0, yy - 4.0, ancho + 16.0, 38.0, 9.0);
+                } else {
+                    let hv = l.hv(&k, hover);
+                    if hv > 0.01 {
+                        l.caja(M - 8.0, yy - 4.0, ancho + 16.0, 38.0, 9.0, blanco(0.06 * hv));
+                    }
+                }
+                l.icono("bluetooth", M, yy + 5.0, 14.0, blanco(if dv.conectado { 0.95 } else { 0.45 }));
+                l.texto(&dv.nombre, M + 24.0, yy + 3.0, ancho - 146.0, 24.0, 12.5, dv.conectado, blanco(0.9), DWRITE_TEXT_ALIGNMENT_LEADING);
+                let puntos = ".".repeat((unsafe { GetLocalTime() }.wSecond % 3 + 1) as usize);
+                let accion = match dv.pendiente {
+                    Some(true) => format!("Conectando{puntos}"),
+                    Some(false) => format!("Desconectando{puntos}"),
+                    None if dv.conectado => "Desconectar".into(),
+                    None => "Conectar".into(),
+                };
+                let bw = 112.0;
+                let principal = dv.pendiente == Some(true);
+                let hv = if hover == Some(k.as_str()) { 1.0 } else { 0.0 };
+                let col_txt = if principal { l.relleno_activo(M + ancho - bw, yy + 1.0, bw, 28.0, 8.0, hv) } else {
+                    l.relleno_inactivo(M + ancho - bw, yy + 1.0, bw, 28.0, 8.0, hv);
+                    blanco(0.92)
+                };
+                l.texto(&accion, M + ancho - bw, yy + 3.0, bw, 24.0, 11.5, true, col_txt, DWRITE_TEXT_ALIGNMENT_CENTER);
+                zonas.push((k, l.zona(M - 8.0, yy - 4.0, ancho + 16.0, 38.0)));
+                yy += 44.0;
+            }
+            l.texto("Conectar funciona con parlantes, barras de sonido y audífonos. Tarda unos segundos.", M, yy + 2.0, ancho, 18.0, 10.5, false, blanco(0.35), DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+        "brillo" => {
+            let mons = app.brillo.leer();
+            let mut y = l.encabezado("brillo", "Brillo", "");
+            if mons.is_empty() {
+                l.texto("Tu pantalla no permite cambiar el brillo desde Windows (DDC/CI desactivado en el menú del monitor, o pantalla de notebook).", M, y, ancho, 60.0, 12.0, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+            for (i, mo) in mons.iter().enumerate() {
+                l.texto(&mo.nombre, M, y, ancho, 20.0, 12.0, true, blanco(0.8), DWRITE_TEXT_ALIGNMENT_LEADING);
+                let v = mo.porcentaje();
+                let (sx, sw) = (M, ancho - 50.0);
+                l.deslizador(sx, y + 33.0, sw, v, crate::tema::estado(crate::tema::Estado::Aviso), 6.0);
+                l.texto(&format!("{} %", v.round()), sx + sw, y + 21.0, 50.0, 24.0, 12.5, true, blanco(0.9), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                zonas.push((format!("slider:brillo:{i}"), l.zona(sx - 6.0, y + 18.0, sw + 12.0, 30.0)));
+                y += 64.0;
+            }
+        }
+        "toast" => {
+            // Aviso de notificacion: app, titulo, texto y una linea que marca el tiempo que le queda.
+            let c = &app.cfg.notificaciones;
+            if let Some((n, avance)) = crate::notificaciones::capsula(c.segundos) {
+                let sobre = hover == Some("toast:abrir") || hover == Some("toast:cerrar");
+                l.icono_centrado("campana", M - 4.0, 14.0, 26.0, 26.0, 15.0, verde());
+                l.texto(&n.app, M + 28.0, 16.0, ancho - 60.0, 20.0, 11.0, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+                let titulo = if n.titulo.is_empty() { n.app.clone() } else { n.titulo.clone() };
+                l.texto(&recorte(&titulo, 44), M, 40.0, ancho, 22.0, 13.5, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+                if !n.cuerpo.is_empty() {
+                    l.texto(&recorte(&n.cuerpo.replace('\n', " "), 60), M, 62.0, ancho, 20.0, 12.0, false, blanco(0.7), DWRITE_TEXT_ALIGNMENT_LEADING);
+                }
+                // Linea de tiempo: se va acortando hasta que el aviso se recoge.
+                let largo = (ancho + 2.0 * M - 32.0) * (1.0 - avance).clamp(0.0, 1.0);
+                l.caja(16.0, 112.0 - 10.0, largo, 3.0, 1.5, if sobre { verde() } else { blanco(0.25) });
+                let bx = M + ancho - 26.0;
+                if hover == Some("toast:cerrar") {
+                    l.caja(bx, 12.0, 28.0, 26.0, 8.0, blanco(0.12));
+                }
+                l.texto("✕", bx, 14.0, 28.0, 22.0, 11.0, true, blanco(if sobre { 0.9 } else { 0.45 }), DWRITE_TEXT_ALIGNMENT_CENTER);
+                zonas.push(("toast:cerrar".to_string(), l.zona(bx, 12.0, 28.0, 26.0)));
+                zonas.push(("toast:abrir".to_string(), l.zona(0.0, 0.0, ancho + 2.0 * M, 112.0)));
+            }
+        }
+        "vantel_update" => {
+            // Aviso de actualizacion de Vantel: version nueva, notas y boton para instalar.
+            let est = crate::actualizacion::estado();
+            let mut y = l.encabezado("campana", "Actualización de Vantel", "");
+            if let Some(falta) = crate::actualizacion::cuenta_regresiva() {
+                // Instalacion automatica lista: aviso con cuenta regresiva y opcion de posponer.
+                l.texto(&format!("Lista. Vantel se reinicia en {} s para aplicarla.", falta.max(1)), M, y, ancho, 40.0, 12.0, true, blanco(0.9), DWRITE_TEXT_ALIGNMENT_LEADING);
+                y += 44.0;
+                l.boton("upd:ahora", "Reiniciar ahora", M, y, ancho, true, hover, &mut zonas);
+                y += 34.0;
+                l.boton("upd:posponer", "Posponer", M, y, ancho, false, hover, &mut zonas);
+            } else if est.descargando {
+                l.texto("Descargando e instalando. Vantel se reinicia solo…", M, y, ancho, 40.0, 12.0, false, blanco(0.7), DWRITE_TEXT_ALIGNMENT_LEADING);
+            } else {
+                l.texto(&format!("Hay una nueva versión: v{} (la tuya es v{}).", est.version, env!("CARGO_PKG_VERSION")), M, y, ancho, 20.0, 12.5, true, blanco(0.9), DWRITE_TEXT_ALIGNMENT_LEADING);
+                y += 24.0;
+                if !est.notas.is_empty() {
+                    l.texto(&recorte(&est.notas, 90), M, y, ancho, 20.0, 11.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    y += 24.0;
+                }
+                if !est.error.is_empty() {
+                    l.texto(&recorte(&est.error, 80), M, y, ancho, 20.0, 11.5, false, crate::tema::estado(crate::tema::Estado::Peligro), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    y += 24.0;
+                }
+                l.boton("upd:instalar", "Descargar e instalar", M, y, ancho, true, hover, &mut zonas);
+                y += 34.0;
+                l.boton("upd:despues", "Después", M, y, ancho, false, hover, &mut zonas);
+            }
+        }
+        "selector" => {
+            let v = ventanas_selector(app);
+            let sub = match v.len() {
+                0 => "Ninguna".to_string(),
+                1 => "1 ventana".to_string(),
+                n => format!("{n} ventanas"),
+            };
+            let mut y = l.encabezado("ventana", "Ventanas abiertas", &sub);
+            if v.is_empty() {
+                l.texto("No hay ventanas abiertas.", M, y + 8.0, ancho, 24.0, 12.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+            let fg = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize;
+            for (app_nombre, h) in v.iter().take(SEL_MAX) {
+                let (ki, kc) = (format!("ven:ir:{h}"), format!("ven:cerrar:{h}"));
+                let sobre = hover == Some(ki.as_str()) || hover == Some(kc.as_str());
+                let fh = SEL_FILA - 4.0;
+                l.caja(M - 6.0, y, ancho + 12.0, fh, 10.0, if sobre { blanco(0.10) } else if *h == fg { blanco(0.06) } else { rgba(0.0, 0.0, 0.0, 0.0) });
+                // La ventana activa lleva una marca de acento a la izquierda.
+                if *h == fg {
+                    l.caja(M - 2.0, y + 12.0, 3.0, fh - 24.0, 1.5, verde());
+                }
+                l.texto(&crate::apps::titulo(*h), M + 10.0, y + 4.0, ancho - 56.0, 20.0, 12.5, true, blanco(0.92), DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto(app_nombre, M + 10.0, y + 22.0, ancho - 56.0, 18.0, 11.0, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+                let bx = M + ancho - 34.0;
+                if hover == Some(kc.as_str()) {
+                    l.caja(bx, y + 9.0, 28.0, 26.0, 8.0, crate::tema::estado_a(crate::tema::Estado::Peligro, 0.55));
+                }
+                if sobre {
+                    l.texto("✕", bx, y + 11.0, 28.0, 22.0, 11.0, true, blanco(0.9), DWRITE_TEXT_ALIGNMENT_CENTER);
+                    zonas.push((kc, l.zona(bx, y + 9.0, 28.0, 26.0)));
+                }
+                zonas.push((ki, l.zona(M - 6.0, y, ancho + 12.0, fh)));
+                y += SEL_FILA;
+            }
+        }
+        "menu" => {
+            let mut y = MENU_BORDE;
+            let ancho_fila = ANCHO_MENU - 2.0 * MENU_BORDE;
+            for (k, ic, t, peligro) in filas_menu(app) {
+                if k.is_empty() {
+                    l.caja(MENU_BORDE + 8.0, y + 5.0, ancho_fila - 16.0, 1.0, 0.5, blanco(0.08));
+                    y += MENU_SEP;
+                    continue;
+                }
+                let sobre = hover == Some(k);
+                if sobre {
+                    let fondo = if peligro { crate::tema::estado_a(crate::tema::Estado::Peligro, 0.18) } else { blanco(0.08) };
+                    l.caja(MENU_BORDE, y, ancho_fila, MENU_FILA, 7.0, fondo);
+                }
+                let tinta = if peligro && sobre { crate::tema::estado(crate::tema::Estado::Peligro) } else { blanco(0.9) };
+                l.icono_centrado(ic, MENU_BORDE + 6.0, y, 22.0, MENU_FILA, 14.0, if peligro && sobre { tinta } else { blanco(0.7) });
+                l.texto(&t, MENU_BORDE + 36.0, y + (MENU_FILA - 22.0) / 2.0, ancho_fila - 40.0, 22.0, 12.5, false, tinta, DWRITE_TEXT_ALIGNMENT_LEADING);
+                zonas.push((k.to_string(), l.zona(MENU_BORDE, y, ancho_fila, MENU_FILA)));
+                y += MENU_FILA;
+            }
+        }
+        "inicio" => {
+            let ini = &app.cfg.inicio;
+            let mut y = M - 6.0;
+            let fila = |l: &Lienzo, zonas: &mut Vec<(String, D2D_RECT_F)>, y: f32, k: String, icono: &str, texto: &str, peligro: bool| {
+                let conf = app.inicio_confirmar.as_deref() == Some(k.as_str());
+                if conf {
+                    l.caja(M - 8.0, y, ancho + 16.0, FILA - 4.0, 9.0, crate::tema::estado_a(crate::tema::Estado::Peligro, 0.25));
+                } else if hover == Some(k.as_str()) {
+                    l.caja(M - 8.0, y, ancho + 16.0, FILA - 4.0, 9.0, if peligro { crate::tema::estado_a(crate::tema::Estado::Peligro, 0.15) } else { blanco(0.07) });
+                }
+                l.icono_centrado(icono, M, y, 22.0, FILA - 4.0, 15.0, blanco(0.8));
+                let t = if conf { "Haz clic de nuevo para confirmar" } else { texto };
+                l.texto(t, M + 32.0, y + 4.0, ancho - 32.0, 24.0, 13.0, conf, blanco(0.92), DWRITE_TEXT_ALIGNMENT_LEADING);
+                zonas.push((k, l.zona(M - 8.0, y, ancho + 16.0, FILA - 4.0)));
+            };
+            for (i, e) in ini.entradas.iter().enumerate() {
+                fila(&l, &mut zonas, y, format!("ini:{i}"), &e.icono, &e.nombre, false);
+                y += FILA;
+            }
+            if ini.mostrar_sistema {
+                l.caja(M, y + 4.0, ancho, 1.0, 0.5, blanco(0.08));
+                y += 12.0;
+                for (k, ic, t) in [("sis:ajustes", "ajustes", "Configuración de Windows"), ("sis:tareas", "tareas", "Administrador de tareas"), ("sis:vas7ab", "deslizadores", "Configurar Vantel")] {
+                    fila(&l, &mut zonas, y, k.into(), ic, t, false);
+                    y += FILA;
+                }
+            }
+            if ini.mostrar_energia {
+                l.caja(M, y + 4.0, ancho, 1.0, 0.5, blanco(0.08));
+                y += 12.0;
+                for (k, ic, t, p) in [("en:bloquear", "candado", "Bloquear", false), ("en:suspender", "luna", "Suspender", false), ("en:sesion", "salir", "Cerrar sesión", true), ("en:reiniciar", "reiniciar", "Reiniciar", true), ("en:apagar", "apagar", "Apagar", true)] {
+                    fila(&l, &mut zonas, y, k.into(), ic, t, p);
+                    y += FILA;
+                }
+                let texto = match &app.apagado_en {
+                    Some((_, hora)) => format!("Apagado a las {hora} · Cancelar"),
+                    None => "Apagar con temporizador".into(),
+                };
+                fila(&l, &mut zonas, y, "en:temporizador".into(), "reloj_arena", &texto, false);
+                y += FILA;
+                if app.inicio_apagado {
+                    let bw = (ancho - 18.0) / 4.0;
+                    for (j, m) in [15u32, 30, 60, 120].iter().enumerate() {
+                        let k = format!("apg:{m}");
+                        let x = M + j as f32 * (bw + 6.0);
+                        l.relleno_inactivo(x, y + 2.0, bw, 32.0, 9.0, if hover == Some(k.as_str()) { 1.0 } else { 0.0 });
+                        let t = if *m >= 60 { format!("{} h", m / 60) } else { format!("{m} min") };
+                        l.texto(&t, x, y + 6.0, bw, 24.0, 12.0, true, blanco(0.92), DWRITE_TEXT_ALIGNMENT_CENTER);
+                        zonas.push((k, l.zona(x, y + 2.0, bw, 32.0)));
+                    }
+                    let sw = ancho * 0.6;
+                    l.paso("apg", &duracion_min(app.ajuste_apagado), M, y + 42.0, sw, hover, &mut zonas);
+                    l.boton("apg:elegido", "Programar", M + sw + 8.0, y + 42.0, ancho - sw - 8.0, true, hover, &mut zonas);
+                }
+            }
+        }
+        "alarmas" => {
+            let r = &app.reloj;
+            let pw = (ancho - 18.0) / 4.0;
+            for (i, t) in ["Temporizador", "Cronómetro", "Pomodoro", "Alarmas"].iter().enumerate() {
+                let k = format!("tab:{i}");
+                let x = M + i as f32 * (pw + 6.0);
+                let sel = r.pestana as usize == i;
+                let hv = l.hv(&k, hover);
+                let col = if sel {
+                    l.relleno_activo(x, M - 4.0, pw, 32.0, 9.0, hv)
+                } else {
+                    l.relleno_inactivo(x, M - 4.0, pw, 32.0, 9.0, hv);
+                    blanco(0.7 + 0.25 * hv)
+                };
+                l.texto(t, x, M, pw, 24.0, 11.5, sel, col, DWRITE_TEXT_ALIGNMENT_CENTER);
+                zonas.push((k, l.zona(x, M - 4.0, pw, 32.0)));
+            }
+            let y = M + 44.0;
+            let botones = |l: &Lienzo, zonas: &mut Vec<(String, D2D_RECT_F)>, y: f32, lista: &[(&str, String, bool)]| {
+                let n = lista.len() as f32;
+                let bw = (ancho - 8.0 * (n - 1.0)) / n;
+                for (i, (k, t, prim)) in lista.iter().enumerate() {
+                    l.boton(k, t, M + i as f32 * (bw + 8.0), y, bw, *prim, hover, zonas);
+                }
+            };
+            match r.pestana {
+                0 => {
+                    let t = r.temporizador;
+                    let resto = t.map(|t| t.restante()).unwrap_or(std::time::Duration::from_secs(r.ajuste_tmr as u64 * 60));
+                    l.texto(&crate::alarmas::reloj_mm_ss(resto), M, y, ancho, 60.0, 44.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
+                    if let Some(t) = t {
+                        let p = 1.0 - resto.as_secs_f32() / t.total.as_secs_f32().max(1.0);
+                        l.caja(M, y + 68.0, ancho, 5.0, 2.5, blanco(0.1));
+                        l.caja(M, y + 68.0, ancho * p, 5.0, 2.5, verde());
+                    }
+                    let rap = &app.cfg.alarmas.rapidos;
+                    let n = rap.len().clamp(1, 6);
+                    let bw = (ancho - 6.0 * (n as f32 - 1.0)) / n as f32;
+                    for (i, m) in rap.iter().take(6).enumerate() {
+                        let k = format!("tmr:min:{m}");
+                        let x = M + i as f32 * (bw + 6.0);
+                        l.relleno_inactivo(x, y + 86.0, bw, 32.0, 9.0, if hover == Some(k.as_str()) { 1.0 } else { 0.0 });
+                        let tx = if t.is_some() { format!("+{m}") } else if *m >= 60 { format!("{} h", m / 60) } else { format!("{m} min") };
+                        l.texto(&tx, x, y + 90.0, bw, 24.0, 11.5, true, blanco(0.92), DWRITE_TEXT_ALIGNMENT_CENTER);
+                        zonas.push((k, l.zona(x, y + 86.0, bw, 32.0)));
+                    }
+                    if let Some(t) = t {
+                        botones(&l, &mut zonas, y + 134.0, &[("tmr:pausa", if t.pausada() { "Reanudar".into() } else { "Pausar".into() }, true), ("tmr:cancelar", "Cancelar".into(), false)]);
+                    } else {
+                        let sw = ancho * 0.6;
+                        l.paso("tmr", &duracion_min(r.ajuste_tmr), M, y + 134.0, sw, hover, &mut zonas);
+                        l.boton("tmr:iniciar", "Iniciar", M + sw + 8.0, y + 134.0, ancho - sw - 8.0, true, hover, &mut zonas);
+                    }
+                }
+                1 => {
+                    l.texto(&crate::alarmas::crono_txt(r.crono()), M, y, ancho, 60.0, 40.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
+                    let corre = r.crono_corriendo();
+                    botones(&l, &mut zonas, y + 76.0, &[("cr:alternar", if corre { "Pausar".into() } else { "Iniciar".into() }, true), ("cr:vuelta", "Vuelta".into(), false), ("cr:reiniciar", "Reiniciar".into(), false)]);
+                    for (i, v) in r.vueltas.iter().enumerate() {
+                        let yy = y + 122.0 + i as f32 * 22.0;
+                        l.texto(&format!("Vuelta {}", r.vueltas.len() - i), M, yy, ancho, 20.0, 11.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+                        l.texto(&crate::alarmas::crono_txt(*v), M, yy, ancho, 20.0, 11.5, true, blanco(0.85), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                    }
+                }
+                2 => match r.pomodoro {
+                    Some((fase, c, ciclos)) => {
+                        l.texto(fase.nombre(), M, y, ancho, 22.0, 13.0, true, if fase == crate::alarmas::Fase::Trabajo { crate::tema::estado(crate::tema::Estado::Peligro) } else { verde() }, DWRITE_TEXT_ALIGNMENT_CENTER);
+                        l.texto(&crate::alarmas::reloj_mm_ss(c.restante()), M, y + 22.0, ancho, 56.0, 42.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
+                        l.texto(&format!("{ciclos} pomodoros completados"), M, y + 84.0, ancho, 20.0, 11.5, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_CENTER);
+                        botones(&l, &mut zonas, y + 118.0, &[("pom:pausa", if c.pausada() { "Reanudar".into() } else { "Pausar".into() }, true), ("pom:saltar", "Saltar".into(), false), ("pom:detener", "Detener".into(), false)]);
+                    }
+                    None => {
+                        let a = &app.cfg.alarmas;
+                        let sw = 170.0;
+                        for (j, (k, t, v)) in [("pomt", "Concentración", a.pomodoro_trabajo), ("pomd", "Descanso corto", a.pomodoro_descanso), ("poml", "Descanso largo (cada 4)", a.pomodoro_descanso_largo)].iter().enumerate() {
+                            let yy = y + j as f32 * 40.0;
+                            l.texto(t, M, yy + 6.0, ancho - sw - 8.0, 22.0, 12.5, false, blanco(0.8), DWRITE_TEXT_ALIGNMENT_LEADING);
+                            l.paso(k, &format!("{v} min"), M + ancho - sw, yy, sw, hover, &mut zonas);
+                        }
+                        botones(&l, &mut zonas, y + 126.0, &[("pom:iniciar", "Empezar".into(), true)]);
+                    }
+                },
+                _ => {
+                    let a = &app.cfg.alarmas.alarmas;
+                    let (ah, am) = hora_nueva(app);
+                    let sw = 112.0;
+                    l.paso("almh", &format!("{ah:02} h"), M, y, sw, hover, &mut zonas);
+                    l.texto(":", M + sw, y + 3.0, 14.0, 26.0, 16.0, true, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
+                    l.paso("almm", &format!("{am:02} min"), M + sw + 14.0, y, sw, hover, &mut zonas);
+                    let bx = M + sw * 2.0 + 22.0;
+                    l.boton("alm:nueva", "Agregar", bx, y, M + ancho - bx, true, hover, &mut zonas);
+                    l.texto("Suena una vez a esa hora. Las que se repiten por día se editan abajo.", M, y + 38.0, ancho, 18.0, 10.5, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    let mut yy = y + 64.0;
+                    if a.is_empty() {
+                        l.texto("No tienes alarmas.", M, yy, ancho, 24.0, 12.5, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+                        yy += 50.0;
+                    }
+                    const D: [&str; 7] = ["lu", "ma", "mi", "ju", "vi", "sá", "do"];
+                    for (i, al) in a.iter().enumerate() {
+                        let dias = if al.dias.is_empty() { "Una vez".to_string() } else if al.dias.len() == 7 { "Todos los días".into() } else { al.dias.iter().map(|d| D[(*d as usize).min(6)]).collect::<Vec<_>>().join(" ") };
+                        l.texto(&format!("{:02}:{:02}", al.hora, al.minuto), M, yy, 90.0, 30.0, 20.0, true, blanco(if al.activa { 1.0 } else { 0.4 }), DWRITE_TEXT_ALIGNMENT_LEADING);
+                        l.texto(&format!("{} · {dias}", al.nombre), M + 90.0, yy + 6.0, ancho - 180.0, 22.0, 11.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+                        let k = format!("alm:{i}");
+                        let kb = format!("almdel:{i}");
+                        let bx = M + ancho - 80.0;
+                        if hover == Some(kb.as_str()) {
+                            l.caja(bx, yy + 1.0, 30.0, 30.0, 8.0, blanco(0.12));
+                        }
+                        l.icono_centrado("basura", bx, yy + 1.0, 30.0, 30.0, 14.0, blanco(0.55));
+                        zonas.push((kb, l.zona(bx, yy + 1.0, 30.0, 30.0)));
+                        let (tx, ty) = (M + ancho - 44.0, yy + 4.0);
+                        l.caja(tx, ty, 44.0, 24.0, 12.0, if al.activa { verde() } else { blanco(0.18) });
+                        l.circulo(if al.activa { tx + 32.0 } else { tx + 12.0 }, ty + 12.0, 8.0, rgba(1.0, 1.0, 1.0, 1.0));
+                        zonas.push((k, l.zona(tx, ty, 44.0, 24.0)));
+                        yy += 50.0;
+                    }
+                    l.boton("alm:config", "Agregar o editar alarmas", M, yy, ancho, false, hover, &mut zonas);
+                }
+            }
+        }
+        "portapapeles" => {
+            let h = &app.portapapeles;
+            let n = h.lista.len();
+            let sub = match n {
+                0 => "Vacío".to_string(),
+                1 => "1 elemento".into(),
+                _ => format!("{n} elementos"),
+            };
+            let mut y = l.encabezado("portapapeles", "Portapapeles", &sub);
+            if n == 0 {
+                l.texto("Copia un texto y aparecerá aquí.", M, y, ancho, 24.0, 12.5, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+                y += PP_FILA;
+            }
+            for i in h.visibles() {
+                let e = &h.lista[i];
+                let k = format!("pp:usar:{i}");
+                let (kf, kb) = (format!("pp:fijar:{i}"), format!("pp:borrar:{i}"));
+                let fila_h = PP_FILA - 6.0;
+                let sobre = [k.as_str(), kf.as_str(), kb.as_str()].contains(&hover.unwrap_or(""));
+                let existe = e.existe();
+                l.caja(M, y, ancho, fila_h, 10.0, if sobre && existe { blanco(0.1) } else { blanco(0.045) });
+                // Vista previa: miniatura, icono del archivo o icono del tipo.
+                let (px, py, pt) = (M + 6.0, y + 5.0, fila_h - 10.0);
+                l.caja(px, py, pt, pt, 7.0, blanco(0.06));
+                match h.miniatura(dc, e) {
+                    Some(bm) => {
+                        if e.tipo == crate::portapapeles::Tipo::Imagen {
+                            crate::render::dibujar_imagen(dc, &bm, l.zona(px, py, pt, pt), 7.0 * d);
+                        } else {
+                            crate::render::dibujar_imagen(dc, &bm, l.zona(px + 4.0, py + 4.0, pt - 8.0, pt - 8.0), 0.0);
+                        }
+                    }
+                    None => {
+                        let ic = match e.tipo {
+                            crate::portapapeles::Tipo::Texto => "documento",
+                            crate::portapapeles::Tipo::Enlace => "red",
+                            crate::portapapeles::Tipo::Archivos => "carpeta",
+                            crate::portapapeles::Tipo::Imagen => "imagen",
+                        };
+                        l.icono_centrado(ic, px, py, pt, pt, 16.0, blanco(0.7));
+                    }
+                }
+                if e.archivos.len() > 1 {
+                    l.caja(px + pt - 16.0, py + pt - 14.0, 18.0, 14.0, 7.0, verde());
+                    l.texto(&e.archivos.len().min(99).to_string(), px + pt - 16.0, py + pt - 14.5, 18.0, 14.0, 9.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
+                }
+                let tx0 = px + pt + 10.0;
+                let tx = M + ancho - 76.0 - tx0;
+                let color = if e.tipo == crate::portapapeles::Tipo::Enlace { crate::tema::estado(crate::tema::Estado::Info) } else { blanco(0.95) };
+                l.texto(&e.titulo(), tx0, y + 5.0, tx, 20.0, 12.5, false, if existe { color } else { blanco(0.4) }, DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto(&e.detalle(), tx0, y + 24.0, tx, 18.0, 10.5, false, if existe { blanco(0.45) } else { crate::tema::estado_a(crate::tema::Estado::Peligro, 0.8) }, DWRITE_TEXT_ALIGNMENT_LEADING);
+                let bx = M + ancho - 70.0;
+                for (j, (kk, ic, on)) in [(&kf, "estrella", e.fijada), (&kb, "basura", false)].iter().enumerate() {
+                    let x = bx + j as f32 * 34.0;
+                    if hover == Some(kk.as_str()) {
+                        l.caja(x, y + 7.0, 30.0, 30.0, 8.0, blanco(0.12));
+                    }
+                    l.icono_centrado(ic, x, y + 7.0, 30.0, 30.0, 15.0, if *on { verde() } else { blanco(0.6) });
+                    zonas.push((kk.to_string(), l.zona(x, y + 7.0, 30.0, 30.0)));
+                }
+                zonas.push((k, l.zona(M, y, ancho, fila_h)));
+                y += PP_FILA;
+            }
+            y += 4.0;
+            if h.paginas() > 1 {
+                let bw = (ancho - 16.0) / 3.0;
+                l.boton("pp:ant", "Anterior", M, y, bw, false, hover, &mut zonas);
+                l.texto(&format!("{} de {}", h.pagina + 1, h.paginas()), M + bw + 8.0, y + 4.0, bw, 24.0, 12.0, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
+                l.boton("pp:sig", "Siguiente", M + (bw + 8.0) * 2.0, y, bw, false, hover, &mut zonas);
+                y += 40.0;
+            }
+            if n > 0 {
+                l.boton("pp:limpiar", "Borrar todo", M, y, ancho, false, hover, &mut zonas);
+            }
+        }
+        "notas" => {
+            let h = &app.notas;
+            let n = h.lista.len();
+            let sub = match n {
+                0 => "Sin notas".to_string(),
+                1 => "1 nota".into(),
+                _ => format!("{n} notas"),
+            };
+            let mut y = l.encabezado("nota", "Notas", &sub);
+            let editando = app.campo.as_ref().filter(|c| c.destino.panel() == "notas");
+            if let Some(c) = editando {
+                let ch = alto_campo(app, c, ancho);
+                l.campo(c, M, y, ancho, ch, "Escribe tu nota. La primera línea es el título.");
+                zonas.push(("campo".into(), l.zona(M, y, ancho, ch)));
+                y += ch + 8.0;
+                let bw = (ancho - 8.0) / 2.0;
+                l.boton("campo:cancelar", "Cancelar", M, y, bw, false, hover, &mut zonas);
+                l.boton("campo:guardar", "Guardar", M + bw + 8.0, y, bw, true, hover, &mut zonas);
+                y += 38.0;
+                l.texto("Enter: nueva línea · Ctrl+Enter: guardar · Esc: cancelar", M, y, ancho, 18.0, 10.5, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_CENTER);
+                y += 26.0;
+            } else if n == 0 {
+                l.texto("Crea una nota para tenerla siempre a mano.", M, y, ancho, 24.0, 12.5, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+                y += PP_FILA;
+            }
+            let abierta = editando.and_then(|c| if let crate::campo::Destino::Nota(id) = c.destino { Some(id) } else { None });
+            for i in h.visibles() {
+                let nt = &h.lista[i];
+                if Some(nt.id) == abierta {
+                    continue;
+                }
+                let k = format!("nt:abrir:{i}");
+                let (kf, kb) = (format!("nt:fijar:{i}"), format!("nt:borrar:{i}"));
+                let fila_h = PP_FILA - 6.0;
+                let sobre = [k.as_str(), kf.as_str(), kb.as_str()].contains(&hover.unwrap_or(""));
+                l.caja(M, y, ancho, fila_h, 10.0, if sobre { blanco(0.1) } else { blanco(0.045) });
+                l.icono_centrado("nota", M + 6.0, y + 5.0, fila_h - 10.0, fila_h - 10.0, 16.0, if nt.fijada { verde() } else { blanco(0.6) });
+                let tx0 = M + fila_h + 2.0;
+                let tw = M + ancho - 76.0 - tx0;
+                l.texto(&nt.titulo(), tx0, y + 5.0, tw, 20.0, 12.5, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+                let res = nt.resumen();
+                let det = if res.is_empty() { nt.editada.clone() } else { format!("{} · {res}", nt.editada) };
+                l.texto(&det, tx0, y + 24.0, tw, 18.0, 10.5, false, blanco(0.45), DWRITE_TEXT_ALIGNMENT_LEADING);
+                let bx = M + ancho - 70.0;
+                for (j, (kk, ic, on)) in [(&kf, "estrella", nt.fijada), (&kb, "basura", false)].iter().enumerate() {
+                    let x = bx + j as f32 * 34.0;
+                    if hover == Some(kk.as_str()) {
+                        l.caja(x, y + 7.0, 30.0, 30.0, 8.0, blanco(0.12));
+                    }
+                    l.icono_centrado(ic, x, y + 7.0, 30.0, 30.0, 15.0, if *on { verde() } else { blanco(0.6) });
+                    zonas.push((kk.to_string(), l.zona(x, y + 7.0, 30.0, 30.0)));
+                }
+                zonas.push((k, l.zona(M, y, ancho, fila_h)));
+                y += PP_FILA;
+            }
+            y += 4.0;
+            if h.paginas() > 1 {
+                let bw = (ancho - 16.0) / 3.0;
+                l.boton("nt:ant", "Anterior", M, y, bw, false, hover, &mut zonas);
+                l.texto(&format!("{} de {}", h.pagina + 1, h.paginas()), M + bw + 8.0, y + 4.0, bw, 24.0, 12.0, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
+                l.boton("nt:sig", "Siguiente", M + (bw + 8.0) * 2.0, y, bw, false, hover, &mut zonas);
+                y += 40.0;
+            }
+            if editando.is_none() {
+                l.boton("nt:nueva", "Nueva nota", M, y, ancho, true, hover, &mut zonas);
+            }
+        }
+        "tareas" => {
+            let h = &app.tareas;
+            let pend = h.pendientes();
+            let sub = match (h.lista.len(), pend) {
+                (0, _) => "Sin tareas".to_string(),
+                (_, 0) => "Todo listo".into(),
+                (_, 1) => "1 pendiente".into(),
+                (_, p) => format!("{p} pendientes"),
+            };
+            let mut y = l.encabezado("tareas", "Tareas", &sub);
+            let editando = app.campo.as_ref().filter(|c| c.destino.panel() == "tareas");
+            let abierta = editando.and_then(|c| if let crate::campo::Destino::Tarea(id) = c.destino { Some(id) } else { None });
+            if let Some(c) = editando.filter(|c| c.destino == crate::campo::Destino::NuevaTarea) {
+                l.campo(c, M, y, ancho, TAREA_CAMPO, "Escribe la tarea y presiona Enter");
+                zonas.push(("campo".into(), l.zona(M, y, ancho, TAREA_CAMPO)));
+                y += TAREA_CAMPO + 6.0;
+                l.texto("Enter: guardar y seguir · Esc: terminar", M, y, ancho, 18.0, 10.5, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_CENTER);
+                y += 24.0;
+            } else if h.lista.is_empty() {
+                l.texto("Agrega lo que tienes que hacer.", M, y, ancho, 24.0, 12.5, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+                y += TAREA_FILA;
+            }
+            for i in h.visibles() {
+                let t = &h.lista[i];
+                if Some(t.id) == abierta {
+                    if let Some(c) = editando {
+                        l.campo(c, M, y, ancho, TAREA_CAMPO, "Escribe la tarea");
+                        zonas.push(("campo".into(), l.zona(M, y, ancho, TAREA_CAMPO)));
+                    }
+                    y += TAREA_FILA;
+                    continue;
+                }
+                let (km, ke, kb) = (format!("td:marcar:{i}"), format!("td:editar:{i}"), format!("td:borrar:{i}"));
+                let sobre = [km.as_str(), ke.as_str(), kb.as_str()].contains(&hover.unwrap_or(""));
+                let fh = TAREA_FILA - 4.0;
+                if sobre {
+                    l.caja(M, y, ancho, fh, 9.0, blanco(0.07));
+                }
+                let (cx, cy) = (M + 8.0, y + (fh - 20.0) / 2.0);
+                if t.hecha {
+                    l.caja(cx, cy, 20.0, 20.0, 10.0, verde());
+                    l.texto("✓", cx, cy, 20.0, 20.0, 12.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
+                } else {
+                    l.caja(cx, cy, 20.0, 20.0, 10.0, if hover == Some(km.as_str()) { blanco(0.45) } else { blanco(0.28) });
+                    l.caja(cx + 2.0, cy + 2.0, 16.0, 16.0, 8.0, crate::tema::t().panel_abajo);
+                }
+                zonas.push((km, l.zona(M, y, 36.0, fh)));
+                let tx0 = M + 38.0;
+                let tw = M + ancho - 40.0 - tx0;
+                l.texto(&t.texto, tx0, y + (fh - 20.0) / 2.0, tw, 20.0, 12.5, false, if t.hecha { blanco(0.38) } else { blanco(0.92) }, DWRITE_TEXT_ALIGNMENT_LEADING);
+                let bx = M + ancho - 34.0;
+                if sobre {
+                    if hover == Some(kb.as_str()) {
+                        l.caja(bx, y + (fh - 28.0) / 2.0, 28.0, 28.0, 8.0, blanco(0.12));
+                    }
+                    l.icono_centrado("basura", bx, y + (fh - 28.0) / 2.0, 28.0, 28.0, 13.0, blanco(0.55));
+                }
+                zonas.push((kb, l.zona(bx, y, 28.0, fh)));
+                zonas.push((ke, l.zona(tx0, y, tw, fh)));
+                y += TAREA_FILA;
+            }
+            y += 4.0;
+            if h.paginas() > 1 {
+                let bw = (ancho - 16.0) / 3.0;
+                l.boton("td:ant", "Anterior", M, y, bw, false, hover, &mut zonas);
+                l.texto(&format!("{} de {}", h.pagina + 1, h.paginas()), M + bw + 8.0, y + 4.0, bw, 24.0, 12.0, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
+                l.boton("td:sig", "Siguiente", M + (bw + 8.0) * 2.0, y, bw, false, hover, &mut zonas);
+                y += 40.0;
+            }
+            let agregando = editando.map(|c| c.destino == crate::campo::Destino::NuevaTarea).unwrap_or(false);
+            match (agregando, h.hay_hechas()) {
+                (false, true) => {
+                    let bw = (ancho - 8.0) / 2.0;
+                    l.boton("td:nueva", "Agregar tarea", M, y, bw, true, hover, &mut zonas);
+                    l.boton("td:limpiar", "Borrar hechas", M + bw + 8.0, y, bw, false, hover, &mut zonas);
+                }
+                (false, false) => l.boton("td:nueva", "Agregar tarea", M, y, ancho, true, hover, &mut zonas),
+                (true, true) => l.boton("td:limpiar", "Borrar hechas", M, y, ancho, false, hover, &mut zonas),
+                (true, false) => {}
+            }
+        }
+        x if x.starts_with("app:") => {
+            let gi = x[4..].parse::<usize>().unwrap_or(usize::MAX);
+            let Some(g) = app.apps.grupos.get(gi) else {
+                l.encabezado("ventana", "La app se cerró", "");
+                return zonas;
+            };
+            let n = g.ventanas.len();
+            let mut y = l.encabezado("ventana", &g.nombre, &if n == 1 { "1 ventana".to_string() } else { format!("{n} ventanas") });
+            for h in &g.ventanas {
+                let (ki, kc) = (format!("ven:ir:{h}"), format!("ven:cerrar:{h}"));
+                let sobre = hover == Some(ki.as_str()) || hover == Some(kc.as_str());
+                let ch = APP_TARJETA - 10.0;
+                l.caja(M, y, ancho, ch, 12.0, if sobre { blanco(0.11) } else { blanco(0.05) });
+                l.texto(&crate::apps::titulo(*h), M + 12.0, y + 8.0, ancho - 56.0, 20.0, 12.0, true, blanco(0.92), DWRITE_TEXT_ALIGNMENT_LEADING);
+                let bx = M + ancho - 36.0;
+                if hover == Some(kc.as_str()) {
+                    l.caja(bx, y + 5.0, 28.0, 26.0, 8.0, crate::tema::estado_a(crate::tema::Estado::Peligro, 0.55));
+                }
+                l.texto("✕", bx, y + 7.0, 28.0, 22.0, 11.0, true, blanco(if sobre { 0.9 } else { 0.45 }), DWRITE_TEXT_ALIGNMENT_CENTER);
+                zonas.push((kc, l.zona(bx, y + 5.0, 28.0, 26.0)));
+                zonas.push((ki, l.zona(M, y, ancho, ch)));
+                // La miniatura en vivo la pone DWM encima de este recuadro.
+                l.caja(M + 10.0, y + 36.0, ancho - 20.0, ch - 46.0, 8.0, rgba(0.0, 0.0, 0.0, 0.35));
+                zonas.push((format!("mini:{h}"), l.zona(M + 10.0, y + 36.0, ancho - 20.0, ch - 46.0)));
+                y += APP_TARJETA;
+            }
+        }
+        "procesos" => {
+            let p = &app.procesos;
+            let sub = if p.total == 0 { "Midiendo…".to_string() } else { format!("{} procesos · {} programas", p.total, p.lista.len()) };
+            let mut y = l.encabezado("actividad", "Procesos", &sub);
+            // Resumen del equipo
+            let bw = (ancho - 10.0) / 2.0;
+            let cpu = app.sis.d.cpu;
+            let ram = app.sis.d.ram_pct;
+            for (j, (t, v)) in [("CPU", cpu), ("Memoria", ram)].iter().enumerate() {
+                let x = M + j as f32 * (bw + 10.0);
+                l.caja(x, y, bw, 52.0, 12.0, blanco(0.05));
+                l.texto(t, x + 12.0, y + 6.0, bw - 24.0, 18.0, 11.0, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto(&format!("{} %", v.round()), x + 12.0, y + 6.0, bw - 24.0, 18.0, 11.5, true, por_consumo(*v), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                l.caja(x + 12.0, y + 34.0, bw - 24.0, 6.0, 3.0, blanco(0.1));
+                l.caja(x + 12.0, y + 34.0, (bw - 24.0) * (v / 100.0).clamp(0.0, 1.0), 6.0, 3.0, por_consumo(*v));
+            }
+            y += 62.0;
+            // Orden
+            l.boton("pr:cpu", "Ordenar por CPU", M, y, bw, !p.orden_ram, hover, &mut zonas);
+            l.boton("pr:ram", "Ordenar por memoria", M + bw + 10.0, y, bw, p.orden_ram, hover, &mut zonas);
+            y += 42.0;
+            // Columnas
+            let (x_ram, x_cpu, x_fin) = (M + ancho - 156.0, M + ancho - 84.0, M + ancho - 28.0);
+            l.texto("Programa", M + 34.0, y, 160.0, 16.0, 10.5, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_LEADING);
+            l.texto("Memoria", x_ram, y, 68.0, 16.0, 10.5, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_TRAILING);
+            l.texto("CPU", x_cpu, y, 52.0, 16.0, 10.5, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_CENTER);
+            y += 20.0;
+            let max = p.lista.iter().take(crate::procesos::FILAS).map(|x| if p.orden_ram { x.ram as f32 } else { x.cpu }).fold(0.0f32, f32::max).max(0.0001);
+            for pr in p.lista.iter().take(crate::procesos::FILAS) {
+                let (kf, kr) = (format!("pr:fin:{}", pr.nombre), format!("pr:fila:{}", pr.nombre));
+                let sobre = hover == Some(kf.as_str()) || hover == Some(kr.as_str());
+                let confirmar = p.confirmar.as_deref() == Some(pr.nombre.as_str());
+                let fh = PROC_FILA - 4.0;
+                // Barra de fondo proporcional al consumo
+                let v = if p.orden_ram { pr.ram as f32 } else { pr.cpu };
+                l.caja(M, y, ancho, fh, 8.0, if confirmar { crate::tema::estado_a(crate::tema::Estado::Peligro, 0.2) } else if sobre { blanco(0.08) } else { blanco(0.03) });
+                l.caja(M, y, (ancho * v / max).clamp(0.0, ancho), fh, 8.0, crate::tema::acento_a(0.12));
+                match p.icono(dc, &pr.ruta) {
+                    Some(bm) => crate::render::dibujar_imagen(dc, &bm, l.zona(M + 8.0, y + (fh - 18.0) / 2.0, 18.0, 18.0), 0.0),
+                    None => l.icono_centrado("cuadricula", M + 6.0, y, 22.0, fh, 13.0, blanco(0.5)),
+                }
+                let nombre = if confirmar { "Clic en ✕ otra vez para finalizar".to_string() } else if pr.pids.len() > 1 { format!("{} ({})", pr.nombre, pr.pids.len()) } else { pr.nombre.clone() };
+                l.texto(&nombre, M + 34.0, y + (fh - 20.0) / 2.0, x_ram - M - 40.0, 20.0, 12.0, confirmar, blanco(0.92), DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto(&crate::procesos::memoria(pr.ram), x_ram, y + (fh - 20.0) / 2.0, 68.0, 20.0, 11.5, false, blanco(0.75), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                let c = por_consumo(pr.cpu.min(100.0));
+                l.caja(x_cpu, y + (fh - 22.0) / 2.0, 52.0, 22.0, 11.0, D2D1_COLOR_F { a: 0.18, ..c });
+                l.texto(&format!("{} %", num(pr.cpu, if pr.cpu < 10.0 { 1 } else { 0 })), x_cpu, y + (fh - 20.0) / 2.0, 52.0, 20.0, 11.0, true, c, DWRITE_TEXT_ALIGNMENT_CENTER);
+                if sobre || confirmar {
+                    if hover == Some(kf.as_str()) || confirmar {
+                        l.caja(x_fin, y + (fh - 24.0) / 2.0, 24.0, 24.0, 7.0, crate::tema::estado_a(crate::tema::Estado::Peligro, if hover == Some(kf.as_str()) { 0.7 } else { 0.4 }));
+                    }
+                    l.texto("✕", x_fin, y + (fh - 20.0) / 2.0, 24.0, 20.0, 10.5, true, blanco(0.9), DWRITE_TEXT_ALIGNMENT_CENTER);
+                }
+                zonas.push((kf, l.zona(x_fin, y, 26.0, fh)));
+                zonas.push((kr, l.zona(M, y, ancho, fh)));
+                y += PROC_FILA;
+            }
+            y += 6.0;
+            l.boton("pr:taskmgr", "Abrir Administrador de tareas", M, y, ancho, false, hover, &mut zonas);
+        }
+        "aviso" => {
+            let (titulo, texto) = app.reloj.aviso.clone().unwrap_or_else(|| ("Alarma".into(), String::new()));
+            l.caja(M, M, 44.0, 44.0, 22.0, crate::tema::acento_a(0.25));
+            l.icono_centrado("campana_alarma", M, M, 44.0, 44.0, 22.0, blanco(1.0));
+            l.texto(&titulo, M + 58.0, M - 2.0, ancho - 58.0, 26.0, 16.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+            l.texto(&texto, M + 58.0, M + 24.0, ancho - 58.0, 22.0, 12.5, false, blanco(0.65), DWRITE_TEXT_ALIGNMENT_LEADING);
+            let bw = (ancho - 8.0) / 2.0;
+            l.boton("aviso:posponer", "Posponer 5 min", M, M + 66.0, bw, false, hover, &mut zonas);
+            l.boton("aviso:detener", "Detener", M + bw + 8.0, M + 66.0, bw, true, hover, &mut zonas);
+        }
+        "cuenta" => {
+            let c = &app.cfg.cuenta;
+            let y = l.encabezado("reloj_arena", &c.titulo, &c.fecha);
+            match segundos_hasta(&c.fecha) {
+                Some(seg) if seg > 0 => {
+                    let partes = [(seg / 86400, "días"), ((seg % 86400) / 3600, "horas"), ((seg % 3600) / 60, "min"), (seg % 60, "seg")];
+                    let cw = (ancho - 18.0) / 4.0;
+                    for (i, (v, n)) in partes.iter().enumerate() {
+                        let x = M + i as f32 * (cw + 6.0);
+                        l.caja(x, y, cw, 78.0, 12.0, blanco(0.05));
+                        l.texto(&v.to_string(), x, y + 10.0, cw, 36.0, 24.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
+                        l.texto(n, x, y + 46.0, cw, 20.0, 11.0, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_CENTER);
+                    }
+                }
+                Some(_) => l.texto("¡Ya llegó la fecha!", M, y, ancho, 30.0, 16.0, true, verde(), DWRITE_TEXT_ALIGNMENT_LEADING),
+                None => l.texto("Revisa la fecha en la configuración.", M, y, ancho, 24.0, 12.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING),
+            }
+        }
+        _ => {}
+    }
+    // Desplegable fijado: un punto de acento arriba a la derecha.
+    if FIJADO.load(std::sync::atomic::Ordering::Relaxed) {
+        l.circulo(w / d - 9.0, 9.0, 3.0, verde());
+    }
+    unsafe {
+        if pegado {
+            if entrada < 0.999 {
+                dc.PopLayer();
+            }
+            dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 });
+        } else if entrada < 0.999 {
+            if app.cfg.animacion.apertura == "desplegar" {
+                dc.PopAxisAlignedClip();
+            }
+            dc.PopLayer();
+            dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 });
+        }
+        let _ = dc.EndDraw(None, None);
+    }
+    // Las zonas se calcularon dentro del cuerpo; en la ventana estan corridas por la oreja izquierda.
+    if oreja > 0.0 {
+        for z in zonas.iter_mut() {
+            z.1.left += oreja;
+            z.1.right += oreja;
+        }
+    }
+    zonas
+}
+
+fn alto_internet(app: &App) -> f32 {
+    let r = &app.sis.red;
+    let ra = app.radios.leer();
+    let mut h = M + 56.0 + 142.0;
+    if r.hay_wifi || ra.hay_wifi {
+        h += 44.0;
+        if ra.wifi || r.wifi.is_some() {
+            h += 24.0 + 44.0 * r.redes.len().max(1) as f32;
+        }
+    }
+    h + 4.0 + 32.0 + M
+}
+
+const FILA: f32 = 36.0;
+
+const ANCHO_MENU: f32 = 250.0;
+
+/// Radio de las orejas: las curvas concavas que unen el panel con la barra.
+pub const OREJA: f32 = 14.0;
+
+/// El panel `id` sale pegado a la barra (apertura fluida). El menu del clic derecho, el panel
+/// de la flecha y el aviso de alarma siguen siendo sueltos.
+pub fn es_pegado(app: &App, id: &str) -> bool {
+    // Solo con barra completa: con capsulas o pastillas no hay barra continua donde pegarse,
+    // y el panel sale como una gota suelta.
+    app.cfg.animacion.apertura == "fluido"
+        && !matches!(id, "menu" | "flecha" | "aviso")
+        && crate::tema::por_id(&app.cfg.barra.estilo).modulo == crate::tema::Modulo::Barra
+}
+
+/// Color de la barra, el mismo con que se pinta, para que panel y barra no tengan costura.
+pub fn color_barra(app: &App) -> D2D1_COLOR_F {
+    let tm = crate::tema::por_id(&app.cfg.barra.estilo);
+    let b = &app.cfg.barra;
+    let (r, g, bl, op) = if tm.id.starts_with("vantel") {
+        let (r, g, bl) = crate::config::color(&b.color);
+        (r, g, bl, b.opacidad.clamp(0.0, 1.0))
+    } else {
+        (tm.barra.r, tm.barra.g, tm.barra.b, tm.barra.a)
+    };
+    // El panel pegado usa la transparencia de la barra tal cual: son una sola pieza.
+    rgba(r * op, g * op, bl * op, op)
+}
+
+/// Forma del panel pegado en el avance `k` (0 a 1): (izquierda del cuerpo, ancho, alto, radio
+/// de las orejas, radio de las esquinas de abajo). Todo dentro del ancho `w` del cuerpo.
+/// El alto va adelante y el ancho lo sigue, como un liquido que cae y despues se abre.
+pub fn forma_pegada(w: f32, h: f32, d: f32, rad: f32, k: f32) -> (f32, f32, f32, f32, f32) {
+    let k = k.clamp(0.0, 1.0);
+    let eh = (k * 1.15).min(1.0);
+    let eh = 1.0 - (1.0 - eh).powi(3);
+    let ew = k * k * (3.0 - 2.0 * k);
+    let w0 = (w * 0.3).clamp(40.0 * d, 120.0 * d);
+    let wb = w0 + (w - w0) * ew;
+    let hb = (h * eh).max(1.0);
+    let x0 = (w - wb) / 2.0;
+    let r = (OREJA * d).min(hb * 0.5);
+    let rb = rad.min(hb * 0.5).min(wb * 0.5);
+    (x0, wb, hb, r, rb)
+}
+
+/// Geometria del panel pegado: cuerpo con esquinas redondeadas abajo, borde de arriba recto
+/// contra la barra, y una curva concava a cada lado que lo une con ella.
+pub fn geometria_pegada(dc: &ID2D1DeviceContext, oreja: f32, (x0, wb, hb, r, rb): (f32, f32, f32, f32, f32)) -> Option<windows::Win32::Graphics::Direct2D::ID2D1PathGeometry> {
+    use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_F;
+    use windows::Win32::Graphics::Direct2D::{D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_SMALL, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE};
+    unsafe {
+        let fab = dc.GetFactory().ok()?;
+        let geo = fab.CreatePathGeometry().ok()?;
+        let s = geo.Open().ok()?;
+        let p = |x: f32, y: f32| D2D_POINT_2F { x, y };
+        let arco = |x: f32, y: f32, radio: f32, horario: bool| D2D1_ARC_SEGMENT {
+            point: p(x, y),
+            size: D2D_SIZE_F { width: radio, height: radio },
+            rotationAngle: 0.0,
+            sweepDirection: if horario { D2D1_SWEEP_DIRECTION_CLOCKWISE } else { D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE },
+            arcSize: D2D1_ARC_SIZE_SMALL,
+        };
+        let (izq, der) = (oreja + x0, oreja + x0 + wb);
+        s.BeginFigure(p(izq - r, 0.0), D2D1_FIGURE_BEGIN_FILLED);
+        // Oreja izquierda: baja curvandose hacia adentro hasta el costado del panel.
+        s.AddArc(&arco(izq, r, r, true));
+        s.AddLine(p(izq, hb - rb));
+        s.AddArc(&arco(izq + rb, hb, rb, false));
+        s.AddLine(p(der - rb, hb));
+        s.AddArc(&arco(der, hb - rb, rb, false));
+        s.AddLine(p(der, r));
+        // Oreja derecha: sube curvandose hacia afuera hasta el borde de la barra.
+        s.AddArc(&arco(der + r, 0.0, r, true));
+        s.EndFigure(D2D1_FIGURE_END_CLOSED);
+        s.Close().ok()?;
+        Some(geo)
+    }
+}
+
+/// La misma forma como poligono en pixeles enteros (para recortar el vidrio de Windows).
+pub fn poligono_pegado(oreja: f32, (x0, wb, hb, r, rb): (f32, f32, f32, f32, f32)) -> Vec<(i32, i32)> {
+    let mut v = Vec::new();
+    let (izq, der) = (oreja + x0, oreja + x0 + wb);
+    let arco = |v: &mut Vec<(i32, i32)>, cx: f32, cy: f32, radio: f32, a0: f32, a1: f32| {
+        for i in 0..=8 {
+            let a = a0 + (a1 - a0) * i as f32 / 8.0;
+            v.push(((cx + radio * a.cos()).round() as i32, (cy + radio * a.sin()).round() as i32));
+        }
+    };
+    use std::f32::consts::{FRAC_PI_2, PI};
+    // Angulos con y hacia abajo: 0 = derecha, PI/2 = abajo.
+    arco(&mut v, izq - r, r, r, -FRAC_PI_2, 0.0);
+    arco(&mut v, izq + rb, hb - rb, rb, PI, FRAC_PI_2);
+    arco(&mut v, der - rb, hb - rb, rb, FRAC_PI_2, 0.0);
+    arco(&mut v, der + r, r, r, PI, PI + FRAC_PI_2);
+    v
+}
+
+/// Texto cortado a `max` caracteres, con puntos suspensivos.
+fn recorte(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(max - 1).collect::<String>().trim_end())
+    }
+}
+const SEL_FILA: f32 = 48.0;
+const SEL_MAX: usize = 14;
+
+/// Todas las ventanas abiertas para el selector: (nombre de la app, ventana).
+fn ventanas_selector(app: &App) -> Vec<(String, isize)> {
+    app.apps.grupos.iter().flat_map(|g| g.ventanas.iter().map(move |h| (g.nombre.clone(), *h))).collect()
+}
+const MENU_FILA: f32 = 32.0;
+const MENU_SEP: f32 = 11.0;
+const MENU_BORDE: f32 = 6.0;
+
+/// Filas del menu del clic derecho: (zona, icono, texto, peligrosa). Zona vacia = separador.
+fn filas_menu(app: &App) -> Vec<(&'static str, &'static str, String, bool)> {
+    let mut v = vec![
+        ("sis:vas7ab", "deslizadores", "Configurar Vantel".to_string(), false),
+        ("sis:tareas", "tareas", "Administrador de tareas".to_string(), false),
+        ("sis:ajustes", "ajustes", "Configuración de Windows".to_string(), false),
+        ("", "", String::new(), false),
+    ];
+    let nm = crate::notificaciones::no_molestar(app.cfg.notificaciones.no_molestar);
+    v.push(("nm:alternar", "luna", if nm { "Desactivar No molestar" } else { "Activar No molestar" }.to_string(), false));
+    v.push(("mn:lanzador", "cuadricula", "Todas las apps (lanzador)".to_string(), false));
+    v.push(("mn:escritorio", "cuadricula", "Nuevo escritorio virtual".to_string(), false));
+    if crate::escritorios::estado().nombres.len() > 1 {
+        v.push(("mn:cerrar_esc", "cuadricula", "Cerrar este escritorio".to_string(), false));
+    }
+    v.push(("", "", String::new(), false));
+    v.push(("mn:salir", "salir", "Salir de Vantel".to_string(), true));
+    v
+}
+
+fn alto_menu(app: &App) -> f32 {
+    2.0 * MENU_BORDE + filas_menu(app).iter().map(|f| if f.0.is_empty() { MENU_SEP } else { MENU_FILA }).sum::<f32>()
+}
+
+fn alto_inicio(app: &App) -> f32 {
+    let i = &app.cfg.inicio;
+    let mut h = M + FILA * i.entradas.len() as f32;
+    if i.mostrar_sistema {
+        h += 12.0 + FILA * 3.0;
+    }
+    if i.mostrar_energia {
+        h += 12.0 + FILA * 6.0;
+        if app.inicio_apagado {
+            h += 84.0;
+        }
+    }
+    h + M - 6.0
+}
+
+fn alto_alarmas(app: &App) -> f32 {
+    let r = &app.reloj;
+    M + 44.0
+        + match r.pestana {
+            0 => 200.0,
+            1 => 170.0 + 22.0 * r.vueltas.len() as f32,
+            2 => if r.pomodoro.is_some() { 200.0 } else { 210.0 },
+            _ => 134.0 + 50.0 * app.cfg.alarmas.alarmas.len().max(1) as f32,
+        }
+}
+
+/// Rueda del mouse sobre un selector.
+pub fn rueda(app: &mut App, k: &str, dir: i32) {
+    ajustar(app, k, dir, true);
+}
+
+/// Cambia el valor de un selector. Con la rueda el paso es fino; con los botones, el habitual.
+fn ajustar(app: &mut App, k: &str, dir: i32, rueda: bool) {
+    let mover = |v: u32, paso: u32, min: u32, max: u32| -> u32 {
+        let n = v as i64 + dir as i64 * paso as i64;
+        n.clamp(min as i64, max as i64) as u32
+    };
+    match k {
+        "apg" => {
+            let p = if rueda { 1 } else if app.ajuste_apagado >= 120 { 15 } else { 5 };
+            app.ajuste_apagado = mover(app.ajuste_apagado, p, 1, 24 * 60);
+        }
+        "tmr" => {
+            let p = if rueda || app.reloj.ajuste_tmr < 10 { 1 } else if app.reloj.ajuste_tmr >= 60 { 10 } else { 5 };
+            app.reloj.ajuste_tmr = mover(app.reloj.ajuste_tmr, p, 1, 24 * 60);
+        }
+        "pomt" | "pomd" | "poml" => {
+            let a = &mut app.cfg.alarmas;
+            let (v, min, max) = match k {
+                "pomt" => (&mut a.pomodoro_trabajo, 5, 120),
+                "pomd" => (&mut a.pomodoro_descanso, 1, 30),
+                _ => (&mut a.pomodoro_descanso_largo, 5, 60),
+            };
+            *v = mover(*v, if rueda { 1 } else { 5.min(max - min) }, min, max);
+            crate::guardar_cfg(app);
+        }
+        "evh" | "evm" => {
+            let (h, m) = app.ev_hora;
+            let paso = if k == "evh" { 60 } else if rueda { 1 } else { 5 };
+            let n = ((h * 60 + m) as i64 + dir as i64 * paso).rem_euclid(24 * 60) as u32;
+            app.ev_hora = (n / 60, n % 60);
+        }
+        "almh" | "almm" => {
+            let (h, m) = hora_nueva(app);
+            let total = (h * 60 + m) as i64;
+            let paso = if k == "almh" { 60 } else { 1 };
+            let n = (total + dir as i64 * paso).rem_euclid(24 * 60) as u32;
+            app.reloj.ajuste_alarma = Some((n / 60, n % 60));
+        }
+        _ => {}
+    }
+}
+
+/// Hora elegida para una alarma nueva; si no se ha tocado, ahora + 5 minutos.
+fn hora_nueva(app: &App) -> (u32, u32) {
+    app.reloj.ajuste_alarma.unwrap_or_else(|| {
+        let t = unsafe { GetLocalTime() };
+        let n = (t.wHour as u32 * 60 + t.wMinute as u32 + 5) % (24 * 60);
+        (n / 60, n % 60)
+    })
+}
+
+pub(crate) fn programar_apagado(app: &mut App, m: u32) {
+    crate::inicio::apagar_en(m);
+    let t = unsafe { GetLocalTime() };
+    let total = t.wHour as u32 * 60 + t.wMinute as u32 + m;
+    app.apagado_en = Some((std::time::Instant::now() + std::time::Duration::from_secs(m as u64 * 60), format!("{:02}:{:02}", (total / 60) % 24, total % 60)));
+    app.inicio_apagado = false;
+}
+
+/// "1 h 30 min", "45 min".
+fn duracion_min(m: u32) -> String {
+    match (m / 60, m % 60) {
+        (0, mm) => format!("{mm} min"),
+        (h, 0) => format!("{h} h"),
+        (h, mm) => format!("{h} h {mm} min"),
+    }
+}
+
+const PP_FILA: f32 = 50.0;
+
+/// Temperatura grande arriba a la derecha de los paneles de CPU y GPU, con color segun lo caliente.
+fn temperatura_panel(l: &Lienzo, y: f32, t: Option<f32>) {
+    let ancho = l.w - M * 2.0;
+    let Some(t) = t else { return };
+    let color = crate::tema::estado(if t < 60.0 { crate::tema::Estado::Bien } else if t < 80.0 { crate::tema::Estado::Aviso } else { crate::tema::Estado::Peligro });
+    l.ficha("termometro", &format!("{} °C", t.round()), M + ancho, y + 6.0, color);
+}
+
+/// Cifra principal de un panel: numero grande, unidad mas chica pegada y una etiqueta tenue.
+fn cifra(l: &Lienzo, y: f32, numero: &str, unidad: &str, etiqueta: &str) {
+    let wn = l.medir(numero, 38.0, true);
+    l.texto(numero, M - 1.0, y - 8.0, wn + 8.0, 50.0, 38.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+    let wu = l.medir(unidad, 17.0, false);
+    l.texto(unidad, M + wn + 2.0, y + 8.0, wu + 6.0, 24.0, 17.0, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
+    l.texto(etiqueta, M + wn + wu + 12.0, y + 11.0, 160.0, 20.0, 11.5, false, blanco(0.45), DWRITE_TEXT_ALIGNMENT_LEADING);
+}
+
+/// Nombre legible de una app de sonido: "WhatsApp.Root" pasa a "WhatsApp", "msedgewebview2" a "Edge WebView".
+fn nombre_app(n: &str) -> String {
+    let base = n.split('.').next().unwrap_or(n).trim();
+    match base.to_lowercase().as_str() {
+        "msedgewebview2" => "Edge WebView".into(),
+        "msedge" => "Microsoft Edge".into(),
+        _ => {
+            let mut c = base.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        }
+    }
+}
+
+/// Fuente de los paneles: limpia y legible, independiente de la fuente de la barra.
+pub fn fuente_panel(tam: f32) -> &'static str {
+    let t = crate::tema::t();
+    if tam >= 15.0 { t.fuente_titulo } else { t.fuente }
+}
+
+const CAMPO_TAM: f32 = 12.5;
+const APP_TARJETA: f32 = 200.0;
+const PROC_FILA: f32 = 34.0;
+const TAREA_FILA: f32 = 40.0;
+const TAREA_CAMPO: f32 = 36.0;
+
+/// Alto del campo segun su texto: crece con las lineas hasta un maximo y luego se desplaza.
+fn alto_campo(app: &App, c: &crate::campo::Campo, ancho: f32) -> f32 {
+    let b = &app.cfg.barra;
+    let t = if c.texto.is_empty() { "Ag".to_string() } else { c.texto.clone() };
+    let alto = text_format(&app.gpu.dwrite, &b.fuente, CAMPO_TAM, false)
+        .ok()
+        .and_then(|f| unsafe {
+            let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+            let w16: Vec<u16> = t.encode_utf16().collect();
+            let lay = app.gpu.dwrite.CreateTextLayout(&w16, &f, ancho - 20.0, 100_000.0).ok()?;
+            let mut m = DWRITE_TEXT_METRICS::default();
+            lay.GetMetrics(&mut m).ok()?;
+            Some(m.height)
+        })
+        .unwrap_or(18.0);
+    (alto + 16.0).clamp(60.0, 190.0)
+}
+
+fn alto_notas(app: &App) -> f32 {
+    let h = &app.notas;
+    let ancho = 380.0 - 2.0 * M;
+    let mut alto = M + 56.0;
+    let mut filas = h.visibles().len();
+    match app.campo.as_ref().filter(|c| c.destino.panel() == "notas") {
+        Some(c) => {
+            alto += alto_campo(app, c, ancho) + 8.0 + 38.0 + 26.0;
+            if let crate::campo::Destino::Nota(id) = c.destino {
+                if h.visibles().iter().any(|i| h.lista[*i].id == id) {
+                    filas -= 1;
+                }
+            }
+        }
+        None => {
+            filas = filas.max(1);
+            alto += 32.0;
+        }
+    }
+    alto += PP_FILA * filas as f32 + 4.0;
+    if h.paginas() > 1 {
+        alto += 40.0;
+    }
+    alto + M
+}
+
+fn alto_tareas(app: &App) -> f32 {
+    let h = &app.tareas;
+    let agregando = app.campo.as_ref().map(|c| c.destino == crate::campo::Destino::NuevaTarea).unwrap_or(false);
+    let mut alto = M + 56.0;
+    if agregando {
+        alto += TAREA_CAMPO + 6.0 + 24.0;
+    }
+    let filas = h.visibles().len();
+    alto += TAREA_FILA * (if filas == 0 && !agregando { 1 } else { filas }) as f32 + 4.0;
+    if h.paginas() > 1 {
+        alto += 40.0;
+    }
+    if !agregando || h.hay_hechas() {
+        alto += 32.0;
+    }
+    alto + M
+}
+
+fn alto_portapapeles(app: &App) -> f32 {
+    let h = &app.portapapeles;
+    let filas = h.visibles().len().max(1) as f32;
+    let mut alto = M + 56.0 + PP_FILA * filas + 4.0;
+    if h.paginas() > 1 {
+        alto += 40.0;
+    }
+    if !h.lista.is_empty() {
+        alto += 32.0;
+    }
+    alto + M
+}
+
+fn planes_visibles(app: &App) -> Vec<(usize, &sistema::Plan)> {
+    let filtro = &app.cfg.energia.planes;
+    app.sis.d.planes.iter().enumerate().filter(|(_, p)| filtro.is_empty() || filtro.contains(&p.nombre)).collect()
+}
+
+const MESES: [&str; 12] = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const DIAS_SEM: [&str; 7] = ["lu", "ma", "mi", "ju", "vi", "sá", "do"];
+const DIAS_LARGOS: [&str; 7] = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
+
+fn bisiesto(a: i32) -> bool {
+    (a % 4 == 0 && a % 100 != 0) || a % 400 == 0
+}
+
+fn dias_mes(a: i32, m: i32) -> i32 {
+    [31, if bisiesto(a) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][(m - 1) as usize]
+}
+
+/// Dia de la semana con lunes = 0.
+fn dia_semana(a: i32, m: i32, d: i32) -> i32 {
+    let t = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let y = if m < 3 { a - 1 } else { a };
+    let dom0 = (y + y / 4 - y / 100 + y / 400 + t[(m - 1) as usize] + d) % 7;
+    (dom0 + 6) % 7
+}
+
+/// Dia elegido en el calendario (por defecto hoy, o el 1 si se mira otro mes).
+pub fn dia_elegido(app: &App) -> (i32, i32, i32) {
+    let hoy = unsafe { GetLocalTime() };
+    let total = hoy.wYear as i32 * 12 + (hoy.wMonth as i32 - 1) + app.cal_offset;
+    let (a, m) = (total / 12, total % 12 + 1);
+    match app.cal_dia {
+        Some((da, dm, dd)) if da == a && dm == m => (a, m, dd),
+        _ if app.cal_offset == 0 => (a, m, hoy.wDay as i32),
+        _ => (a, m, 1),
+    }
+}
+
+const CAL_EV_FILA: f32 = 30.0;
+const CAL_EV_MAX: usize = 6;
+
+/// Alto del bloque de eventos bajo el calendario.
+fn alto_eventos(app: &App) -> f32 {
+    let st = app.google.estado.lock();
+    let Ok(st) = st else { return 0.0 };
+    let mut h = 10.0;
+    if !st.conectado {
+        h += 22.0 + 6.0 + 32.0;
+    } else {
+        let (a, m, d) = dia_elegido(app);
+        let f = format!("{a}-{m:02}-{d:02}");
+        let n = st.eventos.iter().filter(|e| e.fecha == f).count().min(CAL_EV_MAX);
+        h += 24.0 + CAL_EV_FILA * n.max(1) as f32 + 6.0;
+        if app.campo.as_ref().map(|c| c.destino == crate::campo::Destino::NuevoEvento).unwrap_or(false) {
+            h += 36.0 + 8.0 + 32.0 + 8.0 + 32.0;
+        } else {
+            h += 32.0;
+        }
+    }
+    if st.error.is_some() {
+        h += 34.0;
+    }
+    h
+}
+
+fn alto_reloj(app: &App) -> f32 {
+    let hoy = unsafe { GetLocalTime() };
+    let total = hoy.wYear as i32 * 12 + (hoy.wMonth as i32 - 1) + app.cal_offset;
+    let (a, m) = (total / 12, total % 12 + 1);
+    let filas = (dia_semana(a, m, 1) + dias_mes(a, m) + 6) / 7;
+    M + 58.0 + 34.0 + (filas - 1) as f32 * 38.0 + 22.0 + alto_notis(app) + alto_eventos(app) + M
+}
+
+/// Notificaciones que se ven en el panel del reloj (las mas nuevas).
+const NOTI_MAX: usize = 3;
+const NOTI_FILA: f32 = 52.0;
+
+/// Alto de la seccion de notificaciones del panel del reloj.
+fn alto_notis(app: &App) -> f32 {
+    let c = &app.cfg.notificaciones;
+    let mut h = 10.0 + 30.0;
+    if crate::notificaciones::no_molestar(c.no_molestar) {
+        h += 20.0;
+    }
+    if c.en_reloj {
+        let n = crate::notificaciones::lista().len();
+        h += if n == 0 { 26.0 } else { NOTI_FILA * n.min(NOTI_MAX) as f32 + 34.0 };
+    }
+    h + 6.0
+}
+
+/// Interruptor de encendido (pista y perilla) segun la superficie del tema.
+fn interruptor(l: &Lienzo, x: f32, y: f32, on: bool, hv: f32) {
+    use crate::tema::Superficie;
+    let tm = crate::tema::t();
+    let (w, h) = (40.0, 22.0);
+    match tm.superficie {
+        Superficie::Bisel => {
+            // Casilla de Windows 98.
+            l.caja(x + w - 16.0, y + 3.0, 16.0, 16.0, 0.0, rgba(1.0, 1.0, 1.0, 1.0));
+            l.bisel(x + w - 16.0, y + 3.0, 16.0, 16.0, true);
+            if on {
+                l.texto("✓", x + w - 16.0, y + 1.0, 16.0, 18.0, 12.0, true, rgba(0.0, 0.0, 0.0, 1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+        }
+        Superficie::Bruta => {
+            l.bloque(x, y, w, h, 11.0, if on { verde() } else { rgba(1.0, 1.0, 1.0, 1.0) }, 2.0 - hv);
+            let kx = if on { x + w - 18.0 } else { x + 4.0 };
+            l.caja(kx, y + 4.0, 14.0, 14.0, 7.0, blanco(1.0));
+        }
+        _ => {
+            let pista = if on { verde() } else { blanco(0.16 + 0.06 * hv) };
+            l.caja(x, y, w, h, 11.0, pista);
+            let kx = if on { x + w - 11.0 } else { x + 11.0 };
+            let perilla = if tm.claro && !on { tm.panel_arriba } else { rgba(1.0, 1.0, 1.0, 1.0) };
+            l.circulo(kx, y + 11.0 + 0.6, 9.0, rgba(0.0, 0.0, 0.0, 0.18));
+            l.circulo(kx, y + 11.0, 9.0, perilla);
+        }
+    }
+}
+
+/// Seccion de notificaciones del panel del reloj: "No molestar" y las ultimas que llegaron.
+fn notis_reloj(l: &Lienzo, app: &App, hover: Option<&str>, zonas: &mut Vec<(String, D2D_RECT_F)>, y0: f32) -> f32 {
+    let c = &app.cfg.notificaciones;
+    let ancho = l.w - M * 2.0;
+    let mut y = y0 + 4.0;
+    let nm = crate::notificaciones::no_molestar(c.no_molestar);
+    l.icono(if nm { "luna" } else { "campana" }, M, y + 4.0, 15.0, if nm { verde() } else { blanco(0.8) });
+    l.texto(&crate::tema::titulo("Notificaciones"), M + 24.0, y + 1.0, ancho - 160.0, 22.0, 12.5, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+    // "No molestar" con su interruptor a la derecha (toda la fila es clicable).
+    let k = "nm:alternar";
+    let hv = if hover == Some(k) { 1.0 } else { 0.0 };
+    l.texto("No molestar", M, y + 1.0, ancho - 50.0, 22.0, 12.0, false, blanco(0.75), DWRITE_TEXT_ALIGNMENT_TRAILING);
+    interruptor(l, M + ancho - 40.0, y, nm, hv);
+    zonas.push((k.to_string(), l.zona(M + ancho - 150.0, y - 3.0, 150.0, 28.0)));
+    y += 30.0;
+    if nm {
+        l.texto("Las notificaciones llegan en silencio.", M, y - 2.0, ancho, 18.0, 11.0, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+        y += 20.0;
+    }
+    if c.en_reloj {
+        let lista = crate::notificaciones::lista();
+        if lista.is_empty() {
+            let t = if crate::notificaciones::sin_acceso() { "Windows no dejó leer las notificaciones." } else { "Sin notificaciones." };
+            l.texto(t, M, y + 2.0, ancho, 20.0, 11.5, false, blanco(0.45), DWRITE_TEXT_ALIGNMENT_LEADING);
+            y += 26.0;
+        }
+        for n in lista.iter().take(NOTI_MAX) {
+            let ka = format!("noti:abrir:{}", n.id);
+            let kb = format!("noti:borrar:{}", n.id);
+            let fh = NOTI_FILA - 6.0;
+            let sobre = hover == Some(ka.as_str()) || hover == Some(kb.as_str());
+            l.relleno_inactivo(M, y, ancho, fh, 10.0, if sobre { 0.6 } else { 0.0 });
+            let cab = format!("{} · {}", n.app, crate::notificaciones::hace(n.llegada));
+            l.texto(&cab, M + 12.0, y + 5.0, ancho - 50.0, 16.0, 10.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+            let cuerpo = if n.cuerpo.is_empty() { n.titulo.clone() } else { format!("{} — {}", n.titulo, n.cuerpo) };
+            l.texto(&cuerpo, M + 12.0, y + 21.0, ancho - 50.0, 20.0, 12.0, true, blanco(0.92), DWRITE_TEXT_ALIGNMENT_LEADING);
+            zonas.push((ka, l.zona(M, y, ancho - 34.0, fh)));
+            let bx = M + ancho - 30.0;
+            if hover == Some(kb.as_str()) {
+                l.caja(bx, y + (fh - 24.0) / 2.0, 24.0, 24.0, 7.0, blanco(0.1));
+            }
+            l.texto("✕", bx, y + (fh - 20.0) / 2.0, 24.0, 20.0, 10.0, true, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
+            zonas.push((kb, l.zona(bx - 4.0, y, 34.0, fh)));
+            y += NOTI_FILA;
+        }
+        if !lista.is_empty() {
+            let resto = lista.len().saturating_sub(NOTI_MAX);
+            let t = if resto > 0 { format!("Borrar todas ({})", lista.len()) } else { "Borrar todas".to_string() };
+            l.boton("noti:todas", &t, M, y, ancho, false, hover, zonas);
+            y += 34.0;
+        }
+    }
+    l.caja(M, y + 2.0, ancho, 1.0, 0.0, blanco(0.08));
+    y + 12.0
+}
+
+fn calendario(l: &Lienzo, app: &App, hover: Option<&str>, zonas: &mut Vec<(String, D2D_RECT_F)>) {
+    let offset = app.cal_offset;
+    let hoy = unsafe { GetLocalTime() };
+    let (ha, hm, hd) = (hoy.wYear as i32, hoy.wMonth as i32, hoy.wDay as i32);
+    let total = ha * 12 + (hm - 1) + offset;
+    let (a, m) = (total / 12, total % 12 + 1);
+    let ancho = l.w - M * 2.0;
+    let (_, _, sel) = dia_elegido(app);
+    app.google.ver_mes(a, m);
+    let st = app.google.estado.lock().ok();
+    let fechas: Vec<String> = st.as_ref().map(|s| s.eventos.iter().map(|e| e.fecha.clone()).collect()).unwrap_or_default();
+
+    let ds = DIAS_LARGOS[dia_semana(ha, hm, hd) as usize];
+    l.texto(&format!("{ds} {hd} de {} de {ha}", MESES[(hm - 1) as usize]), M, M - 4.0, ancho, 24.0, 12.0, false, verde(), DWRITE_TEXT_ALIGNMENT_LEADING);
+    l.texto(&format!("{} de {a}", MESES[(m - 1) as usize]), M, M + 18.0, ancho - 140.0, 30.0, 17.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+    if offset != 0 {
+        let x = l.w - M - 64.0 - 62.0;
+        l.caja(x, M + 20.0, 56.0, 26.0, 8.0, if hover == Some("cal:hoy") { blanco(0.14) } else { blanco(0.07) });
+        l.texto("Hoy", x, M + 21.0, 56.0, 24.0, 12.0, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_CENTER);
+        zonas.push(("cal:hoy".into(), l.zona(x, M + 20.0, 56.0, 26.0)));
+    }
+    for (k, flecha, x) in [("cal:prev", "‹", l.w - M - 64.0), ("cal:next", "›", l.w - M - 30.0)] {
+        if hover == Some(k) {
+            l.caja(x, M + 18.0, 30.0, 30.0, 8.0, blanco(0.08));
+        }
+        l.texto(flecha, x, M + 15.0, 30.0, 30.0, 22.0, false, blanco(0.85), DWRITE_TEXT_ALIGNMENT_CENTER);
+        zonas.push((k.to_string(), l.zona(x, M + 18.0, 30.0, 30.0)));
+    }
+    let celda = ancho / 7.0;
+    let y0 = M + 58.0;
+    for (i, n) in DIAS_SEM.iter().enumerate() {
+        l.texto(n, M + i as f32 * celda, y0, celda, 20.0, 11.0, true, blanco(0.4), DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+    let primero = dia_semana(a, m, 1);
+    let n = dias_mes(a, m);
+    for dia in 1..=n {
+        let pos = primero + dia - 1;
+        let (col, fila) = (pos % 7, pos / 7);
+        let cx = M + col as f32 * celda + celda / 2.0;
+        let cy = y0 + 34.0 + fila as f32 * 38.0;
+        let es_hoy = a == ha && m == hm && dia == hd;
+        let k = format!("cal:dia:{dia}");
+        if es_hoy {
+            l.circulo(cx, cy, 16.0, verde());
+        } else if dia == sel {
+            l.circulo(cx, cy, 16.0, blanco(0.16));
+        } else {
+            let hv = l.hv(&k, hover);
+            if hv > 0.01 {
+                l.circulo(cx, cy, 16.0, blanco(0.08 * hv));
+            }
+        }
+        let finde = col >= 5;
+        let color = if es_hoy { crate::tema::sobre_acento() } else if finde { blanco(0.5) } else { blanco(0.88) };
+        l.texto(&dia.to_string(), cx - celda / 2.0, cy - 12.0, celda, 24.0, 13.0, es_hoy || dia == sel, color, DWRITE_TEXT_ALIGNMENT_CENTER);
+        if fechas.iter().any(|f| *f == format!("{a}-{m:02}-{dia:02}")) {
+            l.circulo(cx, cy + 12.0, 2.2, if es_hoy { crate::tema::sobre_acento() } else { verde() });
+        }
+        zonas.push((k, l.zona(cx - celda / 2.0, cy - 17.0, celda, 34.0)));
+    }
+    let filas = (primero + n + 6) / 7;
+    let mut y = y0 + 34.0 + (filas - 1) as f32 * 38.0 + 22.0 + 10.0;
+    l.caja(M, y - 6.0, ancho, 1.0, 0.0, blanco(0.08));
+    y = notis_reloj(l, app, hover, zonas, y);
+
+    let Some(st) = st else { return };
+    if !st.conectado {
+        let t = if st.cargando {
+            "Termina de iniciar sesión en el navegador…"
+        } else {
+            "Conecta tu Google para ver y crear eventos."
+        };
+        l.texto(t, M, y, ancho, 20.0, 11.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+        y += 28.0;
+        if !st.cargando {
+            l.boton("g:login", "Conectar con Google", M, y, ancho, true, hover, zonas);
+            y += 32.0;
+        }
+    } else {
+        let f = format!("{a}-{m:02}-{sel:02}");
+        let titulo = if a == ha && m == hm && sel == hd { "Hoy".to_string() } else { format!("{} {sel} de {}", nombre_dia(&f), MESES[(m - 1) as usize]) };
+        l.texto(&titulo, M, y, ancho - 30.0, 20.0, 12.0, true, blanco(0.85), DWRITE_TEXT_ALIGNMENT_LEADING);
+        if st.cargando {
+            l.texto("…", M + ancho - 30.0, y, 30.0, 20.0, 12.0, true, blanco(0.5), DWRITE_TEXT_ALIGNMENT_TRAILING);
+        }
+        y += 24.0;
+        let del_dia: Vec<&crate::google::Evento> = st.eventos.iter().filter(|e| e.fecha == f).take(CAL_EV_MAX).collect();
+        if del_dia.is_empty() {
+            l.texto("Sin eventos este día.", M, y + 5.0, ancho, 20.0, 11.5, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_LEADING);
+            y += CAL_EV_FILA;
+        }
+        for e in del_dia {
+            let kb = format!("ev:borrar:{}", e.id);
+            let conf = app.ev_confirmar.as_deref() == Some(e.id.as_str());
+            let fh = CAL_EV_FILA - 4.0;
+            l.caja(M, y, ancho, fh, 8.0, if conf { crate::tema::estado_a(crate::tema::Estado::Peligro, 0.2) } else { blanco(0.05) });
+            l.caja(M, y + 5.0, 3.0, fh - 10.0, 1.5, verde());
+            l.texto(e.hora.as_deref().unwrap_or("Todo el día"), M + 10.0, y + 4.0, 72.0, 18.0, 11.0, true, verde(), DWRITE_TEXT_ALIGNMENT_LEADING);
+            let t = if conf { "Clic en ✕ otra vez para borrar" } else { e.titulo.as_str() };
+            l.texto(t, M + 86.0, y + 4.0, ancho - 120.0, 18.0, 11.5, false, blanco(0.9), DWRITE_TEXT_ALIGNMENT_LEADING);
+            let bx = M + ancho - 28.0;
+            if hover == Some(kb.as_str()) || conf {
+                l.caja(bx, y + 2.0, 24.0, fh - 4.0, 7.0, crate::tema::estado_a(crate::tema::Estado::Peligro, 0.55));
+            }
+            l.texto("✕", bx, y + 3.0, 24.0, 20.0, 10.0, true, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
+            zonas.push((kb, l.zona(bx, y, 26.0, fh)));
+            y += CAL_EV_FILA;
+        }
+        y += 6.0;
+        match app.campo.as_ref().filter(|c| c.destino == crate::campo::Destino::NuevoEvento) {
+            Some(c) => {
+                l.campo(c, M, y, ancho, 36.0, "Nombre del evento");
+                zonas.push(("campo".into(), l.zona(M, y, ancho, 36.0)));
+                y += 44.0;
+                let (eh, em) = app.ev_hora;
+                let sw = 104.0;
+                if app.ev_todo {
+                    l.texto("Todo el día", M, y + 6.0, sw * 2.0 + 14.0, 20.0, 12.0, true, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
+                } else {
+                    l.paso("evh", &format!("{eh:02} h"), M, y, sw, hover, zonas);
+                    l.texto(":", M + sw, y + 3.0, 14.0, 26.0, 16.0, true, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
+                    l.paso("evm", &format!("{em:02} min"), M + sw + 14.0, y, sw, hover, zonas);
+                }
+                let bx = M + sw * 2.0 + 22.0;
+                l.boton("ev:todo", if app.ev_todo { "Con hora" } else { "Todo el día" }, bx, y, M + ancho - bx, false, hover, zonas);
+                y += 40.0;
+                let bw = (ancho - 8.0) / 2.0;
+                l.boton("campo:cancelar", "Cancelar", M, y, bw, false, hover, zonas);
+                l.boton("campo:guardar", "Guardar", M + bw + 8.0, y, bw, true, hover, zonas);
+                y += 32.0;
+            }
+            None => {
+                l.boton("ev:nuevo", "Agregar evento", M, y, ancho, true, hover, zonas);
+                y += 32.0;
+            }
+        }
+    }
+    if let Some(err) = &st.error {
+        l.texto(err, M, y + 8.0, ancho, 28.0, 10.5, false, crate::tema::estado_a(crate::tema::Estado::Peligro, 0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+    }
+}
+
+fn nombre_dia(fecha: &str) -> String {
+    let mut p = fecha.split('-').filter_map(|x| x.parse::<i32>().ok());
+    match (p.next(), p.next(), p.next()) {
+        (Some(a), Some(m), Some(d)) => {
+            let n = DIAS_LARGOS[dia_semana(a, m, d) as usize];
+            let mut c = n.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        }
+        _ => fecha.to_string(),
+    }
+}
+
+/// Clic dentro de un desplegable. `frac` es la posicion horizontal (0 a 1) dentro de la zona. Devuelve (repintar, cerrar).
+/// Elementos y bytes en la papelera de reciclaje (de todos los discos).
+fn papelera_info() -> (i64, i64) {
+    use windows::Win32::UI::Shell::{SHQueryRecycleBinW, SHQUERYRBINFO};
+    let mut info = SHQUERYRBINFO { cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+    if unsafe { SHQueryRecycleBinW(windows::core::PCWSTR::null(), &mut info) }.is_ok() {
+        (info.i64NumItems, info.i64Size)
+    } else {
+        (0, 0)
+    }
+}
+
+fn tamano_legible(b: i64) -> String {
+    let b = b.max(0) as f64;
+    if b >= 1e9 {
+        format!("{} GB", num((b / 1e9) as f32, 1))
+    } else if b >= 1e6 {
+        format!("{} MB", num((b / 1e6) as f32, 0))
+    } else {
+        format!("{} KB", num((b / 1e3) as f32, 0))
+    }
+}
+
+pub fn clic(app: &mut App, zona: &str, frac: f32) -> (bool, bool) {
+    match zona {
+        "mn:lanzador" => {
+            // Se abre despues de cerrar el menu, para que el lanzador quede con el foco.
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(None, crate::WM_ABRIR_LANZADOR, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0));
+            }
+            return (false, true);
+        }
+        "mn:escritorio" => {
+            crate::escritorios::crear();
+            return (false, true);
+        }
+        "mn:cerrar_esc" => {
+            crate::escritorios::cerrar_actual();
+            return (false, true);
+        }
+        "mn:salir" => {
+            unsafe { windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(0) };
+            return (false, true);
+        }
+        _ => {}
+    }
+    if zona == "nm:alternar" {
+        let nuevo = !crate::notificaciones::no_molestar(app.cfg.notificaciones.no_molestar);
+        app.cfg.notificaciones.no_molestar = crate::notificaciones::fijar_no_molestar(nuevo);
+        crate::guardar_cfg(app);
+        return (true, false);
+    }
+    if zona == "noti:todas" {
+        crate::notificaciones::borrar_todas();
+        return (true, false);
+    }
+    if let Some(id) = zona.strip_prefix("noti:borrar:").and_then(|x| x.parse::<u32>().ok()) {
+        crate::notificaciones::borrar(id);
+        return (true, false);
+    }
+    if let Some(id) = zona.strip_prefix("noti:abrir:").and_then(|x| x.parse::<u32>().ok()) {
+        // Abre la app que la envio (si se sabe cual es) y la quita de la lista.
+        if let Some(n) = crate::notificaciones::lista().into_iter().find(|n| n.id == id) {
+            if !n.aumid.is_empty() {
+                crate::abrir(&format!("shell:AppsFolder\\{}", n.aumid), "");
+            }
+            crate::notificaciones::borrar(id);
+        }
+        return (false, true);
+    }
+    if zona == "papelera:abrir" {
+        crate::abrir("shell:RecycleBinFolder", "");
+        return (false, true);
+    }
+    if zona == "papelera:vaciar" {
+        // Primer clic pide confirmar; el segundo vacia sin otra pregunta de Windows.
+        if app.inicio_confirmar.as_deref() == Some("papelera:vaciar") {
+            app.inicio_confirmar = None;
+            unsafe {
+                use windows::Win32::UI::Shell::{SHEmptyRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND};
+                let _ = SHEmptyRecycleBinW(None, windows::core::PCWSTR::null(), SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND);
+            }
+        } else {
+            app.inicio_confirmar = Some("papelera:vaciar".into());
+        }
+        return (true, false);
+    }
+    if let Some(nombre) = zona.strip_prefix("slider:app:") {
+        crate::audio::fijar_app(nombre, (frac * 100.0).round());
+        return (true, false);
+    }
+    if let Some(nombre) = zona.strip_prefix("mudoapp:") {
+        crate::audio::silenciar_app(nombre);
+        return (true, false);
+    }
+    if let Some(i) = zona.strip_prefix("btdev:").and_then(|x| x.parse::<usize>().ok()) {
+        app.bt.alternar(i);
+        return (true, false);
+    }
+    if let Some(i) = zona.strip_prefix("ini:").and_then(|x| x.parse::<usize>().ok()) {
+        if let Some(e) = app.cfg.inicio.entradas.get(i) {
+            crate::inicio::abrir(&e.ruta, &app.cfg.inicio.explorador);
+        }
+        return (false, true);
+    }
+    if let Some(k) = zona.strip_prefix("pasom:") {
+        ajustar(app, k, -1, false);
+        return (true, false);
+    }
+    if let Some(k) = zona.strip_prefix("pasop:") {
+        ajustar(app, k, 1, false);
+        return (true, false);
+    }
+    if zona == "apg:elegido" {
+        let m = app.ajuste_apagado;
+        programar_apagado(app, m);
+        return (true, false);
+    }
+    if let Some(m) = zona.strip_prefix("apg:").and_then(|x| x.parse::<u32>().ok()) {
+        programar_apagado(app, m);
+        return (true, false);
+    }
+    if zona == "tmr:iniciar" {
+        app.reloj.temporizador = Some(crate::alarmas::Cuenta::nueva(app.reloj.ajuste_tmr as u64 * 60));
+        return (true, false);
+    }
+    if zona == "alm:nueva" {
+        let (h, m) = hora_nueva(app);
+        app.cfg.alarmas.alarmas.push(crate::config::Alarma { nombre: "Alarma".into(), hora: h, minuto: m, dias: Vec::new(), activa: true });
+        app.reloj.ajuste_alarma = None;
+        crate::guardar_cfg(app);
+        return (true, false);
+    }
+    if let Some(i) = zona.strip_prefix("almdel:").and_then(|x| x.parse::<usize>().ok()) {
+        if i < app.cfg.alarmas.alarmas.len() {
+            app.cfg.alarmas.alarmas.remove(i);
+            app.reloj.alarma_borrada(i);
+            crate::guardar_cfg(app);
+        }
+        return (true, false);
+    }
+    if let Some(m) = zona.strip_prefix("tmr:min:").and_then(|x| x.parse::<u64>().ok()) {
+        match app.reloj.temporizador.as_mut() {
+            Some(t) => {
+                let extra = std::time::Duration::from_secs(m * 60);
+                t.total += extra;
+                match t.restante_pausado.as_mut() {
+                    Some(r) => *r += extra,
+                    None => t.fin = t.fin.map(|f| f + extra),
+                }
+            }
+            None => app.reloj.temporizador = Some(crate::alarmas::Cuenta::nueva(m * 60)),
+        }
+        return (true, false);
+    }
+    if zona == "campo" {
+        return (false, false);
+    }
+    if let Some(d) = zona.strip_prefix("cal:dia:").and_then(|x| x.parse::<i32>().ok()) {
+        let (a, m, _) = dia_elegido(app);
+        app.cal_dia = Some((a, m, d));
+        app.ev_confirmar = None;
+        return (true, false);
+    }
+    if zona == "upd:instalar" {
+        crate::actualizacion::instalar();
+        return (true, false);
+    }
+    if zona == "upd:despues" {
+        crate::actualizacion::marcar_visto();
+        return (false, true);
+    }
+    if zona == "upd:ahora" {
+        crate::actualizacion::reiniciar_ya();
+        return (true, false);
+    }
+    if zona == "upd:posponer" {
+        crate::actualizacion::posponer();
+        return (false, true);
+    }
+    if zona == "g:cuenta" {
+        if let Ok(exe) = std::env::current_exe() {
+            crate::abrir(&exe.to_string_lossy(), "--configurar");
+        }
+        return (true, false);
+    }
+    if zona == "g:login" {
+        let (id, sec) = crate::google::credenciales(&app.cfg.google);
+        app.google.login(&id, &sec);
+        return (true, false);
+    }
+    if zona == "ev:nuevo" {
+        crate::confirmar_campo(app, false);
+        app.campo = Some(crate::campo::Campo::nuevo(crate::campo::Destino::NuevoEvento, ""));
+        return (true, false);
+    }
+    if zona == "ev:todo" {
+        app.ev_todo = !app.ev_todo;
+        return (true, false);
+    }
+    if let Some(id) = zona.strip_prefix("ev:borrar:") {
+        if app.ev_confirmar.as_deref() == Some(id) {
+            app.google.borrar(id);
+            app.ev_confirmar = None;
+        } else {
+            app.ev_confirmar = Some(id.to_string());
+        }
+        return (true, false);
+    }
+    if let Some(h) = zona.strip_prefix("ven:ir:").and_then(|x| x.parse::<isize>().ok()) {
+        crate::apps::activar(h);
+        return (false, true);
+    }
+    if let Some(h) = zona.strip_prefix("ven:cerrar:").and_then(|x| x.parse::<isize>().ok()) {
+        crate::apps::cerrar(h);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        app.apps.forzar();
+        return (true, false);
+    }
+    if zona == "pr:cpu" || zona == "pr:ram" {
+        app.procesos.ordenar(zona == "pr:ram");
+        return (true, false);
+    }
+    if zona == "pr:taskmgr" {
+        crate::abrir("taskmgr.exe", "");
+        return (false, true);
+    }
+    if let Some(n) = zona.strip_prefix("pr:fin:") {
+        if app.procesos.confirmar.as_deref() == Some(n) {
+            let n = n.to_string();
+            app.procesos.finalizar(&n);
+        } else {
+            app.procesos.confirmar = Some(n.to_string());
+        }
+        return (true, false);
+    }
+    if zona.starts_with("pr:fila:") {
+        app.procesos.confirmar = None;
+        return (true, false);
+    }
+    if zona == "campo:guardar" {
+        crate::confirmar_campo(app, false);
+        return (true, false);
+    }
+    if zona == "campo:cancelar" {
+        app.campo = None;
+        return (true, false);
+    }
+    if let Some(resto) = zona.strip_prefix("nt:") {
+        crate::confirmar_campo(app, false);
+        let h = &mut app.notas;
+        let mut p = resto.split(':');
+        match (p.next(), p.next().and_then(|x| x.parse::<usize>().ok())) {
+            (Some("abrir"), Some(i)) => {
+                if let Some(n) = h.lista.get(i) {
+                    app.campo = Some(crate::campo::Campo::nuevo(crate::campo::Destino::Nota(n.id), &n.texto));
+                }
+            }
+            (Some("nueva"), _) => app.campo = Some(crate::campo::Campo::nuevo(crate::campo::Destino::NuevaNota, "")),
+            (Some("fijar"), Some(i)) => h.fijar(i),
+            (Some("borrar"), Some(i)) => h.borrar(i),
+            (Some("ant"), _) => h.pagina = h.pagina.saturating_sub(1),
+            (Some("sig"), _) => h.pagina = (h.pagina + 1).min(h.paginas() - 1),
+            _ => {}
+        }
+        return (true, false);
+    }
+    if let Some(resto) = zona.strip_prefix("td:") {
+        crate::confirmar_campo(app, false);
+        let h = &mut app.tareas;
+        let mut p = resto.split(':');
+        match (p.next(), p.next().and_then(|x| x.parse::<usize>().ok())) {
+            (Some("editar"), Some(i)) => {
+                if let Some(t) = h.lista.get(i) {
+                    app.campo = Some(crate::campo::Campo::nuevo(crate::campo::Destino::Tarea(t.id), &t.texto));
+                }
+            }
+            (Some("nueva"), _) => app.campo = Some(crate::campo::Campo::nuevo(crate::campo::Destino::NuevaTarea, "")),
+            (Some("marcar"), Some(i)) => h.marcar(i),
+            (Some("borrar"), Some(i)) => h.borrar(i),
+            (Some("limpiar"), _) => h.limpiar_hechas(),
+            (Some("ant"), _) => h.pagina = h.pagina.saturating_sub(1),
+            (Some("sig"), _) => h.pagina = (h.pagina + 1).min(h.paginas() - 1),
+            _ => {}
+        }
+        return (true, false);
+    }
+    if let Some(resto) = zona.strip_prefix("pp:") {
+        let c = app.cfg.portapapeles.clone();
+        let h = &mut app.portapapeles;
+        let mut p = resto.split(':');
+        match (p.next(), p.next().and_then(|x| x.parse::<usize>().ok())) {
+            (Some("usar"), Some(i)) => {
+                if h.usar(i) {
+                    return (false, true);
+                }
+            }
+            (Some("fijar"), Some(i)) => h.fijar(i, &c),
+            (Some("borrar"), Some(i)) => h.borrar(i, &c),
+            (Some("limpiar"), _) => h.limpiar(&c),
+            (Some("ant"), _) => h.pagina = h.pagina.saturating_sub(1),
+            (Some("sig"), _) => h.pagina = (h.pagina + 1).min(h.paginas() - 1),
+            _ => {}
+        }
+        return (true, false);
+    }
+    if let Some(i) = zona.strip_prefix("tab:").and_then(|x| x.parse::<u8>().ok()) {
+        app.reloj.pestana = i;
+        return (true, false);
+    }
+    if let Some(i) = zona.strip_prefix("alm:").and_then(|x| x.parse::<usize>().ok()) {
+        if let Some(a) = app.cfg.alarmas.alarmas.get_mut(i) {
+            a.activa = !a.activa;
+            crate::guardar_cfg(app);
+        }
+        return (true, false);
+    }
+    let confirmar = |app: &mut App, k: &str| -> bool {
+        if app.inicio_confirmar.as_deref() == Some(k) {
+            true
+        } else {
+            app.inicio_confirmar = Some(k.to_string());
+            false
+        }
+    };
+    match zona {
+        "sis:ajustes" => {
+            crate::abrir("ms-settings:", "");
+            return (false, true);
+        }
+        "sis:tareas" => {
+            crate::abrir("taskmgr.exe", "");
+            return (false, true);
+        }
+        "sis:vas7ab" => {
+            if let Ok(exe) = std::env::current_exe() {
+                crate::abrir(&exe.to_string_lossy(), "--configurar");
+            }
+            return (false, true);
+        }
+        "en:bloquear" => {
+            crate::inicio::energia(crate::inicio::Energia::Bloquear);
+            return (false, true);
+        }
+        "en:suspender" => {
+            crate::inicio::energia(crate::inicio::Energia::Suspender);
+            return (false, true);
+        }
+        "en:sesion" | "en:reiniciar" | "en:apagar" => {
+            if !confirmar(app, zona) {
+                return (true, false);
+            }
+            crate::inicio::energia(match zona {
+                "en:sesion" => crate::inicio::Energia::CerrarSesion,
+                "en:reiniciar" => crate::inicio::Energia::Reiniciar,
+                _ => crate::inicio::Energia::Apagar,
+            });
+            return (false, true);
+        }
+        "en:temporizador" => {
+            if app.apagado_en.take().is_some() {
+                crate::inicio::cancelar_apagado();
+            } else {
+                app.inicio_apagado = !app.inicio_apagado;
+            }
+            return (true, false);
+        }
+        "tmr:pausa" => {
+            if let Some(t) = app.reloj.temporizador.as_mut() {
+                t.alternar();
+            }
+            return (true, false);
+        }
+        "tmr:cancelar" => {
+            app.reloj.temporizador = None;
+            return (true, false);
+        }
+        "cr:alternar" => {
+            app.reloj.crono_alternar();
+            return (true, false);
+        }
+        "cr:vuelta" => {
+            app.reloj.vuelta();
+            return (true, false);
+        }
+        "cr:reiniciar" => {
+            app.reloj.crono_reiniciar();
+            return (true, false);
+        }
+        "pom:iniciar" => {
+            let c = app.cfg.alarmas.clone();
+            app.reloj.iniciar_pomodoro(&c);
+            return (true, false);
+        }
+        "pom:pausa" => {
+            if let Some((_, c, _)) = app.reloj.pomodoro.as_mut() {
+                c.alternar();
+            }
+            return (true, false);
+        }
+        "pom:saltar" => {
+            if let Some((_, c, _)) = app.reloj.pomodoro.as_mut() {
+                *c = crate::alarmas::Cuenta::nueva(0);
+            }
+            return (true, false);
+        }
+        "pom:detener" => {
+            app.reloj.pomodoro = None;
+            return (true, false);
+        }
+        "alm:config" => {
+            if let Ok(exe) = std::env::current_exe() {
+                crate::abrir(&exe.to_string_lossy(), "--configurar");
+            }
+            return (false, true);
+        }
+        "aviso:detener" => {
+            app.reloj.sonando = false;
+            app.reloj.aviso = None;
+            return (false, true);
+        }
+        "aviso:posponer" => {
+            let nombre = app.reloj.aviso.take().map(|a| a.0).unwrap_or_else(|| "Alarma".into());
+            app.reloj.pospuesta = Some((std::time::Instant::now() + std::time::Duration::from_secs(300), nombre));
+            app.reloj.sonando = false;
+            return (false, true);
+        }
+        _ => {}
+    }
+    if zona == "slider:seek" {
+        if let Some(m) = app.media.leer() {
+            app.media.orden(crate::media::Orden::Ir(m.duracion * frac as f64));
+        }
+        return (true, false);
+    }
+    if let Some(n) = zona.strip_prefix("slider:brillo:").and_then(|s| s.parse::<usize>().ok()) {
+        app.brillo.fijar(n, (frac * 100.0).round());
+        return (true, false);
+    }
+    if let Some(resto) = zona.strip_prefix("dev:") {
+        let mut p = resto.split(':');
+        if let (Some(t), Some(i)) = (p.next(), p.next().and_then(|x| x.parse::<usize>().ok())) {
+            if let Some(dv) = crate::audio::dispositivos(t == "microfono").get(i) {
+                crate::audio::elegir(&dv.id);
+            }
+        }
+        app.sis.volumen = crate::audio::leer(false);
+        app.sis.mic = crate::audio::leer(true);
+        return (true, false);
+    }
+    match zona {
+        "media:play" => {
+            app.media.orden(crate::media::Orden::PlayPausa);
+            return (true, false);
+        }
+        "media:next" => {
+            app.media.orden(crate::media::Orden::Siguiente);
+            return (true, false);
+        }
+        "media:prev" => {
+            app.media.orden(crate::media::Orden::Anterior);
+            return (true, false);
+        }
+        "bt:radio" => {
+            let on = app.radios.leer().bt;
+            app.radios.bt(!on);
+            return (true, false);
+        }
+        "bt:agregar" => {
+            crate::abrir("ms-settings:bluetooth", "");
+            return (false, true);
+        }
+        _ => {}
+    }
+    if let Some(dev) = zona.strip_prefix("slider:") {
+        let mic = dev == "microfono";
+        crate::audio::fijar(mic, (frac * 100.0).round());
+        app.sis.volumen = crate::audio::leer(false);
+        app.sis.mic = crate::audio::leer(true);
+        return (true, false);
+    }
+    if let Some(dev) = zona.strip_prefix("mudo:") {
+        crate::audio::alternar_silencio(dev == "microfono");
+        app.sis.volumen = crate::audio::leer(false);
+        app.sis.mic = crate::audio::leer(true);
+        return (true, false);
+    }
+    if let Some(i) = zona.strip_prefix("red:").and_then(|s| s.parse::<usize>().ok()) {
+        if let Some(w) = app.sis.red.redes.get(i).cloned() {
+            if !w.conectada && !app.sis.red.conectar(&w) {
+                crate::abrir("ms-availablenetworks:", "");
+                return (false, true);
+            }
+        }
+        return (true, false);
+    }
+    if let Some(letra) = zona.strip_prefix("expulsar:") {
+        sistema::expulsar(letra);
+        return (false, true);
+    }
+    match zona {
+        "wifi:ajustes" => {
+            crate::abrir("ms-settings:network-wifi", "");
+            return (false, true);
+        }
+        "radio:wifi" => {
+            let on = app.radios.leer().wifi || app.sis.red.wifi.is_some();
+            app.radios.wifi(!on);
+            return (true, false);
+        }
+        "radio:avion" => {
+            let activo = app.radios.leer().modo_avion();
+            app.radios.modo_avion(!activo);
+            return (true, false);
+        }
+        "wifi:desconectar" => {
+            app.sis.red.desconectar();
+            return (true, false);
+        }
+        _ => {}
+    }
+    if let Some(i) = zona.strip_prefix("plan:").and_then(|s| s.parse::<usize>().ok()) {
+        if let Some(p) = app.sis.d.planes.get(i) {
+            sistema::activar_plan(&p.guid);
+            app.sis.d.plan_activo = Some(p.guid);
+        }
+        return (true, false);
+    }
+    if let Some(letra) = zona.strip_prefix("disco:") {
+        crate::abrir(&format!("{letra}\\"), "");
+        return (false, true);
+    }
+    match zona {
+        "cal:prev" => {
+            app.cal_offset -= 1;
+            app.cal_dia = None;
+        }
+        "cal:next" => {
+            app.cal_offset += 1;
+            app.cal_dia = None;
+        }
+        "cal:hoy" => {
+            app.cal_offset = 0;
+            app.cal_dia = None;
+        }
+        _ => return (false, false),
+    }
+    (true, false)
+}
+
+/// Escala tipografica de los paneles: pocos tamanos fijos en vez de medios puntos sueltos.
+/// Leyendas 11, texto 12,5 y destacados 13,5; los titulos y las cifras grandes no cambian.
+fn escala(tam: f32) -> f32 {
+    if tam < 10.25 {
+        tam
+    } else if tam < 11.75 {
+        11.0
+    } else if tam < 13.25 {
+        12.5
+    } else if tam < 14.5 {
+        13.5
+    } else {
+        tam
+    }
+}
+
+/// Tres niveles de texto (principal, secundario y terciario) en vez de muchas opacidades sueltas.
+/// Solo toca el color de texto del tema; los colores de acento o de estado pasan tal cual.
+fn tono(c: D2D1_COLOR_F) -> D2D1_COLOR_F {
+    let t = crate::tema::t();
+    let igual = (c.r - t.texto.r).abs() < 0.01 && (c.g - t.texto.g).abs() < 0.01 && (c.b - t.texto.b).abs() < 0.01;
+    if !igual || c.a < 0.3 || c.a > 0.98 {
+        return c;
+    }
+    // Sobre vidrio el fondo cambia con el escritorio: los tonos tenues necesitan mas fuerza.
+    let piso = if t.desenfoque { 0.68 } else if t.claro { 0.62 } else { 0.56 };
+    let a = if c.a >= 0.8 {
+        0.94
+    } else if c.a >= 0.58 {
+        0.74
+    } else {
+        piso
+    };
+    D2D1_COLOR_F { a, ..c }
+}

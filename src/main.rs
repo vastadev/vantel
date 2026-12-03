@@ -1,0 +1,3350 @@
+//! Vantel: barra superior para Windows 10 y 11.
+//! Vantel by capataz.cl. Copyright (c) 2026 capataz.cl. Todos los derechos reservados.
+
+#![windows_subsystem = "windows"]
+
+mod ajustes;
+mod alarmas;
+mod audio;
+mod brillo;
+mod bt;
+mod clima;
+mod config;
+mod datos;
+mod desplegables;
+mod diag;
+mod guardian;
+mod actualizacion;
+mod actualizaciones;
+mod fondos;
+mod fondo_vivo;
+mod lanzador;
+mod escritorios;
+mod dock;
+mod indice;
+mod menu_inicio;
+mod iconos;
+mod inicio;
+mod media;
+mod notificaciones;
+mod bandeja;
+mod notas;
+mod tema;
+mod anim;
+mod temperatura;
+mod google;
+mod apps;
+mod procesos;
+mod campo;
+mod portapapeles;
+mod radios;
+mod red;
+mod render;
+mod sistema;
+mod soporte;
+
+use std::cell::RefCell;
+use std::time::SystemTime;
+
+use config::Config;
+use render::{draw_text, icon_format, medir, medir_icono, rect, rgba, text_format, Gpu, Surface};
+use sistema::{Sistema, TipoPlan};
+use windows::core::{w, Result, PCWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+const CLASE: PCWSTR = w!("Vantel_Barra");
+const TIMER_RELOJ: usize = 1;
+const TIMER_CONFIG: usize = 2;
+const TIMER_VIS: usize = 3;
+/// Animacion del alto del desplegable.
+const TIMER_ALTO: usize = 10;
+/// Parpadeo del cursor del campo de texto.
+const TIMER_CURSOR: usize = 12;
+/// Cuadros de animacion (60 por segundo mientras algo se mueve).
+const TIMER_ANIM: usize = 13;
+/// Redibujo continuo del aviso de notificacion (su linea de tiempo).
+const TIMER_TOAST: usize = 31;
+/// Espera corta antes de abrir la vista previa de una app al pasar el mouse.
+const TIMER_VISTA: usize = 14;
+/// Revisa si el mouse salio del icono y de la vista previa para cerrarla.
+const TIMER_VISTA_SALIDA: usize = 15;
+/// true cuando el desplegable abierto es una vista previa abierta por pasar el mouse (se cierra sola).
+static VISTA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Revisiones seguidas con el mouse fuera de la vista previa.
+static SALIDAS_VISTA: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+thread_local! {
+    /// Paneles y avisos que se estan abriendo o cerrando: los dibuja el ciclo principal, un
+    /// cuadro por refresco de pantalla (mas parejo que un temporizador de Windows, que salta).
+    static ANIMADOS: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Corre un panel pegado para que el cuerpo y sus orejas queden dentro de la parte recta de la
+/// barra (sin meterse bajo sus esquinas redondeadas).
+fn limitar_pegado(a: &App, wr: &RECT, x: f32, w: f32, oreja: f32, d: f32) -> f32 {
+    let b = &a.cfg.barra;
+    let tm = tema::por_id(&b.estilo);
+    let radio = if tm.id.starts_with("vantel") || b.radio > 0.0 { b.radio * d } else { 8.0 * d };
+    let izq = wr.left as f32 + b.margen_izquierda as f32 * d + radio + oreja;
+    let der = wr.right as f32 - b.margen_derecha as f32 * d - radio - oreja - w;
+    if der < izq {
+        x
+    } else {
+        x.clamp(izq, der)
+    }
+}
+
+/// Suma un panel al ciclo de animacion sincronizado con la pantalla.
+fn animar_panel(h: HWND) {
+    con_app(|a| a.anim.despertar());
+    ANIMADOS.with(|v| {
+        let mut v = v.borrow_mut();
+        if !v.contains(&h) {
+            v.push(h);
+        }
+    });
+}
+
+fn hay_paneles_animando() -> bool {
+    ANIMADOS.with(|v| !v.borrow().is_empty())
+}
+
+/// Un cuadro de todos los paneles que se mueven. Devuelve true si dibujo algo.
+fn cuadro_paneles() -> bool {
+    let lista = ANIMADOS.with(|v| v.borrow().clone());
+    if lista.is_empty() {
+        return false;
+    }
+    let sigue = con_app(|a| {
+        let r = a.cfg.animacion.rapidez();
+        a.anim.paso(r)
+    })
+    .unwrap_or(false);
+    let mut quitar = Vec::new();
+    for h in lista {
+        if unsafe { !IsWindow(h).as_bool() } {
+            quitar.push(h);
+            continue;
+        }
+        pintar(h);
+        let k = format!("abrir:{}", h.0 as isize);
+        let (cerrando, termino) = con_app(|a| (a.bars.iter().any(|b| b.hwnd == h && b.cerrando), a.anim.termino(&k))).unwrap_or((false, true));
+        if termino {
+            quitar.push(h);
+            // Uno que termino de recogerse se destruye recien despues de su ultimo cuadro.
+            if cerrando {
+                destruir_panel(h);
+            }
+        }
+    }
+    ANIMADOS.with(|v| {
+        let mut v = v.borrow_mut();
+        v.retain(|h| !quitar.contains(h));
+        if !sigue {
+            v.clear();
+        }
+    });
+    true
+}
+
+/// Arranca los cuadros de animacion en una ventana.
+fn animar(hwnd: HWND) {
+    con_app(|a| a.anim.despertar());
+    unsafe {
+        SetTimer(hwnd, TIMER_ANIM, 16, None);
+    }
+}
+const HOTKEY_SALIR: i32 = 1;
+/// Elemento de la barra con la ultima notificacion.
+const ID_CAPSULA: &str = "noti";
+/// Elemento de aviso de actualizacion de Vantel en la barra (aparece solo cuando hay una nueva).
+const ID_ACTUALIZACION: &str = "vantel_update";
+/// Aviso de notificacion que sale de la barra (independiente del desplegable abierto).
+pub(crate) const ID_TOAST: &str = "toast";
+/// Desplegable del clic derecho en la barra.
+pub(crate) const ID_MENU: &str = "menu";
+const WM_APPBAR: u32 = WM_APP + 1;
+/// "Mantener activo": el equipo no se suspende ni apaga la pantalla mientras este encendido.
+static MANTENER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TICKS_RESERVA: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn mantener_activo() -> bool {
+    MANTENER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Enciende o apaga "Mantener activo" (lo usan el widget y el menu del dock).
+pub(crate) fn alternar_activo() {
+    use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, EXECUTION_STATE};
+    let on = !mantener_activo();
+    MANTENER.store(on, std::sync::atomic::Ordering::Relaxed);
+    unsafe {
+        let estado = if on { EXECUTION_STATE(ES_CONTINUOUS.0 | ES_SYSTEM_REQUIRED.0 | ES_DISPLAY_REQUIRED.0) } else { ES_CONTINUOUS };
+        let _ = SetThreadExecutionState(estado);
+    }
+    pintar_todo();
+}
+
+/// Mensaje al hilo (sin ventana) para recrear las barras despues de un cambio de pantallas.
+const WM_RECREAR_BARRAS: u32 = WM_APP + 20;
+/// Mensaje al hilo: abrir el lanzador de apps (desde el menu del clic derecho).
+pub(crate) const WM_ABRIR_LANZADOR: u32 = WM_APP + 30;
+/// Evita encolar varias recreaciones cuando cada barra recibe WM_DISPLAYCHANGE.
+static RECREAR_PENDIENTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const ID_FLECHA: &str = "__flecha";
+/// Clave de animacion del giro de la flecha (0 cerrada, 1 abierta).
+const CLAVE_FLECHA: &str = "flecha_abierta";
+
+/// Gira la flecha de Desbordamiento hacia `objetivo` (1 abierta, 0 cerrada) en todas las barras.
+fn girar_flecha(objetivo: f32) {
+    con_app(|a| a.anim.ir(CLAVE_FLECHA, objetivo));
+    let barras: Vec<HWND> = con_app(|a| a.bars.iter().filter(|b| b.panel.is_none()).map(|b| b.hwnd).collect()).unwrap_or_default();
+    for b in barras {
+        animar(b);
+    }
+}
+const WM_SALIDA_MOUSE: u32 = 0x02A3;
+
+/// Un elemento dibujado en la barra o en el panel de la flecha.
+pub(crate) struct Item {
+    pub id: String,
+    pub icono: Option<char>,
+    pub texto: String,
+    pub color: D2D1_COLOR_F,
+    /// Imagen en vez de icono: caratula de la musica o icono de una ventana.
+    pub imagen: Option<Imagen>,
+    /// Barras animadas del visualizador de sonido.
+    pub visual: bool,
+    /// Estilo de iconos de este elemento.
+    pub estilo: String,
+}
+
+#[derive(Clone)]
+pub(crate) enum Imagen {
+    Portada(String, std::sync::Arc<Vec<u8>>),
+    /// Caratula de fondo detras del texto (estilo YASB).
+    Fondo(String, std::sync::Arc<Vec<u8>>),
+    Icono(isize),
+    /// Icono de la bandeja del sistema: (clave, version del icono, HICON).
+    Bandeja(String, u32, isize),
+}
+
+struct Bar {
+    hwnd: HWND,
+    monitor: RECT,
+    dpi: f32,
+    surface: Option<Surface>,
+    appbar: bool,
+    /// None = barra; Some(id) = desplegable de ese widget (o de la flecha).
+    panel: Option<String>,
+    zonas: Vec<(String, D2D_RECT_F)>,
+    hover: Option<String>,
+    imagenes: std::collections::HashMap<String, windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>,
+    /// Oculta porque hay una app en pantalla completa en este monitor.
+    oculta: bool,
+    /// Desplegable que se esta cerrando con su animacion; ya no cuenta como abierto.
+    cerrando: bool,
+}
+
+pub(crate) struct App {
+    pub cfg: Config,
+    /// Mediciones del equipo hechas en otro hilo.
+    muestra: sistema::Muestra,
+    cfg_mtime: Option<SystemTime>,
+    pub gpu: Gpu,
+    pub sis: Sistema,
+    bars: Vec<Bar>,
+    /// Meses de desplazamiento del calendario respecto al actual.
+    pub cal_offset: i32,
+    pub clima: clima::Clima,
+    pub radios: radios::Radios,
+    /// Ancho maximo visto de cada elemento, para que nada se mueva al cambiar los valores.
+    anchos: std::collections::HashMap<String, f32>,
+    pub media: media::Multimedia,
+    pub bt: bt::Bluetooth,
+    pub brillo: brillo::Brillo,
+    medidor: audio::Medidor,
+    pub vis: Vec<f32>,
+    vis_t: f32,
+    ultima_ventana: isize,
+    pub reloj: alarmas::Reloj,
+    pub inicio_confirmar: Option<String>,
+    pub inicio_apagado: bool,
+    pub apagado_en: Option<(std::time::Instant, String)>,
+    pub portapapeles: portapapeles::Historial,
+    pub notas: notas::Notas,
+    pub tareas: notas::Tareas,
+    pub apps: apps::Apps,
+    pub google: google::Google,
+    /// Dia elegido en el calendario (año, mes, dia).
+    pub cal_dia: Option<(i32, i32, i32)>,
+    /// Hora y minuto del evento nuevo.
+    pub ev_hora: (u32, u32),
+    pub ev_todo: bool,
+    /// Evento con "borrar" pendiente de confirmar.
+    pub ev_confirmar: Option<String>,
+    /// Abrir el calendario en el proximo tic (despues de conectar Google).
+    pub abrir_calendario: bool,
+    /// Transiciones suaves (hover, entrada de paneles).
+    pub anim: anim::Anim,
+    /// Ultima ventana activa vista por el reloj rapido.
+    ultimo_fg: isize,
+    /// Firma de la ultima barra dibujada por el reloj de cada segundo.
+    firma_barra: u64,
+    /// El visualizador ya quedo quieto (sin sonido) en el cuadro anterior.
+    vis_quieto: bool,
+    pub procesos: procesos::Procesos,
+    /// Campo de texto activo en el desplegable (notas o tareas).
+    pub campo: Option<campo::Campo>,
+    /// Minutos elegidos para apagar con temporizador.
+    pub ajuste_apagado: u32,
+    /// Alto al que se anima el desplegable abierto.
+    alto_objetivo: i32,
+}
+
+/// Guarda lo escrito en el campo activo. `seguir`: en tareas nuevas deja el campo listo para otra.
+pub(crate) fn confirmar_campo(app: &mut App, seguir: bool) {
+    let Some(c) = app.campo.take() else { return };
+    match c.destino {
+        campo::Destino::NuevaNota => app.notas.escribir(None, &c.texto),
+        campo::Destino::Nota(id) => app.notas.escribir(Some(id), &c.texto),
+        campo::Destino::NuevaTarea => {
+            let vacia = c.texto.trim().is_empty();
+            app.tareas.escribir(None, &c.texto);
+            if seguir && !vacia {
+                app.campo = Some(campo::Campo::nuevo(campo::Destino::NuevaTarea, ""));
+            }
+        }
+        campo::Destino::Tarea(id) => app.tareas.escribir(Some(id), &c.texto),
+        campo::Destino::NuevoEvento => {
+            let t = c.texto.trim().to_string();
+            if !t.is_empty() {
+                let (a, m, d) = desplegables::dia_elegido(app);
+                let hora = if app.ev_todo { None } else { Some(app.ev_hora) };
+                app.google.crear(format!("{a}-{m:02}-{d:02}"), hora, t);
+            }
+        }
+    }
+}
+
+/// Da el teclado al desplegable cuando hay un campo activo, y repinta el cursor.
+fn enfocar_campo() {
+    let Some(h) = panel_hwnd() else { return };
+    if con_app(|a| a.campo.is_some()).unwrap_or(false) {
+        unsafe {
+            let _ = SetForegroundWindow(h);
+            let _ = SetFocus(h);
+            SetTimer(h, TIMER_CURSOR, 265, None);
+        }
+    }
+}
+
+/// Teclas especiales del campo. Devuelve true si la tecla se uso.
+fn tecla_campo(vk: u16) -> bool {
+    let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+    let usada = con_app(|a| {
+        let Some(c) = a.campo.as_mut() else { return false };
+        match VIRTUAL_KEY(vk) {
+            VK_RETURN if c.destino.multilinea() && !ctrl => c.insertar("\n"),
+            VK_RETURN => confirmar_campo(a, true),
+            VK_ESCAPE => {
+                if c.destino.panel() == "tareas" && c.destino == campo::Destino::NuevaTarea {
+                    confirmar_campo(a, false);
+                } else {
+                    a.campo = None;
+                }
+            }
+            VK_BACK => c.atras(ctrl),
+            VK_DELETE => c.adelante(),
+            VK_LEFT => c.izq(ctrl),
+            VK_RIGHT => c.der(ctrl),
+            VK_HOME => c.inicio(),
+            VK_END => c.fin(),
+            VIRTUAL_KEY(0x56) if ctrl => {
+                if let Some(t) = portapapeles::texto_actual() {
+                    c.insertar(&t);
+                }
+            }
+            _ => return false,
+        }
+        true
+    })
+    .unwrap_or(false);
+    if usada {
+        redimensionar_panel();
+        if let Some(h) = panel_hwnd() {
+            pintar(h);
+        }
+    }
+    usada
+}
+
+/// Guarda la configuracion desde la barra sin que se recargue ni se cierre el desplegable.
+pub(crate) fn guardar_cfg(app: &mut App) {
+    config::guardar(&app.cfg);
+    app.cfg_mtime = config::modificado();
+}
+
+pub(crate) fn lugar(c: &Config) -> clima::Lugar {
+    clima::Lugar { automatico: c.clima.automatico, ciudad: c.clima.ciudad.clone(), lat: c.clima.latitud, lon: c.clima.longitud }
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    /// Deslizador que se esta arrastrando (sigue funcionando aunque el mouse salga del desplegable).
+    static ARRASTRE: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Iconos de ventana que no se pudieron obtener (para no reintentar en cada cuadro).
+    static SIN_ICONO: RefCell<std::collections::HashSet<String>> = RefCell::new(std::collections::HashSet::new());
+}
+
+fn con_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|a| a.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
+}
+
+fn main() -> Result<()> {
+    // Diagnostico (repaso 0.2.0, 02/12/2026): anota cualquier panic en panic.log antes de abortar.
+    std::panic::set_hook(Box::new(|info| {
+        let msg = format!("PANIC: {info}");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(crate::config::carpeta().join("panic.log")) {
+            use std::io::Write;
+            let _ = writeln!(f, "{msg}");
+        }
+    }));
+    // Id propio para que Windows agrupe y muestre el icono correcto en la barra de tareas.
+    unsafe {
+        let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::w!("Capataz.Vantel"));
+    }
+    // Modo rescate (lo usa tambien el desinstalador): devuelve la barra de tareas de Windows
+    // tal como estaba, quita el autoinicio y sale, sin abrir guardian ni barra.
+    if std::env::args().any(|a| a == "--restaurar") {
+        config::fijar_autoinicio(false);
+        dock::restaurar_barra_windows();
+        return Ok(());
+    }
+    // Sin argumentos especiales, este proceso es el guardian y la barra corre en un proceso hijo.
+    if guardian::corresponde() {
+        guardian::ejecutar();
+        return Ok(());
+    }
+    diag::iniciar();
+    if std::env::args().any(|a| a == "--configurar") {
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let _m = CreateMutexW(None, true, w!("Local\\Vantel_ajustes"))?;
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                if let Ok(h) = FindWindowW(None, w!("Configuración de Vantel")) {
+                    let _ = ShowWindow(h, SW_RESTORE);
+                    let _ = SetForegroundWindow(h);
+                }
+                return Ok(());
+            }
+        }
+        ajustes::ejecutar();
+        return Ok(());
+    }
+    unsafe {
+        let _mutex = CreateMutexW(None, true, w!("Local\\Vantel_instancia_unica"))?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            return Ok(());
+        }
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        menus_oscuros();
+
+        let hinst = GetModuleHandleW(None)?;
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(wndproc),
+            hInstance: hinst.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            lpszClassName: CLASE,
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        // Primera instalacion (aun no hay config): autoinicio activado de fabrica (recomendado).
+        let es_nuevo = !config::ruta().exists();
+        let cfg = config::cargar();
+        // Revision 02/12/2026: si Vantel corre desde la carpeta del instalador, el
+        // instalador ya decidio el autoinicio con su casilla; no se pisa esa eleccion.
+        let instalado = std::env::current_exe()
+            .map(|e| e.to_string_lossy().to_lowercase().contains("\\programs\\vantel\\"))
+            .unwrap_or(false);
+        if es_nuevo && !instalado {
+            config::fijar_autoinicio(true);
+            config::log("Primera instalacion: autoinicio con Windows activado (recomendado).");
+        }
+        actualizacion::iniciar();
+        // Primera vez en este equipo: se abre la configuracion en la pagina de bienvenida (perfiles).
+        if config::PRIMERA_VEZ.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Ok(exe) = std::env::current_exe() {
+                abrir(&exe.to_string_lossy(), "--configurar");
+            }
+        }
+        let gpu = Gpu::new()?;
+        if gpu.iconos.is_none() {
+            config::log("No se pudieron cargar las fuentes de iconos (requiere Windows 10 1703 o superior).");
+        }
+        APP.with(|a| *a.borrow_mut() = Some(App { muestra: sistema::medir_en_segundo_plano(), cfg_mtime: config::modificado(), gpu, sis: Sistema::new(), bars: Vec::new(), cal_offset: 0, clima: clima::Clima::new(lugar(&cfg)), radios: radios::Radios::default(), anchos: Default::default(), media: media::Multimedia::new(), bt: bt::Bluetooth::new(), brillo: brillo::Brillo::default(), medidor: audio::Medidor::new(), vis: Vec::new(), vis_t: 0.0, ultima_ventana: 0, reloj: alarmas::Reloj { ajuste_tmr: 10, ..Default::default() }, inicio_confirmar: None, inicio_apagado: false, apagado_en: None, portapapeles: portapapeles::Historial::cargar(), notas: notas::Notas::cargar(), tareas: notas::Tareas::cargar(), apps: Default::default(), google: google::Google::iniciar(), cal_dia: None, ev_hora: (9, 0), ev_todo: false, ev_confirmar: None, abrir_calendario: false, anim: Default::default(), ultimo_fg: 0, vis_quieto: false, firma_barra: 0, procesos: Default::default(), campo: None, ajuste_apagado: 45, alto_objetivo: 0, cfg }));
+        crear_barras();
+        // Presentacion: el logo de Inicio llega girando a su lugar.
+        animar_logo(0.0, Some(1.0));
+        // Si Vantel se cerro de golpe con la barra de Windows oculta, se devuelve antes de seguir.
+        dock::recuperar();
+        dock::sincronizar();
+        // Menu Inicio propio: gancho de la tecla Windows e indice del buscador en segundo plano.
+        menu_inicio::instalar_gancho();
+        menu_inicio::sincronizar();
+        // Fondo de pantalla de Vantel (si esta activo).
+        if let Some(f) = con_app(|a| a.cfg.fondos.clone()) {
+            fondos::aplicar(&f);
+        }
+        // Solo la lista de apps (liviana); los archivos se indexan recien al abrir el menu Inicio.
+        indice::iniciar_apps();
+        notificaciones::iniciar();
+        if app_bandeja_activa() {
+            bandeja::iniciar();
+        }
+        con_app(|a| {
+            a.radios.actualizar();
+            a.brillo.actualizar();
+        });
+
+        let _ = RegisterHotKey(None, HOTKEY_SALIR, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'Q' as u32);
+
+        // Bucle principal. Con el dock animandose se atiende primero TODO lo pendiente (mouse,
+        // teclado, barra, temporizadores) y recien despues se dibuja un cuadro, como en un juego.
+        // Antes cada cuadro se encargaba como mensaje y tapaba al mouse y a los temporizadores:
+        // al pasar el mouse por el dock se trababan las dos barras.
+        let mut msg = MSG::default();
+        'principal: loop {
+            if dock::animando() || hay_paneles_animando() {
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    if msg.message == WM_QUIT || !procesar(&msg) {
+                        break 'principal;
+                    }
+                }
+                let dibujo = cuadro_paneles();
+                if dock::animando() {
+                    // El dock espera el refresco de pantalla por los dos.
+                    dock::bucle();
+                } else if dibujo {
+                    let _ = windows::Win32::Graphics::Dwm::DwmFlush();
+                }
+            } else {
+                if !GetMessageW(&mut msg, None, 0, 0).as_bool() || !procesar(&msg) {
+                    break;
+                }
+            }
+        }
+        // Se sale a proposito: el guardian no debe volver a abrir la barra. Se avisa primero,
+        // antes de cualquier limpieza que pudiera fallar.
+        guardian::marcar_salida();
+        dock::quitar();
+        bandeja::detener();
+        // El escritorio vuelve a quedar como estaba: fondo de Windows e iconos a la vista.
+        fondo_vivo::quitar();
+        fondo_vivo::iconos(true);
+        destruir_todo();
+        // Se termina el proceso de una vez, sin esperar a que se liberen solos los objetos de
+        // la grafica y del video (algunos fallaban al cerrarse y el proceso quedaba con error).
+        std::process::exit(0);
+    }
+    Ok(())
+}
+
+/// Atiende un mensaje del hilo principal. Devuelve false si hay que salir de Vantel.
+unsafe fn procesar(msg: &MSG) -> bool {
+    if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_SALIR {
+        return false;
+    }
+    if msg.message == menu_inicio::WM_ABRIR_INICIO {
+        menu_inicio::alternar(None);
+        return true;
+    }
+    if msg.message == WM_ABRIR_LANZADOR {
+        lanzador::alternar();
+        return true;
+    }
+    if msg.message == WM_RECREAR_BARRAS {
+        // Se hace aqui, fuera de cualquier wndproc, para no destruir una ventana mientras procesa un mensaje.
+        RECREAR_PENDIENTE.store(false, std::sync::atomic::Ordering::SeqCst);
+        destruir_todo();
+        dock::quitar();
+        con_app(|a| a.anchos.clear());
+        crear_barras();
+        dock::sincronizar();
+        return true;
+    }
+    let _ = TranslateMessage(msg);
+    let t0 = std::time::Instant::now();
+    DispatchMessageW(msg);
+    diag::mensaje(msg.hwnd, msg.message, msg.wParam.0, t0.elapsed());
+    true
+}
+
+fn monitores() -> Vec<(RECT, bool)> {
+    unsafe extern "system" fn cb(hm: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
+        let v = &mut *(data.0 as *mut Vec<(RECT, bool)>);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(hm, &mut mi).as_bool() {
+            v.push((mi.rcMonitor, mi.dwFlags & MONITORINFOF_PRIMARY != 0));
+        }
+        TRUE
+    }
+    let mut v: Vec<(RECT, bool)> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(cb), LPARAM(&mut v as *mut _ as isize));
+    }
+    v
+}
+
+fn nueva_ventana(x: i32, y: i32, w: i32, h: i32, panel: bool) -> Option<HWND> {
+    let _ = panel;
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+        CreateWindowExW(ex, CLASE, if panel { w!("Vantel panel") } else { w!("Vantel") }, WS_POPUP, x, y, w, h, None, None, hinst, None).ok()
+    }
+}
+
+fn crear_barras() {
+    let todos = con_app(|a| a.cfg.barra.todos_los_monitores).unwrap_or(true);
+    let mons: Vec<RECT> = monitores().into_iter().filter(|(_, p)| todos || *p).map(|(r, _)| r).collect();
+    for m in mons {
+        let Some(hwnd) = nueva_ventana(m.left, m.top, m.right - m.left, 40, false) else { continue };
+        let dpi = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+        con_app(|a| a.bars.push(Bar { hwnd, monitor: m, dpi, surface: None, appbar: false, panel: None, zonas: Vec::new(), hover: None, imagenes: Default::default(), oculta: false, cerrando: false }));
+        aplicar_geometria(hwnd);
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            SetTimer(hwnd, TIMER_RELOJ, 1000, None);
+            SetTimer(hwnd, TIMER_CONFIG, 150, None);
+            SetTimer(hwnd, TIMER_VIS, 40, None);
+        }
+        pintar(hwnd);
+    }
+    if let Some(h) = con_app(|a| a.bars.first().map(|b| b.hwnd)).flatten() {
+        portapapeles::escuchar(h);
+    }
+}
+
+fn destruir_todo() {
+    let hwnds: Vec<HWND> = con_app(|a| a.bars.iter().map(|b| b.hwnd).collect()).unwrap_or_default();
+    for h in hwnds {
+        quitar_appbar(h);
+        unsafe {
+            let _ = DestroyWindow(h);
+        }
+    }
+    con_app(|a| a.bars.clear());
+}
+
+fn es_panel(hwnd: HWND) -> bool {
+    con_app(|a| a.bars.iter().any(|b| b.hwnd == hwnd && b.panel.is_some())).unwrap_or(false)
+}
+
+fn geometria(cfg: &config::Barra, m: RECT, dpi: f32) -> RECT {
+    let s = |v: u32| (v as f32 * dpi).round() as i32;
+    RECT { left: m.left, top: m.top, right: m.right, bottom: m.top + s(cfg.margen_arriba + cfg.alto + cfg.margen_abajo) }
+}
+
+fn aplicar_geometria(hwnd: HWND) {
+    let Some(Some((cfg, m, dpi))) = con_app(|a| a.bars.iter().find(|b| b.hwnd == hwnd && b.panel.is_none()).map(|b| (a.cfg.barra.clone(), b.monitor, b.dpi))) else { return };
+    render::desenfoque(hwnd, tema::por_id(&cfg.estilo).desenfoque);
+    let mut r = geometria(&cfg, m, dpi);
+    if cfg.reservar_espacio {
+        // Windows puede mover la barra si hay otra reservando arriba: se usa la posicion que confirma.
+        let final_ = poner_appbar(hwnd, r, (cfg.ajuste_reserva as f32 * dpi).round() as i32);
+        let alto = r.bottom - r.top;
+        r.top = final_.top;
+        r.bottom = final_.top + alto;
+    } else {
+        quitar_appbar(hwnd);
+    }
+    unsafe {
+        let _ = SetWindowPos(hwnd, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
+    }
+}
+
+/// Reserva el espacio de la barra. `ajuste` suma o resta pixeles al espacio reservado.
+fn poner_appbar(hwnd: HWND, r: RECT, ajuste: i32) -> RECT {
+    unsafe {
+        let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: hwnd, uCallbackMessage: WM_APPBAR, uEdge: ABE_TOP, rc: r, ..Default::default() };
+        let ya = con_app(|a| a.bars.iter().find(|b| b.hwnd == hwnd).map(|b| b.appbar).unwrap_or(false)).unwrap_or(false);
+        let alto_reserva = (r.bottom - r.top + ajuste).max(0);
+        // La reserva de una ventana ya registrada no cambia (03/12/2026, medido en vivo):
+        // cuando cambia la altura pedida, revisar_config recrea la ventana entera.
+        // Aqui solo se registra si falta.
+        if !ya {
+            registrar_appbar(hwnd, r);
+        }
+        SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+        abd.rc.bottom = abd.rc.top + alto_reserva;
+        SHAppBarMessage(ABM_SETPOS, &mut abd);
+        abd.rc
+    }
+}
+
+/// Registra la barra para reservar espacio, limpiando registros pegados. Si una
+/// instancia anterior cerro mal (taskkill, crash), Windows puede guardar una o MAS
+/// reservas viejas para el mismo hwnd reutilizado y ABM_NEW falla (03/12/2026: se
+/// midieron dos registros pegados a la vez y NEW fallo hasta con 4 REMOVE de por
+/// medio desde fuera). Se alterna NEW/REMOVE unas veces; aunque falle, el
+/// QUERYPOS/SETPOS de poner_appbar igual actualiza la reserva del registro viejo.
+fn registrar_appbar(hwnd: HWND, r: RECT) {
+    for _ in 0..3 {
+        let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: hwnd, uCallbackMessage: WM_APPBAR, uEdge: ABE_TOP, rc: r, ..Default::default() };
+        unsafe {
+            if SHAppBarMessage(ABM_NEW, &mut abd) != 0 {
+                con_app(|a| a.bars.iter_mut().filter(|b| b.hwnd == hwnd).for_each(|b| b.appbar = true));
+                return;
+            }
+            SHAppBarMessage(ABM_REMOVE, &mut abd);
+        }
+    }
+    config::log("Windows no acepto registrar la barra para reservar espacio (ABM_NEW, 3 intentos).");
+}
+
+/// Pregunta a Windows donde iria la barra ahora (sin reservar ni avisar a nadie)
+/// y dice si es distinto de donde esta.
+fn reserva_cambio(hwnd: HWND) -> bool {
+    let Some(Some((cfg, m, dpi, ya))) = con_app(|a| a.bars.iter().find(|b| b.hwnd == hwnd && b.panel.is_none()).map(|b| (a.cfg.barra.clone(), b.monitor, b.dpi, b.appbar))) else { return false };
+    if !cfg.reservar_espacio || !ya {
+        return false;
+    }
+    let r = geometria(&cfg, m, dpi);
+    unsafe {
+        let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: hwnd, uCallbackMessage: WM_APPBAR, uEdge: ABE_TOP, rc: r, ..Default::default() };
+        SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+        let mut actual = RECT::default();
+        if GetWindowRect(hwnd, &mut actual).is_err() {
+            return true;
+        }
+        abd.rc.top != actual.top || abd.rc.left != actual.left || abd.rc.right != actual.right
+    }
+}
+
+/// Verifica que la reserva de cada barra exista y tenga la medida pedida, y la repara
+/// si Windows la perdio, la duplico o la dejo congelada (03/12/2026: el autor reporto
+/// dos veces el espacio mal reservado; la causa son cierres malos que dejan registros
+/// viejos). Corre cada ~5 s desde TIMER_CONFIG; no toca nada si todo esta bien.
+fn verificar_reservas() {
+    let barras: Vec<(HWND, RECT, i32)> = con_app(|a| {
+        a.bars.iter().filter(|b| b.panel.is_none() && b.appbar).map(|b| {
+            (b.hwnd, geometria(&a.cfg.barra, b.monitor, b.dpi), (a.cfg.barra.ajuste_reserva as f32 * b.dpi).round() as i32)
+        }).collect()
+    }).unwrap_or_default();
+    let mut todas_sanas = true;
+    for (hwnd, r, ajuste) in barras {
+        let alto = (r.bottom - r.top + ajuste).max(0);
+        let (sano, _vacio) = unsafe {
+            let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: hwnd, uCallbackMessage: WM_APPBAR, uEdge: ABE_TOP, rc: r, ..Default::default() };
+            SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+            ((abd.rc.bottom - abd.rc.top) == alto && abd.rc.top == r.top && abd.rc.left == r.left && abd.rc.right == r.right, abd.rc.bottom <= abd.rc.top)
+        };
+        // En el monitor principal ademas se mide la workarea: si su tope no calza con el
+        // final de la barra, la reserva se perdio (ventanas bajo la barra) o hay una
+        // reserva duplicada/congelada ocupando de mas.
+        let wa_mal = r.left == 0 && r.top == 0 && unsafe {
+            let mut wa = RECT::default();
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut wa as *mut RECT as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+            let mut wr = RECT::default();
+            let _ = GetWindowRect(hwnd, &mut wr);
+            wr.bottom > 0 && wa.top != wr.bottom
+        };
+        if sano && !wa_mal {
+            REPAROS_RESERVA.with(|v| v.borrow_mut().retain(|(h, _)| *h != hwnd.0 as isize));
+            continue;
+        }
+        todas_sanas = false;
+        // Pasada 1: re-aplicar por si fue un roce. Pasadas 2-3: recrear la ventana entera,
+        // porque la reserva de una ventana registrada no cambia y un hwnd nuevo la fija bien
+        // (03/12/2026, medido en vivo). Nunca se quita el registro a mano: eso dejaba la
+        // reserva en 0 y las ventanas se metian bajo la barra.
+        let pasada = REPAROS_RESERVA.with(|v| {
+            let mut v = v.borrow_mut();
+            if let Some(e) = v.iter_mut().find(|(h, _)| *h == hwnd.0 as isize) {
+                e.1 += 1;
+                e.1
+            } else {
+                v.push((hwnd.0 as isize, 1));
+                1
+            }
+        });
+        if pasada == 1 {
+            aplicar_geometria(hwnd);
+        } else {
+            // Revision 03/12/2026: antes el contador volvia a 0 al recrear y esto se repetia
+            // para siempre; y se recreaba dentro del wndproc de la propia barra (posible causa
+            // del 0xC0000374). Ahora se recrea fuera (WM_RECREAR_BARRAS) y, tras 2 recreaciones
+            // sin arreglo, se espera 10 minutos antes de volver a intentar.
+            REPAROS_RESERVA.with(|v| v.borrow_mut().clear());
+            if permitir_recreacion(&RECREACIONES_BARRA, "barra") {
+                pedir_recrear_barras();
+            }
+            return;
+        }
+    }
+    if todas_sanas {
+        RECREACIONES_BARRA.with(|c| c.set((0, None)));
+    }
+    dock::verificar_reserva();
+}
+
+thread_local! {
+    /// Pasadas de reparo de la reserva por barra (hwnd, pasadas), para quitar capas
+    /// duplicadas de a una y rendirse si el espacio extra no es nuestro.
+    static REPAROS_RESERVA: std::cell::RefCell<Vec<(isize, u8)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Recreaciones seguidas sin que la reserva quede bien, y desde cuando se espera.
+    static RECREACIONES_BARRA: std::cell::Cell<(u32, Option<std::time::Instant>)> = const { std::cell::Cell::new((0, None)) };
+}
+
+/// Decide si se puede recrear otra vez: maximo 2 recreaciones seguidas sin arreglo; despues
+/// se espera 10 minutos (se anota una sola vez en el log) y se vuelve a probar.
+pub(crate) fn permitir_recreacion(c: &'static std::thread::LocalKey<std::cell::Cell<(u32, Option<std::time::Instant>)>>, que: &str) -> bool {
+    let (n, desde) = c.with(|c| c.get());
+    if let Some(t) = desde {
+        if t.elapsed().as_secs() < 600 {
+            return false;
+        }
+        c.with(|c| c.set((0, None)));
+    } else if n >= 2 {
+        config::log(&format!("La reserva de la {que} no calzo tras recrearla 2 veces; puede ser de otra app. Se reintenta en 10 minutos."));
+        c.with(|c| c.set((n, Some(std::time::Instant::now()))));
+        return false;
+    }
+    c.with(|c| c.set((c.get().0 + 1, None)));
+    true
+}
+
+/// Pide recrear barras y dock desde el bucle de mensajes, nunca dentro de un wndproc.
+pub(crate) fn pedir_recrear_barras() {
+    if !RECREAR_PENDIENTE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        unsafe {
+            let _ = PostMessageW(None, WM_RECREAR_BARRAS, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+fn quitar_appbar(hwnd: HWND) {
+    let ya = con_app(|a| a.bars.iter().find(|b| b.hwnd == hwnd).map(|b| b.appbar).unwrap_or(false)).unwrap_or(false);
+    if !ya {
+        return;
+    }
+    unsafe {
+        let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: hwnd, ..Default::default() };
+        // Puede haber mas de un registro pegado para este hwnd: se quitan todas las capas.
+        for _ in 0..4 {
+            if SHAppBarMessage(ABM_REMOVE, &mut abd) == 0 {
+                break;
+            }
+        }
+    }
+    con_app(|a| a.bars.iter_mut().filter(|b| b.hwnd == hwnd).for_each(|b| b.appbar = false));
+}
+
+pub(crate) fn hora(cfg: &config::Reloj) -> String {
+    const DS: [&str; 7] = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+    const MS: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
+    let t = unsafe { GetLocalTime() };
+    let (h, m, s) = (t.wHour as u32, t.wMinute as u32, t.wSecond as u32);
+    let seg = if cfg.mostrar_segundos { format!(":{s:02}") } else { String::new() };
+    let tiempo = if cfg.formato_24h {
+        format!("{h:02}:{m:02}{seg}")
+    } else {
+        let h12 = if h % 12 == 0 { 12 } else { h % 12 };
+        format!("{h12}:{m:02}{seg} {}", if h < 12 { "a. m." } else { "p. m." })
+    };
+    let mut partes: Vec<String> = Vec::new();
+    if cfg.dia_semana {
+        partes.push(DS[(t.wDayOfWeek % 7) as usize].to_string());
+    }
+    if cfg.fecha {
+        partes.push(format!("{} {}", t.wDay, MS[(t.wMonth.clamp(1, 12) - 1) as usize]));
+    }
+    if cfg.anio {
+        partes.push(t.wYear.to_string());
+    }
+    partes.push(tiempo);
+    partes.join("  ")
+}
+
+pub(crate) fn por_consumo(v: f32) -> D2D1_COLOR_F {
+    use tema::Estado;
+    tema::estado(if v < 50.0 {
+        Estado::Bien
+    } else if v < 75.0 {
+        Estado::Aviso
+    } else if v < 90.0 {
+        Estado::Alerta
+    } else {
+        Estado::Peligro
+    })
+}
+
+pub(crate) fn color_plan(t: TipoPlan) -> D2D1_COLOR_F {
+    use tema::Estado;
+    tema::estado(match t {
+        TipoPlan::Ahorro => Estado::Bien,
+        TipoPlan::Equilibrado => Estado::Aviso,
+        TipoPlan::Rendimiento => Estado::Extra,
+    })
+}
+
+pub(crate) fn num(v: f32, dec: usize) -> String {
+    format!("{v:.dec$}").replace('.', ",")
+}
+
+/// Arma los elementos visibles de una zona ("izquierda", "centro", "derecha" o "flecha").
+pub(crate) fn items(app: &App, zona: &str) -> Vec<Item> {
+    let c = &app.cfg;
+    let d = &app.sis.d;
+    let tm = tema::por_id(&c.barra.estilo);
+    let (tr, tg, tb) = if tm.id.starts_with("vantel") { config::color(&c.barra.color_texto) } else { (tm.texto.r, tm.texto.g, tm.texto.b) };
+    let blanco = rgba(tr, tg, tb, 1.0);
+    let uniforme = match c.iconos.modo_color.as_str() {
+        "solido" if tm.claro => blanco,
+        // Versiones de color de Vantel: los iconos toman el acento (el color propio esta pensado para el verde).
+        "solido" if tm.id.starts_with("vantel_") => tm.acento,
+        "solido" => {
+            let (r, g, b) = config::color(&c.iconos.color);
+            rgba(r, g, b, c.iconos.opacidad.clamp(0.05, 1.0))
+        }
+        _ => blanco,
+    };
+    let consumo = c.iconos.modo_color == "consumo";
+    let mut v = Vec::new();
+    for w in c.widgets.iter().filter(|w| w.activo && w.zona == zona) {
+        if w.id == "apps" {
+            // Un icono por programa abierto.
+            let fg = unsafe { GetForegroundWindow() }.0 as isize;
+            for (i, g) in app.apps.grupos.iter().enumerate() {
+                if let Some(h) = g.ventanas.first() {
+                    let color = if g.ventanas.contains(&fg) { tm.acento } else { blanco };
+                    v.push(Item { id: format!("app:{i}"), icono: None, texto: String::new(), color, imagen: Some(Imagen::Icono(*h)), visual: false, estilo: estilo_de(c, w).to_string() });
+                }
+            }
+            continue;
+        }
+        if w.id == "escritorios" {
+            // Un elemento por escritorio; el que esta en uso con el color de acento.
+            let e = escritorios::estado();
+            let estilo = iconos::familia(estilo_de(c, w), &w.icono).to_string();
+            for i in 0..e.nombres.len() {
+                let actual = i == e.actual;
+                let color = if actual { tm.acento } else { D2D1_COLOR_F { a: 0.55, ..blanco } };
+                let icono = (w.mostrar_icono && actual).then(|| iconos::glifo(&estilo, &w.icono));
+                let texto = if w.mostrar_texto || !w.mostrar_icono { escritorios::etiqueta(&e, i, w.formato == "nombres") } else { String::new() };
+                v.push(Item { id: format!("esc:{i}"), icono, texto, color, imagen: None, visual: false, estilo: estilo.clone() });
+            }
+            continue;
+        }
+        if w.id == "bandeja" {
+            // Un icono por cada icono de la bandeja del sistema.
+            for ic in bandeja::iconos() {
+                v.push(Item { id: format!("bandeja:{}", ic.clave), icono: None, texto: String::new(), color: blanco, imagen: Some(Imagen::Bandeja(ic.clave.clone(), ic.version, ic.hicon)), visual: false, estilo: estilo_de(c, w).to_string() });
+            }
+            continue;
+        }
+        let f = w.formato.as_str();
+        let (texto, metrica): (String, Option<f32>) = match w.id.as_str() {
+            "reloj" => (hora(&c.reloj), None),
+            "cpu" => match f {
+                "frecuencia" if d.cpu_ghz > 0.0 => (format!("{} GHz", num(d.cpu_ghz, 2)), Some(d.cpu)),
+                "temperatura" => (temperatura::texto(d.cpu_temp), Some(d.cpu)),
+                "uso_temperatura" => (format!("{} % · {}", d.cpu.round(), temperatura::texto(d.cpu_temp)), Some(d.cpu)),
+                _ => (format!("{} %", d.cpu.round()), Some(d.cpu)),
+            },
+            "gpu" => match (f, d.gpu) {
+                ("memoria", g) => (format!("{} GB", num(d.vram_usada_gb, 1)), g),
+                ("temperatura", g) => (temperatura::texto(d.gpu_temp), g),
+                ("uso_temperatura", g) => (format!("{} · {}", g.map(|g| format!("{} %", g.round())).unwrap_or_else(|| "--".into()), temperatura::texto(d.gpu_temp)), g),
+                (_, Some(g)) => (format!("{} %", g.round()), Some(g)),
+                _ => ("--".into(), None),
+            },
+            "ram" => match f {
+                "usada" => (format!("{} GB", num(d.ram_usada_gb, 1)), Some(d.ram_pct)),
+                "usada_total" => (format!("{} / {} GB", num(d.ram_usada_gb, 1), d.ram_total_gb.round()), Some(d.ram_pct)),
+                _ => (format!("{} %", d.ram_pct.round()), Some(d.ram_pct)),
+            },
+            "discos" => {
+                let libre = d.discos.iter().find(|k| k.letra == d.disco_letra).map(|k| k.libre_gb).unwrap_or(0.0);
+                match f {
+                    "libre" => (format!("{} GB", libre.round()), Some(d.disco_pct)),
+                    "letra_porcentaje" => (format!("{} {} %", d.disco_letra, d.disco_pct.round()), Some(d.disco_pct)),
+                    _ => (format!("{} %", d.disco_pct.round()), Some(d.disco_pct)),
+                }
+            }
+            "energia" => (app.sis.nombre_plan_activo(), None),
+            "bateria" => match d.bateria {
+                Some((p, cargando)) => match (f, d.bateria_min, cargando) {
+                    (_, _, true) => (format!("Cargando · {p} %"), Some(100.0 - p as f32)),
+                    ("tiempo", Some(m), _) => (format!("{}:{:02} h", m / 60, m % 60), Some(100.0 - p as f32)),
+                    _ => (format!("{p} %"), Some(100.0 - p as f32)),
+                },
+                None => continue,
+            },
+            "sonido" => match app.sis.volumen {
+                Some((v, m)) => (if m { "Silencio".into() } else { format!("{} %", v.round()) }, None),
+                None => continue,
+            },
+            "microfono" => match app.sis.mic {
+                Some((v, m)) => (if m { "Silencio".into() } else { format!("{} %", v.round()) }, None),
+                None => continue,
+            },
+            "red" => {
+                let r = &app.sis.red;
+                let t = match f {
+                    "bajada" => format!("↓ {}", red::velocidad(r.bajada)),
+                    "subida" => format!("↑ {}", red::velocidad(r.subida)),
+                    _ => format!("↓ {}  ↑ {}", red::velocidad(r.bajada), red::velocidad(r.subida)),
+                };
+                (t, None)
+            }
+            "wifi" => {
+                let r = &app.sis.red;
+                let t = match (f, &r.wifi, r.tipo) {
+                    ("velocidad", _, _) => format!("↓ {}", red::velocidad(r.bajada)),
+                    ("senal", Some(wf), _) => format!("{} %", wf.senal),
+                    (_, Some(wf), _) => wf.ssid.clone(),
+                    (_, None, "cable") => "Cable".into(),
+                    _ => "Sin conexión".into(),
+                };
+                (t, None)
+            }
+            "usb" => {
+                let n = d.discos.iter().filter(|k| k.tipo == 2).count();
+                if n == 0 {
+                    continue;
+                }
+                (n.to_string(), None)
+            }
+            "idioma" => (if f == "largo" { d.idioma_largo.clone() } else { d.idioma_corto.clone() }, None),
+            "clima" => match app.clima.leer() {
+                Some(cl) => {
+                    let (desc, _) = clima::estado(cl.codigo, cl.es_dia);
+                    (if f == "temp_estado" { format!("{}° {desc}", cl.temp.round()) } else { format!("{}°", cl.temp.round()) }, None)
+                }
+                None => ("--°".into(), None),
+            },
+            "cuenta" => match segundos_hasta(&c.cuenta.fecha) {
+                Some(seg) if seg > 0 => {
+                    let (dd, hh) = (seg / 86400, (seg % 86400) / 3600);
+                    (if f == "completo" { format!("{dd} d {hh} h") } else { format!("{dd} d") }, None)
+                }
+                Some(_) => ("¡Llegó!".into(), None),
+                None => ("--".into(), None),
+            },
+            "media" => {
+                let m = app.media.leer();
+                match m {
+                    Some(m) => {
+                        let t = if f == "titulo" || m.artista.is_empty() { m.titulo.clone() } else { format!("{} · {}", m.titulo, m.artista) };
+                        (recortar(&t, c.multimedia.max_caracteres as usize), None)
+                    }
+                    None if c.multimedia.ocultar_sin_musica => continue,
+                    None => (String::new(), None),
+                }
+            }
+            "visualizador" => {
+                let suena = app.media.leer().map(|m| m.reproduciendo).unwrap_or(false);
+                if c.visualizador.solo_al_reproducir && !suena {
+                    continue;
+                }
+                (String::new(), None)
+            }
+            "bluetooth" => {
+                let ra = app.radios.leer();
+                if !ra.hay_bt {
+                    continue;
+                }
+                let lista = app.bt.leer();
+                let con: Vec<_> = lista.iter().filter(|d| d.conectado).collect();
+                let t = if !ra.bt {
+                    "Apagado".into()
+                } else if f == "nombre" {
+                    con.first().map(|d| d.nombre.clone()).unwrap_or_else(|| "Sin conectar".into())
+                } else {
+                    con.len().to_string()
+                };
+                (t, None)
+            }
+            "ventana" => {
+                if app.ultima_ventana == 0 {
+                    continue;
+                }
+                let h = HWND(app.ultima_ventana as *mut _);
+                let t = if titulo_ventana(h) == "Program Manager" { "Escritorio".to_string() } else if f == "app" { nombre_proceso(h) } else { titulo_ventana(h) };
+                (recortar(&t, c.ventana.max_caracteres as usize), None)
+            }
+            "captura" => (String::new(), None),
+            "activo" => ((if mantener_activo() { "Siempre activo" } else { "Normal" }).to_string(), None),
+            "nomolestar" => ((if notificaciones::no_molestar(c.notificaciones.no_molestar) { "No molestar" } else { "Avisos" }).to_string(), None),
+            "inicio" => (String::new(), None),
+            "alarmas" => {
+                let r = &app.reloj;
+                let t = if let Some(t) = r.temporizador {
+                    alarmas::reloj_mm_ss(t.restante())
+                } else if let Some((_, cu, _)) = r.pomodoro {
+                    alarmas::reloj_mm_ss(cu.restante())
+                } else if r.crono_corriendo() || !r.crono().is_zero() {
+                    alarmas::reloj_mm_ss(r.crono())
+                } else {
+                    String::new()
+                };
+                (t, None)
+            }
+            "portapapeles" => {
+                let h = &app.portapapeles;
+                let t = if f == "ultimo" { h.lista.first().map(|e| e.corto(c.portapapeles.max_caracteres.clamp(5, 80) as usize)).unwrap_or_default() } else { h.lista.len().to_string() };
+                (t, None)
+            }
+            "procesos" => (d.procesos.to_string(), None),
+            "lanzador" => ("Apps".to_string(), None),
+            "selector" => (app.apps.grupos.iter().map(|g| g.ventanas.len()).sum::<usize>().to_string(), None),
+            "actualizaciones" => (actualizaciones::texto(), None),
+            "fondos" => (String::new(), None),
+            "tareas" => {
+                let t = if f == "siguiente" { app.tareas.siguiente().map(|x| portapapeles::vista(&x.texto, c.portapapeles.max_caracteres.clamp(5, 80) as usize)).unwrap_or_default() } else { app.tareas.pendientes().to_string() };
+                (t, None)
+            }
+            "notas" => {
+                let n = &app.notas;
+                let t = if f == "ultima" { n.ultima().map(|x| portapapeles::vista(&x.titulo(), c.portapapeles.max_caracteres.clamp(5, 80) as usize)).unwrap_or_default() } else { n.lista.len().to_string() };
+                (t, None)
+            }
+            "brillo" => match app.brillo.leer().first() {
+                Some(m) => (format!("{} %", m.porcentaje().round()), None),
+                None => (String::new(), None),
+            },
+            _ => continue,
+        };
+        let mut clave = w.icono.as_str();
+        if w.id == "bateria" && clave == "bateria" {
+            if let Some((p, cargando)) = d.bateria {
+                clave = if cargando { "bateria_carga" } else if p > 80 { "bateria_llena" } else if p > 50 { "bateria_media" } else if p > 20 { "bateria_baja" } else { "bateria_vacia" };
+            }
+        }
+        if w.id == "sonido" && matches!(app.sis.volumen, Some((_, true))) {
+            clave = "volumen_mute";
+        }
+        if w.id == "alarmas" && app.reloj.sonando {
+            clave = "campana_alarma";
+        }
+        if w.id == "microfono" && matches!(app.sis.mic, Some((_, true))) {
+            clave = "microfono_mute";
+        }
+        if w.id == "wifi" && w.icono == "wifi" {
+            clave = match (app.sis.red.wifi.is_some(), app.sis.red.tipo) {
+                (true, _) => "wifi",
+                (false, "cable") => "ethernet",
+                _ => "wifi_off",
+            };
+        }
+        if w.id == "clima" && w.icono == "sol" {
+            if let Some(cl) = app.clima.leer() {
+                clave = clima::estado(cl.codigo, cl.es_dia).1;
+            }
+        }
+        let color = if w.id == "reloj" {
+            blanco
+        } else if consumo {
+            if w.id == "energia" {
+                color_plan(sistema::tipo_plan(&app.sis.nombre_plan_activo()))
+            } else {
+                metrica.map(por_consumo).unwrap_or(blanco)
+            }
+        } else {
+            uniforme
+        };
+        let color = if !w.color_icono.is_empty() && !consumo_visual(&w.id) {
+            let (r, g, b) = config::color(&w.color_icono);
+            rgba(r, g, b, 1.0)
+        } else {
+            color
+        };
+        let color = if w.id == "bluetooth" && !app.radios.leer().bt { D2D1_COLOR_F { a: 0.4, ..color } } else { color };
+        // Mantener activo: del color del tema cuando esta encendido, tenue cuando no.
+        let color = if w.id == "activo" { if mantener_activo() { tm.acento } else { D2D1_COLOR_F { a: 0.45, ..color } } } else { color };
+        let color = if w.id == "actualizaciones" { if actualizaciones::hay_algo() { tm.acento } else { D2D1_COLOR_F { a: 0.55, ..color } } } else { color };
+        let color = if w.id == "nomolestar" { if notificaciones::no_molestar(c.notificaciones.no_molestar) { tm.acento } else { D2D1_COLOR_F { a: 0.45, ..color } } } else { color };
+        let imagen = match w.id.as_str() {
+            "media" if c.multimedia.portada => app.media.leer().and_then(|m| m.portada).map(|(k, b)| if c.multimedia.estilo_portada == "fondo" { Imagen::Fondo(k, b) } else { Imagen::Portada(k, b) }),
+            "ventana" if w.mostrar_icono => Some(Imagen::Icono(app.ultima_ventana)),
+            _ => None,
+        };
+        let visual = w.id == "visualizador";
+        let color = if visual {
+            if c.visualizador.usar_color_iconos {
+                color
+            } else {
+                let (r, g, b) = config::color(&c.visualizador.color);
+                rgba(r, g, b, 1.0)
+            }
+        } else {
+            color
+        };
+        v.push(Item {
+            id: w.id.clone(),
+            icono: if w.mostrar_icono && imagen.is_none() && !visual { Some(iconos::glifo(iconos::familia(estilo_de(c, w), clave), clave)) } else { None },
+            texto: if w.mostrar_texto { texto } else { String::new() },
+            color,
+            imagen,
+            visual,
+            estilo: iconos::familia(estilo_de(c, w), clave).to_string(),
+        });
+    }
+    // Aviso de actualizacion de Vantel: se agrega solo a la zona derecha cuando hay una nueva.
+    if zona == "derecha" {
+        if let Some(aviso) = actualizacion::aviso() {
+            // Parpadeo verde (pedido del autor 02/12): alterna cada segundo con el color de acento.
+            let seg = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            // Tras "Despues" queda fijo en verde (sin repintar cada segundo).
+            let color = if !actualizacion::parpadea() || seg % 2 == 0 { tema::estado(tema::Estado::Bien) } else { tm.acento };
+            v.push(Item { id: ID_ACTUALIZACION.into(), icono: Some(iconos::glifo(&c.iconos.estilo, "campana")), texto: aviso, color, imagen: None, visual: false, estilo: c.iconos.estilo.clone() });
+        }
+    }
+    v
+}
+
+/// Capsula con la ultima notificacion (si hay una reciente y no esta en "No molestar").
+fn item_capsula(app: &App, tm: &tema::Tema) -> Option<Item> {
+    let c = &app.cfg.notificaciones;
+    if !c.capsula || notificaciones::no_molestar(c.no_molestar) {
+        return None;
+    }
+    let (n, _) = notificaciones::capsula(c.segundos)?;
+    let texto = if n.titulo.is_empty() || n.titulo == n.app { n.app.clone() } else { format!("{}: {}", n.app, n.titulo) };
+    Some(Item { id: ID_CAPSULA.into(), icono: Some(iconos::glifo(&app.cfg.iconos.estilo, "campana")), texto: recortar(&texto, 46), color: tm.acento, imagen: None, visual: false, estilo: app.cfg.iconos.estilo.clone() })
+}
+
+/// La bandeja del sistema esta en uso (widget activo).
+fn app_bandeja_activa() -> bool {
+    con_app(|a| a.cfg.widgets.iter().any(|w| w.id == "bandeja" && w.activo)).unwrap_or(false)
+}
+
+/// Estilo de iconos de un widget (el suyo, o el de fabrica si no eligio uno).
+pub(crate) fn estilo_de<'a>(c: &'a Config, w: &'a config::Widget) -> &'a str {
+    if w.estilo_icono.is_empty() {
+        &c.iconos.estilo
+    } else {
+        &w.estilo_icono
+    }
+}
+
+/// El visualizador tiene su propio color; los demas widgets aceptan un color de icono propio.
+fn consumo_visual(id: &str) -> bool {
+    id == "visualizador"
+}
+
+fn recortar(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        s.chars().take(max.saturating_sub(1)).collect::<String>() + "…"
+    }
+}
+
+fn titulo_ventana(h: HWND) -> String {
+    unsafe {
+        let mut buf = [0u16; 512];
+        let n = GetWindowTextW(h, &mut buf);
+        String::from_utf16_lossy(&buf[..n.max(0) as usize])
+    }
+}
+
+fn nombre_proceso(h: HWND) -> String {
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return titulo_ventana(h) };
+        let mut buf = [0u16; 512];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
+        let _ = CloseHandle(p);
+        if !ok {
+            return titulo_ventana(h);
+        }
+        let ruta = String::from_utf16_lossy(&buf[..n as usize]);
+        let base = ruta.rsplit('\\').next().unwrap_or(&ruta).trim_end_matches(".exe").trim_end_matches(".EXE").to_string();
+        let mut c = base.chars();
+        c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+    }
+}
+
+/// En cada monitor, si la ventana de mas arriba ocupa el monitor completo (juego, video o app en
+/// pantalla completa), oculta la barra de ese monitor; al salir de la pantalla completa la vuelve a mostrar.
+/// Se revisa monitor por monitor, asi funciona aunque la app en pantalla completa no sea la ventana activa.
+fn pantalla_completa(_fg: HWND) {
+    unsafe extern "system" fn cada(h: HWND, lp: LPARAM) -> BOOL {
+        (*(lp.0 as *mut Vec<HWND>)).push(h);
+        TRUE
+    }
+    let mut todas: Vec<HWND> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(cada), LPARAM(&mut todas as *mut _ as isize));
+    }
+    let nuestras: Vec<HWND> = con_app(|a| a.bars.iter().map(|b| b.hwnd).collect()).unwrap_or_default();
+    let monitores: Vec<RECT> = con_app(|a| a.bars.iter().filter(|b| b.panel.is_none()).map(|b| b.monitor).collect()).unwrap_or_default();
+    let mut llenos: Vec<RECT> = Vec::new();
+    for m in &monitores {
+        // EnumWindows entrega las ventanas de arriba hacia abajo: decide la primera que toque este monitor.
+        for &h in &todas {
+            if nuestras.contains(&h) {
+                continue;
+            }
+            unsafe {
+                if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+                    continue;
+                }
+                let mut oculta = 0u32;
+                let _ = windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(h, windows::Win32::Graphics::Dwm::DWMWA_CLOAKED, &mut oculta as *mut _ as *mut _, 4);
+                if oculta != 0 {
+                    continue;
+                }
+                let mut r = RECT::default();
+                if GetWindowRect(h, &mut r).is_err() || r.right - r.left < 50 || r.bottom - r.top < 50 {
+                    continue;
+                }
+                // No toca este monitor
+                if r.right <= m.left || r.left >= m.right || r.bottom <= m.top || r.top >= m.bottom {
+                    continue;
+                }
+                let mut clase = [0u16; 64];
+                let n = GetClassNameW(h, &mut clase);
+                let clase = String::from_utf16_lossy(&clase[..n.max(0) as usize]);
+                if matches!(clase.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+                    break;
+                }
+                let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+                if ex & WS_EX_TOOLWINDOW.0 != 0 {
+                    continue;
+                }
+                if r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom {
+                    llenos.push(*m);
+                }
+                break;
+            }
+        }
+    }
+    let cambios: Vec<(HWND, bool)> = con_app(|a| {
+        let mut v = Vec::new();
+        for b in a.bars.iter_mut().filter(|b| b.panel.is_none()) {
+            let ocultar = llenos.iter().any(|m| m.left == b.monitor.left && m.top == b.monitor.top);
+            if ocultar != b.oculta {
+                b.oculta = ocultar;
+                v.push((b.hwnd, ocultar));
+            }
+        }
+        v
+    })
+    .unwrap_or_default();
+    for (h, ocultar) in cambios {
+        if ocultar {
+            cerrar_panel();
+        }
+        unsafe {
+            if ocultar {
+                let _ = ShowWindow(h, SW_HIDE);
+            } else {
+                let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+    }
+}
+
+fn icono_ventana(h: HWND) -> Option<windows::Win32::UI::WindowsAndMessaging::HICON> {
+    unsafe {
+        let mut r = SendMessageTimeoutW(h, WM_GETICON, WPARAM(ICON_SMALL2 as usize), LPARAM(0), SMTO_ABORTIFHUNG, 50, None);
+        let mut res = 0usize;
+        if r.0 != 0 {
+            let _ = SendMessageTimeoutW(h, WM_GETICON, WPARAM(ICON_SMALL2 as usize), LPARAM(0), SMTO_ABORTIFHUNG, 50, Some(&mut res));
+        }
+        if res == 0 {
+            res = GetClassLongPtrW(h, GCLP_HICONSM);
+        }
+        if res == 0 {
+            r = SendMessageTimeoutW(h, WM_GETICON, WPARAM(ICON_BIG as usize), LPARAM(0), SMTO_ABORTIFHUNG, 50, Some(&mut res));
+            let _ = r;
+        }
+        if res == 0 {
+            res = GetClassLongPtrW(h, GCLP_HICON);
+        }
+        (res != 0).then(|| windows::Win32::UI::WindowsAndMessaging::HICON(res as *mut _))
+    }
+}
+
+pub(crate) fn hay_flecha(app: &App) -> bool {
+    !items(app, "flecha").is_empty()
+}
+
+/// Segundos desde ahora hasta "AAAA-MM-DD HH:MM" (hora local). Negativo si ya paso.
+pub(crate) fn segundos_hasta(fecha: &str) -> Option<i64> {
+    let (f, h) = fecha.trim().split_once(' ').unwrap_or((fecha.trim(), "00:00"));
+    let mut p = f.split('-').map(|x| x.parse::<i64>());
+    let (a, m, d) = (p.next()?.ok()?, p.next()?.ok()?, p.next()?.ok()?);
+    let mut q = h.split(':').map(|x| x.parse::<i64>());
+    let (hh, mm) = (q.next().and_then(|x| x.ok()).unwrap_or(0), q.next().and_then(|x| x.ok()).unwrap_or(0));
+    let t = unsafe { GetLocalTime() };
+    let ahora = dias_civil(t.wYear as i64, t.wMonth as i64, t.wDay as i64) * 86400 + t.wHour as i64 * 3600 + t.wMinute as i64 * 60 + t.wSecond as i64;
+    let meta = dias_civil(a, m, d) * 86400 + hh * 3600 + mm * 60;
+    Some(meta - ahora)
+}
+
+fn dias_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn pintar(hwnd: HWND) {
+    APP.with(|a| {
+        let Ok(mut guard) = a.try_borrow_mut() else { return };
+        let Some(app) = guard.as_mut() else { return };
+        let Some(idx) = app.bars.iter().position(|b| b.hwnd == hwnd) else { return };
+        tema::fijar(&app.cfg.barra.estilo);
+        let tm = tema::t();
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetClientRect(hwnd, &mut rc);
+        }
+        let (w, h) = ((rc.right - rc.left).max(1) as u32, (rc.bottom - rc.top).max(1) as u32);
+        if app.bars[idx].surface.is_none() {
+            match Surface::new(&app.gpu, hwnd, w, h) {
+                Ok(s) => app.bars[idx].surface = Some(s),
+                Err(e) => {
+                    config::log(&format!("No se pudo crear la superficie: {e}"));
+                    return;
+                }
+            }
+        }
+        let Some(superficie) = app.bars[idx].surface.as_mut() else { return };
+        if superficie.resize(w, h).is_err() {
+            return;
+        }
+        let tipo = app.bars[idx].panel.clone();
+        let panel = tipo.is_some();
+        let d = app.bars[idx].dpi;
+        if let Some(id) = tipo.as_deref().filter(|t| *t != ID_FLECHA) {
+            let hover = app.bars[idx].hover.clone();
+            let Some(surf) = app.bars[idx].surface.as_ref() else { return };
+            let entrada = if app.cfg.animacion.apertura == "ninguna" { 1.0 } else { app.anim.valor_o(&format!("abrir:{}", hwnd.0 as isize), 1.0) };
+            let zonas = desplegables::dibujar(app, &surf.dc, id, w as f32, h as f32, d, hover.as_deref(), entrada);
+            let _ = surf.present();
+            // Con vidrio (desenfoque de Windows), la ventana se recorta con la forma del panel pegado
+            // para que el desenfoque no asome fuera de las curvas.
+            if desplegables::es_pegado(app, id) && tema::por_id(&app.cfg.barra.estilo).desenfoque {
+                let oreja = desplegables::OREJA * d;
+                let rad = 16.0 * d * tema::t().radio.min(1.4);
+                let f = desplegables::forma_pegada(w as f32 - 2.0 * oreja, h as f32, d, rad, entrada);
+                let pts: Vec<POINT> = desplegables::poligono_pegado(oreja, f).into_iter().map(|(x, y)| POINT { x, y }).collect();
+                unsafe {
+                    let rgn = windows::Win32::Graphics::Gdi::CreatePolygonRgn(&pts, windows::Win32::Graphics::Gdi::WINDING);
+                    let _ = windows::Win32::Graphics::Gdi::SetWindowRgn(hwnd, rgn, true);
+                }
+            }
+            if id.starts_with("app:") {
+                app.apps.miniaturas(hwnd, &zonas);
+            }
+            app.bars[idx].zonas = zonas;
+            return;
+        }
+        let b = app.cfg.barra.clone();
+        let (x0, y0, x1, y1) = if panel {
+            (0.0, 0.0, w as f32, h as f32)
+        } else {
+            let x0 = b.margen_izquierda as f32 * d;
+            let y0 = b.margen_arriba as f32 * d;
+            (x0, y0, w as f32 - b.margen_derecha as f32 * d, y0 + b.alto as f32 * d)
+        };
+
+        // Fuente: la del usuario en Vantel, la del tema en los demas (Neon, Fosforo, etc. dependen de ella).
+        let fuente_barra = if tm.id.starts_with("vantel") { b.fuente.clone() } else { tm.fuente.to_string() };
+        let fmt_txt = text_format(&app.gpu.dwrite, &fuente_barra, b.tamano_fuente * d, tm.negrita_barra).ok();
+        // Texto de la barra en mayusculas en los temas tecnicos.
+        let mostrar = |s: &str| -> String { if tm.mayus { s.to_uppercase() } else { s.to_string() } };
+        // Color base del texto: el del usuario en Vantel, el del tema en los demas.
+        let base_txt = if tm.id.starts_with("vantel") {
+            let (r, g, bl) = config::color(&b.color_texto);
+            rgba(r, g, bl, 1.0)
+        } else {
+            tm.texto
+        };
+        let tinta_b = |a: f32| D2D1_COLOR_F { a, ..base_txt };
+        let mut fmts_ico: std::collections::HashMap<String, windows::Win32::Graphics::DirectWrite::IDWriteTextFormat> = std::collections::HashMap::new();
+        for e in iconos::ESTILOS.iter() {
+            if let Ok(f) = icon_format(&app.gpu, e.id, app.cfg.iconos.tamano * d) {
+                fmts_ico.insert(e.id.to_string(), f);
+            }
+        }
+        let pad = b.relleno as f32 * d;
+        let gap = 5.0 * d;
+        let esp = b.espaciado as f32 * d;
+        let img_tam = (b.alto as f32 * 0.62).max(14.0) * d;
+        let alto_portada = (b.alto as f32 - 6.0).max(14.0) * d;
+        let proporcion = app.cfg.multimedia.ancho_portada.clamp(1.0, 4.0);
+        let ancho_img = |im: &Imagen| -> f32 {
+            match im {
+                Imagen::Portada(..) => alto_portada * proporcion,
+                Imagen::Fondo(..) => 0.0,
+                Imagen::Icono(_) => img_tam,
+                Imagen::Bandeja(..) => img_tam * 0.8,
+            }
+        };
+        let vis_barras = app.cfg.visualizador.barras.clamp(4, 48) as f32;
+        let es_app = |id: &str| id.starts_with("app:");
+        let es_bandeja = |id: &str| id.starts_with("bandeja:");
+        // Las apps van pegadas entre si y con mas aire hacia los otros widgets.
+        let sep = |a: &str, b: &str| -> f32 {
+            match (es_app(a), es_app(b)) {
+                (true, true) => 2.0 * d,
+                (false, false) if es_bandeja(a) && es_bandeja(b) => 2.0 * d,
+                (false, false) => esp,
+                _ => esp + 8.0 * d,
+            }
+        };
+        let ancho = |it: &Item| -> f32 {
+            let mut a = 0.0;
+            if it.visual {
+                return vis_barras * 5.0 * d + pad * 2.0;
+            }
+            if it.id.starts_with("app:") {
+                return img_tam + 14.0 * d;
+            }
+            if es_bandeja(&it.id) {
+                return img_tam * 0.8 + 12.0 * d;
+            }
+            if let Some(im) = &it.imagen {
+                a += ancho_img(im);
+            }
+            let minimo_fondo = if matches!(it.imagen, Some(Imagen::Fondo(..))) { alto_portada * proporcion } else { 0.0 };
+            if let (Some(c), Some(f)) = (it.icono, fmts_ico.get(&it.estilo)) {
+                a += medir_icono(&app.gpu.dwrite, f, &c.to_string());
+            }
+            if !it.texto.is_empty() {
+                if let Some(f) = fmt_txt.as_ref() {
+                    if a > 0.0 {
+                        a += gap;
+                    }
+                    // Ancho fijo: los digitos se miden como "0" para que nada se mueva al cambiar el valor.
+                    let texto = mostrar(&it.texto);
+                    let plantilla: String = texto.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+                    a += medir(&app.gpu.dwrite, f, &plantilla).max(medir(&app.gpu.dwrite, f, &texto));
+                }
+            }
+            (a + pad * 2.0).max(minimo_fondo)
+        };
+
+        // Posiciones de cada elemento.
+        let mut colocados: Vec<(Item, D2D_RECT_F)> = Vec::new();
+        // Rango de elementos de cada zona (para el estilo Islas).
+        let mut rangos: Vec<(usize, usize)> = Vec::new();
+        let (iy0, iy1) = (y0 + 4.0 * d, y1 - 4.0 * d);
+        if panel {
+            let mut x = x0 + 6.0 * d;
+            for it in items(app, "flecha") {
+                let aw = ancho(&it);
+                colocados.push((it, rect(x, iy0, x + aw, iy1)));
+                x += aw + esp;
+            }
+        } else {
+            let mut x = x0 + 6.0 * d;
+            let mut prev: Option<String> = None;
+            let i0 = colocados.len();
+            for it in items(app, "izquierda") {
+                if let Some(p) = &prev {
+                    x += sep(p, &it.id);
+                }
+                let aw = ancho(&it);
+                prev = Some(it.id.clone());
+                colocados.push((it, rect(x, iy0, x + aw, iy1)));
+                x += aw;
+            }
+            rangos.push((i0, colocados.len()));
+            let centro: Vec<Item> = items(app, "centro");
+            let i0 = colocados.len();
+            let total: f32 = centro.iter().map(&ancho).sum::<f32>() + centro.windows(2).map(|w| sep(&w[0].id, &w[1].id)).sum::<f32>();
+            let mut x = (x0 + x1) / 2.0 - total / 2.0;
+            let mut prev: Option<String> = None;
+            for it in centro {
+                if let Some(p) = &prev {
+                    x += sep(p, &it.id);
+                }
+                let aw = ancho(&it);
+                prev = Some(it.id.clone());
+                colocados.push((it, rect(x, iy0, x + aw, iy1)));
+                x += aw;
+            }
+            rangos.push((i0, colocados.len()));
+            let i0 = colocados.len();
+            let mut x = x1 - 6.0 * d;
+            if hay_flecha(app) {
+                let it = Item { id: ID_FLECHA.into(), icono: Some(iconos::glifo(&app.cfg.iconos.estilo, "chevron_abajo")), texto: String::new(), color: tinta_b(0.8), imagen: None, visual: false, estilo: app.cfg.iconos.estilo.clone() };
+                let aw = ancho(&it);
+                colocados.push((it, rect(x - aw, iy0, x, iy1)));
+                x -= aw + esp;
+            }
+            let mut prev: Option<String> = hay_flecha(app).then(|| ID_FLECHA.to_string());
+            if prev.is_some() {
+                x += esp;
+            }
+            for it in items(app, "derecha").into_iter().rev() {
+                if let Some(p) = &prev {
+                    x -= sep(p, &it.id);
+                }
+                let aw = ancho(&it);
+                prev = Some(it.id.clone());
+                colocados.push((it, rect(x - aw, iy0, x, iy1)));
+                x -= aw;
+            }
+            rangos.push((i0, colocados.len()));
+        }
+
+        // Los elementos nunca se achican: asi los iconos no se mueven cuando cambian los numeros.
+        if !panel {
+            let clave_bar = hwnd.0 as isize;
+            let mut ajustes: Vec<(usize, f32)> = Vec::new();
+            for (i, (it, r)) in colocados.iter().enumerate() {
+                if es_app(&it.id) || es_bandeja(&it.id) || it.id == ID_CAPSULA || it.id == ID_ACTUALIZACION {
+                    continue;
+                }
+                let k = format!("{clave_bar}:{}", it.id);
+                let w = r.right - r.left;
+                let m = app.anchos.get(&k).copied().unwrap_or(0.0).max(w);
+                app.anchos.insert(k, m);
+                if m > w {
+                    ajustes.push((i, m - w));
+                }
+            }
+            if !ajustes.is_empty() {
+                // Rearmar posiciones con los anchos guardados.
+                let anchos: Vec<f32> = colocados.iter().map(|(it, r)| app.anchos.get(&format!("{clave_bar}:{}", it.id)).copied().unwrap_or(r.right - r.left)).collect();
+                // La zona de cada elemento sale de `rangos` (como se armo arriba), no del id:
+                // asi ningun elemento queda sin zona y fuera de lugar.
+                let ids: Vec<String> = colocados.iter().map(|(it, _)| it.id.clone()).collect();
+                let (rz_i, rz_c, rz_d) = (rangos[0], rangos[1], rangos[2]);
+                let mut x = x0 + 6.0 * d;
+                let mut prev: Option<usize> = None;
+                for i in rz_i.0..rz_i.1 {
+                    if let Some(p) = prev {
+                        x += sep(&ids[p], &ids[i]);
+                    }
+                    colocados[i].1 = rect(x, iy0, x + anchos[i], iy1);
+                    x += anchos[i];
+                    prev = Some(i);
+                }
+                let idx_c: Vec<usize> = (rz_c.0..rz_c.1).collect();
+                let total: f32 = idx_c.iter().map(|&i| anchos[i]).sum::<f32>() + idx_c.windows(2).map(|w| sep(&ids[w[0]], &ids[w[1]])).sum::<f32>();
+                let mut x = (x0 + x1) / 2.0 - total / 2.0;
+                let mut prev: Option<usize> = None;
+                for &i in &idx_c {
+                    if let Some(p) = prev {
+                        x += sep(&ids[p], &ids[i]);
+                    }
+                    colocados[i].1 = rect(x, iy0, x + anchos[i], iy1);
+                    x += anchos[i];
+                    prev = Some(i);
+                }
+                let mut x = x1 - 6.0 * d;
+                let mut prev: Option<usize> = None;
+                for i in rz_d.0..rz_d.1 {
+                    if let Some(p) = prev {
+                        x -= sep(&ids[p], &ids[i]);
+                    }
+                    colocados[i].1 = rect(x - anchos[i], iy0, x, iy1);
+                    x -= anchos[i];
+                    prev = Some(i);
+                }
+            }
+            // El bloque del centro se corre para no pisar los lados (si cabe entre ellos).
+            if rangos.len() == 3 {
+                let (rz_i, rz_c, rz_d) = (rangos[0], rangos[1], rangos[2]);
+                if rz_c.1 > rz_c.0 {
+                    let fin_izq = colocados[rz_i.0..rz_i.1].iter().map(|(_, r)| r.right).fold(x0, f32::max);
+                    let ini_der = colocados[rz_d.0..rz_d.1].iter().map(|(_, r)| r.left).fold(x1, f32::min);
+                    let c_ini = colocados[rz_c.0].1.left;
+                    let c_fin = colocados[rz_c.1 - 1].1.right;
+                    let (min_x, max_x) = (fin_izq + esp, ini_der - esp - (c_fin - c_ini));
+                    let nuevo = if max_x < min_x { min_x } else { c_ini.clamp(min_x, max_x) };
+                    let dx = nuevo - c_ini;
+                    if dx.abs() > 0.01 {
+                        for (_, r) in &mut colocados[rz_c.0..rz_c.1] {
+                            r.left += dx;
+                            r.right += dx;
+                        }
+                    }
+                }
+            }
+        }
+        // Mapas de bits de caratulas e iconos de ventanas (se crean una vez por barra).
+        {
+            let bar = &mut app.bars[idx];
+            let Some(dc) = bar.surface.as_ref().map(|s| s.dc.clone()) else { return };
+            if bar.imagenes.len() > 40 {
+                bar.imagenes.clear();
+            }
+            for (it, _) in &colocados {
+                match &it.imagen {
+                    Some(Imagen::Portada(k, datos)) | Some(Imagen::Fondo(k, datos)) => {
+                        let key = format!("p:{k}");
+                        if !bar.imagenes.contains_key(&key) {
+                            if let Some(bm) = render::bitmap_bytes(&dc, datos) {
+                                bar.imagenes.insert(key, bm);
+                            }
+                        }
+                    }
+                    Some(Imagen::Bandeja(k, ver, hicon)) => {
+                        let key = format!("b:{k}:{ver}");
+                        if !bar.imagenes.contains_key(&key) {
+                            if let Some(bm) = render::bitmap_icono(&dc, HICON(*hicon as *mut _)) {
+                                bar.imagenes.insert(key, bm);
+                            }
+                        }
+                    }
+                    Some(Imagen::Icono(h)) => {
+                        let key = format!("i:{h}");
+                        let ya_fallo = SIN_ICONO.with(|s| s.borrow().contains(&key));
+                        if !bar.imagenes.contains_key(&key) && !ya_fallo {
+                            // Primero el icono de la ventana; si no da (apps de la Store), el del ejecutable real.
+                            let bm = icono_ventana(HWND(*h as *mut _))
+                                .and_then(|ic| render::bitmap_icono(&dc, ic))
+                                .or_else(|| apps::ruta_ventana(*h).and_then(|r| portapapeles::icono_archivo(&dc, &r)));
+                            match bm {
+                                Some(bm) => {
+                                    bar.imagenes.insert(key, bm);
+                                }
+                                None => SIN_ICONO.with(|s| {
+                                    // Se recuerda el fallo para no reintentar en cada cuadro.
+                                    let mut s = s.borrow_mut();
+                                    if s.len() > 200 {
+                                        s.clear();
+                                    }
+                                    s.insert(key);
+                                }),
+                            }
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+        let vis = app.vis.clone();
+        let hover = app.bars[idx].hover.clone();
+        let (r, g, bl, op) = if tm.id.starts_with("vantel") {
+            let (r, g, bl) = config::color(&b.color);
+            (r, g, bl, if panel { b.opacidad.max(0.95) } else { b.opacidad.clamp(0.0, 1.0) })
+        } else {
+            (tm.barra.r, tm.barra.g, tm.barra.b, if panel { tm.barra.a.max(0.95) } else { tm.barra.a })
+        };
+        let Some(surf) = app.bars[idx].surface.as_ref() else { return };
+        unsafe {
+            let dc = &surf.dc;
+            dc.BeginDraw();
+            dc.Clear(Some(&rgba(0.0, 0.0, 0.0, 0.0)));
+            // Fuera de Vantel, si el usuario no fijo radio, se parte de 8 px para que el radio del tema se note.
+            let radio = if panel {
+                10.0 * d
+            } else if tm.id.starts_with("vantel") || b.radio > 0.0 {
+                b.radio * d
+            } else {
+                8.0 * d
+            };
+            let fondo = rgba(r * op, g * op, bl * op, op);
+            let pintar_rr = |rr: D2D_RECT_F, rad: f32, c: D2D1_COLOR_F| {
+                if let Ok(br) = crate::render::pincel(dc, &c) {
+                    dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rr, radiusX: rad, radiusY: rad }, &br);
+                }
+            };
+            let borde_rr = |rr: D2D_RECT_F, rad: f32, c: D2D1_COLOR_F| {
+                if let Ok(br) = crate::render::pincel(dc, &c) {
+                    let g = (tm.grosor * d).round().max(1.0);
+                    dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(rr.left + g / 2.0, rr.top + g / 2.0, rr.right - g / 2.0, rr.bottom - g / 2.0), radiusX: rad, radiusY: rad }, &br, g, None);
+                }
+            };
+            // Sombra dura (neo brutalista): el mismo bloque en tinta, corrido abajo a la derecha.
+            let sombra_dura = |rr: D2D_RECT_F, rad: f32| {
+                if tm.sombra_dura {
+                    let o = (3.0 * d).round();
+                    pintar_rr(rect(rr.left + o, rr.top + o, rr.right + o, rr.bottom + o), rad, D2D1_COLOR_F { a: 1.0, ..tm.texto });
+                }
+            };
+            // Brillo suave arriba: un degradado continuo que se desvanece hacia abajo, sin cortes.
+            let brillo = |rr: D2D_RECT_F, rad: f32, fuerza: f32| {
+                use windows::core::Interface;
+                use windows::Win32::Graphics::Direct2D::Common::{D2D1_GRADIENT_STOP, D2D_POINT_2F};
+                use windows::Win32::Graphics::Direct2D::*;
+                let Ok(rt) = dc.cast::<ID2D1RenderTarget>() else { return };
+                let paradas = [
+                    D2D1_GRADIENT_STOP { position: 0.0, color: rgba(1.0, 1.0, 1.0, fuerza) },
+                    D2D1_GRADIENT_STOP { position: 0.6, color: rgba(1.0, 1.0, 1.0, fuerza * 0.25) },
+                    D2D1_GRADIENT_STOP { position: 1.0, color: rgba(1.0, 1.0, 1.0, 0.0) },
+                ];
+                let Ok(col) = rt.CreateGradientStopCollection(&paradas, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return };
+                let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: D2D_POINT_2F { x: 0.0, y: rr.top }, endPoint: D2D_POINT_2F { x: 0.0, y: rr.bottom } };
+                if let Ok(g) = rt.CreateLinearGradientBrush(&props, None, &col) {
+                    dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rr, radiusX: rad, radiusY: rad }, &g);
+                }
+            };
+            // Bisel de Windows clasico sobre un rectangulo en pixeles.
+            let bisel = |rr: D2D_RECT_F| {
+                let p = 1.0f32.max(d.round());
+                let lin = |x0: f32, y0: f32, x1: f32, y1: f32, c: D2D1_COLOR_F| {
+                    if let Ok(br) = crate::render::pincel(dc, &c) {
+                        dc.FillRectangle(&rect(x0.round(), y0.round(), x1.round(), y1.round()), &br);
+                    }
+                };
+                lin(rr.left, rr.top, rr.right, rr.top + p, rgba(1.0, 1.0, 1.0, 1.0));
+                lin(rr.left, rr.top, rr.left + p, rr.bottom, rgba(1.0, 1.0, 1.0, 1.0));
+                lin(rr.left, rr.bottom - p, rr.right, rr.bottom, rgba(0.0, 0.0, 0.0, 1.0));
+                lin(rr.right - p, rr.top, rr.right, rr.bottom, rgba(0.0, 0.0, 0.0, 1.0));
+                lin(rr.left + p, rr.bottom - 2.0 * p, rr.right - p, rr.bottom - p, rgba(0.5, 0.5, 0.5, 1.0));
+                lin(rr.right - 2.0 * p, rr.top + p, rr.right - p, rr.bottom - p, rgba(0.5, 0.5, 0.5, 1.0));
+            };
+            let radio = radio * tm.radio.min(1.6);
+            // Radio de una pastilla (widget o grupo de apps); el hover usa el mismo para calzar.
+            let rad_pastilla = |rr: D2D_RECT_F| ((rr.bottom - rr.top) / 2.0).min(radio);
+            let borde_tema = |rr: D2D_RECT_F, rad: f32| match tm.barra_borde {
+                tema::Borde::Color(c) => borde_rr(rr, rad, c),
+                tema::Borde::Hype => {
+                    if let Some(g) = render::pincel_hype(dc, rr, 0.10) {
+                        for k in 1..=2 {
+                            let e = k as f32 * 1.5 * d;
+                            dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(rr.left - e, rr.top - e, rr.right + e, rr.bottom + e), radiusX: rad + e, radiusY: rad + e }, &g, 1.5 * d, None);
+                        }
+                    }
+                    if let Some(g) = render::pincel_hype(dc, rr, 0.93) {
+                        let t = 2.0 * d;
+                        dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(rr.left + t / 2.0, rr.top + t / 2.0, rr.right - t / 2.0, rr.bottom - t / 2.0), radiusX: rad, radiusY: rad }, &g, t, None);
+                    }
+                }
+                tema::Borde::Bisel => bisel(rr),
+                tema::Borde::Ninguno => {}
+            };
+            if panel {
+                pintar_rr(rect(x0, y0, x1, y1), radio, fondo);
+            } else {
+                match tm.modulo {
+                    tema::Modulo::Islas => {
+                        for (zi, &(a, e)) in rangos.iter().enumerate() {
+                            if a >= e {
+                                continue;
+                            }
+                            let l = colocados[a..e].iter().map(|(_, r)| r.left).fold(f32::MAX, f32::min) - 8.0 * d;
+                            let rt = colocados[a..e].iter().map(|(_, r)| r.right).fold(f32::MIN, f32::max) + 8.0 * d;
+                            if tm.sombra_dura {
+                                // Bruto: bloque con sombra dura (sube medio corrimiento para que la sombra quepa abajo)
+                                // y la isla del centro en el color de acento.
+                                // La isla ocupa todo el alto (los iconos no quedan bajo el borde grueso);
+                                // la sombra dura se ve a la derecha y abajo hasta donde da la ventana.
+                                let cap = rect(l, y0, rt, y1);
+                                let rad = radio.min((cap.bottom - cap.top) / 2.0);
+                                sombra_dura(cap, rad);
+                                pintar_rr(cap, rad, if zi == 1 { D2D1_COLOR_F { a: 1.0, ..tm.acento } } else { fondo });
+                                borde_tema(cap, rad);
+                                continue;
+                            }
+                            let cap = rect(l, y0 + 1.0 * d, rt, y1 - 1.0 * d);
+                            let rad = radio.min((cap.bottom - cap.top) / 2.0);
+                            for k in 1..=3 {
+                                let e = k as f32 * 1.2 * d;
+                                // La sombra no pasa del borde de la ventana (si no, se ve cortada abajo).
+                                let abajo = (cap.bottom + e + 1.5 * d).min(h as f32);
+                                pintar_rr(rect(cap.left - e, cap.top - e + 1.5 * d, cap.right + e, abajo), rad + e, rgba(0.0, 0.0, 0.0, 0.06));
+                            }
+                            pintar_rr(cap, rad, fondo);
+                            brillo(cap, rad, 0.05);
+                            borde_tema(cap, rad);
+                        }
+                    }
+                    // Las pastillas se dibujan una por widget mas abajo, junto a cada elemento.
+                    tema::Modulo::Pastillas => {}
+                    tema::Modulo::Barra => {
+                        let rr = rect(x0, y0, x1, y1);
+                        pintar_rr(rr, radio, fondo);
+                        if !tm.clasico {
+                            brillo(rr, radio, if tm.desenfoque { 0.1 } else { 0.05 });
+                        }
+                        // Sin borde en ningun lado (pedido del autor 03/12): primero se quito
+                        // el de abajo porque se veia como una linea que separaba la barra de los
+                        // paneles pegados; despues pidio quitar tambien arriba y los lados.
+                        match tm.barra_borde {
+                            tema::Borde::Color(_) => {}
+                            _ => borde_tema(rr, radio),
+                        }
+                        if tm.barrido {
+                            // Lineas de barrido CRT: estaticas, sin repintados extra.
+                            if let Ok(lb) = crate::render::pincel(dc, &rgba(0.0, 0.0, 0.0, 0.22)) {
+                                let paso = (3.0 * d).round().max(2.0);
+                                let mut yy = y0.round() + 1.0;
+                                while yy < y1 {
+                                    dc.FillRectangle(&rect(x0, yy, x1, yy + 1.0), &lb);
+                                    yy += paso;
+                                }
+                            }
+                        }
+                        // Sin la linea de brillo inferior: con paneles pegados se leia como un
+                        // corte en la union y al usuario no le gustaba (pedido del autor 03/12).
+                    }
+                }
+            }
+            if panel {
+                if let Ok(borde) = crate::render::pincel(dc, &tinta_b(0.12)) {
+                    dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5), radiusX: radio, radiusY: radio }, &borde, 1.0, None);
+                }
+            }
+            // Bloque de apps: un fondo comun detras de cada grupo seguido.
+            let mut i = 0;
+            while i < colocados.len() {
+                if !es_app(&colocados[i].0.id) {
+                    i += 1;
+                    continue;
+                }
+                let (mut l, mut r_) = (colocados[i].1.left, colocados[i].1.right);
+                while i < colocados.len() && es_app(&colocados[i].0.id) {
+                    l = l.min(colocados[i].1.left);
+                    r_ = r_.max(colocados[i].1.right);
+                    i += 1;
+                }
+                let grupo = rect(l - 3.0 * d, iy0, r_ + 3.0 * d, iy1);
+                if !panel && tm.modulo == tema::Modulo::Pastillas {
+                    // En Pastillas el grupo de apps lleva su propia pastilla, igual que los demas widgets.
+                    let rad = rad_pastilla(grupo);
+                    sombra_dura(grupo, rad);
+                    pintar_rr(grupo, rad, fondo);
+                    if let tema::Borde::Color(c) = tm.barra_borde {
+                        borde_rr(grupo, rad, c);
+                    }
+                } else if let Ok(fb) = crate::render::pincel(dc, &tinta_b(0.06)) {
+                    let ra = (9.0 * d * tm.radio.min(1.6)).min((iy1 - iy0) / 2.0);
+                    dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: grupo, radiusX: ra, radiusY: ra }, &fb);
+                }
+            }
+            for (it, rr) in &colocados {
+                if es_app(&it.id) {
+                    // Indicador bajo el icono: verde y ancho en la app activa, punto tenue en las demas.
+                    let cx = (rr.left + rr.right) / 2.0;
+                    let activa = (it.color.r - tm.acento.r).abs() < 0.01 && (it.color.g - tm.acento.g).abs() < 0.01 && (it.color.b - tm.acento.b).abs() < 0.01;
+                    let (w_ind, col) = if activa { (12.0 * d, tm.acento) } else { (4.0 * d, tinta_b(0.35)) };
+                    if let Ok(ib) = crate::render::pincel(dc, &col) {
+                        dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(cx - w_ind / 2.0, rr.bottom - 3.5 * d, cx + w_ind / 2.0, rr.bottom - 1.0 * d), radiusX: 1.2 * d, radiusY: 1.2 * d }, &ib);
+                    }
+                }
+                if !panel && tm.modulo == tema::Modulo::Pastillas && !es_app(&it.id) {
+                    let rad = rad_pastilla(*rr);
+                    sombra_dura(*rr, rad);
+                    pintar_rr(*rr, rad, fondo);
+                    if let tema::Borde::Color(c) = tm.barra_borde {
+                        borde_rr(*rr, rad, c);
+                    }
+                }
+                if it.id == ID_CAPSULA {
+                    let ent = app.anim.valor_o(ID_CAPSULA, 1.0);
+                    let enc = (1.0 - ent) * 4.0 * d;
+                    let pr = rect(rr.left + enc, rr.top + enc * 0.5, rr.right - enc, rr.bottom - enc * 0.5);
+                    let rad = ((pr.bottom - pr.top) / 2.0).min(radio.max(6.0 * d) + 4.0 * d);
+                    if tm.sombra_dura {
+                        sombra_dura(pr, rad);
+                        pintar_rr(pr, rad, D2D1_COLOR_F { a: 1.0, ..tm.acento2 });
+                        borde_rr(pr, rad, D2D1_COLOR_F { a: 1.0, ..tm.texto });
+                    } else {
+                        pintar_rr(pr, rad, D2D1_COLOR_F { a: 0.2 * ent, ..tm.acento });
+                        borde_rr(pr, rad, D2D1_COLOR_F { a: 0.55 * ent, ..tm.acento });
+                    }
+                    // Lo que le queda: una linea fina abajo que se acorta.
+                    if let Some((_, avance)) = notificaciones::capsula(app.cfg.notificaciones.segundos) {
+                        let ancho_l = (pr.right - pr.left - 2.0 * rad) * (1.0 - avance);
+                        if ancho_l > 1.0 {
+                            pintar_rr(rect(pr.left + rad, pr.bottom - 2.5 * d, pr.left + rad + ancho_l, pr.bottom - 1.0 * d), 0.75 * d, D2D1_COLOR_F { a: 0.7 * ent, ..tm.acento });
+                        }
+                    }
+                }
+                // Pastilla al pasar el mouse: aparece y se va suavemente, y crece un poco al aparecer.
+                let hv = app.anim.valor(&it.id).max(if hover.as_deref() == Some(it.id.as_str()) && app.anim.valor_o(&it.id, -1.0) < 0.0 { 1.0 } else { 0.0 });
+                if hv > 0.01 {
+                    // Visible en cualquier tema: tinta del texto encima del fondo (clara en oscuros, oscura en claros).
+                    let enc = (1.0 - hv) * 3.0 * d;
+                    // En Bruto el relleno va por dentro del borde grueso para no taparlo.
+                    let g = if tm.superficie == tema::Superficie::Bruta { tm.grosor * d } else { 0.0 };
+                    let pr = rect(rr.left + enc + g, rr.top + enc * 0.6 + g, rr.right - enc - g, rr.bottom - enc * 0.6 - g);
+                    let rh = if !panel && tm.modulo == tema::Modulo::Pastillas && !es_app(&it.id) {
+                        // Calza con la curva de la pastilla de fondo.
+                        (rad_pastilla(*rr) - enc * 0.6).max(0.0)
+                    } else {
+                        (7.0 * d * tm.radio.min(1.6)).min((pr.bottom - pr.top) / 2.0)
+                    };
+                    let (relleno, linea) = match tm.superficie {
+                        tema::Superficie::Contorno => (D2D1_COLOR_F { a: 0.10 * hv, ..tm.acento }, D2D1_COLOR_F { a: 0.45 * hv, ..tm.acento }),
+                        tema::Superficie::Tonal => (D2D1_COLOR_F { a: 0.16 * hv, ..tm.acento }, D2D1_COLOR_F { a: 0.0, ..tm.acento }),
+                        // Bruto: el bloque se pinta entero de acento, sin transparencias tibias.
+                        tema::Superficie::Bruta => (D2D1_COLOR_F { a: 0.9 * hv, ..tm.acento2 }, D2D1_COLOR_F { a: 0.0, ..tm.acento2 }),
+                        _ => (tinta_b((if tm.claro { 0.08 } else { 0.10 }) * hv), tinta_b(0.08 * hv)),
+                    };
+                    if let Ok(hb) = crate::render::pincel(dc, &relleno) {
+                        dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: pr, radiusX: rh, radiusY: rh }, &hb);
+                    }
+                    if linea.a > 0.001 {
+                        if let Ok(hb) = crate::render::pincel(dc, &linea) {
+                            dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(pr.left + 0.5, pr.top + 0.5, pr.right - 0.5, pr.bottom - 0.5), radiusX: rh, radiusY: rh }, &hb, 1.0, None);
+                        }
+                    }
+                }
+                let mut x = rr.left + pad;
+                if it.visual {
+                    let n = vis_barras as usize;
+                    let alto = rr.bottom - rr.top - 8.0 * d;
+                    if let Ok(br) = crate::render::pincel(dc, &it.color) {
+                        for i in 0..n {
+                            let v = vis.get(i).copied().unwrap_or(0.0).clamp(0.04, 1.0);
+                            let hh = alto * v;
+                            let cx = x + i as f32 * 5.0 * d;
+                            let cy = (rr.top + rr.bottom) / 2.0;
+                            dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(cx, cy - hh / 2.0, cx + 3.0 * d, cy + hh / 2.0), radiusX: 1.5 * d, radiusY: 1.5 * d }, &br);
+                        }
+                    }
+                    continue;
+                }
+                if let Some(Imagen::Fondo(k, _)) = &it.imagen {
+                    if let Some(bm) = app.bars[idx].imagenes.get(&format!("p:{k}")) {
+                        let op_img = app.cfg.multimedia.opacidad_portada;
+                        render::dibujar_portada_fondo(dc, bm, *rr, 6.0 * d, op_img, rgba(r * op, g * op, bl * op, op));
+                    }
+                }
+                if let Some(im) = it.imagen.as_ref().filter(|im| !matches!(im, Imagen::Fondo(..))) {
+                    let key = match im {
+                        Imagen::Portada(k, _) | Imagen::Fondo(k, _) => format!("p:{k}"),
+                        Imagen::Icono(h) => format!("i:{h}"),
+                        Imagen::Bandeja(k, ver, _) => format!("b:{k}:{ver}"),
+                    };
+                    let cy = (rr.top + rr.bottom) / 2.0;
+                    let (iw, ih) = match im {
+                        Imagen::Portada(..) | Imagen::Fondo(..) => (alto_portada * proporcion, alto_portada),
+                        Imagen::Icono(_) => (img_tam, img_tam),
+                        Imagen::Bandeja(..) => (img_tam * 0.8, img_tam * 0.8),
+                    };
+                    if let Some(bm) = app.bars[idx].imagenes.get(&key) {
+                        let radio_img = if matches!(im, Imagen::Portada(..)) { 5.0 * d } else { 0.0 };
+                        render::dibujar_imagen(dc, bm, rect(x, cy - ih / 2.0, x + iw, cy + ih / 2.0), radio_img);
+                    } else if let (Imagen::Icono(_), Some(f)) = (im, fmts_ico.get(&it.estilo)) {
+                        // Sin icono propio: un icono generico de ventana en vez de un hueco vacio.
+                        let s = iconos::glifo(&it.estilo, "ventana").to_string();
+                        render::draw_icono(dc, &app.gpu.dwrite, f, &s, rect(x, cy - ih / 2.0, x + iw, cy + ih / 2.0), it.color);
+                    }
+                    x += iw + if it.texto.is_empty() { 0.0 } else { gap };
+                }
+                if let (Some(c), Some(f)) = (it.icono, fmts_ico.get(&it.estilo)) {
+                    let s = c.to_string();
+                    let iw = medir_icono(&app.gpu.dwrite, f, &s);
+                    // Logo de Inicio: gira un cuarto de vuelta y crece mientras el menu esta abierto
+                    // (y una vez al arrancar Vantel, como presentacion).
+                    // La flecha de Desbordamiento apunta a la derecha cerrada y gira hacia abajo al abrirse.
+                    let (angulo, esc) = if it.id == "inicio" {
+                        let g = app.anim.valor_o("logo_inicio", 0.0);
+                        (-g * std::f32::consts::FRAC_PI_2, 1.0 + 0.18 * g)
+                    } else if it.id == ID_FLECHA {
+                        (-(1.0 - app.anim.valor_o(CLAVE_FLECHA, 0.0)) * std::f32::consts::FRAC_PI_2, 1.0)
+                    } else {
+                        (0.0, 1.0)
+                    };
+                    let girar = angulo.abs() > 0.001 || (esc - 1.0).abs() > 0.001;
+                    if girar {
+                        let (cx, cy) = (x + iw / 2.0, (rr.top + rr.bottom) / 2.0);
+                        let (sn, cs) = angulo.sin_cos();
+                        let m = windows::Foundation::Numerics::Matrix3x2 { M11: esc * cs, M12: esc * sn, M21: -esc * sn, M22: esc * cs, M31: cx - esc * (cs * cx - sn * cy), M32: cy - esc * (sn * cx + cs * cy) };
+                        dc.SetTransform(&m);
+                    }
+                    render::draw_icono(dc, &app.gpu.dwrite, f, &s, rect(x, rr.top, x + iw, rr.bottom), it.color);
+                    if girar {
+                        dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 });
+                    }
+                    x += iw + gap;
+                }
+                if !it.texto.is_empty() {
+                    if let Some(f) = fmt_txt.as_ref() {
+                        let col = if it.id == "reloj" { it.color } else { tinta_b(0.92) };
+                        draw_text(dc, f, &mostrar(&it.texto), rect(x, rr.top, rr.right, rr.bottom), col, DWRITE_TEXT_ALIGNMENT_LEADING);
+                    }
+                }
+            }
+            let _ = dc.EndDraw(None, None);
+        }
+        let _ = surf.present();
+        app.bars[idx].zonas = colocados.into_iter().map(|(it, r)| (it.id, r)).collect();
+    });
+}
+
+/// Firma de lo que muestra la barra: si no cambio, no hace falta redibujarla.
+fn firma_barra(app: &App) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for zona in ["flecha", "izquierda", "centro", "derecha"] {
+        zona.hash(&mut h);
+        for it in items(app, zona) {
+            it.id.hash(&mut h);
+            it.icono.hash(&mut h);
+            it.texto.hash(&mut h);
+            it.visual.hash(&mut h);
+            it.estilo.hash(&mut h);
+            for c in [it.color.r, it.color.g, it.color.b, it.color.a] {
+                c.to_bits().hash(&mut h);
+            }
+            match &it.imagen {
+                Some(Imagen::Portada(k, _)) | Some(Imagen::Fondo(k, _)) => k.hash(&mut h),
+                Some(Imagen::Icono(i)) => i.hash(&mut h),
+                Some(Imagen::Bandeja(k, ver, _)) => {
+                    k.hash(&mut h);
+                    ver.hash(&mut h);
+                }
+                None => 0u8.hash(&mut h),
+            }
+        }
+    }
+    h.finish()
+}
+
+/// Repintado del reloj de cada segundo: los paneles abiertos siempre, las barras solo si cambio algo.
+fn pintar_si_cambia() {
+    let (cambio, paneles, barras) = con_app(|a| {
+        let f = firma_barra(a);
+        let c = f != a.firma_barra;
+        a.firma_barra = f;
+        let p: Vec<HWND> = a.bars.iter().filter(|b| b.panel.is_some()).map(|b| b.hwnd).collect();
+        let b: Vec<HWND> = a.bars.iter().filter(|b| b.panel.is_none()).map(|b| b.hwnd).collect();
+        (c, p, b)
+    })
+    .unwrap_or((true, vec![], vec![]));
+    for h in paneles {
+        pintar(h);
+    }
+    if cambio {
+        for h in barras {
+            pintar(h);
+        }
+    }
+}
+
+/// Capsula de notificacion: si llego una nueva entra con animacion; mientras se ve, la barra se
+/// redibuja cada segundo para que la linea de tiempo avance.
+fn revisar_capsula() {
+    static ULTIMA: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let actual = con_app(|a| {
+        let c = &a.cfg.notificaciones;
+        (c.capsula && !notificaciones::no_molestar(c.no_molestar)).then(|| notificaciones::capsula(c.segundos).map(|(n, _)| n.id)).flatten()
+    })
+    .flatten();
+    let Some(id) = actual else {
+        // Paso su tiempo (o se cerro): el aviso se recoge hacia la barra.
+        if let Some(h) = toast_hwnd() {
+            cerrar_toast(h);
+        }
+        return;
+    };
+    if ULTIMA.swap(id, std::sync::atomic::Ordering::Relaxed) != id {
+        if let Some(c) = con_app(|a| a.cfg.notificaciones.clone()) {
+            notificaciones::sonar(&c);
+        }
+        abrir_toast();
+    } else if let Some(h) = toast_hwnd() {
+        // La linea de tiempo del aviso avanza.
+        pintar(h);
+    }
+}
+
+/// Ventana del aviso, si esta a la vista (no cuenta la que se esta recogiendo).
+fn toast_hwnd() -> Option<HWND> {
+    con_app(|a| a.bars.iter().find(|b| b.panel.as_deref() == Some(ID_TOAST) && !b.cerrando).map(|b| b.hwnd)).flatten()
+}
+
+/// Muestra el aviso: sale de la barra debajo del reloj (o a la derecha si no hay reloj), con
+/// la misma animacion que los desplegables. Si ya habia uno, se actualiza su contenido.
+fn abrir_toast() {
+    if let Some(h) = toast_hwnd() {
+        pintar(h);
+        return;
+    }
+    let datos = con_app(|a| {
+        let b = a.bars.iter().find(|b| b.panel.is_none() && b.zonas.iter().any(|(z, _)| z == "reloj")).or_else(|| a.bars.iter().find(|b| b.panel.is_none()))?;
+        let d = b.dpi;
+        let (w, h) = desplegables::tamano(a, ID_TOAST, d);
+        let mut wr = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(b.hwnd, &mut wr);
+        }
+        let m = b.monitor;
+        let x = match b.zonas.iter().find(|(z, _)| z == "reloj") {
+            Some((_, r)) => wr.left as f32 + (r.left + r.right) / 2.0 - w / 2.0,
+            None => m.right as f32 - w - 12.0 * d,
+        };
+        let x = x.clamp(m.left as f32 + 6.0 * d, m.right as f32 - w - 6.0 * d);
+        let pegado = desplegables::es_pegado(a, ID_TOAST);
+        let oreja = if pegado { desplegables::OREJA * d } else { 0.0 };
+        let x = if pegado { limitar_pegado(a, &wr, x, w, oreja, d) } else { x };
+        let y = wr.top as f32 + (a.cfg.barra.margen_arriba + a.cfg.barra.alto) as f32 * d + if pegado { 0.0 } else { 6.0 * d };
+        Some(((x - oreja) as i32, y as i32, (w + 2.0 * oreja) as i32, h as i32, d, m))
+    })
+    .flatten();
+    let Some((x, y, w, h, d, m)) = datos else { return };
+    let Some(hwnd) = nueva_ventana(x, y, w, h, true) else { return };
+    con_app(|a| a.bars.push(Bar { hwnd, monitor: m, dpi: d, surface: None, appbar: false, panel: Some(ID_TOAST.into()), zonas: Vec::new(), hover: None, imagenes: Default::default(), oculta: false, cerrando: false }));
+    if con_app(|a| tema::por_id(&a.cfg.barra.estilo).desenfoque).unwrap_or(false) {
+        render::desenfoque(hwnd, true);
+    }
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        // La linea de tiempo del aviso baja de forma continua (unas 30 veces por segundo).
+        SetTimer(hwnd, TIMER_TOAST, 33, None);
+    }
+    con_app(|a| {
+        let ms = a.cfg.animacion.ms_abrir();
+        a.anim.tramo(&format!("abrir:{}", hwnd.0 as isize), Some(0.0), 1.0, ms, anim::Curva::Posar);
+    });
+    animar_panel(hwnd);
+    pintar(hwnd);
+}
+
+/// El aviso se recoge hacia la barra y despues se destruye.
+fn cerrar_toast(h: HWND) {
+    let animado = con_app(|a| {
+        if a.cfg.animacion.apertura == "ninguna" {
+            return false;
+        }
+        let ms = a.cfg.animacion.ms_cerrar();
+        a.anim.tramo(&format!("abrir:{}", h.0 as isize), None, 0.0, ms, anim::Curva::Despegar);
+        if let Some(b) = a.bars.iter_mut().find(|b| b.hwnd == h) {
+            b.cerrando = true;
+        }
+        true
+    })
+    .unwrap_or(false);
+    if animado {
+        animar_panel(h);
+    } else {
+        destruir_panel(h);
+    }
+}
+
+/// La bandeja del sistema cambio: se redibuja la barra y, si esta abierto, el panel de la flecha.
+pub(crate) fn bandeja_cambio() {
+    if panel_id().as_deref() == Some(ID_FLECHA) {
+        ajustar_panel();
+    }
+    pintar_todo();
+}
+
+fn pintar_todo() {
+    let hwnds: Vec<HWND> = con_app(|a| a.bars.iter().map(|b| b.hwnd).collect()).unwrap_or_default();
+    for h in hwnds {
+        pintar(h);
+    }
+}
+
+/// Recarga la configuracion si el archivo cambio.
+fn revisar_config() {
+    let nuevo = config::modificado();
+    if con_app(|a| a.cfg_mtime == nuevo).unwrap_or(true) {
+        return;
+    }
+    let cfg = config::cargar();
+    // Lo que cambia el tamano de los widgets. Si solo cambio un color, los anchos se mantienen
+    // y la barra no salta.
+    let firma = |c: &Config| {
+        let b = &c.barra;
+        format!(
+            "{}|{}|{}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}",
+            b.fuente, b.tamano_fuente, b.relleno, b.espaciado, b.alto, b.margen_izquierda, b.margen_derecha, c.iconos.tamano, c.iconos.estilo, c.widgets, c.reloj, b.estilo
+        )
+    };
+    let tamanos_iguales = con_app(|a| firma(&a.cfg) == firma(&cfg)).unwrap_or(false);
+    let rehacer = con_app(|a| {
+        if !tamanos_iguales {
+            a.anchos.clear();
+        }
+        a.clima.ubicar(lugar(&cfg));
+        // Si cambia lo que define el espacio reservado, la ventana se recrea entera (hwnd
+        // nuevo): Windows no cambia la reserva de una ventana ya registrada, ni con SETPOS
+        // ni quitando y registrando de nuevo (03/12/2026, medido en vivo en este PC).
+        let (vb, nb) = (&a.cfg.barra, &cfg.barra);
+        let r = vb.todos_los_monitores != nb.todos_los_monitores
+            || (nb.reservar_espacio
+                && (vb.alto != nb.alto || vb.margen_arriba != nb.margen_arriba || vb.margen_abajo != nb.margen_abajo || vb.ajuste_reserva != nb.ajuste_reserva || !vb.reservar_espacio));
+        a.cfg = cfg;
+        a.cfg_mtime = nuevo;
+        r
+    })
+    .unwrap_or(false);
+    // El dock se crea, se mueve o se quita segun la barra de tareas en la config.
+    dock::sincronizar();
+    menu_inicio::sincronizar();
+    // Fondo de pantalla: solo cambia algo si cambio su configuracion.
+    if let Some(f) = con_app(|a| a.cfg.fondos.clone()) {
+        fondos::aplicar(&f);
+    }
+    // La bandeja solo escucha los iconos de las apps mientras su widget esta activo.
+    if app_bandeja_activa() {
+        bandeja::iniciar();
+    } else {
+        bandeja::detener();
+    }
+    // La config nueva re-arma los reparos de reserva rendidos.
+    REPAROS_RESERVA.with(|v| v.borrow_mut().clear());
+    if rehacer {
+        destruir_todo();
+        crear_barras();
+        return;
+    }
+    let hwnds: Vec<HWND> = con_app(|a| a.bars.iter().filter(|b| b.panel.is_none()).map(|b| b.hwnd).collect()).unwrap_or_default();
+    for h in hwnds {
+        aplicar_geometria(h);
+    }
+    ajustar_panel();
+    pintar_todo();
+}
+
+fn zona_en(hwnd: HWND, lp: LPARAM) -> Option<String> {
+    let x = (lp.0 & 0xFFFF) as i16 as f32;
+    let y = ((lp.0 >> 16) & 0xFFFF) as i16 as f32;
+    con_app(|a| {
+        a.bars.iter().find(|b| b.hwnd == hwnd).and_then(|b| b.zonas.iter().find(|(_, r)| x >= r.left && x <= r.right && y >= r.top && y <= r.bottom).map(|(id, _)| id.clone()))
+    })
+    .flatten()
+}
+
+/// Posicion horizontal del cursor (0 a 1) dentro de la zona `id` de la ventana.
+fn fraccion(hwnd: HWND, id: &str) -> f32 {
+    let mut pt = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut pt);
+        let _ = ScreenToClient(hwnd, &mut pt);
+    }
+    con_app(|a| {
+        a.bars.iter().find(|b| b.hwnd == hwnd).and_then(|b| b.zonas.iter().find(|(z, _)| z == id)).map(|(_, r)| ((pt.x as f32 - r.left) / (r.right - r.left).max(1.0)).clamp(0.0, 1.0))
+    })
+    .flatten()
+    .unwrap_or(0.0)
+}
+
+fn panel_hwnd() -> Option<HWND> {
+    con_app(|a| a.bars.iter().find(|b| b.panel.is_some() && !b.cerrando && b.panel.as_deref() != Some(ID_TOAST)).map(|b| b.hwnd)).flatten()
+}
+
+fn panel_id() -> Option<String> {
+    con_app(|a| a.bars.iter().filter(|b| !b.cerrando && b.panel.as_deref() != Some(ID_TOAST)).find_map(|b| b.panel.clone())).flatten()
+}
+
+static PANEL_ABIERTO: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static GANCHO: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+const WM_CLIC_FUERA: u32 = WM_APP + 2;
+
+/// Gancho del mouse activo solo mientras hay un desplegable abierto: avisa de cada clic en la pantalla
+/// para cerrarlo si fue fuera de Vantel (no se pierde ningun clic, por rapido que sea).
+unsafe extern "system" fn gancho_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    use std::sync::atomic::Ordering;
+    if code >= 0 && matches!(wp.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
+        let info = &*(lp.0 as *const MSLLHOOKSTRUCT);
+        let p = PANEL_ABIERTO.load(Ordering::Relaxed);
+        if p != 0 {
+            let _ = PostMessageW(HWND(p as *mut _), WM_CLIC_FUERA, WPARAM(info.pt.x as u32 as usize), LPARAM(info.pt.y as isize));
+        }
+    }
+    CallNextHookEx(None, code, wp, lp)
+}
+
+fn activar_gancho(panel: HWND) {
+    use std::sync::atomic::Ordering;
+    PANEL_ABIERTO.store(panel.0 as isize, Ordering::Relaxed);
+    if GANCHO.load(Ordering::Relaxed) == 0 {
+        unsafe {
+            let hinst = GetModuleHandleW(None).unwrap_or_default();
+            if let Ok(h) = SetWindowsHookExW(WH_MOUSE_LL, Some(gancho_mouse), hinst, 0) {
+                GANCHO.store(h.0 as isize, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+fn quitar_gancho() {
+    use std::sync::atomic::Ordering;
+    PANEL_ABIERTO.store(0, Ordering::Relaxed);
+    let h = GANCHO.swap(0, Ordering::Relaxed);
+    if h != 0 {
+        unsafe {
+            let _ = UnhookWindowsHookEx(HHOOK(h as *mut _));
+        }
+    }
+}
+
+/// Mueve la animacion del logo de Inicio de la barra hacia `objetivo` (1 = girado, 0 = normal).
+fn animar_logo(objetivo: f32, desde: Option<f32>) {
+    con_app(|a| match desde {
+        Some(d) => a.anim.desde("logo_inicio", d, objetivo),
+        None => a.anim.ir("logo_inicio", objetivo),
+    });
+    let barras: Vec<HWND> = con_app(|a| a.bars.iter().filter(|b| b.panel.is_none()).map(|b| b.hwnd).collect()).unwrap_or_default();
+    for h in barras {
+        animar(h);
+    }
+}
+
+fn cerrar_panel() {
+    desplegables::FIJADO.store(false, std::sync::atomic::Ordering::Relaxed);
+    if panel_id().as_deref() == Some("inicio") {
+        animar_logo(0.0, None);
+    }
+    if panel_id().as_deref() == Some(ID_FLECHA) {
+        girar_flecha(0.0);
+    }
+    quitar_gancho();
+    VISTA.store(false, std::sync::atomic::Ordering::Relaxed);
+    // Lo que se estaba escribiendo se guarda al cerrar.
+    con_app(|a| {
+        confirmar_campo(a, false);
+        a.apps.soltar();
+        a.procesos.confirmar = None;
+        a.ev_confirmar = None;
+    });
+    if panel_id().as_deref() == Some("aviso") {
+        con_app(|a| a.reloj.sonando = false);
+    }
+    con_app(|a| {
+        a.inicio_confirmar = None;
+        a.inicio_apagado = false;
+    });
+    if let Some(h) = panel_hwnd() {
+        let clave = format!("abrir:{}", h.0 as isize);
+        let animado = con_app(|a| {
+            if a.cfg.animacion.apertura == "ninguna" {
+                return false;
+            }
+            let ms = a.cfg.animacion.ms_cerrar();
+            a.anim.tramo(&clave, None, 0.0, ms, anim::Curva::Despegar);
+            if let Some(b) = a.bars.iter_mut().find(|b| b.hwnd == h) {
+                b.cerrando = true;
+            }
+            true
+        })
+        .unwrap_or(false);
+        if animado {
+            // Mientras se desvanece no recibe clics: el que venga va a lo que hay detras.
+            unsafe {
+                let _ = KillTimer(h, 9);
+            }
+            animar_panel(h);
+        } else {
+            destruir_panel(h);
+        }
+    }
+}
+
+/// Quita de verdad la ventana de un desplegable.
+fn destruir_panel(h: HWND) {
+    con_app(|a| {
+        a.bars.retain(|b| b.hwnd != h);
+        a.anim.quitar(&format!("abrir:{}", h.0 as isize));
+    });
+    unsafe {
+        let _ = DestroyWindow(h);
+    }
+}
+
+/// Tamano del panel de la flecha segun sus elementos.
+fn ancho_panel(app: &App, d: f32) -> f32 {
+    let b = &app.cfg.barra;
+    let fmt_txt = text_format(&app.gpu.dwrite, &b.fuente, b.tamano_fuente * d, true).ok();
+    let mut total = 12.0 * d;
+    let img_tam = (b.alto as f32 * 0.62).max(14.0) * d;
+    for it in items(app, "flecha") {
+        // Iconos de la bandeja: mismo ancho y separacion que al dibujarlos.
+        if it.id.starts_with("bandeja:") {
+            total += img_tam * 0.8 + 12.0 * d + 2.0 * d;
+            continue;
+        }
+        let mut a = (b.relleno * 2 + b.espaciado) as f32 * d;
+        if matches!(it.imagen, Some(Imagen::Icono(_))) {
+            a += img_tam + 5.0 * d;
+        }
+        if let (Some(c), Ok(f)) = (it.icono, icon_format(&app.gpu, &it.estilo, app.cfg.iconos.tamano * d)) {
+            a += medir_icono(&app.gpu.dwrite, &f, &c.to_string());
+        }
+        if let (false, Some(f)) = (it.texto.is_empty(), fmt_txt.as_ref()) {
+            a += 5.0 * d + medir(&app.gpu.dwrite, f, &it.texto);
+        }
+        total += a;
+    }
+    total
+}
+
+/// Abre el desplegable `id` (o el panel de la flecha) bajo su elemento. Si ya estaba abierto, lo cierra.
+fn abrir_panel(barra: HWND, id: &str) {
+    let abierto = panel_id();
+    if abierto.is_some() {
+        cerrar_panel();
+        if abierto.as_deref() == Some(id) {
+            return;
+        }
+    }
+    if id == ID_FLECHA {
+        girar_flecha(1.0);
+    }
+    let datos = con_app(|a| {
+        let b = a.bars.iter().find(|b| b.hwnd == barra)?;
+        // El menu contextual sale donde se hizo clic; el resto, bajo su widget.
+        let mut cursor = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut cursor);
+        }
+        let mut wr0 = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(barra, &mut wr0);
+        }
+        let x_menu = (cursor.x - wr0.left) as f32;
+        let r_menu = D2D_RECT_F { left: x_menu, top: 0.0, right: x_menu, bottom: 0.0 };
+        let r = if id == ID_MENU { r_menu } else { b.zonas.iter().find(|(z, _)| z == id).or_else(|| b.zonas.iter().find(|(z, _)| z == ID_FLECHA))?.1 };
+        let d = b.dpi;
+        let (w, h) = if id == ID_FLECHA { (ancho_panel(a, d), (a.cfg.barra.alto as f32 * d).max(30.0 * d)) } else { desplegables::tamano(a, id, d) };
+        let mut wr = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(barra, &mut wr);
+        }
+        let m = b.monitor;
+        let centro = wr.left as f32 + (r.left + r.right) / 2.0;
+        let x = if id == ID_FLECHA { wr.left as f32 + r.right - w } else if id == ID_MENU { centro - 14.0 * d } else { centro - w / 2.0 };
+        let x = x.clamp(m.left as f32 + 6.0 * d, m.right as f32 - w - 6.0 * d);
+        // Pegado a la barra: sin separacion, y la ventana suma una oreja a cada lado.
+        let pegado = desplegables::es_pegado(a, id);
+        let oreja = if pegado { desplegables::OREJA * d } else { 0.0 };
+        let separacion = if pegado { 0.0 } else { 6.0 };
+        // Pegado: las orejas no pueden pasar por debajo de las puntas redondeadas de la barra.
+        let x = if pegado { limitar_pegado(a, &wr, x, w, oreja, d) } else { x };
+        let y = wr.top as f32 + (a.cfg.barra.margen_arriba + a.cfg.barra.alto) as f32 * d + separacion * d;
+        Some(((x - oreja) as i32, y as i32, (w + 2.0 * oreja) as i32, h as i32, d, m))
+    })
+    .flatten();
+    let Some((x, y, w, h, d, m)) = datos else { return };
+    let Some(hwnd) = nueva_ventana(x, y, w, h, true) else { return };
+    if con_app(|a| tema::por_id(&a.cfg.barra.estilo).desenfoque).unwrap_or(false) {
+        render::desenfoque(hwnd, true);
+        unsafe {
+            // Esquinas redondeadas de Windows 11 para que el desenfoque no asome en las esquinas.
+            // Pegado a la barra, la forma la da el recorte propio: Windows no debe redondear.
+            let pegado = con_app(|a| desplegables::es_pegado(a, id)).unwrap_or(false);
+            let pref: u32 = if pegado { 1 } else { 2 };
+            let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(hwnd, windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33), &pref as *const _ as *const _, 4);
+        }
+    }
+    con_app(|a| a.bars.push(Bar { hwnd, monitor: m, dpi: d, surface: None, appbar: false, panel: Some(id.to_string()), zonas: Vec::new(), hover: None, imagenes: Default::default(), oculta: false, cerrando: false }));
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        // Revisa cada 40 ms si se hizo clic fuera del desplegable para cerrarlo.
+        SetTimer(hwnd, 9, 40, None);
+        activar_gancho(hwnd);
+    }
+    con_app(|a| {
+        let ms = a.cfg.animacion.ms_abrir();
+        a.anim.tramo(&format!("abrir:{}", hwnd.0 as isize), Some(0.0), 1.0, ms, anim::Curva::Posar);
+    });
+    animar_panel(hwnd);
+    pintar(hwnd);
+    if id == "inicio" {
+        animar_logo(1.0, None);
+    }
+}
+
+/// Revisa alarmas, temporizador y pomodoro; muestra el aviso y hace sonar mientras este abierto.
+fn revisar_alarmas() {
+    let t = unsafe { GetLocalTime() };
+    let dia = ((t.wDayOfWeek + 6) % 7) as u8;
+    let dia_anio = dias_civil(t.wYear as i64, t.wMonth as i64, t.wDay as i64) as u32;
+    let aviso = con_app(|a| {
+        let cfg = a.cfg.alarmas.clone();
+        a.reloj.revisar(&cfg, dia, t.wHour as u32, t.wMinute as u32, dia_anio);
+        let mut una = std::mem::take(&mut a.reloj.una_vez);
+        if !una.is_empty() {
+            una.sort_unstable();
+            for i in una.into_iter().rev() {
+                if i < a.cfg.alarmas.alarmas.len() {
+                    a.cfg.alarmas.alarmas.remove(i);
+                    a.reloj.alarma_borrada(i);
+                }
+            }
+            guardar_cfg(a);
+        }
+        a.reloj.aviso.take().map(|v| (v, cfg.sonido))
+    })
+    .flatten();
+    if let Some(((titulo, texto), sonido)) = aviso {
+        con_app(|a| {
+            a.reloj.sonando = true;
+            a.reloj.aviso = Some((titulo, texto));
+        });
+        abrir_aviso();
+        if sonido {
+            alarmas::sonar();
+        }
+    } else if con_app(|a| a.reloj.sonando && a.cfg.alarmas.sonido).unwrap_or(false) && t.wSecond % 2 == 0 {
+        alarmas::sonar();
+    }
+}
+
+/// Muestra el aviso de alarma arriba al centro del monitor principal.
+fn abrir_aviso() {
+    cerrar_panel();
+    let datos = con_app(|a| {
+        let b = a.bars.iter().find(|b| b.panel.is_none())?;
+        let d = b.dpi;
+        let (w, h) = desplegables::tamano(a, "aviso", d);
+        let m = b.monitor;
+        let x = m.left as f32 + ((m.right - m.left) as f32 - w) / 2.0;
+        let y = m.top as f32 + (a.cfg.barra.margen_arriba + a.cfg.barra.alto) as f32 * d + 12.0 * d;
+        Some((x as i32, y as i32, w as i32, h as i32, d, m))
+    })
+    .flatten();
+    let Some((x, y, w, h, d, m)) = datos else { return };
+    let Some(hwnd) = nueva_ventana(x, y, w, h, true) else { return };
+    con_app(|a| a.bars.push(Bar { hwnd, monitor: m, dpi: d, surface: None, appbar: false, panel: Some("aviso".into()), zonas: Vec::new(), hover: None, imagenes: Default::default(), oculta: false, cerrando: false }));
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+    pintar(hwnd);
+}
+
+/// Ajusta el alto del desplegable abierto si cambio su contenido, con una animacion corta.
+fn redimensionar_panel() {
+    let Some(h) = panel_hwnd() else { return };
+    let Some(id) = panel_id().filter(|p| p != ID_FLECHA) else { return };
+    let d = con_app(|a| a.bars.iter().find(|b| b.hwnd == h).map(|b| b.dpi).unwrap_or(1.0)).unwrap_or(1.0);
+    let Some((_, alto)) = con_app(|a| desplegables::tamano(a, &id, d)) else { return };
+    let alto = alto.round() as i32;
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(h, &mut r);
+    }
+    con_app(|a| a.alto_objetivo = alto);
+    if (r.bottom - r.top - alto).abs() > 1 {
+        unsafe {
+            SetTimer(h, TIMER_ALTO, 10, None);
+        }
+    }
+}
+
+/// Un paso de la animacion del alto: se acerca al objetivo suavemente.
+fn paso_alto(h: HWND) {
+    let objetivo = con_app(|a| a.alto_objetivo).unwrap_or(0);
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(h, &mut r);
+    }
+    let actual = r.bottom - r.top;
+    let falta = objetivo - actual;
+    let nuevo = if objetivo <= 0 || falta.abs() <= 2 {
+        unsafe {
+            let _ = KillTimer(h, TIMER_ALTO);
+        }
+        objetivo.max(1)
+    } else {
+        actual + (falta as f32 * 0.38).round() as i32
+    };
+    if nuevo != actual {
+        unsafe {
+            // WM_SIZE repinta con el nuevo alto.
+            let _ = SetWindowPos(h, HWND_TOPMOST, r.left, r.top, r.right - r.left, nuevo, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOCOPYBITS);
+        }
+    }
+}
+
+/// Si cambio la configuracion con el panel abierto, lo ajusta o lo cierra.
+fn ajustar_panel() {
+    let Some(h) = panel_hwnd() else { return };
+    if panel_id().as_deref() != Some(ID_FLECHA) {
+        cerrar_panel();
+        return;
+    }
+    let sigue = con_app(|a| hay_flecha(a)).unwrap_or(false);
+    if !sigue {
+        cerrar_panel();
+        return;
+    }
+    let w = con_app(|a| {
+        let d = a.bars.iter().find(|b| b.hwnd == h).map(|b| b.dpi).unwrap_or(1.0);
+        ancho_panel(a, d)
+    })
+    .unwrap_or(100.0);
+    unsafe {
+        let mut r = RECT::default();
+        let _ = GetWindowRect(h, &mut r);
+        let _ = SetWindowPos(h, HWND_TOPMOST, r.right - w as i32, r.top, w as i32, r.bottom - r.top, SWP_NOACTIVATE);
+    }
+}
+
+fn clic(hwnd: HWND, id: &str) {
+    if con_app(|a| a.bars.iter().any(|b| b.hwnd == hwnd && b.panel.as_deref() == Some(ID_TOAST))).unwrap_or(false) {
+        notificaciones::cerrar_capsula();
+        cerrar_toast(hwnd);
+        // Clic en el aviso (no en la X): abre el reloj, donde esta la lista de notificaciones.
+        if id == "toast:abrir" {
+            let barra = con_app(|a| a.bars.iter().find(|b| b.panel.is_none() && b.zonas.iter().any(|(z, _)| z == "reloj")).map(|b| b.hwnd)).flatten();
+            if let Some(b) = barra {
+                abrir_panel(b, "reloj");
+            }
+        }
+        return;
+    }
+    if let Some(p) = con_app(|a| a.bars.iter().find(|b| b.hwnd == hwnd).and_then(|b| b.panel.clone())).flatten() {
+        if p != ID_FLECHA {
+            // Clic dentro de un desplegable.
+            let frac = fraccion(hwnd, id);
+            let (repintar, cerrar) = con_app(|a| desplegables::clic(a, id, frac)).unwrap_or((false, false));
+            if cerrar {
+                cerrar_panel();
+            } else if repintar {
+                redimensionar_panel();
+                pintar_todo();
+                enfocar_campo();
+            }
+            return;
+        }
+        if let Some(clave) = id.strip_prefix("bandeja:") {
+            cerrar_panel();
+            bandeja::clic(clave, false);
+            return;
+        }
+        // Clic en un widget dentro del panel de la flecha: abre su desplegable desde la barra.
+        let mut pt = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut pt);
+        }
+        let barra = con_app(|a| {
+            a.bars.iter().filter(|b| b.panel.is_none()).find(|b| pt.x >= b.monitor.left && pt.x < b.monitor.right).or_else(|| a.bars.first()).map(|b| b.hwnd)
+        })
+        .flatten();
+        cerrar_panel();
+        if let (Some(b), true) = (barra, desplegables::tiene(id)) {
+            abrir_panel(b, id);
+        }
+        return;
+    }
+    if let Some(i) = id.strip_prefix("esc:").and_then(|x| x.parse::<usize>().ok()) {
+        cerrar_panel();
+        escritorios::ir(i);
+        return;
+    }
+    if id == "fondos" {
+        if let Some(f) = con_app(|a| a.cfg.fondos.clone()) {
+            fondos::siguiente(&f);
+        }
+        return;
+    }
+    if id == "actualizaciones" {
+        actualizaciones::buscar_ahora();
+        abrir("ms-settings:windowsupdate", "");
+        return;
+    }
+    if id == "lanzador" {
+        cerrar_panel();
+        lanzador::alternar();
+        return;
+    }
+    if id == "nomolestar" {
+        con_app(|a| {
+            let nuevo = !notificaciones::no_molestar(a.cfg.notificaciones.no_molestar);
+            a.cfg.notificaciones.no_molestar = notificaciones::fijar_no_molestar(nuevo);
+            guardar_cfg(a);
+        });
+        pintar_todo();
+        return;
+    }
+    if let Some(i) = id.strip_prefix("app:").and_then(|x| x.parse::<usize>().ok()) {
+        let ventanas = con_app(|a| a.apps.grupos.get(i).map(|g| g.ventanas.clone())).flatten().unwrap_or_default();
+        let vista_de_esta = VISTA.load(std::sync::atomic::Ordering::Relaxed) && panel_id().as_deref() == Some(id);
+        match ventanas.as_slice() {
+            [] => {}
+            // Con varias ventanas, el clic deja fija la vista previa que ya estaba abierta.
+            [_, _, ..] if vista_de_esta => VISTA.store(false, std::sync::atomic::Ordering::Relaxed),
+            [h] => {
+                cerrar_panel();
+                apps::alternar(*h);
+            }
+            _ => abrir_panel(hwnd, id),
+        }
+        return;
+    }
+    if id == ID_CAPSULA {
+        // La capsula abre el reloj, donde esta la lista de notificaciones.
+        notificaciones::cerrar_capsula();
+        cerrar_panel();
+        abrir_panel(hwnd, "reloj");
+        return;
+    }
+    if let Some(clave) = id.strip_prefix("bandeja:") {
+        cerrar_panel();
+        bandeja::clic(clave, false);
+        return;
+    }
+    if id == "procesos" {
+        con_app(|a| a.procesos.actualizar());
+    }
+    match id {
+        ID_FLECHA => abrir_panel(hwnd, ID_FLECHA),
+        "idioma" => {
+            sistema::siguiente_idioma();
+        }
+        "captura" => abrir("ms-screenclip:", ""),
+        "activo" => alternar_activo(),
+        "visualizador" => abrir_panel(hwnd, "media"),
+        _ if desplegables::tiene(id) => {
+            if id == "reloj" {
+                con_app(|a| a.cal_offset = 0);
+            }
+            if id == "brillo" {
+                con_app(|a| a.brillo.actualizar());
+            }
+            if id == "bluetooth" {
+                con_app(|a| a.radios.actualizar());
+            }
+            if id == "wifi" || id == "red" {
+                con_app(|a| {
+                    a.sis.red.buscar();
+                    a.sis.red.listar();
+                    a.radios.actualizar();
+                });
+            }
+            abrir_panel(hwnd, id)
+        }
+        _ => {}
+    }
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_TIMER if wp.0 == TIMER_RELOJ => {
+            let primera = con_app(|a| a.bars.first().map(|b| b.hwnd) == Some(hwnd)).unwrap_or(false);
+            if primera {
+                let wifi_abierto = matches!(panel_id().as_deref(), Some("wifi") | Some("red"));
+                con_app(|a| {
+                    // Lo pesado se mide en otro hilo; aqui solo se toma la ultima medicion.
+                    let ultima = a.muestra.lock().ok().and_then(|mut g| g.take());
+                    if let Some((d, volumen, mic)) = ultima {
+                        a.sis.d = d;
+                        a.sis.volumen = volumen;
+                        a.sis.mic = mic;
+                    }
+                    a.sis.red.actualizar();
+                    if wifi_abierto {
+                        a.sis.red.listar();
+                    }
+                });
+                redimensionar_panel();
+                revisar_alarmas();
+                pantalla_completa(HWND::default());
+                if con_app(|a| std::mem::take(&mut a.abrir_calendario)).unwrap_or(false) {
+                    let barra = con_app(|a| a.bars.iter().find(|b| b.panel.is_none() && b.zonas.iter().any(|(z, _)| z == "reloj")).map(|b| b.hwnd)).flatten();
+                    if let Some(b) = barra {
+                        cerrar_panel();
+                        abrir_panel(b, "reloj");
+                    }
+                }
+                if con_app(|a| {
+                    let c = a.cfg.portapapeles.clone();
+                    let mut cambio = a.portapapeles.revisar_pendiente(&c) | a.google.hay_cambio() | actualizacion::hay_cambio() | actualizacion::parpadea();
+                    // Actualizacion automatica: si hay version nueva y la opcion esta activa
+                    // (o la release es obligatoria), descarga e instala sola; el reinicio va
+                    // con aviso y cuenta regresiva (se puede posponer).
+                    if actualizacion::puede_auto() {
+                        let est = actualizacion::estado();
+                        if est.disponible && !est.descargando && !est.auto_intentado && (a.cfg.barra.actualizaciones_auto || est.mandatory) {
+                            actualizacion::instalar_auto();
+                            cambio = true;
+                        }
+                    }
+                    if actualizacion::salida_pendiente() {
+                        // El .bat de la actualizacion espera a que Vantel cierre para poner el exe nuevo.
+                        let fin_auto = !actualizacion::estado().auto || matches!(actualizacion::cuenta_regresiva(), Some(0));
+                        if fin_auto {
+                            actualizacion::lanzar_bat();
+                            unsafe { windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(0) };
+                        } else {
+                            cambio = true;
+                        }
+                    }
+                    if a.google.recien_conectado() {
+                        a.abrir_calendario = true;
+                    }
+                    fondos::revisar(&a.cfg.fondos);
+                    if a.cfg.widgets.iter().any(|w| (w.id == "apps" || w.id == "selector") && w.activo) {
+                        cambio |= a.apps.actualizar();
+                    }
+                    if a.bars.iter().any(|b| b.panel.as_deref() == Some("procesos")) {
+                        a.procesos.actualizar();
+                        cambio = true;
+                    }
+                    cambio
+                })
+                .unwrap_or(false)
+                {
+                    redimensionar_panel();
+                    pintar_todo();
+                }
+                if panel_id().as_deref() == Some(ID_FLECHA) && !con_app(|a| hay_flecha(a)).unwrap_or(true) {
+                    cerrar_panel();
+                }
+                revisar_capsula();
+                pintar_si_cambia();
+            }
+            LRESULT(0)
+        }
+        WM_CLIPBOARDUPDATE => {
+            let cambio = con_app(|a| {
+                let c = a.cfg.portapapeles.clone();
+                a.portapapeles.capturar(&c)
+            })
+            .unwrap_or(false);
+            if cambio {
+                if panel_id().as_deref() == Some("portapapeles") {
+                    redimensionar_panel();
+                }
+                pintar_todo();
+            }
+            LRESULT(0)
+        }
+        WM_CLIC_FUERA => {
+            let pt = POINT { x: wp.0 as u32 as i32, y: lp.0 as i32 };
+            let bajo = GetAncestor(WindowFromPoint(pt), GA_ROOT);
+            let nuestro = con_app(|a| a.bars.iter().any(|b| b.hwnd == bajo)).unwrap_or(true);
+            if !nuestro && panel_id().as_deref() != Some("aviso") && !desplegables::FIJADO.load(std::sync::atomic::Ordering::Relaxed) {
+                cerrar_panel();
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_TOAST => {
+            pintar(hwnd);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_ANIM => {
+            let sigue = con_app(|a| {
+                let r = a.cfg.animacion.rapidez();
+                a.anim.paso(r)
+            })
+            .unwrap_or(false);
+            pintar(hwnd);
+            // Un desplegable que termino de cerrarse se destruye recien despues de pintar su ultimo cuadro.
+            let k = format!("abrir:{}", hwnd.0 as isize);
+            if con_app(|a| a.bars.iter().any(|b| b.hwnd == hwnd && b.cerrando) && a.anim.termino(&k)).unwrap_or(false) {
+                let _ = KillTimer(hwnd, TIMER_ANIM);
+                destruir_panel(hwnd);
+                return LRESULT(0);
+            }
+            if !sigue {
+                let _ = KillTimer(hwnd, TIMER_ANIM);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_CURSOR => {
+            if con_app(|a| a.campo.is_some()).unwrap_or(false) {
+                pintar(hwnd);
+            } else {
+                let _ = KillTimer(hwnd, TIMER_CURSOR);
+            }
+            LRESULT(0)
+        }
+        WM_KEYDOWN if es_panel(hwnd) && con_app(|a| a.campo.is_some()).unwrap_or(false) => {
+            if tecla_campo(wp.0 as u16) {
+                LRESULT(0)
+            } else {
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+        }
+        WM_CHAR if es_panel(hwnd) && con_app(|a| a.campo.is_some()).unwrap_or(false) => {
+            let u = wp.0 as u16;
+            con_app(|a| {
+                if let Some(c) = a.campo.as_mut() {
+                    c.caracter(u);
+                }
+            });
+            redimensionar_panel();
+            pintar(hwnd);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_ALTO => {
+            paso_alto(hwnd);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_VISTA => {
+            let _ = KillTimer(hwnd, TIMER_VISTA);
+            let hover = con_app(|a| a.bars.iter().find(|b| b.hwnd == hwnd).and_then(|b| b.hover.clone())).flatten();
+            let Some(id) = hover.filter(|z| z.starts_with("app:")) else { return LRESULT(0) };
+            let abierto = panel_id();
+            // No reemplaza un desplegable que el usuario abrio con clic (solo otra vista previa).
+            let libre = abierto.is_none() || VISTA.load(std::sync::atomic::Ordering::Relaxed);
+            if libre && abierto.as_deref() != Some(id.as_str()) {
+                abrir_panel(hwnd, &id);
+                if panel_id().as_deref() == Some(id.as_str()) {
+                    VISTA.store(true, std::sync::atomic::Ordering::Relaxed);
+                    SALIDAS_VISTA.store(0, std::sync::atomic::Ordering::Relaxed);
+                    SetTimer(hwnd, TIMER_VISTA_SALIDA, 150, None);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_VISTA_SALIDA => {
+            use std::sync::atomic::Ordering;
+            let (Some(id), Some(panel)) = (panel_id(), panel_hwnd()) else {
+                let _ = KillTimer(hwnd, TIMER_VISTA_SALIDA);
+                return LRESULT(0);
+            };
+            if !VISTA.load(Ordering::Relaxed) {
+                // Ya no es vista previa (se cerro o el usuario la dejo fija con clic).
+                let _ = KillTimer(hwnd, TIMER_VISTA_SALIDA);
+                return LRESULT(0);
+            }
+            let mut pt = POINT::default();
+            let (mut rp, mut rb) = (RECT::default(), RECT::default());
+            let _ = GetCursorPos(&mut pt);
+            let _ = GetWindowRect(panel, &mut rp);
+            let _ = GetWindowRect(hwnd, &mut rb);
+            let icono = con_app(|a| a.bars.iter().find(|b| b.hwnd == hwnd).and_then(|b| b.zonas.iter().find(|(z, _)| *z == id).map(|(_, r)| *r))).flatten();
+            let en_panel = pt.x >= rp.left && pt.x < rp.right && pt.y >= rp.top && pt.y < rp.bottom;
+            // El icono y el espacio entre el icono y la vista previa cuentan como "dentro".
+            let en_icono = icono.is_some_and(|r| {
+                let (x, y) = ((pt.x - rb.left) as f32, (pt.y - rb.top) as f32);
+                x >= r.left && x <= r.right && y >= r.top && pt.y < rp.bottom
+            });
+            if en_panel || en_icono {
+                SALIDAS_VISTA.store(0, Ordering::Relaxed);
+            } else if SALIDAS_VISTA.fetch_add(1, Ordering::Relaxed) >= 1 {
+                // Dos revisiones seguidas fuera (unos 300 ms): se cierra.
+                let _ = KillTimer(hwnd, TIMER_VISTA_SALIDA);
+                cerrar_panel();
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == 9 => {
+            let _ = KillTimer(hwnd, 9);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_VIS => {
+            let primera = con_app(|a| a.bars.first().map(|b| b.hwnd) == Some(hwnd)).unwrap_or(false);
+            if !primera {
+                return LRESULT(0);
+            }
+            // Ventana activa (sin contar las de Vantel). La pantalla completa solo se revisa aqui si cambio
+            // la ventana activa; el resto lo cubre la revision de cada segundo (recorrer todas las ventanas
+            // 25 veces por segundo gastaba CPU sin necesidad).
+            let fg = GetForegroundWindow();
+            let fg_cambio = con_app(|a| {
+                let c = a.ultimo_fg != fg.0 as isize;
+                a.ultimo_fg = fg.0 as isize;
+                c
+            })
+            .unwrap_or(false);
+            if fg_cambio {
+                pantalla_completa(fg);
+            }
+            let cambio_ventana = con_app(|a| {
+                let nuestra = a.bars.iter().any(|b| b.hwnd == fg) || fg.0.is_null();
+                if !nuestra && a.ultima_ventana != fg.0 as isize && a.cfg.widgets.iter().any(|w| (w.id == "ventana" || w.id == "apps") && w.activo) {
+                    a.ultima_ventana = fg.0 as isize;
+                    return true;
+                }
+                false
+            })
+            .unwrap_or(false);
+            // Cambio de escritorio virtual: solo se revisa si el widget esta en uso.
+            let usa_esc = con_app(|a| a.cfg.widgets.iter().any(|w| w.id == "escritorios" && w.activo)).unwrap_or(false);
+            let cambio_ventana = cambio_ventana | (usa_esc && escritorios::hubo_cambio());
+            let animar = con_app(|a| {
+                let activo = a.cfg.widgets.iter().any(|w| w.id == "visualizador" && w.activo);
+                if !activo {
+                    return false;
+                }
+                let n = a.cfg.visualizador.barras.clamp(4, 48) as usize;
+                let nivel = a.medidor.nivel();
+                a.vis_t += 0.35;
+                a.vis.resize(n, 0.0);
+                for i in 0..n {
+                    let f = 0.6 + i as f32 * 0.37;
+                    let sens = a.cfg.visualizador.sensibilidad.clamp(0.3, 3.0);
+                    let caida = a.cfg.visualizador.caida.clamp(0.05, 0.6);
+                    let objetivo = (nivel * sens * 1.6).powf(0.85) * (0.45 + 0.55 * ((a.vis_t * f + i as f32 * 1.7).sin() * 0.5 + 0.5));
+                    let v = &mut a.vis[i];
+                    *v = if objetivo > *v { objetivo } else { *v * (1.0 - caida) + objetivo * caida };
+                }
+                // Sin sonido y con las barras ya abajo no hay nada que redibujar.
+                let quieto = nivel < 0.002 && a.vis.iter().all(|v| *v < 0.004);
+                if quieto && a.vis_quieto {
+                    return false;
+                }
+                a.vis_quieto = quieto;
+                true
+            })
+            .unwrap_or(false);
+            if panel_id().as_deref() == Some("alarmas") && con_app(|a| a.reloj.activo()).unwrap_or(false) {
+                if let Some(p) = panel_hwnd() {
+                    pintar(p);
+                }
+            }
+            if animar || cambio_ventana {
+                let hwnds: Vec<HWND> = con_app(|a| a.bars.iter().filter(|b| b.panel.is_none() && !b.oculta).map(|b| b.hwnd).collect()).unwrap_or_default();
+                for h in hwnds {
+                    pintar(h);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_CONFIG => {
+            if con_app(|a| a.bars.first().map(|b| b.hwnd) == Some(hwnd)).unwrap_or(false) {
+                revisar_config();
+                // Cada ~5 s (150 ms x 34): la reserva de espacio se verifica y repara sola.
+                if TICKS_RESERVA.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 34 == 33 {
+                    verificar_reservas();
+                }
+            }
+            LRESULT(0)
+        }
+        WM_NCHITTEST => {
+            if con_app(|a| a.bars.iter().any(|b| b.hwnd == hwnd && b.cerrando)).unwrap_or(false) {
+                LRESULT(HTTRANSPARENT as isize)
+            } else {
+                LRESULT(HTCLIENT as isize)
+            }
+        }
+        WM_MOUSEMOVE => {
+            let z = zona_en(hwnd, lp);
+            if let Some(id) = ARRASTRE.with(|a| a.borrow().clone()) {
+                // Arrastrando: se sigue el mouse aunque salga del desplegable.
+                clic(hwnd, &id);
+                return LRESULT(0);
+            }
+            let cambio = con_app(|a| {
+                let b = a.bars.iter_mut().find(|b| b.hwnd == hwnd)?;
+                if b.hover != z {
+                    let antes = std::mem::replace(&mut b.hover, z.clone());
+                    if let Some(k) = antes {
+                        a.anim.ir(&k, 0.0);
+                    }
+                    if let Some(k) = &z {
+                        a.anim.ir(k, 1.0);
+                    }
+                    Some(true)
+                } else {
+                    Some(false)
+                }
+            })
+            .flatten()
+            .unwrap_or(false);
+            if cambio {
+                animar(hwnd);
+            }
+            let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+            let _ = TrackMouseEvent(&mut tme);
+            if cambio {
+                pintar(hwnd);
+                // Pasar el mouse sobre una app abre la vista previa de sus ventanas tras una espera corta.
+                if !es_panel(hwnd) && z.as_deref().is_some_and(|z| z.starts_with("app:")) {
+                    SetTimer(hwnd, TIMER_VISTA, 400, None);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_SALIDA_MOUSE => {
+            con_app(|a| {
+                let mut quitar = Vec::new();
+                for b in a.bars.iter_mut().filter(|b| b.hwnd == hwnd) {
+                    if let Some(k) = b.hover.take() {
+                        quitar.push(k);
+                    }
+                }
+                for k in quitar {
+                    a.anim.ir(&k, 0.0);
+                }
+            });
+            animar(hwnd);
+            pintar(hwnd);
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            if let Some(id) = zona_en(hwnd, lp).filter(|z| z.starts_with("slider:")) {
+                ARRASTRE.with(|a| *a.borrow_mut() = Some(id.clone()));
+                SetCapture(hwnd);
+                clic(hwnd, &id);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            if ARRASTRE.with(|a| a.borrow_mut().take()).is_some() {
+                let _ = ReleaseCapture();
+                return LRESULT(0);
+            }
+            let zona = zona_en(hwnd, lp).filter(|z| !z.starts_with("slider:"));
+            // Clic en la barra (en un espacio vacio o en un widget sin panel): lo que estaba abierto
+            // se recoge. Los widgets con panel ya lo hacen solos (abren el suyo o cierran el mismo).
+            if !es_panel(hwnd) && panel_id().is_some() {
+                let abre_panel = zona.as_deref().is_some_and(|z| desplegables::tiene(z) || z.starts_with("app:") || z == ID_FLECHA);
+                if !abre_panel {
+                    cerrar_panel();
+                }
+            }
+            if let Some(id) = zona {
+                clic(hwnd, &id);
+            }
+            LRESULT(0)
+        }
+        // Clic con la rueda: en un desplegable lo fija o lo suelta; en la barra abre ese widget ya fijado.
+        WM_MBUTTONUP => {
+            if es_panel(hwnd) {
+                let f = !desplegables::FIJADO.load(std::sync::atomic::Ordering::Relaxed);
+                desplegables::FIJADO.store(f, std::sync::atomic::Ordering::Relaxed);
+                pintar(hwnd);
+            } else if let Some(id) = zona_en(hwnd, lp).filter(|z| desplegables::tiene(z)) {
+                if panel_id().as_deref() != Some(id.as_str()) {
+                    abrir_panel(hwnd, &id);
+                }
+                desplegables::FIJADO.store(panel_id().is_some(), std::sync::atomic::Ordering::Relaxed);
+                if let Some(p) = panel_hwnd() {
+                    pintar(p);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            ARRASTRE.with(|a| *a.borrow_mut() = None);
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let mut pt = POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
+            let _ = ScreenToClient(hwnd, &mut pt);
+            let lpc = LPARAM(((pt.y as u16 as isize) << 16) | pt.x as u16 as isize);
+            let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32 / 120.0;
+            let objetivo = zona_en(hwnd, lpc).map(|z| z.trim_start_matches("slider:").to_string());
+            if let Some(z) = objetivo.as_deref().and_then(|z| z.strip_prefix("paso:")) {
+                let z = z.to_string();
+                con_app(|a| desplegables::rueda(a, &z, if delta > 0.0 { 1 } else { -1 }));
+                redimensionar_panel();
+                pintar_todo();
+                return LRESULT(0);
+            }
+            // Rueda sobre los escritorios: pasa al siguiente o al anterior.
+            if objetivo.as_deref().is_some_and(|z| z.starts_with("esc:")) {
+                escritorios::mover(if delta > 0.0 { -1 } else { 1 });
+                return LRESULT(0);
+            }
+            if let Some(z) = objetivo.filter(|z| z == "sonido" || z == "microfono") {
+                let mic = z == "microfono";
+                let actual = con_app(|a| if mic { a.sis.mic } else { a.sis.volumen }).flatten().map(|v| v.0).unwrap_or(0.0);
+                audio::fijar(mic, (actual + delta * 2.0).clamp(0.0, 100.0));
+                con_app(|a| {
+                    a.sis.volumen = audio::leer(false);
+                    a.sis.mic = audio::leer(true);
+                });
+                pintar_todo();
+            }
+            LRESULT(0)
+        }
+        WM_ACTIVATE => {
+            let _ = wp;
+            LRESULT(0)
+        }
+        WM_CLOSE if es_panel(hwnd) => {
+            cerrar_panel();
+            LRESULT(0)
+        }
+        WM_SIZE => {
+            pintar(hwnd);
+            LRESULT(0)
+        }
+        WM_DPICHANGED => {
+            let dpi = (wp.0 & 0xFFFF) as f32 / 96.0;
+            // Al cambiar la escala tambien puede cambiar la resolucion: se vuelve a leer el monitor.
+            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let monitor = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool().then_some(mi.rcMonitor);
+            con_app(|a| {
+                let clave = format!("{}:", hwnd.0 as isize);
+                a.anchos.retain(|k, _| !k.starts_with(&clave));
+                for b in a.bars.iter_mut().filter(|b| b.hwnd == hwnd) {
+                    b.dpi = dpi;
+                    if let (Some(m), None) = (monitor, &b.panel) {
+                        b.monitor = m;
+                    }
+                }
+            });
+            aplicar_geometria(hwnd);
+            LRESULT(0)
+        }
+        WM_DISPLAYCHANGE => {
+            // Cada barra recibe este mensaje: solo se encola una recreacion, que hace el ciclo principal.
+            if !es_panel(hwnd) && !RECREAR_PENDIENTE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                let _ = PostMessageW(None, WM_RECREAR_BARRAS, WPARAM(0), LPARAM(0));
+            }
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            if let Some(clave) = zona_en(hwnd, lp).and_then(|z| z.strip_prefix("bandeja:").map(|c| c.to_string())) {
+                cerrar_panel();
+                bandeja::clic(&clave, true);
+                return LRESULT(0);
+            }
+            if !es_panel(hwnd) {
+                menu_contextual(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_CONTEXTMENU | WM_NCRBUTTONUP => LRESULT(0),
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_APPBAR => {
+            if wp.0 as u32 == ABN_POSCHANGED {
+                // Solo se reubica si de verdad cambio el lugar disponible; si no, cada barra
+                // de Vantel avisaria a las otras al reservar y se reposicionarian sin fin.
+                if reserva_cambio(hwnd) {
+                    aplicar_geometria(hwnd);
+                }
+            } else if wp.0 as u32 == ABN_FULLSCREENAPP {
+                let entra = lp.0 != 0;
+                let _ = SetWindowPos(hwnd, if entra { HWND_BOTTOM } else { HWND_TOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+            LRESULT(0)
+        }
+        WM_DESTROY => LRESULT(0),
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+/// Menus nativos en modo oscuro (Windows 10 1903 o superior).
+fn menus_oscuros() {
+    unsafe {
+        let Ok(ux) = LoadLibraryW(w!("uxtheme.dll")) else { return };
+        if let Some(f) = GetProcAddress(ux, windows::core::PCSTR(135 as *const u8)) {
+            let set: extern "system" fn(i32) -> i32 = std::mem::transmute(f);
+            set(2);
+        }
+        if let Some(f) = GetProcAddress(ux, windows::core::PCSTR(136 as *const u8)) {
+            let flush: extern "system" fn() = std::mem::transmute(f);
+            flush();
+        }
+    }
+}
+
+pub(crate) fn abrir(archivo: &str, args: &str) {
+    unsafe {
+        let a = windows::core::HSTRING::from(archivo);
+        let p = windows::core::HSTRING::from(args);
+        ShellExecuteW(None, w!("open"), &a, &p, None, SW_SHOWNORMAL);
+    }
+}
+
+/// Menu del clic derecho en la barra: un desplegable propio, con el mismo vidrio y tema que los demas.
+fn menu_contextual(hwnd: HWND) {
+    abrir_panel(hwnd, ID_MENU);
+}

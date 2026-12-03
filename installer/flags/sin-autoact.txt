@@ -1,0 +1,1 @@
+Si este archivo esta junto a vantel.exe, las actualizaciones automaticas parten apagadas (casilla del instalador desmarcada). Borrarlo no cambia una config ya creada: se ajusta en Ajustes > Barra.

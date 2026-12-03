@@ -1,0 +1,382 @@
+//! Notificaciones de Windows: la capsula que aparece junto al reloj, la lista del panel del
+//! reloj, las insignias del dock y "No molestar".
+//!
+//! Se leen con la API oficial de Windows (UserNotificationListener), que da acceso a las apps
+//! de escritorio sin pedir permiso. No se consulta cada segundo: un hilo espera a que cambie la
+//! carpeta donde Windows guarda las notificaciones y solo entonces las vuelve a pedir.
+//!
+//! "No molestar" es el de Windows (el mismo interruptor del centro de notificaciones). Si
+//! Windows no deja cambiarlo, queda un "No molestar" propio de Vantel que solo calla la capsula.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use windows::core::{HSTRING, PCSTR};
+use windows::UI::Notifications::Management::{UserNotificationListener, UserNotificationListenerAccessStatus};
+use windows::UI::Notifications::{KnownNotificationBindings, NotificationKinds, UserNotification};
+
+/// Una notificacion tal como se muestra.
+#[derive(Clone, Debug)]
+pub struct Noti {
+    pub id: u32,
+    /// Nombre de la app que la envio.
+    pub app: String,
+    /// Identificador de la app (para unirla con su icono en el dock).
+    pub aumid: String,
+    pub titulo: String,
+    pub cuerpo: String,
+    /// Momento en que llego (100 ns desde 1601, en UTC, como lo entrega Windows).
+    pub llegada: i64,
+}
+
+#[derive(Default)]
+struct Estado {
+    /// La mas nueva primero.
+    lista: Vec<Noti>,
+    /// La ultima que llego mientras Vantel corre, y cuando llego.
+    capsula: Option<(Noti, Instant)>,
+    /// Windows no dio acceso a las notificaciones.
+    sin_acceso: bool,
+    /// Borradas desde Vantel. Si Windows no deja quitarlas de su centro de notificaciones,
+    /// igual dejan de verse en Vantel.
+    descartadas: HashSet<u32>,
+}
+
+static ESTADO: OnceLock<Mutex<Estado>> = OnceLock::new();
+/// Sube cada vez que cambia la lista (la barra y el dock lo usan para saber si redibujar).
+static VERSION: AtomicU64 = AtomicU64::new(0);
+/// Ordenes al hilo (borrar una o todas).
+static ORDENES: OnceLock<Mutex<Vec<Orden>>> = OnceLock::new();
+
+enum Orden {
+    Borrar(u32),
+    BorrarTodas,
+}
+
+fn estado() -> &'static Mutex<Estado> {
+    ESTADO.get_or_init(|| Mutex::new(Estado::default()))
+}
+
+fn ordenes() -> &'static Mutex<Vec<Orden>> {
+    ORDENES.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Arranca el hilo que vigila las notificaciones (una sola vez).
+pub fn iniciar() {
+    static INICIADO: OnceLock<()> = OnceLock::new();
+    if INICIADO.set(()).is_err() {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("notificaciones".into()).spawn(ciclo);
+}
+
+/// Version de la lista: si cambia, hay algo nuevo que dibujar.
+pub fn version() -> u64 {
+    VERSION.load(Ordering::Relaxed)
+}
+
+/// Ultimas notificaciones (la mas nueva primero).
+pub fn lista() -> Vec<Noti> {
+    estado().lock().map(|e| e.lista.clone()).unwrap_or_default()
+}
+
+/// Windows no dio acceso a leer las notificaciones.
+pub fn sin_acceso() -> bool {
+    estado().lock().map(|e| e.sin_acceso).unwrap_or(false)
+}
+
+/// Notificacion que se esta mostrando en la capsula, con su avance (0 recien llegada, 1 por irse).
+pub fn capsula(segundos: u32) -> Option<(Noti, f32)> {
+    let dur = Duration::from_secs(segundos.clamp(2, 30) as u64);
+    let e = estado().lock().ok()?;
+    let (n, t) = e.capsula.as_ref()?;
+    let pasado = t.elapsed();
+    (pasado < dur).then(|| (n.clone(), pasado.as_secs_f32() / dur.as_secs_f32()))
+}
+
+/// Muestra un aviso propio de Vantel (cuenta, actualizaciones) en la capsula de la barra.
+pub fn notificar_propio(titulo: &str, cuerpo: &str) {
+    if let Ok(mut e) = estado().lock() {
+        e.capsula = Some((Noti { id: u32::MAX, app: "Vantel".into(), aumid: String::new(), titulo: titulo.into(), cuerpo: cuerpo.into(), llegada: 0 }, Instant::now()));
+        VERSION.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Sonidos que se pueden elegir para el aviso: (clave, nombre visible, sonido de Windows).
+pub const SONIDOS: [(&str, &str, &str); 6] = [
+    ("ninguno", "Sin sonido", ""),
+    ("predeterminado", "Notificación de Windows", "Notification.Default"),
+    ("correo", "Correo nuevo", "Notification.Mail"),
+    ("mensaje", "Mensaje", "Notification.IM"),
+    ("recordatorio", "Recordatorio", "Notification.Reminder"),
+    ("propio", "Mi propio sonido (.wav)", ""),
+];
+
+/// Hace sonar el sonido elegido para los avisos (sin esperar a que termine).
+pub fn sonar(c: &crate::config::Notificaciones) {
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
+    let sonido = c.sonido.as_str();
+    unsafe {
+        match sonido {
+            "ninguno" => {}
+            "propio" if !c.sonido_archivo.trim().is_empty() => {
+                let _ = PlaySoundW(&HSTRING::from(c.sonido_archivo.trim()), None, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+            }
+            k => {
+                let alias = SONIDOS.iter().find(|s| s.0 == k).map(|s| s.2).filter(|a| !a.is_empty()).unwrap_or("Notification.Default");
+                let _ = PlaySoundW(&HSTRING::from(alias), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
+            }
+        }
+    }
+}
+
+/// Cierra la capsula antes de tiempo (al hacerle clic).
+pub fn cerrar_capsula() {
+    if let Ok(mut e) = estado().lock() {
+        e.capsula = None;
+    }
+    VERSION.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Cuantas notificaciones hay de una app, buscando por su identificador o por su nombre.
+pub fn conteo_por_app() -> HashMap<String, usize> {
+    let mut m: HashMap<String, usize> = HashMap::new();
+    if let Ok(e) = estado().lock() {
+        for n in &e.lista {
+            *m.entry(n.aumid.to_lowercase()).or_insert(0) += 1;
+            *m.entry(format!("nombre:{}", n.app.to_lowercase())).or_insert(0) += 1;
+        }
+    }
+    m
+}
+
+/// Borra una notificacion del centro de notificaciones de Windows.
+pub fn borrar(id: u32) {
+    if let Ok(mut e) = estado().lock() {
+        e.descartadas.insert(id);
+        e.lista.retain(|n| n.id != id);
+    }
+    VERSION.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut o) = ordenes().lock() {
+        o.push(Orden::Borrar(id));
+    }
+    despertar();
+}
+
+/// Borra todas las notificaciones.
+pub fn borrar_todas() {
+    if let Ok(mut e) = estado().lock() {
+        let ids: Vec<u32> = e.lista.iter().map(|n| n.id).collect();
+        e.descartadas.extend(ids);
+        e.lista.clear();
+        e.capsula = None;
+    }
+    VERSION.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut o) = ordenes().lock() {
+        o.push(Orden::BorrarTodas);
+    }
+    despertar();
+}
+
+/// Texto corto de cuanto hace que llego: "ahora", "hace 5 min", "hace 2 h", "ayer".
+pub fn hace(llegada: i64) -> String {
+    let ahora = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
+    let ahora = ((ahora.dwHighDateTime as i64) << 32) | ahora.dwLowDateTime as i64;
+    let min = ((ahora - llegada).max(0) / 10_000_000 / 60) as u64;
+    match min {
+        0 => "ahora".into(),
+        1..=59 => format!("hace {min} min"),
+        60..=1439 => format!("hace {} h", min / 60),
+        1440..=2879 => "ayer".into(),
+        _ => format!("hace {} días", min / 1440),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Hilo
+// ---------------------------------------------------------------------------------------------
+
+/// Evento para despertar al hilo antes de tiempo (al borrar).
+static EVENTO: OnceLock<isize> = OnceLock::new();
+
+fn despertar() {
+    if let Some(h) = EVENTO.get() {
+        unsafe {
+            let _ = windows::Win32::System::Threading::SetEvent(windows::Win32::Foundation::HANDLE(*h as *mut _));
+        }
+    }
+}
+
+fn texto(h: windows::core::Result<HSTRING>) -> String {
+    h.map(|s| s.to_string()).unwrap_or_default()
+}
+
+/// Convierte una notificacion de Windows a la nuestra.
+fn leer(u: &UserNotification) -> Option<Noti> {
+    let id = u.Id().ok()?;
+    let (app, aumid) = match u.AppInfo() {
+        Ok(a) => (a.DisplayInfo().and_then(|d| d.DisplayName()).map(|s| s.to_string()).unwrap_or_default(), texto(a.AppUserModelId())),
+        Err(_) => (String::new(), String::new()),
+    };
+    let mut lineas: Vec<String> = Vec::new();
+    let plantilla = KnownNotificationBindings::ToastGeneric().unwrap_or_else(|_| HSTRING::from("ToastGeneric"));
+    if let Ok(b) = u.Notification().and_then(|n| n.Visual()).and_then(|v| v.GetBinding(&plantilla)) {
+        if let Ok(t) = b.GetTextElements() {
+            for x in t {
+                let s = texto(x.Text());
+                if !s.trim().is_empty() {
+                    lineas.push(s.trim().to_string());
+                }
+            }
+        }
+    }
+    let titulo = lineas.first().cloned().unwrap_or_else(|| app.clone());
+    let cuerpo = lineas.iter().skip(1).cloned().collect::<Vec<_>>().join(" · ");
+    let llegada = u.CreationTime().map(|t| t.UniversalTime).unwrap_or(0);
+    Some(Noti { id, app: if app.is_empty() { "Notificación".into() } else { app }, aumid, titulo, cuerpo, llegada })
+}
+
+fn ciclo() {
+    use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::Storage::FileSystem::{FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE};
+    use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects};
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+    }
+    let Ok(l) = UserNotificationListener::Current() else {
+        crate::config::log("No se pudo abrir el lector de notificaciones de Windows.");
+        return;
+    };
+    let mut acceso = l.GetAccessStatus().unwrap_or(UserNotificationListenerAccessStatus::Unspecified);
+    if acceso == UserNotificationListenerAccessStatus::Unspecified {
+        acceso = l.RequestAccessAsync().and_then(|a| a.get()).unwrap_or(UserNotificationListenerAccessStatus::Denied);
+    }
+    if acceso != UserNotificationListenerAccessStatus::Allowed {
+        if let Ok(mut e) = estado().lock() {
+            e.sin_acceso = true;
+        }
+        crate::config::log("Windows no dio acceso a las notificaciones.");
+        return;
+    }
+    // Carpeta donde Windows guarda las notificaciones: cuando cambia, hay algo nuevo.
+    let carpeta = std::env::var("LOCALAPPDATA").map(|p| format!("{p}\\Microsoft\\Windows\\Notifications")).unwrap_or_default();
+    let cambio: Option<HANDLE> = unsafe { FindFirstChangeNotificationW(&HSTRING::from(carpeta.as_str()), false, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE).ok() };
+    let evento: Option<HANDLE> = unsafe { CreateEventW(None, false, false, windows::core::PCWSTR::null()).ok() };
+    if let Some(ev) = evento {
+        let _ = EVENTO.set(ev.0 as isize);
+    }
+    let mut vistos: HashSet<u32> = HashSet::new();
+    let mut primera = true;
+    loop {
+        // Ordenes pendientes.
+        let pendientes: Vec<Orden> = ordenes().lock().map(|mut o| std::mem::take(&mut *o)).unwrap_or_default();
+        for o in pendientes {
+            let r = match o {
+                Orden::Borrar(id) => l.RemoveNotification(id),
+                Orden::BorrarTodas => l.ClearNotifications(),
+            };
+            if let Err(e) = r {
+                crate::config::log(&format!("Windows no dejo borrar notificaciones: {e}"));
+            }
+        }
+        // Lista actual.
+        if let Ok(v) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.get()) {
+            let descartadas = estado().lock().map(|e| e.descartadas.clone()).unwrap_or_default();
+            let mut lista: Vec<Noti> = v.into_iter().filter_map(|u| leer(&u)).filter(|n| !descartadas.contains(&n.id)).collect();
+            lista.sort_by(|a, b| b.llegada.cmp(&a.llegada));
+            let ids: HashSet<u32> = lista.iter().map(|n| n.id).collect();
+            let nueva = if primera { None } else { lista.iter().find(|n| !vistos.contains(&n.id)).cloned() };
+            let cambio_lista = ids != vistos;
+            vistos = ids;
+            primera = false;
+            if let Ok(mut e) = estado().lock() {
+                e.lista = lista;
+                if let Some(n) = nueva {
+                    e.capsula = Some((n, Instant::now()));
+                }
+            }
+            if cambio_lista {
+                VERSION.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        // Esperar a que cambie la carpeta (o a una orden), con un tope por si el aviso se pierde.
+        unsafe {
+            let mut esperar: Vec<HANDLE> = Vec::new();
+            if let Some(c) = cambio {
+                esperar.push(c);
+            }
+            if let Some(e) = evento {
+                esperar.push(e);
+            }
+            if esperar.is_empty() {
+                std::thread::sleep(Duration::from_secs(5));
+                continue;
+            }
+            let r = WaitForMultipleObjects(&esperar, false, 60_000);
+            if cambio.is_some() && r == WAIT_OBJECT_0 {
+                // Windows escribe en rafagas: se espera un poco para leer todo de una vez.
+                std::thread::sleep(Duration::from_millis(250));
+                if let Some(c) = cambio {
+                    let _ = FindNextChangeNotification(c);
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// No molestar
+// ---------------------------------------------------------------------------------------------
+
+/// Estado de "No molestar" de Windows (Asistente de concentracion). Se guarda en un estado de
+/// notificacion del sistema (WNF) que Windows expone en ntdll; 0 = apagado.
+const WNF_NO_MOLESTAR: u64 = 0x0D83_063E_A3BF_1C75;
+
+type Consulta = unsafe extern "system" fn(*const u64, *const core::ffi::c_void, *const core::ffi::c_void, *mut u32, *mut core::ffi::c_void, *mut u32) -> i32;
+type Cambio = unsafe extern "system" fn(*const u64, *const core::ffi::c_void, u32, *const core::ffi::c_void, *const core::ffi::c_void, u32, u32) -> i32;
+
+fn ntdll(nombre: &[u8]) -> Option<unsafe extern "system" fn() -> isize> {
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    unsafe {
+        let m = GetModuleHandleW(windows::core::w!("ntdll.dll")).ok()?;
+        GetProcAddress(m, PCSTR(nombre.as_ptr()))
+    }
+}
+
+/// Lee el "No molestar" de Windows. None si no se pudo leer.
+fn leer_windows() -> Option<bool> {
+    let f = ntdll(b"NtQueryWnfStateData\0")?;
+    let f: Consulta = unsafe { std::mem::transmute(f) };
+    let nombre = WNF_NO_MOLESTAR;
+    let (mut sello, mut valor, mut tam) = (0u32, 0u32, 4u32);
+    let r = unsafe { f(&nombre, std::ptr::null(), std::ptr::null(), &mut sello, &mut valor as *mut u32 as *mut _, &mut tam) };
+    (r == 0).then_some(valor != 0)
+}
+
+/// Cambia el "No molestar" de Windows. Devuelve si se pudo.
+fn fijar_windows(activo: bool) -> bool {
+    let Some(f) = ntdll(b"NtUpdateWnfStateData\0") else { return false };
+    let f: Cambio = unsafe { std::mem::transmute(f) };
+    let nombre = WNF_NO_MOLESTAR;
+    // 1 = solo prioridad (en Windows 11 es "No molestar"); 0 = apagado.
+    let valor: u32 = if activo { 1 } else { 0 };
+    let r = unsafe { f(&nombre, &valor as *const u32 as *const _, 4, std::ptr::null(), std::ptr::null(), 0, 0) };
+    r == 0 && leer_windows() == Some(activo)
+}
+
+/// "No molestar" activo: el de Windows, o el propio de Vantel si el de Windows no se puede leer.
+pub fn no_molestar(propio: bool) -> bool {
+    leer_windows().unwrap_or(false) || propio
+}
+
+/// Enciende o apaga "No molestar". Devuelve el valor que debe quedar en el ajuste propio de
+/// Vantel (true solo si Windows no dejo cambiar el suyo).
+pub fn fijar_no_molestar(activo: bool) -> bool {
+    if fijar_windows(activo) {
+        false
+    } else {
+        activo
+    }
+}
