@@ -2430,6 +2430,14 @@ impl Ajustes {
         c |= fila(ui, crate::i18n::tr("Elementos guardados"), crate::i18n::tr("Sin contar los fijados."), |ui| deslizador(ui, &mut p.max_entradas, 10..=200, ""));
         c |= fila(ui, crate::i18n::tr("Guardar al reiniciar"), crate::i18n::tr("Si lo apagas, el historial se borra al cerrar Vantel."), |ui| interruptor(ui, &mut p.guardar));
         c |= fila(ui, crate::i18n::tr("Largo en la barra"), crate::i18n::tr("Para el formato Último copiado."), |ui| deslizador(ui, &mut p.max_caracteres, 5..=80, " caracteres"));
+
+        subtitulo(ui, crate::i18n::tr("ESTANTE DE ARRASTRE"));
+        ui.add(egui::Label::new(RichText::new(crate::i18n::tr("Mientras arrastras algo, déjalo en el estante de la barra y después sácalo hacia otra ventana. De los archivos solo guarda la ruta, no los copia, y nada sale de tu PC.")).small().color(texto())).wrap());
+        ui.add_space(4.0);
+        if let Some(w) = self.cfg.widgets.iter_mut().find(|w| w.id == "estante") {
+            c |= fila(ui, crate::i18n::tr("Mostrar en la barra"), crate::i18n::tr("Si arrastras algo y te quedas un momento sobre el estante, se abre solo."), |ui| interruptor(ui, &mut w.activo));
+        }
+        c |= fila(ui, crate::i18n::tr("Vaciar al cerrar Vantel"), crate::i18n::tr("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez."), |ui| interruptor(ui, &mut self.cfg.estante.vaciar_al_cerrar));
         c
     }
 

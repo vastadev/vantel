@@ -18,7 +18,7 @@ const ANCHO: f32 = 330.0;
 const M: f32 = 18.0;
 
 pub fn tiene(id: &str) -> bool {
-    matches!(id, "cpu" | "gpu" | "ram" | "discos" | "energia" | "bateria" | "reloj" | "sonido" | "microfono" | "red" | "wifi" | "usb" | "clima" | "cuenta" | "media" | "bluetooth" | "brillo" | "inicio" | "alarmas" | "portapapeles" | "notas" | "tareas" | "procesos" | "selector" | "vantel_update")
+    matches!(id, "cpu" | "gpu" | "ram" | "discos" | "energia" | "bateria" | "reloj" | "sonido" | "microfono" | "red" | "wifi" | "usb" | "clima" | "cuenta" | "media" | "bluetooth" | "brillo" | "inicio" | "alarmas" | "portapapeles" | "notas" | "tareas" | "procesos" | "selector" | "vantel_update" | "estante")
 }
 
 fn blanco(a: f32) -> D2D1_COLOR_F {
@@ -55,6 +55,7 @@ pub fn tamano(app: &App, id: &str, d: f32) -> (f32, f32) {
         "inicio" => alto_inicio(app),
         "alarmas" => alto_alarmas(app),
         "portapapeles" => alto_portapapeles(app),
+        "estante" => alto_estante(),
         "notas" => alto_notas(app),
         "tareas" => alto_tareas(app),
         "procesos" => M + 56.0 + 62.0 + 42.0 + 20.0 + PROC_FILA * app.procesos.lista.len().clamp(1, crate::procesos::FILAS) as f32 + 6.0 + 32.0 + M,
@@ -71,7 +72,7 @@ pub fn tamano(app: &App, id: &str, d: f32) -> (f32, f32) {
     };
     let ancho = match id {
         "clima" => 420.0,
-        "red" | "wifi" | "sonido" | "microfono" | "media" | "bluetooth" | "brillo" | "alarmas" | "portapapeles" | "notas" | "tareas" | "aviso" | "vantel_update" => 380.0,
+        "red" | "wifi" | "sonido" | "microfono" | "media" | "bluetooth" | "brillo" | "alarmas" | "portapapeles" | "notas" | "tareas" | "aviso" | "vantel_update" | "estante" => 380.0,
         "inicio" => 300.0,
         "menu" => ANCHO_MENU,
         "toast" => 360.0,
@@ -2074,6 +2075,72 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 l.boton("pp:limpiar", crate::i18n::tr("Borrar todo"), M, y, ancho, false, hover, &mut zonas);
             }
         }
+        "estante" => {
+            let lista = crate::estante::lista();
+            let n = lista.len();
+            let sub = if n == 0 { crate::i18n::tr("Vacío").to_string() } else { crate::i18n::fmt("{} de {}", &[&n, &crate::estante::MAXIMO]) };
+            let mut y = l.encabezado("carpeta", crate::i18n::tr("Estante"), &sub);
+            if n == 0 {
+                // Zona punteada para soltar.
+                l.caja(M, y, ancho, ES_FILA * 2.0 - 6.0, 12.0, blanco(0.045));
+                l.icono_centrado("bajada", M, y + 8.0, ancho, 40.0, 22.0, blanco(0.5));
+                l.texto(crate::i18n::tr("Arrastra aquí archivos, textos o enlaces."), M, y + 50.0, ancho, 22.0, 12.5, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
+                y += ES_FILA * 2.0;
+            }
+            let pag = crate::estante::pagina().min(paginas_estante(n) - 1);
+            for i in (pag * ES_POR_PAGINA)..(n.min((pag + 1) * ES_POR_PAGINA)) {
+                let e = &lista[i];
+                let k = format!("es:abrir:{i}");
+                let kq = format!("es:quitar:{i}");
+                let fila_h = ES_FILA - 6.0;
+                let sobre = hover == Some(k.as_str()) || hover == Some(kq.as_str());
+                let existe = e.existe();
+                l.caja(M, y, ancho, fila_h, 10.0, if sobre && existe { blanco(0.1) } else { blanco(0.045) });
+                let (px, py, pt) = (M + 6.0, y + 5.0, fila_h - 10.0);
+                l.caja(px, py, pt, pt, 7.0, blanco(0.06));
+                let bm = (e.tipo == crate::estante::Tipo::Archivos).then(|| e.archivos.first()).flatten().filter(|_| existe).and_then(|r| crate::estante::icono(dc, r));
+                match bm {
+                    Some(bm) => crate::render::dibujar_imagen(dc, &bm, l.zona(px + 4.0, py + 4.0, pt - 8.0, pt - 8.0), 0.0),
+                    None => {
+                        let ic = match e.tipo {
+                            crate::estante::Tipo::Archivos => "carpeta",
+                            crate::estante::Tipo::Texto => "documento",
+                            crate::estante::Tipo::Enlace => "red",
+                        };
+                        l.icono_centrado(ic, px, py, pt, pt, 16.0, blanco(0.7));
+                    }
+                }
+                if e.archivos.len() > 1 {
+                    l.caja(px + pt - 16.0, py + pt - 14.0, 18.0, 14.0, 7.0, verde());
+                    l.texto(&e.archivos.len().min(99).to_string(), px + pt - 16.0, py + pt - 14.5, 18.0, 14.0, 9.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
+                }
+                let tx0 = px + pt + 10.0;
+                let tx = M + ancho - 42.0 - tx0;
+                let color = if e.tipo == crate::estante::Tipo::Enlace { crate::tema::estado(crate::tema::Estado::Info) } else { blanco(0.95) };
+                l.texto(&e.titulo(), tx0, y + 5.0, tx, 20.0, 12.5, false, if existe { color } else { blanco(0.4) }, DWRITE_TEXT_ALIGNMENT_LEADING);
+                let det = if existe { e.detalle() } else { crate::i18n::tr("Ya no está en su carpeta").to_string() };
+                l.texto(&det, tx0, y + 24.0, tx, 18.0, 10.5, false, if existe { blanco(0.45) } else { crate::tema::estado_a(crate::tema::Estado::Peligro, 0.8) }, DWRITE_TEXT_ALIGNMENT_LEADING);
+                let x = M + ancho - 36.0;
+                if hover == Some(kq.as_str()) {
+                    l.caja(x, y + 7.0, 30.0, 30.0, 8.0, blanco(0.12));
+                }
+                l.icono_centrado("basura", x, y + 7.0, 30.0, 30.0, 15.0, blanco(0.6));
+                zonas.push((kq, l.zona(x, y + 7.0, 30.0, 30.0)));
+                zonas.push((k, l.zona(M, y, ancho, fila_h)));
+                y += ES_FILA;
+            }
+            y += 4.0;
+            if paginas_estante(n) > 1 {
+                let bw = (ancho - 16.0) / 3.0;
+                l.boton("es:ant", crate::i18n::tr("Anterior"), M, y, bw, false, hover, &mut zonas);
+                l.texto(&crate::i18n::fmt("{} de {}", &[&(pag + 1), &paginas_estante(n)]), M + bw + 8.0, y + 4.0, bw, 24.0, 12.0, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
+                l.boton("es:sig", crate::i18n::tr("Siguiente"), M + (bw + 8.0) * 2.0, y, bw, false, hover, &mut zonas);
+                y += 40.0;
+            }
+            if n > 0 {
+                l.boton("es:vaciar", crate::i18n::tr("Vaciar"), M, y, ancho, false, hover, &mut zonas);
+            }
+        }
         "notas" => {
             let h = &app.notas;
             let n = h.lista.len();
@@ -2730,6 +2797,26 @@ fn alto_tareas(app: &App) -> f32 {
     alto + M
 }
 
+const ES_FILA: f32 = 50.0;
+const ES_POR_PAGINA: usize = 7;
+
+fn paginas_estante(n: usize) -> usize {
+    n.div_ceil(ES_POR_PAGINA).max(1)
+}
+
+fn alto_estante() -> f32 {
+    let n = crate::estante::cantidad();
+    let filas = if n == 0 { 2.0 } else { (n - crate::estante::pagina().min(paginas_estante(n) - 1) * ES_POR_PAGINA).min(ES_POR_PAGINA) as f32 };
+    let mut alto = M + 56.0 + ES_FILA * filas + 4.0;
+    if paginas_estante(n) > 1 {
+        alto += 40.0;
+    }
+    if n > 0 {
+        alto += 32.0;
+    }
+    alto + M
+}
+
 fn alto_portapapeles(app: &App) -> f32 {
     let h = &app.portapapeles;
     let filas = h.visibles().len().max(1) as f32;
@@ -3352,6 +3439,21 @@ pub fn clic(app: &mut App, zona: &str, frac: f32) -> (bool, bool) {
             (Some("limpiar"), _) => h.limpiar_hechas(),
             (Some("ant"), _) => h.pagina = h.pagina.saturating_sub(1),
             (Some("sig"), _) => h.pagina = (h.pagina + 1).min(h.paginas() - 1),
+            _ => {}
+        }
+        return (true, false);
+    }
+    if let Some(resto) = zona.strip_prefix("es:") {
+        let mut p = resto.split(':');
+        match (p.next(), p.next().and_then(|x| x.parse::<usize>().ok())) {
+            (Some("abrir"), Some(i)) => {
+                crate::estante::abrir(i);
+                return (false, true);
+            }
+            (Some("quitar"), Some(i)) => crate::estante::quitar(i),
+            (Some("vaciar"), _) => crate::estante::vaciar(),
+            (Some("ant"), _) => crate::estante::fijar_pagina(crate::estante::pagina().saturating_sub(1)),
+            (Some("sig"), _) => crate::estante::fijar_pagina((crate::estante::pagina() + 1).min(paginas_estante(crate::estante::cantidad()) - 1)),
             _ => {}
         }
         return (true, false);

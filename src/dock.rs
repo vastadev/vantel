@@ -2180,7 +2180,8 @@ fn pantalla_completa() {
             let n = GetClassNameW(fg, &mut c);
             let clase = String::from_utf16_lossy(&c[..n.max(0) as usize]);
             let mut r = RECT::default();
-            clase != "Progman" && clase != "WorkerW" && GetWindowRect(fg, &mut r).is_ok() && r.left <= mon.left && r.top <= mon.top && r.right >= mon.right && r.bottom >= mon.bottom
+            // Maximizada no cuenta (no es un juego o video en pantalla completa).
+            clase != "Progman" && clase != "WorkerW" && !IsZoomed(fg).as_bool() && GetWindowRect(fg, &mut r).is_ok() && r.left <= mon.left && r.top <= mon.top && r.right >= mon.right && r.bottom >= mon.bottom
         }
     };
     let cambiar = con_dock(|k| std::mem::replace(&mut k.oculta, tapa) != tapa).unwrap_or(false);

@@ -23,6 +23,7 @@ mod fondos;
 mod fondo_vivo;
 mod lanzador;
 mod escritorios;
+mod estante;
 mod dock;
 mod indice;
 mod menu_inicio;
@@ -474,10 +475,12 @@ fn main() -> Result<()> {
         };
         RegisterClassExW(&wc);
 
-        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        // OLE (incluye COM de un solo hilo): lo necesita el estante para soltar y arrastrar.
+        let _ = windows::Win32::System::Ole::OleInitialize(None);
         // Primera instalacion (aun no hay config): autoinicio activado de fabrica (recomendado).
         let es_nuevo = !config::ruta().exists();
         let cfg = config::cargar();
+        estante::iniciar(cfg.estante.vaciar_al_cerrar);
         // si Vantel corre desde la carpeta del instalador, el
         // instalador ya decidio el autoinicio con su casilla; no se pisa esa eleccion.
         let instalado = std::env::current_exe()
@@ -617,7 +620,10 @@ fn nueva_ventana(x: i32, y: i32, w: i32, h: i32, panel: bool) -> Option<HWND> {
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
-        CreateWindowExW(ex, CLASE, if panel { w!("Vantel panel") } else { w!("Vantel") }, WS_POPUP, x, y, w, h, None, None, hinst, None).ok()
+        let h = CreateWindowExW(ex, CLASE, if panel { w!("Vantel panel") } else { w!("Vantel") }, WS_POPUP, x, y, w, h, None, None, hinst, None).ok()?;
+        // Barra y paneles aceptan cosas arrastradas (solo las usa el estante).
+        estante::registrar(h);
+        Some(h)
     }
 }
 
@@ -655,6 +661,35 @@ fn destruir_todo() {
 
 fn es_panel(hwnd: HWND) -> bool {
     con_app(|a| a.bars.iter().any(|b| b.hwnd == hwnd && b.panel.is_some())).unwrap_or(false)
+}
+
+/// La ventana es el desplegable `id` abierto.
+pub(crate) fn es_panel_de(hwnd: HWND, id: &str) -> bool {
+    con_app(|a| a.bars.iter().any(|b| b.hwnd == hwnd && !b.cerrando && b.panel.as_deref() == Some(id))).unwrap_or(false)
+}
+
+/// El punto de pantalla `pt` cae sobre la zona `id` de la ventana.
+pub(crate) fn sobre_zona(hwnd: HWND, mut pt: POINT, id: &str) -> bool {
+    unsafe {
+        let _ = ScreenToClient(hwnd, &mut pt);
+    }
+    let (x, y) = (pt.x as f32, pt.y as f32);
+    con_app(|a| a.bars.iter().find(|b| b.hwnd == hwnd).is_some_and(|b| b.zonas.iter().any(|(z, r)| z == id && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom))).unwrap_or(false)
+}
+
+/// Abre el panel del estante desde esa barra (si no esta abierto ya).
+pub(crate) fn abrir_estante(barra: HWND) {
+    if panel_id().as_deref() != Some("estante") {
+        abrir_panel(barra, "estante");
+    }
+}
+
+/// Algo cambio en el estante: repinta la barra (contador) y el panel abierto.
+pub(crate) fn refrescar_estante() {
+    if panel_id().as_deref() == Some("estante") {
+        redimensionar_panel();
+    }
+    pintar_todo();
 }
 
 fn geometria(cfg: &config::Barra, m: RECT, dpi: f32) -> RECT {
@@ -1116,6 +1151,7 @@ pub(crate) fn items(app: &App, zona: &str) -> Vec<Item> {
             "selector" => (app.apps.grupos.iter().map(|g| g.ventanas.len()).sum::<usize>().to_string(), None),
             "actualizaciones" => (actualizaciones::texto(), None),
             "fondos" => (String::new(), None),
+            "estante" => (estante::cantidad().to_string(), None),
             "tareas" => {
                 let t = if f == "siguiente" { app.tareas.siguiente().map(|x| portapapeles::vista(&x.texto, c.portapapeles.max_caracteres.clamp(5, 80) as usize)).unwrap_or_default() } else { app.tareas.pendientes().to_string() };
                 (t, None)
@@ -1333,7 +1369,10 @@ fn pantalla_completa(_fg: HWND) {
                 if ex & WS_EX_TOOLWINDOW.0 != 0 {
                     continue;
                 }
-                if r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom {
+                // Una ventana maximizada no es pantalla completa: si la barra todavia no reservo su
+                // espacio (recien abierta), la maximizada tapa el monitor entero y la barra se quedaba
+                // oculta para siempre, sin reserva.
+                if r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom && !IsZoomed(h).as_bool() {
                     llenos.push(*m);
                 }
                 break;
@@ -2288,6 +2327,8 @@ fn revisar_config() {
         r
     })
     .unwrap_or(false);
+    // El estante se guarda o se borra del disco segun su opcion.
+    estante::sincronizar_disco();
     // El dock se crea, se mueve o se quita segun la barra de tareas en la config.
     dock::sincronizar();
     menu_inicio::sincronizar();
@@ -2860,7 +2901,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 if con_app(|a| {
                     let c = a.cfg.portapapeles.clone();
-                    let mut cambio = a.portapapeles.revisar_pendiente(&c) | a.google.hay_cambio() | actualizacion::hay_cambio() | actualizacion::parpadea();
+                    let mut cambio = a.portapapeles.revisar_pendiente(&c) | a.google.hay_cambio() | actualizacion::hay_cambio() | actualizacion::parpadea() | estante::hay_cambio();
                     // Actualizacion automatica: si hay version nueva y la opcion esta activa,
                     // descarga e instala sola; el reinicio va
                     // con aviso y cuenta regresiva (se puede posponer).
@@ -3123,6 +3164,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
         }
         WM_MOUSEMOVE => {
+            // Fila del estante tomada: al alejarse unos pixeles empieza el arrastre hacia otra ventana.
+            if estante::mover(hwnd, (lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32) {
+                refrescar_estante();
+                return LRESULT(0);
+            }
             let z = zona_en(hwnd, lp);
             if let Some(id) = ARRASTRE.with(|a| a.borrow().clone()) {
                 // Arrastrando: se sigue el mouse aunque salga del desplegable.
@@ -3177,6 +3223,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
+            // Un clic nuevo: si quedo marcado un arrastre sin su soltar, ya no aplica.
+            let _ = estante::tras_arrastre();
+            if let Some(i) = zona_en(hwnd, lp).and_then(|z| z.strip_prefix("es:abrir:").and_then(|x| x.parse::<usize>().ok())) {
+                estante::tomar(i, (lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32);
+                SetCapture(hwnd);
+            }
             if let Some(id) = zona_en(hwnd, lp).filter(|z| z.starts_with("slider:")) {
                 ARRASTRE.with(|a| *a.borrow_mut() = Some(id.clone()));
                 SetCapture(hwnd);
@@ -3185,6 +3237,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_LBUTTONUP => {
+            if estante::soltar_toma() {
+                let _ = ReleaseCapture();
+            }
+            // Recien se arrastro una fila del estante hacia fuera: este soltar no es un clic
+            // (si no, podia caer sobre "Vaciar" o la papelera de otra fila).
+            if estante::tras_arrastre() {
+                return LRESULT(0);
+            }
             if ARRASTRE.with(|a| a.borrow_mut().take()).is_some() {
                 let _ = ReleaseCapture();
                 return LRESULT(0);
@@ -3317,7 +3377,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
-        WM_DESTROY => LRESULT(0),
+        WM_DESTROY => {
+            estante::quitar_registro(hwnd);
+            LRESULT(0)
+        }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
 }

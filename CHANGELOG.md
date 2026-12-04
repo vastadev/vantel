@@ -1,5 +1,12 @@
 # Cambios
 
+## 1.0.7 - Estante de arrastre
+- Nuevo widget "Estante de arrastre": guarda por un rato archivos, textos y enlaces. Se suelta algo sobre el widget o se deja encima y el panel se abre solo. Desde el panel se arrastran a otra app.
+- Guarda solo referencias, no copia archivos. Hasta 20 elementos, con botón Vaciar. No envía nada a internet.
+- Viene apagado. Se activa en Configurar > Portapapeles, donde también se elige si se vacía al cerrar Vantel (por defecto sí).
+- Una ventana maximizada ya no se toma como pantalla completa (la barra quedaba oculta).
+- Soltar el mouse después de arrastrar ya no cuenta como clic.
+
 ## 1.0.3 - Discord en Configurar
 - Apoyar Vantel: tarjeta "Comunidad en Discord" con botón para unirse.
 - Tus datos: enlace "Pedir ayuda en Discord" junto a "Copiar reporte".

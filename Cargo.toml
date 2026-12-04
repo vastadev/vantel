@@ -1,6 +1,6 @@
 [package]
 name = "vantel"
-version = "1.0.3"
+version = "1.0.7"
 edition = "2021"
 license-file = "LICENSE"
 publish = false
@@ -70,6 +70,8 @@ features = [
   "Win32_System_Com",
   "Win32_System_DataExchange",
   "Win32_System_Memory",
+  "Win32_System_Ole",
+  "Win32_System_SystemServices",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_UI_Shell_Common",
   "Win32_UI_WindowsAndMessaging",

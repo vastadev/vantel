@@ -158,7 +158,7 @@ const fn def(id: &'static str, nombre: &'static str, icono: &'static str, zona: 
 }
 
 /// Widgets disponibles.
-pub const CATALOGO: [Def; 36] = [
+pub const CATALOGO: [Def; 37] = [
     def("reloj", "Reloj y calendario", "reloj", "centro", false, true, true),
     def("cpu", "Procesador (CPU)", "cpu", "derecha", true, true, true),
     def("gpu", "Tarjeta gráfica (GPU)", "gpu", "derecha", true, true, true),
@@ -195,6 +195,7 @@ pub const CATALOGO: [Def; 36] = [
     def("selector", "Selector de ventanas", "ventana", "izquierda", true, false, false),
     def("actualizaciones", "Actualizaciones de Windows", "reiniciar", "derecha", true, true, false),
     def("fondos", "Fondo de pantalla (cambiar)", "imagen", "derecha", true, false, false),
+    def("estante", "Estante de arrastre", "carpeta", "derecha", true, true, false),
 ];
 
 /// Opciones de lo que puede mostrar el texto de cada widget: (clave, nombre visible). La primera es la de fabrica.
@@ -222,6 +223,7 @@ pub fn formatos(id: &str) -> &'static [(&'static str, &'static str)] {
         "procesos" => &[("cantidad", "Cantidad de procesos")],
         "escritorios" => &[("numeros", "Números"), ("nombres", "Nombres (si tienen)")],
         "nomolestar" => &[("estado", "Activado o desactivado")],
+        "estante" => &[("cantidad", "Cantidad de elementos")],
         _ => &[],
     }
 }
@@ -264,6 +266,7 @@ pub fn iconos_de(id: &str) -> &'static [&'static str] {
         "selector" => &["ventana", "menu", "cuadricula"],
         "actualizaciones" => &["reiniciar", "subida", "estrella"],
         "fondos" => &["imagen", "estrella", "monitor"],
+        "estante" => &["carpeta", "bajada", "documento", "estrella"],
         _ => &["circulo"],
     }
 }
@@ -300,6 +303,7 @@ pub fn descripcion_widget(id: &str) -> &'static str {
         "apps" => crate::i18n::tr("Las apps abiertas; al pasar el mouse ves sus ventanas."),
         "procesos" => crate::i18n::tr("Qué programas usan más procesador y memoria."),
         "activo" => crate::i18n::tr("Un clic y el equipo no se suspende ni apaga la pantalla. Otro clic y vuelve a lo normal."),
+        "estante" => crate::i18n::tr("Suelta ahí archivos, textos o enlaces mientras arrastras y después sácalos hacia otra ventana."),
         _ => "",
     }
 }
@@ -308,7 +312,7 @@ pub fn descripcion_widget(id: &str) -> &'static str {
 pub const CATEGORIAS: [(&str, &[&str]); 4] = [
     ("Lo esencial", &["inicio", "reloj", "apps", "sonido", "wifi", "bateria", "activo"]),
     ("Música y sonido", &["media", "visualizador", "microfono", "bluetooth"]),
-    ("Productividad", &["alarmas", "notas", "tareas", "portapapeles", "cuenta", "captura", "clima", "ventana", "idioma"]),
+    ("Productividad", &["alarmas", "notas", "tareas", "portapapeles", "estante", "cuenta", "captura", "clima", "ventana", "idioma"]),
     ("Estado del equipo", &["cpu", "gpu", "ram", "discos", "procesos", "red", "energia", "brillo", "usb"]),
 ];
 
@@ -565,6 +569,20 @@ pub struct Portapapeles {
     pub max_caracteres: u32,
 }
 
+/// Estante de arrastre (lo que se suelta ahi vive en estante.rs).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct EstanteCfg {
+    /// Vaciarlo al cerrar Vantel. Apagado, se guarda en estante.json (solo rutas y textos).
+    pub vaciar_al_cerrar: bool,
+}
+
+impl Default for EstanteCfg {
+    fn default() -> Self {
+        Self { vaciar_al_cerrar: true }
+    }
+}
+
 impl Default for Portapapeles {
     fn default() -> Self {
         Self { max_entradas: 50, guardar: true, max_caracteres: 20 }
@@ -693,6 +711,7 @@ pub struct Config {
     pub inicio: Inicio,
     pub alarmas: Alarmas,
     pub portapapeles: Portapapeles,
+    pub estante: EstanteCfg,
     pub google: Google,
     pub animacion: Animacion,
     pub notificaciones: Notificaciones,
@@ -1463,7 +1482,7 @@ pub fn fabrica() -> &'static Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let mut c = Self { version: 0, idioma: String::new(), barra: Barra::default(), reloj: Reloj::default(), iconos: Iconos::default(), energia: Energia::default(), clima: Clima::default(), cuenta: Cuenta::default(), multimedia: Multimedia::default(), visualizador: Visualizador::default(), ventana: Ventana::default(), inicio: Inicio::default(), alarmas: Alarmas::default(), portapapeles: Portapapeles::default(), google: Google::default(), animacion: Animacion::default(), notificaciones: Notificaciones::default(), widgets: Vec::new(), fondos: Fondos::default(), barra_tareas: BarraTareas::default() };
+        let mut c = Self { version: 0, idioma: String::new(), barra: Barra::default(), reloj: Reloj::default(), iconos: Iconos::default(), energia: Energia::default(), clima: Clima::default(), cuenta: Cuenta::default(), multimedia: Multimedia::default(), visualizador: Visualizador::default(), ventana: Ventana::default(), inicio: Inicio::default(), alarmas: Alarmas::default(), portapapeles: Portapapeles::default(), estante: EstanteCfg::default(), google: Google::default(), animacion: Animacion::default(), notificaciones: Notificaciones::default(), widgets: Vec::new(), fondos: Fondos::default(), barra_tareas: BarraTareas::default() };
         c.normalizar();
         c
     }
