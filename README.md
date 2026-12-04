@@ -1,77 +1,88 @@
-<p align="center"><img src="assets/logo/logo_1024.png" width="96" alt="Vantel"></p>
+<div align="center">
 
-<h1 align="center">Vantel</h1>
+<img src="assets/logo/vantel-logo-verde-negro-1024.png" width="120" alt="Vantel logo">
 
-<p align="center">
-Barra superior, dock, menú Inicio y fondos animados para Windows 10 y 11.<br>
-<b>Gratis, sin candados y con el código a la vista.</b>
-</p>
+# Vantel
 
-<p align="center">
-<a href="https://vantel.capataz.cl">Sitio</a> ·
-<a href="https://github.com/vastadev/vantel/releases/latest">Descargar</a> ·
-<a href="https://vantel.capataz.cl/#apoyar">Apoyar el proyecto</a>
-</p>
+**Top bar, dock, Start menu and live wallpapers for Windows 10 and 11.**<br>
+Free, with the source code in plain sight.
+
+<br>
+
+<a href="https://github.com/vastadev/vantel/releases/latest/download/Vantel-Setup.exe"><img src="https://img.shields.io/badge/%E2%AC%87%20Download%20Vantel%20for%20Windows-2EDE96?style=for-the-badge&labelColor=0A110F&color=2EDE96" alt="Download Vantel for Windows" height="44"></a>
+
+<sub>Windows 10 and 11 &nbsp;·&nbsp; one installer, 8 languages</sub>
+
+<br>
+
+![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-30363D?style=flat-square)
+![Written in Rust](https://img.shields.io/badge/Rust-30363D?style=flat-square&logo=rust&logoColor=white)
+![License: source available](https://img.shields.io/badge/License-Source%20available-30363D?style=flat-square)
+[![Latest release](https://img.shields.io/github/v/release/vastadev/vantel?style=flat-square&color=2EDE96&labelColor=0A110F)](https://github.com/vastadev/vantel/releases/latest)
+
+[Website](https://vantel.capataz.cl) &nbsp;·&nbsp; [Releases](https://github.com/vastadev/vantel/releases) &nbsp;·&nbsp; [Support the project](https://vantel.capataz.cl/#apoyar) &nbsp;·&nbsp; [Leer en español](README.es.md)
+
+</div>
 
 ---
 
-## Qué trae
+## What you get
 
-- **Barra superior** con reloj y calendario, CPU, GPU, RAM, discos, red, Wi-Fi, batería, volumen, Bluetooth, brillo, multimedia, clima, bandeja y más.
-- **Dock** propio que reemplaza la barra de tareas de Windows.
-- **Menú Inicio y lanzador** con buscador y apps ancladas.
-- **Fondos animados** (10 estilos), video, imagen o carpeta que rota.
-- **Temas** completos, íconos por widget y colores propios.
-- **Productividad**: notas, tareas, alarmas, pomodoro, visor de procesos y Google Calendar.
-- **Portapapeles** con historial, imágenes, archivos y elementos fijados.
-- Escritorios virtuales, notificaciones propias, perfiles de arranque.
+| | |
+|---|---|
+| **Top bar** | Clock and calendar, CPU, GPU, RAM, disks, network, Wi-Fi, battery, volume, Bluetooth, brightness, media, weather, tray and more. |
+| **Dock** | Its own dock that replaces the Windows taskbar. |
+| **Start menu and launcher** | Search and pinned apps. |
+| **Live wallpapers** | 10 animated styles, a video, an image or a rotating folder. |
+| **Themes** | Full themes, icons per widget and your own colors. |
+| **Productivity** | Notes, tasks, alarms, pomodoro, a process viewer and Google Calendar. |
+| **Clipboard** | History with images, files and pinned items. |
+| **And also** | Virtual desktops, its own notifications and startup profiles. |
 
-Todo está disponible para todos. Sin cuentas ni nube: tus datos viven en tu PC y puedes exportar tu configuración a un archivo `.vantel` para llevarla a otro equipo.
+Everything is available to everyone.
 
-Vantel solo se conecta a internet para buscar actualizaciones, para el soporte cuando tú lo pides, para el clima y, si lo activas, para Google Calendar (directo entre tu PC y Google).
+## Your data stays with you
 
-## Instalar
+No accounts and no cloud: your data lives on your PC, and you can export your settings to a `.vantel` file to move them to another computer.
 
-Descarga el instalador desde [Releases](https://github.com/vastadev/vantel/releases/latest). Las actualizaciones se verifican con firma Ed25519 antes de instalarse.
+Vantel only connects to the internet to check for updates, for support when you ask for it, for the weather and, if you turn it on, for Google Calendar (directly between your PC and Google).
 
-## Compilar
+## Install
 
-Solo para verificar el código o preparar una contribución (ver [Licencia](#licencia)). Requiere Rust estable (MSVC) en Windows.
+1. [Download the installer](https://github.com/vastadev/vantel/releases/latest/download/Vantel-Setup.exe).
+2. Run it and pick your language.
 
-```powershell
-cargo build --release
-```
+Updates are checked against an Ed25519 signature before they are installed.
 
-El ejecutable queda en `target\release\vantel.exe`. La configuración vive en `%APPDATA%\Vantel\config.toml`.
+## Support
 
-**Google Calendar (opcional):** crea un ID de cliente OAuth tipo *App de escritorio* en Google Cloud y compila con:
+One person maintains Vantel. If it is useful to you, you can [make a donation](https://vantel.capataz.cl/#apoyar). It pays for development time, the installer signature and the update server. Donating does not unlock anything: everything is already yours.
 
-```powershell
-$env:VANTEL_GOOGLE_ID="tu-id.apps.googleusercontent.com"; $env:VANTEL_GOOGLE_SECRETO="tu-secreto"; cargo build --release
-```
+<p align="center">
+<a href="https://ko-fi.com/vastadev"><img src="https://img.shields.io/badge/Ko--fi-Buy%20me%20a%20coffee-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Ko-fi" height="40"></a>
+&nbsp;
+<a href="https://link.mercadopago.cl/vastadev"><img src="https://img.shields.io/badge/Mercado%20Pago-Chile%20and%20Latam-009EE3?style=for-the-badge&logo=mercadopago&logoColor=white" alt="Mercado Pago" height="40"></a>
+</p>
 
-Sin esas variables, Vantel funciona igual y cada quien puede poner sus credenciales en Configurar.
+☕ **[Ko-fi](https://ko-fi.com/vastadev)**: a coffee, no account needed.<br>
+💙 **[Mercado Pago](https://link.mercadopago.cl/vastadev)**: for Chile and Latam.
 
-**Instalador:** `installer/vantel.iss` con [Inno Setup](https://jrsoftware.org/isinfo.php).
+A star ⭐, a bug report or sharing it with a friend also helps a lot.
 
-## Apoyar
+## Contributing
 
-Vantel lo mantiene una persona. Si te sirve, puedes [hacer una donación](https://vantel.capataz.cl/#apoyar): paga horas de desarrollo, la firma del instalador y el servidor de actualizaciones. Donar no desbloquea nada; todo ya es tuyo.
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-También ayuda mucho dejar una ⭐, reportar errores y compartirlo.
+## License
 
-## Contribuir
+**Vantel is not open source.** The code is published so you can read and audit it, under the [Vantel Source-Available License](LICENSE).
 
-Lee [CONTRIBUTING.md](CONTRIBUTING.md). Issues y pull requests son bienvenidos.
+| | |
+|---|---|
+| ✅ | Use the official installers for free, at home or at work. |
+| ✅ | Read and review the code; build it locally to verify it or to contribute. |
+| ✅ | Send issues and pull requests. |
+| ❌ | Modify it to create other versions, redistribute it or reuse it in other projects. |
+| ❌ | Use the Vantel name or logo. |
 
-## Licencia
-
-**Vantel no es open source.** El código se publica para que puedas leerlo y auditarlo, bajo la [Licencia de Código Visible de Vantel](LICENSE).
-
-- ✅ Usar gratis los instaladores oficiales, en casa o en el trabajo.
-- ✅ Leer y revisar el código; compilarlo localmente para verificarlo o para contribuir.
-- ✅ Enviar issues y pull requests.
-- ❌ Modificarlo para crear otras versiones, redistribuirlo o reutilizarlo en otros proyectos.
-- ❌ Usar el nombre o el logo de Vantel.
-
-Para permisos especiales: hola@capataz.cl. Los íconos incluidos mantienen sus propias licencias (ver `assets/iconos/licencias`).
+For special permissions: hola@capataz.cl. The bundled icons keep their own licenses (see `assets/iconos/licencias`).

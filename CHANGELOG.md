@@ -4,6 +4,7 @@
 - Vantel ahora esta en ingles (predeterminado), espanol, portugues (Brasil), chino simplificado, ruso, aleman, frances y japones. Se elige en el instalador y se cambia en Configurar > Idioma.
 - El instalador pide el idioma y deja el elegido para el primer arranque de la app.
 - Los accesos del menú Inicio (Configurar y Desinstalar) aparecen en el idioma elegido al instalar.
+- El reloj de la barra, el calendario y los días de las alarmas muestran días, meses y a. m./p. m. en el idioma elegido.
 - El buscador de actualizaciones acepta las descargas publicadas en GitHub (vastadev/vantel).
 - Corregido: el enlace del repo en Configurar y en el README apunta a github.com/vastadev/vantel.
 
