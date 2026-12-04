@@ -20,7 +20,7 @@ Free, with the source code in plain sight.
 ![License: source available](https://img.shields.io/badge/License-Source%20available-30363D?style=flat-square)
 [![Latest release](https://img.shields.io/github/v/release/vastadev/vantel?style=flat-square&color=2EDE96&labelColor=0A110F)](https://github.com/vastadev/vantel/releases/latest)
 
-[Website](https://vantel.capataz.cl) &nbsp;·&nbsp; [Releases](https://github.com/vastadev/vantel/releases) &nbsp;·&nbsp; [Support the project](https://vantel.capataz.cl/#apoyar) &nbsp;·&nbsp; [Leer en español](README.es.md)
+[Website](https://vantel.capataz.cl) &nbsp;·&nbsp; [Releases](https://github.com/vastadev/vantel/releases) &nbsp;·&nbsp; [Support the project](https://vantel.capataz.cl/#apoyar) &nbsp;·&nbsp; [Discord](https://discord.gg/8QFywycv9D) &nbsp;·&nbsp; [Leer en español](README.es.md)
 
 </div>
 
@@ -62,10 +62,12 @@ One person maintains Vantel. If it is useful to you, you can [make a donation](h
 <a href="https://ko-fi.com/vastadev"><img src="https://img.shields.io/badge/Ko--fi-Buy%20me%20a%20coffee-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Ko-fi" height="40"></a>
 &nbsp;
 <a href="https://link.mercadopago.cl/vastadev"><img src="https://img.shields.io/badge/Mercado%20Pago-Chile%20and%20Latam-009EE3?style=for-the-badge&logo=mercadopago&logoColor=white" alt="Mercado Pago" height="40"></a>
+<a href="https://discord.gg/8QFywycv9D"><img src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" height="40"></a>
 </p>
 
 ☕ **[Ko-fi](https://ko-fi.com/vastadev)**: a coffee, no account needed.<br>
-💙 **[Mercado Pago](https://link.mercadopago.cl/vastadev)**: for Chile and Latam.
+💙 **[Mercado Pago](https://link.mercadopago.cl/vastadev)**: for Chile and Latam.<br>
+💬 **[Discord](https://discord.gg/8QFywycv9D)**: questions, ideas and help.
 
 A star ⭐, a bug report or sharing it with a friend also helps a lot.
 
