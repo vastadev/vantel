@@ -9,6 +9,19 @@ pub const URL_REPO: &str = "https://github.com/vastadev/vantel";
 pub const URL_DONAR: &str = "https://vantel.capataz.cl/#apoyar";
 pub const URL_KOFI: &str = "https://ko-fi.com/vastadev";
 pub const URL_MP: &str = "https://link.mercadopago.cl/vastadev";
+/// Invitacion permanente al Discord de la comunidad (sin vencimiento ni limite de usos).
+pub const URL_DISCORD: &str = "https://discord.gg/8QFywycv9D";
+
+/// Boton con el color de Discord (blurple) y texto blanco, para que se reconozca de un vistazo.
+fn boton_discord(ui: &mut egui::Ui, texto: &str) {
+    let b = egui::Button::new(RichText::new(texto).strong().color(egui::Color32::WHITE))
+        .fill(egui::Color32::from_rgb(0x58, 0x65, 0xF2))
+        .corner_radius(8.0)
+        .min_size(egui::vec2(0.0, 30.0));
+    if ui.add(b).on_hover_text(URL_DISCORD).clicked() {
+        crate::abrir(URL_DISCORD, "");
+    }
+}
 use eframe::egui;
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Margin, RichText, Stroke};
 
@@ -867,14 +880,44 @@ impl Ajustes {
             return c;
         }
         c |= fila(ui, crate::i18n::tr("Reemplazar la barra de tareas de Windows"), crate::i18n::tr("La oculta mientras Vantel está abierto. Al cerrar Vantel vuelve sola."), |ui| interruptor(ui, &mut t.ocultar_windows));
-        c |= fila(ui, crate::i18n::tr("No tapar las ventanas"), crate::i18n::tr("Las ventanas maximizadas terminan arriba del dock."), |ui| interruptor(ui, &mut t.reservar_espacio));
+        c |= fila(ui, crate::i18n::tr("Mostrar el dock"), crate::i18n::tr("Oculto aparece al llevar el mouse al borde de abajo, encima de las ventanas, y no ocupa espacio."), |ui| {
+            let a = ui.selectable_value(&mut t.ocultar_auto, false, crate::i18n::tr("Siempre visible")).changed();
+            let b = ui.selectable_value(&mut t.ocultar_auto, true, crate::i18n::tr("Ocultar solo")).changed();
+            a || b
+        });
+        if !t.ocultar_auto {
+            c |= fila(ui, crate::i18n::tr("No tapar las ventanas"), crate::i18n::tr("Las ventanas maximizadas terminan arriba del dock."), |ui| interruptor(ui, &mut t.reservar_espacio));
+        }
         c |= fila(ui, crate::i18n::tr("Mostrar también las apps abiertas"), crate::i18n::tr("Si lo apagas, el dock muestra solo lo que anclaste."), |ui| interruptor(ui, &mut t.mostrar_abiertas));
         c |= fila(ui, crate::i18n::tr("Vista previa al pasar el mouse"), crate::i18n::tr("Muestra las ventanas de la app y permite cerrarlas."), |ui| interruptor(ui, &mut t.vista_previa));
         c |= fila(ui, crate::i18n::tr("En qué monitores"), crate::i18n::tr("Si tienes más de una pantalla."), |ui| {
             let a = ui.selectable_value(&mut t.todos_los_monitores, true, crate::i18n::tr("En todos")).changed();
-            let b = ui.selectable_value(&mut t.todos_los_monitores, false, crate::i18n::tr("Solo en el principal")).changed();
+            let b = ui.selectable_value(&mut t.todos_los_monitores, false, crate::i18n::tr("Solo en uno")).changed();
             a || b
         });
+        if !t.todos_los_monitores {
+            let mons = crate::dock::lista_monitores();
+            let nombre = |n: &str, p: bool| {
+                let i = mons.iter().position(|(m, _)| m == n).map(|i| i + 1).unwrap_or(0);
+                if p { crate::i18n::fmt("Monitor {} (principal)", &[&i]) } else { crate::i18n::fmt("Monitor {}", &[&i]) }
+            };
+            // Vacio o no conectado = el principal.
+            let actual = mons.iter().find(|(m, _)| *m == t.monitor_dock).or_else(|| mons.iter().find(|(_, p)| *p)).map(|(m, p)| nombre(m, *p)).unwrap_or_default();
+            c |= fila(ui, crate::i18n::tr("Monitor del dock"), crate::i18n::tr("Si ese monitor se desconecta, el dock pasa al principal."), |ui| {
+                let mut cambio = false;
+                egui::ComboBox::from_id_salt("dock_monitor").selected_text(actual).width(200.0).show_ui(ui, |ui| {
+                    for (m, p) in &mons {
+                        let elegido = if *p && t.monitor_dock.is_empty() { true } else { t.monitor_dock == *m };
+                        if ui.selectable_label(elegido, nombre(m, *p)).clicked() {
+                            // El principal se guarda vacio: asi sigue al principal aunque cambie.
+                            t.monitor_dock = if *p { String::new() } else { m.clone() };
+                            cambio = true;
+                        }
+                    }
+                });
+                cambio
+            });
+        }
         if t.todos_los_monitores {
             c |= fila(ui, crate::i18n::tr("Cada dock muestra solo sus apps"), crate::i18n::tr("Las apps abiertas aparecen en el dock del monitor donde está su ventana. Lo anclado se ve en todos."), |ui| interruptor(ui, &mut t.solo_su_monitor));
         }
@@ -2265,7 +2308,7 @@ impl Ajustes {
         });
         ui.add_space(6.0);
         ui.label(RichText::new(crate::i18n::tr("ALARMAS")).small().strong().color(tenue()));
-        const D: [&str; 7] = ["L", "M", "X", "J", "V", "S", "D"];
+        let letras: [&str; 7] = std::array::from_fn(crate::i18n::dia_letra);
         let mut quitar = None;
         for (i, al) in a.alarmas.iter_mut().enumerate() {
             ui.horizontal(|ui| {
@@ -2274,7 +2317,7 @@ impl Ajustes {
                 ui.label(":");
                 c |= ui.add(egui::DragValue::new(&mut al.minuto).range(0..=59).custom_formatter(|v, _| format!("{:02}", v as u32))).changed();
                 c |= ui.add(egui::TextEdit::singleline(&mut al.nombre).desired_width(130.0)).changed();
-                for (d, n) in D.iter().enumerate() {
+                for (d, n) in letras.iter().enumerate() {
                     let mut on = al.dias.contains(&(d as u8));
                     if ui.toggle_value(&mut on, *n).changed() {
                         if on {
@@ -2354,11 +2397,26 @@ impl Ajustes {
             });
             false
         });
-        fila(ui, crate::i18n::tr("Código de soporte"), crate::i18n::tr("Identifica esta instalación si pides ayuda. Solo cuando tú lo compartes, soporte puede pedir un reporte técnico (sin notas, portapapeles ni archivos; se borra en 24 horas)."), |ui| {
+        fila(ui, crate::i18n::tr("Código de soporte"), crate::i18n::tr("Identifica esta instalación si pides ayuda. No se envía a ningún lado: lo compartes tú si quieres."), |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(crate::soporte::codigo()).monospace().color(verde()));
                 boton_copiar(ui, "copiar_codigo_datos", &crate::soporte::codigo());
             });
+            false
+        });
+        fila(ui, crate::i18n::tr("Reporte técnico"), crate::i18n::tr("Copia un diagnóstico de Vantel y de tu PC para pegarlo cuando pides ayuda. No incluye notas, portapapeles ni archivos, y no se envía solo."), |ui| {
+            let idt = egui::Id::new("copiar_reporte");
+            let recien = ui.ctx().data_mut(|d| d.get_temp::<std::time::Instant>(idt)).map(|t| t.elapsed() < std::time::Duration::from_secs(2)).unwrap_or(false);
+            if recien {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+            }
+            let etiqueta = if recien { crate::i18n::tr("Copiado") } else { crate::i18n::tr("Copiar reporte") };
+            if ui.add(egui::Button::new(RichText::new(etiqueta).small())).clicked() {
+                // Armarlo toma un momento (mide el uso de CPU): va en otro hilo.
+                std::thread::spawn(|| crate::portapapeles::copiar_texto(&crate::soporte::reporte()));
+                ui.ctx().data_mut(|d| d.insert_temp(idt, std::time::Instant::now()));
+            }
+            ui.hyperlink_to(crate::i18n::tr("Pedir ayuda en Discord"), URL_DISCORD);
             false
         });
         false
@@ -2380,7 +2438,7 @@ impl Ajustes {
         ui.add_space(6.0);
         panel(ui, |ui| {
             ui.label(RichText::new(crate::i18n::tr("Haz una donación")).strong().color(verde()));
-            ui.add(egui::Label::new(RichText::new(crate::i18n::tr("Cada aporte, del monto que sea, paga horas de desarrollo, la firma del instalador y el servidor de actualizaciones. Donar no desbloquea nada: todo ya es tuyo.")).small().color(texto())).wrap());
+            ui.add(egui::Label::new(RichText::new(crate::i18n::tr("Cada aporte, del monto que sea, paga horas de desarrollo y la firma del instalador. Donar no desbloquea nada: todo ya es tuyo.")).small().color(texto())).wrap());
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if ui.button("Ko-fi").clicked() {
@@ -2393,6 +2451,13 @@ impl Ajustes {
                     crate::abrir(URL_DONAR, "");
                 }
             });
+        });
+        ui.add_space(8.0);
+        panel(ui, |ui| {
+            ui.label(RichText::new(crate::i18n::tr("Comunidad en Discord")).strong());
+            ui.add(egui::Label::new(RichText::new(crate::i18n::tr("Pregunta, comparte tu escritorio, propone ideas y entérate primero de las versiones nuevas.")).small().color(texto())).wrap());
+            ui.add_space(6.0);
+            boton_discord(ui, crate::i18n::tr("Unirme al Discord"));
         });
         ui.add_space(8.0);
         panel(ui, |ui| {
@@ -2434,6 +2499,7 @@ impl Ajustes {
         ui.horizontal(|ui| {
             ui.hyperlink_to(crate::i18n::tr("Código fuente"), URL_REPO);
             ui.hyperlink_to(crate::i18n::tr("Apoyar Vantel"), URL_DONAR);
+            ui.hyperlink_to("Discord", URL_DISCORD);
         });
         ui.add_space(14.0);
         ui.label(RichText::new(crate::i18n::tr("CRÉDITOS DE ÍCONOS")).small().strong().color(tenue()));

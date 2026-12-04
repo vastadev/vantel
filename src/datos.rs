@@ -1,13 +1,10 @@
 //! Datos locales de Vantel.
 //!
-//! Vantel ya no tiene cuentas ni guarda nada en la nube. Lo unico que habla con el servidor
-//! (mod) es el soporte, cuando la persona lo pide, y las actualizaciones. Para llevarse su
+//! Vantel ya no tiene cuentas ni guarda nada en la nube. Lo unico que sale a internet es la
+//! consulta de actualizaciones a GitHub (y Google, si la persona lo conecta). Para llevarse su
 //! configuracion a otro PC, cada quien la exporta a un archivo y la importa alla.
 
 use std::path::PathBuf;
-
-/// Servidor de Vantel: solo soporte y actualizaciones.
-pub const BASE: &str = "https://auth.capataz.cl";
 
 /// Archivos que viajan en una exportacion: nombre dentro del paquete y archivo real.
 fn archivos() -> Vec<(&'static str, PathBuf)> {

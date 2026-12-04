@@ -1,5 +1,22 @@
 # Cambios
 
+## 1.0.3 - Discord en Configurar
+- Apoyar Vantel: tarjeta "Comunidad en Discord" con botón para unirse.
+- Tus datos: enlace "Pedir ayuda en Discord" junto a "Copiar reporte".
+- Acerca de: enlace a Discord.
+
+## 1.0.2 - Actualizaciones desde GitHub
+- Vantel busca versiones nuevas en los releases de GitHub (vastadev/vantel), al abrir y cada 4 horas. No envía ningún dato propio.
+- Cada release lleva Vantel-Setup.exe y su firma Vantel-Setup.exe.sig. Sin firma válida y sha256 correcto no se instala nada.
+- Si GitHub no responde o limita las consultas, la app no muestra errores.
+- Se quita el servidor propio, los canales y las actualizaciones obligatorias.
+- Se quita el pedido remoto de reportes de soporte. Nuevo botón "Copiar reporte" en Tus datos, para pegarlo cuando pides ayuda.
+- firmar-release.py ahora genera el archivo .sig.
+
+## 1.0.1 - Dock ocultable
+- El dock puede ocultarse solo: aparece al llevar el mouse al borde de abajo, encima de las ventanas, y se esconde al salir. Oculto no reserva espacio. Por defecto sigue siempre visible.
+- El dock puede ir en todos los monitores o solo en uno elegido. Si ese monitor se desconecta, pasa al principal.
+
 ## 1.0.0 - Primera version estable, en 8 idiomas
 - Vantel ahora esta en ingles (predeterminado), espanol, portugues (Brasil), chino simplificado, ruso, aleman, frances y japones. Se elige en el instalador y se cambia en Configurar > Idioma.
 - El instalador pide el idioma y deja el elegido para el primer arranque de la app.

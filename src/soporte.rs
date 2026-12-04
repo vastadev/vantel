@@ -1,9 +1,7 @@
-//! Codigo de soporte por instalacion (VNT-XXXX-XXXX), sin cuenta.
+//! Codigo de soporte por instalacion (VNT-XXXX-XXXX), sin cuenta, y reporte tecnico.
 //!
-//! Soporte pide un diagnostico desde /mod para ese codigo; la app lo ve en la revision de
-//! version (cada 4 horas) y envia un reporte tecnico. El reporte nunca incluye notas, tareas,
-//! portapapeles, calendario ni archivos; el servidor lo borra solo a las 24 horas y la app
-//! avisa con una notificacion cuando lo envia. 
+//! Nada se envia a internet: la persona copia el reporte desde Configurar y lo comparte si
+//! pide ayuda. El reporte nunca incluye notas, tareas, portapapeles, calendario ni archivos.
 
 use windows::core::HSTRING;
 use windows::Win32::Foundation::FILETIME;
@@ -47,47 +45,6 @@ pub fn codigo() -> String {
     let _ = std::fs::create_dir_all(crate::config::carpeta());
     let _ = std::fs::write(ruta_codigo(), &s);
     s
-}
-
-/// Lo llama la revision de version (cada 4 horas): si el servidor pide un reporte para este
-/// codigo, se arma y se envia en segundo plano. El servidor marca el pedido como respondido
-/// al recibirlo, asi que no se repite.
-pub fn revisar(v: &serde_json::Value) {
-    let pedido = v.get("support_requested").and_then(|x| x.as_bool()).unwrap_or(false);
-    if !pedido {
-        return;
-    }
-    static ENVIANDO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if ENVIANDO.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        return;
-    }
-    std::thread::spawn(|| {
-        enviar();
-        ENVIANDO.store(false, std::sync::atomic::Ordering::SeqCst);
-    });
-}
-
-fn enviar() {
-    let cuerpo = reporte();
-    let url = format!("{}/v1/soporte/reporte", crate::datos::BASE);
-    let r = ureq::post(&url)
-        .set("User-Agent", "Vantel")
-        .timeout(std::time::Duration::from_secs(30))
-        .send_json(ureq::json!({ "codigo": codigo(), "reporte": cuerpo }));
-    match r {
-        Ok(_) => {
-            crate::config::log(crate::i18n::tr("Soporte: reporte enviado."));
-            crate::notificaciones::notificar_propio(
-                crate::i18n::tr("Reporte enviado a soporte"),
-                crate::i18n::tr("Vantel envio el diagnostico que soporte pidio para tu instalacion. Se borra solo en 24 horas y no incluye tus notas, tu portapapeles ni tus archivos."),
-            );
-        }
-        Err(ureq::Error::Status(403, _)) => {
-            // Instalacion sancionada: el servidor rechaza el reporte; queda en el log.
-            crate::config::log("Soporte: reporte no enviado (instalacion sancionada).");
-        }
-        Err(e) => crate::config::log(&format!("Soporte: no se pudo enviar el reporte ({e}).")),
-    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -185,7 +142,7 @@ fn cola_registro(max: usize) -> String {
     s
 }
 
-fn reporte() -> String {
+pub fn reporte() -> String {
     let mut r = String::with_capacity(4096);
     let epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     r.push_str(&format!("Reporte de soporte Vantel (epoch {epoch})\n"));

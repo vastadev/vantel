@@ -1,6 +1,6 @@
 [package]
 name = "vantel"
-version = "1.0.0"
+version = "1.0.3"
 edition = "2021"
 license-file = "LICENSE"
 publish = false
@@ -82,6 +82,11 @@ features = [
   "UI_Notifications",
   "UI_Notifications_Management",
 ]
+
+[features]
+# Solo para probar las actualizaciones contra un servidor simulado en este PC, con una clave de
+# prueba. Nunca se usa para publicar.
+prueba-local = []
 
 [profile.release]
 opt-level = "s"

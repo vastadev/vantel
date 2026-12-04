@@ -1,5 +1,7 @@
 //! Actualizaciones de Vantel: avisa en la barra cuando hay una version nueva y la instala.
-//! El servidor (auth.capataz.cl) publica las versiones; la app revisa al abrir y cada 4 horas.
+//! Las versiones salen de los releases publicados en GitHub (vastadev/vantel); la app revisa al
+//! abrir y cada 4 horas, sin token (GitHub permite 60 consultas por hora por IP) y sin mandar
+//! ningun dato propio. Si GitHub no responde o limita (403), no se muestra nada.
 //! Al instalar, un .bat espera a que Vantel cierre, pone el exe nuevo y lo vuelve a abrir.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,8 +14,6 @@ pub struct Info {
     pub notas: String,
     pub descargando: bool,
     pub error: String,
-    /// El servidor marca la release como obligatoria.
-    pub mandatory: bool,
     /// Esta instalacion la gatillo el modo automatico (aviso con cuenta regresiva).
     pub auto: bool,
     /// La instalacion automatica ya se intento para esta version (no reintentar en bucle).
@@ -21,7 +21,7 @@ pub struct Info {
 }
 
 static INFO: OnceLock<Mutex<Info>> = OnceLock::new();
-/// (url, sha256, firma de la release, version) de la descarga pendiente.
+/// (url del instalador, url de su .sig, -, version) de la descarga pendiente.
 static DESTINO: OnceLock<Mutex<(String, String, String, String)>> = OnceLock::new();
 static CAMBIO: AtomicBool = AtomicBool::new(false);
 static INICIADO: AtomicBool = AtomicBool::new(false);
@@ -70,23 +70,62 @@ pub fn salida_pendiente() -> bool {
     SALIDA.load(Ordering::Relaxed)
 }
 
+/// Releases de GitHub. En la compilacion de prueba (`--features prueba-local`) se usa un
+/// servidor simulado en este PC; la version normal nunca lo hace.
+#[cfg(not(feature = "prueba-local"))]
+const API_RELEASES: &str = "https://api.github.com/repos/vastadev/vantel/releases/latest";
+#[cfg(feature = "prueba-local")]
+const API_RELEASES: &str = "http://127.0.0.1:48765/repos/vastadev/vantel/releases/latest";
+#[cfg(not(feature = "prueba-local"))]
+const PREFIJO_DESCARGA: &str = "https://github.com/vastadev/vantel/releases/download/";
+#[cfg(feature = "prueba-local")]
+const PREFIJO_DESCARGA: &str = "http://127.0.0.1:48765/vastadev/vantel/releases/download/";
+/// Nombre del instalador adjunto al release (y su firma: el mismo nombre con .sig).
+const ASSET: &str = "Vantel-Setup.exe";
+
+/// "1.2.3" -> (1, 2, 3). Acepta "v1.2.3". None si no es una version.
+fn version(s: &str) -> Option<(u32, u32, u32)> {
+    let mut p = s.trim().trim_start_matches(['v', 'V']).split('.').map(|x| x.parse::<u32>().ok());
+    let v = (p.next()??, p.next().flatten().unwrap_or(0), p.next().flatten().unwrap_or(0));
+    p.next().is_none().then_some(v)
+}
+
 fn revisar() {
-    let url = format!("{}/v1/version?channel=stable&current={}&codigo={}", crate::datos::BASE, env!("CARGO_PKG_VERSION"), crate::soporte::codigo());
-    let Ok(r) = ureq::get(&url).set("User-Agent", "Vantel").timeout(std::time::Duration::from_secs(15)).call() else { return };
+    // Cualquier error (sin red, 403 por limite de GitHub, respuesta rara) se ignora en silencio.
+    let Ok(r) = ureq::get(API_RELEASES)
+        .set("User-Agent", "Vantel")
+        .set("Accept", "application/vnd.github+json")
+        .timeout(std::time::Duration::from_secs(15))
+        .call()
+    else {
+        return;
+    };
     let Ok(v) = r.into_json::<serde_json::Value>() else { return };
-    crate::soporte::revisar(&v);
-    let disp = v.get("update_available").and_then(|x| x.as_bool()).unwrap_or(false);
-    let man = v.get("mandatory_update").and_then(|x| x.as_bool()).unwrap_or(false);
-    let ver = v.get("latest_version").and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let notas = v.get("notes").and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let url_desc = v.get("download_url").and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let sha = v.get("sha256").and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let firma = v.get("release_signature").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    // /releases/latest ya excluye borradores y pre-releases; se revisa igual por si acaso.
+    if v.get("draft").and_then(|x| x.as_bool()).unwrap_or(true) || v.get("prerelease").and_then(|x| x.as_bool()).unwrap_or(true) {
+        return;
+    }
+    let tag = v.get("tag_name").and_then(|x| x.as_str()).unwrap_or("");
+    let (Some(nueva), Some(actual)) = (version(tag), version(env!("CARGO_PKG_VERSION"))) else { return };
+    let ver = format!("{}.{}.{}", nueva.0, nueva.1, nueva.2);
+    let notas = v.get("body").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let url_de = |nombre: &str| -> String {
+        v.get("assets")
+            .and_then(|a| a.as_array())
+            .and_then(|a| a.iter().find(|x| x.get("name").and_then(|n| n.as_str()) == Some(nombre)))
+            .and_then(|x| x.get("browser_download_url"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    let url_exe = url_de(ASSET);
+    let url_sig = url_de(&format!("{ASSET}.sig"));
+    // Solo cuenta como disponible si es mas nueva y trae el instalador y su firma.
+    let disp = nueva > actual && !url_exe.is_empty() && !url_sig.is_empty();
     if let Ok(mut g) = destino().lock() {
-        *g = (url_desc, sha, firma, ver.clone());
+        *g = (url_exe, url_sig, String::new(), ver.clone());
     }
     if let Ok(mut i) = info().lock() {
-        i.mandatory = man;
         if i.disponible != disp || i.version != ver {
             i.disponible = disp;
             i.version = ver;
@@ -98,6 +137,20 @@ fn revisar() {
             CAMBIO.store(true, Ordering::Relaxed);
         }
     }
+}
+
+/// Baja un archivo chico (el .sig) con tope de tamano.
+fn bajar_texto(url: &str) -> Result<String, String> {
+    let r = ureq::get(url).set("User-Agent", "Vantel").timeout(std::time::Duration::from_secs(30)).call().map_err(|e| e.to_string())?;
+    let mut b = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(r.into_reader(), 16 * 1024), &mut b).map_err(|e| e.to_string())?;
+    String::from_utf8(b).map_err(|e| e.to_string())
+}
+
+/// Lee el .sig: lineas "version=", "sha256=" y "firma=". Devuelve (version, sha256, firma).
+fn leer_sig(t: &str) -> (String, String, String) {
+    let campo = |k: &str| t.lines().find_map(|l| l.trim().strip_prefix(k)).map(|x| x.trim().to_string()).unwrap_or_default();
+    (campo("version="), campo("sha256=").to_lowercase(), campo("firma="))
 }
 
 /// Texto del aviso en la barra (None = sin aviso).
@@ -123,7 +176,7 @@ pub fn instalar() {
     lanzar_descarga();
 }
 
-/// Instalacion automatica (opcion de la app o release obligatoria): igual que instalar(),
+/// Instalacion automatica (opcion de la app): igual que instalar(),
 /// pero al terminar avisa con una cuenta regresiva antes de reiniciar (se puede posponer).
 pub fn instalar_auto() {
     if let Ok(mut i) = info().lock() {
@@ -150,19 +203,21 @@ fn lanzar_descarga() {
 }
 
 fn instalar_trabajo() -> Result<(), String> {
-    let (url, sha, firma, ver) = destino().lock().map(|g| g.clone()).unwrap_or_default();
-    if url.is_empty() {
+    let (url, url_sig, _, ver) = destino().lock().map(|g| g.clone()).unwrap_or_default();
+    if url.is_empty() || url_sig.is_empty() {
         return Err(crate::i18n::tr("No se encontro la descarga. Intenta mas tarde.").into());
     }
-    // solo se baja por HTTPS desde el servidor propio, y el sha256 es
-    // obligatorio y debe ser un hash completo (64 hex); sin el no se instala nada.
-    if !url_permitida(&url) {
+    // Solo se baja desde las releases del repo oficial en GitHub.
+    if !url_permitida(&url) || !url_permitida(&url_sig) {
         return Err(crate::i18n::tr("La direccion de descarga no es valida. Intenta mas tarde.").into());
     }
-    let sha = sha.trim().to_lowercase();
-    if !es_sha256(&sha) {
+    // Primero la firma (.sig): su version tiene que ser la del release y su sha256 un hash completo.
+    let sig = bajar_texto(&url_sig).map_err(|_| crate::i18n::tr("No se pudo bajar la actualizacion. Revisa tu internet.").to_string())?;
+    let (ver_sig, sha, firma) = leer_sig(&sig);
+    if !es_sha256(&sha) || version(&ver_sig) != version(&ver) {
         return Err(crate::i18n::tr("La actualizacion no trae una verificacion valida. Intenta mas tarde.").into());
     }
+    let ver = ver_sig;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = crate::config::carpeta().join("actualizacion");
     let _ = std::fs::create_dir_all(&dir);
@@ -180,7 +235,7 @@ fn instalar_trabajo() -> Result<(), String> {
         return Err(crate::i18n::tr("La descarga llego incompleta. Intenta mas tarde.").into());
     }
     std::fs::write(&setup, &bytes).map_err(|e| e.to_string())?;
-    // Verifica el sha256 que publica el servidor (con certutil de Windows): igualdad exacta
+    // Verifica el sha256 que trae el .sig (con certutil de Windows): igualdad exacta
     // contra la linea del hash, no "contiene".
     let salida = std::process::Command::new("certutil")
         .args(["-hashfile", &setup.to_string_lossy(), "SHA256"])
@@ -194,10 +249,10 @@ fn instalar_trabajo() -> Result<(), String> {
         let _ = std::fs::remove_file(&setup);
         return Err(crate::i18n::tr("El archivo llego corrupto (no coincide el sha256).").into());
     }
-    // Firma Ed25519 de la release: la hace el autor en su PC con
-    // installer/firmar-release.py y la clave privada NO esta en el servidor. Sin firma
-    // valida sobre "vantel-release|<version>|<canal>|<sha256>" no se instala nada: asi,
-    // aunque alguien tome el servidor, no puede hacer que las apps instalen un exe suyo.
+    // Firma Ed25519 de la release: la hace el autor en su PC con installer/firmar-release.py
+    // y la clave privada solo esta ahi. Sin firma valida sobre "vantel-release|<version>|stable|<sha256>"
+    // no se instala nada: aunque alguien tome la cuenta de GitHub, no puede hacer que las apps
+    // instalen un exe suyo.
     if !firma_valida(&ver, &sha, &firma) {
         let _ = std::fs::remove_file(&setup);
         return Err(crate::i18n::tr("La actualizacion no trae una firma valida. Avisa a soporte.").into());
@@ -273,23 +328,24 @@ pub fn parpadea() -> bool {
     cuenta_regresiva().is_some() || (estado().disponible && !VISTO.load(Ordering::Relaxed))
 }
 
-/// Solo se descarga por HTTPS desde el servidor de Vantel o las releases del repo oficial en GitHub.
+/// Solo se descarga por HTTPS desde las releases del repo oficial en GitHub.
 fn url_permitida(url: &str) -> bool {
-    let base = format!("{}/", crate::datos::BASE);
-    // 1.0.0: tambien se acepta el repo publico de GitHub.
-    let github = "https://github.com/vastadev/vantel/releases/download/";
-    (url.starts_with(&base) || url.starts_with(github))
+    url.starts_with(PREFIJO_DESCARGA)
         && !url.contains('@')
         && !url.contains('\\')
         && !url.contains("..")
         && !url.to_ascii_lowercase().contains("%2e")
 }
 
-/// Clave publica Ed25519 para verificar releases (la privada la guarda el autor fuera del
-/// servidor y de este repo).
+/// Clave publica Ed25519 para verificar releases (la privada la guarda el autor fuera de este repo).
+#[cfg(not(feature = "prueba-local"))]
 const LLAVE_RELEASE: [u8; 32] = [91, 123, 136, 38, 145, 220, 179, 5, 47, 228, 50, 152, 146, 209, 231, 41, 71, 48, 103, 25, 2, 3, 61, 17, 143, 221, 151, 94, 171, 185, 43, 15];
 
-/// Verifica la firma de la release sobre "vantel-release|<version>|<canal>|<sha256>".
+/// Clave de PRUEBA, solo para la compilacion `prueba-local` (su privada es descartable).
+#[cfg(feature = "prueba-local")]
+const LLAVE_RELEASE: [u8; 32] = include!(env!("VANTEL_LLAVE_PRUEBA"));
+
+/// Verifica la firma de la release sobre "vantel-release|<version>|stable|<sha256>".
 fn firma_valida(version: &str, sha: &str, firma_b64: &str) -> bool {
     use base64::Engine;
     use ed25519_dalek::{Signature, Verifier, VerifyingKey};
@@ -313,5 +369,49 @@ pub fn lanzar_bat() {
     let bat = crate::config::carpeta().join("actualizacion").join("actualizar.bat");
     if bat.exists() {
         let _ = std::process::Command::new("cmd").args(["/c", "start", "", "/min", &bat.to_string_lossy()]).spawn();
+    }
+}
+
+/// Pruebas contra el servidor simulado (solo con `--features prueba-local`; nunca corre el instalador).
+#[cfg(all(test, feature = "prueba-local"))]
+mod pruebas {
+    use super::*;
+
+    fn escenario(e: &str) {
+        std::fs::write(std::env::var("VANTEL_ESCENARIO").unwrap(), e).unwrap();
+        if let Ok(mut i) = info().lock() {
+            *i = Info::default();
+        }
+        if let Ok(mut d) = destino().lock() {
+            *d = Default::default();
+        }
+    }
+
+    #[test]
+    fn github() {
+        crate::i18n::fijar("es");
+        // Sin red / 403 / borrador / version vieja: nada disponible y sin errores.
+        for e in ["caido", "403", "borrador", "vieja", "sin_sig"] {
+            escenario(e);
+            revisar();
+            let i = estado();
+            assert!(!i.disponible && i.error.is_empty(), "{e}");
+        }
+        // Firma buena: se baja y verifica.
+        escenario("ok");
+        revisar();
+        assert!(estado().disponible);
+        assert_eq!(estado().version, "9.0.0");
+        assert_eq!(estado().notas, "Notas de prueba");
+        assert!(instalar_trabajo().is_ok());
+        SALIDA.store(false, Ordering::Relaxed);
+        // Firma de otra clave, sha distinto, version cambiada en el .sig, URL ajena: no se instala.
+        for (e, msg) in [("firma_mala", "firma"), ("sha_malo", "sha256"), ("version_mala", "verificacion"), ("url_ajena", "direccion")] {
+            escenario(e);
+            revisar();
+            let r = instalar_trabajo();
+            assert!(r.as_ref().is_err_and(|m| m.contains(msg)), "{e}: {r:?}");
+            assert!(!SALIDA.load(Ordering::Relaxed));
+        }
     }
 }

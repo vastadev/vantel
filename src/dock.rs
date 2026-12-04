@@ -43,6 +43,10 @@ const TIMER_TICK: usize = 2;
 const TIMER_ESPERA: usize = 3;
 /// Revisa si hay que cerrar la vista previa.
 const TIMER_VISTA: usize = 4;
+/// Revisa el mouse cuando el dock se oculta solo.
+const TIMER_OCULTO: usize = 5;
+/// Alto de la franja que queda en el borde con el dock oculto (px).
+const FRANJA: i32 = 2;
 const LOGO: &[u8] = include_bytes!("../assets/logo/logo_1024.png");
 const PAPELERA: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
 
@@ -174,6 +178,12 @@ struct Dock {
     espera: Option<String>,
     /// Formato del numero de las insignias (se crea una vez por tamano).
     fmt_insignia: Option<(f32, IDWriteTextFormat)>,
+    /// Cuanto esta escondido (0 = visible, 1 = oculto). Solo con "ocultar solo".
+    escondido: f32,
+    /// Hacia donde va: true = esconderse.
+    esconder: bool,
+    /// Ultima vez que el mouse estuvo sobre el dock visible.
+    visto: Instant,
 }
 
 thread_local! {
@@ -191,6 +201,8 @@ thread_local! {
     /// Identificador de app (AUMID) de cada ventana, para unirla con sus notificaciones y recientes.
     static AUMIDS: RefCell<HashMap<isize, Option<String>>> = RefCell::new(HashMap::new());
     static ARRASTRE: Cell<Option<Arrastre>> = const { Cell::new(None) };
+    /// El menu del clic derecho del dock esta abierto (el dock oculto no se esconde mientras tanto).
+    static MENU: Cell<bool> = const { Cell::new(false) };
 }
 
 fn en_atencion(h: isize) -> bool {
@@ -303,21 +315,30 @@ fn docks() -> Vec<HWND> {
     DOCK.with(|d| d.try_borrow().map(|v| v.iter().map(|k| k.hwnd).collect()).unwrap_or_default())
 }
 
-/// Monitores: (identificador, es el principal).
-fn monitores() -> Vec<(isize, bool)> {
+/// Monitores: (identificador, es el principal, nombre de Windows como DISPLAY2).
+fn monitores() -> Vec<(isize, bool, String)> {
     unsafe extern "system" fn cb(hm: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
-        let v = &mut *(data.0 as *mut Vec<(isize, bool)>);
-        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if GetMonitorInfoW(hm, &mut mi).as_bool() {
-            v.push((hm.0 as isize, mi.dwFlags & MONITORINFOF_PRIMARY != 0));
+        let v = &mut *(data.0 as *mut Vec<(isize, bool, String)>);
+        let mut mi = MONITORINFOEXW::default();
+        mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(hm, &mut mi as *mut MONITORINFOEXW as *mut MONITORINFO).as_bool() {
+            let n = mi.szDevice.iter().position(|c| *c == 0).unwrap_or(mi.szDevice.len());
+            let nombre = String::from_utf16_lossy(&mi.szDevice[..n]).trim_start_matches("\\\\.\\").to_string();
+            v.push((hm.0 as isize, mi.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0, nombre));
         }
         TRUE
     }
-    let mut v: Vec<(isize, bool)> = Vec::new();
+    let mut v: Vec<(isize, bool, String)> = Vec::new();
     unsafe {
         let _ = EnumDisplayMonitors(None, None, Some(cb), LPARAM(&mut v as *mut _ as isize));
     }
+    v.sort_by(|a, b| a.2.cmp(&b.2));
     v
+}
+
+/// Monitores para elegir en Ajustes: (nombre de Windows, es el principal), en orden.
+pub fn lista_monitores() -> Vec<(String, bool)> {
+    monitores().into_iter().map(|(_, p, n)| (n, p)).collect()
 }
 
 struct Medidas {
@@ -369,30 +390,36 @@ fn salto(t: f32, dur: f32, alto: f32) -> f32 {
 fn firma_tamano() -> String {
     crate::con_app(|a| {
         let t = &a.cfg.barra_tareas;
-        format!("{}|{}|{}", t.alto, t.distancia_borde, t.reservar_espacio)
+        format!("{}|{}|{}|{}", t.alto, t.distancia_borde, t.reservar_espacio, t.ocultar_auto)
     })
     .unwrap_or_default()
 }
 
 pub fn sincronizar() {
-    let (activa, ocultar, todos) = crate::con_app(|a| {
+    let (activa, ocultar, todos, elegido) = crate::con_app(|a| {
         let t = &a.cfg.barra_tareas;
         // El dock es gratis (perfiles Vantel y Minima sin cuenta).
         let activa = t.activa;
-        (activa, activa && t.ocultar_windows, t.todos_los_monitores)
+        (activa, activa && t.ocultar_windows, t.todos_los_monitores, t.monitor_dock.clone())
     })
-    .unwrap_or((false, false, false));
+    .unwrap_or((false, false, false, String::new()));
     barra_windows(ocultar);
     if !activa {
         quitar_docks();
         return;
     }
     importar_anclados_windows();
-    // Monitores donde tiene que haber dock: el principal o todos.
+    // Monitores donde tiene que haber dock: todos, el elegido o el principal
+    // (si el elegido no esta conectado, va al principal).
     let mons = monitores();
-    let mut queridos: Vec<isize> = mons.iter().filter(|(_, p)| todos || *p).map(|(h, _)| *h).collect();
+    let mut queridos: Vec<isize> = if todos {
+        mons.iter().map(|(h, _, _)| *h).collect()
+    } else {
+        let el = mons.iter().find(|(_, _, n)| !elegido.is_empty() && *n == elegido).or_else(|| mons.iter().find(|(_, p, _)| *p));
+        el.map(|(h, _, _)| *h).into_iter().collect()
+    };
     if queridos.is_empty() {
-        queridos = mons.iter().take(1).map(|(h, _)| *h).collect();
+        queridos = mons.iter().take(1).map(|(h, _, _)| *h).collect();
     }
     let mut actuales: Vec<isize> = DOCK.with(|d| d.try_borrow().map(|v| v.iter().map(|k| k.hmon).collect()).unwrap_or_default());
     queridos.sort_unstable();
@@ -546,6 +573,7 @@ fn crear(hmon: isize) {
         }
     };
     let dpi = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    let auto = crate::con_app(|a| a.cfg.barra_tareas.ocultar_auto).unwrap_or(false);
     DOCK.with(|d| {
         d.borrow_mut().push(Dock {
             hwnd,
@@ -578,6 +606,9 @@ fn crear(hmon: isize) {
             ticks: 0,
             espera: None,
             fmt_insignia: None,
+            escondido: if auto { 1.0 } else { 0.0 },
+            esconder: auto,
+            visto: Instant::now(),
         })
     });
     unsafe {
@@ -600,6 +631,9 @@ fn crear(hmon: isize) {
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         SetTimer(hwnd, TIMER_TICK, 400, None);
+        if auto {
+            SetTimer(hwnd, TIMER_OCULTO, 60, None);
+        }
     }
     pedir_cuadro();
 }
@@ -618,12 +652,16 @@ fn monitor() -> (RECT, RECT) {
 /// Ubica la ventana: todo el ancho del monitor y alto fijo. Si se reserva espacio, se registra
 /// como barra de Windows (appbar) abajo para que las ventanas maximizadas no queden debajo.
 fn ubicar() {
-    let Some((hwnd, dpi, t, ya_appbar)) = crate::con_app(|a| con_dock(|k| (k.hwnd, k.dpi, a.cfg.barra_tareas.clone(), k.appbar))).flatten() else { return };
+    let Some((hwnd, dpi, t, ya_appbar, escondido)) = crate::con_app(|a| con_dock(|k| (k.hwnd, k.dpi, a.cfg.barra_tareas.clone(), k.appbar, k.escondido))).flatten() else { return };
     let m = medidas(&t, dpi);
     let (mon, work) = monitor();
     let alto_dock = (m.margen + m.alto).round() as i32;
     let alto_v = (m.margen + m.alto + m.extra).round() as i32;
-    let abajo = if t.reservar_espacio {
+    // Oculto solo: no reserva espacio y aparece encima de las ventanas, sin empujarlas.
+    let abajo = if t.ocultar_auto {
+        quitar_appbar(hwnd);
+        work.bottom
+    } else if t.reservar_espacio {
         unsafe {
             let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: hwnd, uCallbackMessage: WM_DOCK_APPBAR, uEdge: ABE_BOTTOM, ..Default::default() };
             let mut registrado = ya_appbar;
@@ -666,7 +704,11 @@ fn ubicar() {
         quitar_appbar(hwnd);
         work.bottom
     };
-    let (x, w, y) = (mon.left, mon.right - mon.left, abajo - alto_v);
+    let (x, w, mut y) = (mon.left, mon.right - mon.left, abajo - alto_v);
+    if t.ocultar_auto {
+        // Escondido baja hasta dejar solo la franja del borde.
+        y += ((alto_v - FRANJA) as f32 * escondido).round() as i32;
+    }
     unsafe {
         let mut r = RECT::default();
         let _ = GetWindowRect(hwnd, &mut r);
@@ -680,7 +722,7 @@ fn ubicar() {
 /// (ubicar ya re-registra cuando toca achicar). Corre cada ~5 s desde main.rs.
 pub(crate) fn verificar_reserva() {
     let Some((hwnd, dpi, t, ya)) = crate::con_app(|a| con_dock(|k| (k.hwnd, k.dpi, a.cfg.barra_tareas.clone(), k.appbar))).flatten() else { return };
-    if !t.reservar_espacio || !ya {
+    if !t.reservar_espacio || t.ocultar_auto || !ya {
         return;
     }
     let m = medidas(&t, dpi);
@@ -1260,6 +1302,12 @@ fn paso(k: &mut Dock, t: &BarraTareas, dt: f32, vel: f32) -> bool {
     if k.faltan_iconos {
         sigue = true;
     }
+    let obj_e = if t.ocultar_auto && k.esconder { 1.0 } else { 0.0 };
+    if k.escondido != obj_e {
+        let d = dt * 7.0 * vel;
+        k.escondido = if obj_e > k.escondido { (k.escondido + d).min(1.0) } else { (k.escondido - d).max(0.0) };
+        sigue = true;
+    }
     let objetivo_giro = if crate::menu_inicio::abierto() { 1.0 } else { 0.0 };
     k.giro += (objetivo_giro - k.giro) * (1.0 - (-dt * 16.0 * vel).exp());
     if (objetivo_giro - k.giro).abs() < 0.002 {
@@ -1284,13 +1332,18 @@ fn cuadro() -> bool {
         con_dock(|k| {
             let dt = k.ultimo.elapsed().as_secs_f32().clamp(0.001, 0.05);
             k.ultimo = Instant::now();
+            let antes = k.escondido;
             let sigue = paso(k, &t, dt, vel);
             dibujar(app, k);
-            sigue
+            (sigue, antes != k.escondido)
         })
-        .unwrap_or(false)
+        .unwrap_or((false, false))
     })
-    .unwrap_or(false);
+    .unwrap_or((false, false));
+    let (sigue, mover) = sigue;
+    if mover {
+        ubicar();
+    }
     // Primero se marca si sigue: asi, al terminar, la region de clic vuelve a ser solo el dock.
     con_dock(|k| k.animando = sigue);
     actualizar_region();
@@ -1300,23 +1353,34 @@ fn cuadro() -> bool {
 /// Solo la parte visible del dock recibe clics; mientras el mouse esta encima, tambien el
 /// espacio de arriba donde crecen los iconos.
 fn actualizar_region() {
+    // Borde de abajo del monitor: lo que baja de ahi (dock escondiendose) no se ve ni recibe clics,
+    // asi no asoma en un monitor que este debajo.
+    let (mon, _) = monitor();
     let Some((hwnd, r)) = crate::con_app(|a| {
         let m_t = a.cfg.barra_tareas.clone();
         con_dock(|k| {
             let _ = medidas(&m_t, k.dpi);
             let f = k.fondo;
             let alta = k.mouse.is_some() || k.k > 0.01 || k.animando;
+            let mut rc = RECT::default();
+            let mut wr = RECT::default();
+            unsafe {
+                let _ = GetClientRect(k.hwnd, &mut rc);
+                let _ = GetWindowRect(k.hwnd, &mut wr);
+            }
+            // Oculto del todo: solo la franja del borde recibe el mouse.
+            if m_t.ocultar_auto && k.escondido >= 1.0 {
+                let r = (0, 0, rc.right, FRANJA);
+                return if r == k.region { None } else { k.region = r; Some((k.hwnd, r)) };
+            }
             // Con el mouse encima, toda la ventana: asi la region no cambia en cada cuadro
             // (cambiarla mientras el mouse se mueve hacia que Windows lo diera por salido y el dock saltaba).
             let r = if alta {
-                let mut rc = RECT::default();
-                unsafe {
-                    let _ = GetClientRect(k.hwnd, &mut rc);
-                }
                 (0, 0, rc.right, rc.bottom)
             } else {
                 (f.left as i32 - 1, f.top as i32 - 1, f.right as i32 + 1, f.bottom as i32 + 1)
             };
+            let r = (r.0, r.1, r.2, r.3.min(mon.bottom - wr.top).max(r.1));
             if r == k.region {
                 None
             } else {
@@ -1938,7 +2002,10 @@ fn menu(hwnd: HWND, x: f32) {
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
         let _ = SetForegroundWindow(hwnd);
+        MENU.with(|x| x.set(true));
         let c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, None);
+        MENU.with(|x| x.set(false));
+        con_dock(|k| k.visto = Instant::now());
         let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(m);
         c.0 as usize
@@ -2060,6 +2127,46 @@ fn tick() {
     pedir_cuadro();
 }
 
+/// Dock que se oculta solo: aparece al tocar el borde de abajo y se esconde poco despues de que
+/// el mouse se va. No se esconde con el menu, la vista previa, el menu Inicio o un arrastre abiertos.
+fn revisar_oculto() {
+    let Some((hwnd, fondo, esconder, auto)) = crate::con_app(|a| con_dock(|k| (k.hwnd, k.fondo, k.esconder, a.cfg.barra_tareas.ocultar_auto))).flatten() else { return };
+    if !auto {
+        return;
+    }
+    let (mon, _) = monitor();
+    let (mut p, mut wr) = (POINT::default(), RECT::default());
+    unsafe {
+        if GetCursorPos(&mut p).is_err() || GetWindowRect(hwnd, &mut wr).is_err() {
+            return;
+        }
+    }
+    let en_monitor = p.x >= mon.left && p.x < mon.right;
+    if esconder {
+        // Escondido: aparece al llegar a la franja del borde.
+        if en_monitor && p.y >= wr.top && p.y < mon.bottom {
+            con_dock(|k| {
+                k.esconder = false;
+                k.visto = Instant::now();
+            });
+            pedir_cuadro();
+        }
+        return;
+    }
+    // Visible: cuenta como encima todo el ancho del monitor desde un poco arriba del fondo.
+    let tope = wr.top + fondo.top as i32 - 12;
+    let encima = en_monitor && p.y >= tope && p.y < mon.bottom;
+    let ocupado = MENU.with(|m| m.get()) || vista_abierta().is_some() || ARRASTRE.with(|a| a.get()).is_some() || crate::menu_inicio::abierto();
+    if encima || ocupado || con_dock(|k| k.mouse.is_some()).unwrap_or(false) {
+        con_dock(|k| k.visto = Instant::now());
+        return;
+    }
+    if con_dock(|k| k.visto.elapsed().as_secs_f32() > 0.6).unwrap_or(false) {
+        con_dock(|k| k.esconder = true);
+        pedir_cuadro();
+    }
+}
+
 /// Oculta el dock si una app ocupa todo el monitor (juegos, videos).
 fn pantalla_completa() {
     let Some(h) = hwnd_dock() else { return };
@@ -2091,6 +2198,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_CUADRO => LRESULT(0),
         WM_TIMER if wp.0 == TIMER_TICK => {
             tick();
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_OCULTO => {
+            revisar_oculto();
             LRESULT(0)
         }
         WM_TIMER if wp.0 == TIMER_ESPERA => {

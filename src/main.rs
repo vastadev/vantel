@@ -858,8 +858,6 @@ fn quitar_appbar(hwnd: HWND) {
 }
 
 pub(crate) fn hora(cfg: &config::Reloj) -> String {
-    const DS: [&str; 7] = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
-    const MS: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
     let t = unsafe { GetLocalTime() };
     let (h, m, s) = (t.wHour as u32, t.wMinute as u32, t.wSecond as u32);
     let seg = if cfg.mostrar_segundos { format!(":{s:02}") } else { String::new() };
@@ -867,14 +865,14 @@ pub(crate) fn hora(cfg: &config::Reloj) -> String {
         format!("{h:02}:{m:02}{seg}")
     } else {
         let h12 = if h % 12 == 0 { 12 } else { h % 12 };
-        format!("{h12}:{m:02}{seg} {}", if h < 12 { "a. m." } else { "p. m." })
+        crate::i18n::hora_12(&format!("{h12}:{m:02}{seg}"), h >= 12)
     };
     let mut partes: Vec<String> = Vec::new();
     if cfg.dia_semana {
-        partes.push(DS[(t.wDayOfWeek % 7) as usize].to_string());
+        partes.push(crate::i18n::dia_corto(t.wDayOfWeek as usize).to_string());
     }
     if cfg.fecha {
-        partes.push(format!("{} {}", t.wDay, MS[(t.wMonth.clamp(1, 12) - 1) as usize]));
+        partes.push(crate::i18n::fecha_corta(t.wDay as u32, (t.wMonth.clamp(1, 12) - 1) as usize));
     }
     if cfg.anio {
         partes.push(t.wYear.to_string());
@@ -2863,12 +2861,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 if con_app(|a| {
                     let c = a.cfg.portapapeles.clone();
                     let mut cambio = a.portapapeles.revisar_pendiente(&c) | a.google.hay_cambio() | actualizacion::hay_cambio() | actualizacion::parpadea();
-                    // Actualizacion automatica: si hay version nueva y la opcion esta activa
-                    // (o la release es obligatoria), descarga e instala sola; el reinicio va
+                    // Actualizacion automatica: si hay version nueva y la opcion esta activa,
+                    // descarga e instala sola; el reinicio va
                     // con aviso y cuenta regresiva (se puede posponer).
                     if actualizacion::puede_auto() {
                         let est = actualizacion::estado();
-                        if est.disponible && !est.descargando && !est.auto_intentado && (a.cfg.barra.actualizaciones_auto || est.mandatory) {
+                        if est.disponible && !est.descargando && !est.auto_intentado && a.cfg.barra.actualizaciones_auto {
                             actualizacion::instalar_auto();
                             cambio = true;
                         }

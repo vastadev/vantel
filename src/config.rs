@@ -719,8 +719,11 @@ pub struct BarraTareas {
     pub mostrar_nombres: bool,
     pub agrupar: bool,
     pub vista_previa: bool,
+    /// Ocultar el dock solo: aparece al llevar el mouse al borde de abajo. Oculto no reserva espacio.
     pub ocultar_auto: bool,
     pub todos_los_monitores: bool,
+    /// Monitor elegido cuando no esta en todos (nombre que le da Windows, por ejemplo DISPLAY2). Vacio = el principal.
+    pub monitor_dock: String,
     /// En cada monitor, solo las apps que estan en ese monitor.
     pub solo_su_monitor: bool,
     pub boton_inicio: bool,
@@ -794,6 +797,7 @@ impl Default for BarraTareas {
             vista_previa: true,
             ocultar_auto: false,
             todos_los_monitores: true,
+            monitor_dock: String::new(),
             solo_su_monitor: false,
             boton_inicio: true,
             reloj: true,
