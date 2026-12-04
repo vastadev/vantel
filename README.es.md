@@ -54,6 +54,16 @@ Vantel solo se conecta a internet para buscar actualizaciones, para el soporte c
 
 Las actualizaciones se verifican con firma Ed25519 antes de instalarse.
 
+### Si Windows bloquea la instalación
+
+- **"Windows protegió tu PC" (SmartScreen):** pulsa **Más información** y luego **Ejecutar de todos modos**.
+- **"Smart App Control" (Windows 11)** bloquea el instalador y **no tiene botón de excepción**. La única forma es desactivarlo: Seguridad de Windows > Control de aplicaciones y del navegador > Configuración de Smart App Control > Desactivado. Es decisión tuya. En las actualizaciones recientes de Windows 11 puedes volver a activarlo después; en versiones antiguas, reactivarlo exige reinstalar Windows.
+- **Por qué pasa:** el instalador aún no tiene firma de publicador de pago, así que Windows no lo conoce. El código es público para que lo revises, y puedes comprobar tu descarga con el SHA256 de `Vantel-Setup.exe` 1.0.0 (PowerShell: `Get-FileHash .\Vantel-Setup.exe`):
+
+```
+bbc793c842cb12ed093b0d5597a4e9354176fd479d2069db51c599546849c976
+```
+
 ## Apoyar
 
 Vantel lo mantiene una persona. Si te sirve, puedes [hacer una donación](https://vantel.capataz.cl/#apoyar): paga horas de desarrollo, la firma del instalador y el servidor de actualizaciones. Donar no desbloquea nada; todo ya es tuyo.

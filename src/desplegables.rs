@@ -2748,9 +2748,6 @@ fn planes_visibles(app: &App) -> Vec<(usize, &sistema::Plan)> {
     app.sis.d.planes.iter().enumerate().filter(|(_, p)| filtro.is_empty() || filtro.contains(&p.nombre)).collect()
 }
 
-const MESES: [&str; 12] = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
-const DIAS_SEM: [&str; 7] = ["lu", "ma", "mi", "ju", "vi", "sá", "do"];
-const DIAS_LARGOS: [&str; 7] = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
 
 fn bisiesto(a: i32) -> bool {
     (a % 4 == 0 && a % 100 != 0) || a % 400 == 0
@@ -2931,9 +2928,8 @@ fn calendario(l: &Lienzo, app: &App, hover: Option<&str>, zonas: &mut Vec<(Strin
     let st = app.google.estado.lock().ok();
     let fechas: Vec<String> = st.as_ref().map(|s| s.eventos.iter().map(|e| e.fecha.clone()).collect()).unwrap_or_default();
 
-    let ds = DIAS_LARGOS[dia_semana(ha, hm, hd) as usize];
-    l.texto(&format!("{ds} {hd} de {} de {ha}", MESES[(hm - 1) as usize]), M, M - 4.0, ancho, 24.0, 12.0, false, verde(), DWRITE_TEXT_ALIGNMENT_LEADING);
-    l.texto(&format!("{} de {a}", MESES[(m - 1) as usize]), M, M + 18.0, ancho - 140.0, 30.0, 17.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+    l.texto(&crate::i18n::fecha_larga(dia_semana(ha, hm, hd) as usize, hd as u32, (hm - 1) as usize, ha), M, M - 4.0, ancho, 24.0, 12.0, false, verde(), DWRITE_TEXT_ALIGNMENT_LEADING);
+    l.texto(&crate::i18n::mes_anio((m - 1) as usize, a), M, M + 18.0, ancho - 140.0, 30.0, 17.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
     if offset != 0 {
         let x = l.w - M - 64.0 - 62.0;
         l.caja(x, M + 20.0, 56.0, 26.0, 8.0, if hover == Some("cal:hoy") { blanco(0.14) } else { blanco(0.07) });
@@ -2949,7 +2945,7 @@ fn calendario(l: &Lienzo, app: &App, hover: Option<&str>, zonas: &mut Vec<(Strin
     }
     let celda = ancho / 7.0;
     let y0 = M + 58.0;
-    for (i, n) in DIAS_SEM.iter().enumerate() {
+    for (i, n) in (0..7).map(crate::i18n::dia_min).enumerate() {
         l.texto(n, M + i as f32 * celda, y0, celda, 20.0, 11.0, true, blanco(0.4), DWRITE_TEXT_ALIGNMENT_CENTER);
     }
     let primero = dia_semana(a, m, 1);
@@ -2999,7 +2995,7 @@ fn calendario(l: &Lienzo, app: &App, hover: Option<&str>, zonas: &mut Vec<(Strin
         }
     } else {
         let f = format!("{a}-{m:02}-{sel:02}");
-        let titulo = if a == ha && m == hm && sel == hd { "Hoy".to_string() } else { format!("{} {sel} de {}", nombre_dia(&f), MESES[(m - 1) as usize]) };
+        let titulo = if a == ha && m == hm && sel == hd { crate::i18n::tr("Hoy").to_string() } else { format!("{} {}", nombre_dia(&f), crate::i18n::dia_mes(sel as u32, (m - 1) as usize)) };
         l.texto(&titulo, M, y, ancho - 30.0, 20.0, 12.0, true, blanco(0.85), DWRITE_TEXT_ALIGNMENT_LEADING);
         if st.cargando {
             l.texto("…", M + ancho - 30.0, y, 30.0, 20.0, 12.0, true, blanco(0.5), DWRITE_TEXT_ALIGNMENT_TRAILING);
@@ -3065,7 +3061,7 @@ fn nombre_dia(fecha: &str) -> String {
     let mut p = fecha.split('-').filter_map(|x| x.parse::<i32>().ok());
     match (p.next(), p.next(), p.next()) {
         (Some(a), Some(m), Some(d)) => {
-            let n = DIAS_LARGOS[dia_semana(a, m, d) as usize];
+            let n = crate::i18n::dia_largo(dia_semana(a, m, d) as usize);
             let mut c = n.chars();
             c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
         }

@@ -103,3 +103,152 @@ pub fn w(es: &'static str) -> windows::core::PCWSTR {
     let h = *m.entry(clave).or_insert_with(|| Box::leak(Box::new(windows::core::HSTRING::from(tr(es)))));
     windows::core::PCWSTR(h.as_ptr())
 }
+
+// Fechas y horas en el idioma activo. Indices: dias de domingo (0) a sabado (6) en `dia_corto`;
+// de lunes (0) a domingo (6) en `dia_largo`, `dia_min` y `dia_letra`; meses de enero (0) a diciembre (11).
+// Orden de cada tabla: en, es, pt, zh, ru, de, fr, ja (igual que IDIOMAS).
+
+const DIA_CORTO: [[&str; 7]; 8] = [
+    ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+    ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"],
+    ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"],
+    ["周日", "周一", "周二", "周三", "周四", "周五", "周六"],
+    ["вс", "пн", "вт", "ср", "чт", "пт", "сб"],
+    ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"],
+    ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."],
+    ["日", "月", "火", "水", "木", "金", "土"],
+];
+const MES_CORTO: [[&str; 12]; 8] = [
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+    ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"],
+    ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"],
+    ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"],
+    ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"],
+    ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."],
+    ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."],
+    ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"],
+];
+const MES_LARGO: [[&str; 12]; 8] = [
+    ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+    ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"],
+    ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"],
+    ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+    ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"],
+    ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"],
+    ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"],
+    ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+];
+/// Meses en genitivo para "4 de diciembre" (solo cambia en ruso).
+const MES_FECHA_RU: [&str; 12] = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+const DIA_LARGO: [[&str; 7]; 8] = [
+    ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+    ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"],
+    ["segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado", "domingo"],
+    ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"],
+    ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"],
+    ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"],
+    ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"],
+    ["月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日", "日曜日"],
+];
+const DIA_MIN: [[&str; 7]; 8] = [
+    ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
+    ["lu", "ma", "mi", "ju", "vi", "sá", "do"],
+    ["se", "te", "qa", "qi", "sx", "sá", "do"],
+    ["一", "二", "三", "四", "五", "六", "日"],
+    ["пн", "вт", "ср", "чт", "пт", "сб", "вс"],
+    ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
+    ["lu", "ma", "me", "je", "ve", "sa", "di"],
+    ["月", "火", "水", "木", "金", "土", "日"],
+];
+const DIA_LETRA: [[&str; 7]; 8] = [
+    ["M", "T", "W", "T", "F", "S", "S"],
+    ["L", "M", "X", "J", "V", "S", "D"],
+    ["S", "T", "Q", "Q", "S", "S", "D"],
+    ["一", "二", "三", "四", "五", "六", "日"],
+    ["П", "В", "С", "Ч", "П", "С", "В"],
+    ["M", "D", "M", "D", "F", "S", "S"],
+    ["L", "M", "M", "J", "V", "S", "D"],
+    ["月", "火", "水", "木", "金", "土", "日"],
+];
+
+fn ix() -> usize {
+    ACTUAL.load(Ordering::Relaxed) as usize
+}
+
+/// Dia abreviado para el reloj de la barra (0 = domingo).
+pub fn dia_corto(i: usize) -> &'static str {
+    DIA_CORTO[ix()][i % 7]
+}
+/// Dia completo (0 = lunes).
+pub fn dia_largo(i: usize) -> &'static str {
+    DIA_LARGO[ix()][i % 7]
+}
+/// Dia en dos letras para la cabecera del calendario (0 = lunes).
+pub fn dia_min(i: usize) -> &'static str {
+    DIA_MIN[ix()][i % 7]
+}
+/// Dia en una letra para los dias de las alarmas (0 = lunes).
+pub fn dia_letra(i: usize) -> &'static str {
+    DIA_LETRA[ix()][i % 7]
+}
+/// Mes completo (0 = enero).
+pub fn mes_largo(m: usize) -> &'static str {
+    MES_LARGO[ix()][m % 12]
+}
+
+/// Dia y mes cortos para el reloj: "4 dic", "Dec 4", "4. Dez.", "12月4日".
+pub fn fecha_corta(dia: u32, m: usize) -> String {
+    let mes = MES_CORTO[ix()][m % 12];
+    match codigo() {
+        "en" => format!("{mes} {dia}"),
+        "de" => format!("{dia}. {mes}"),
+        "zh" | "ja" => format!("{mes}月{dia}日"),
+        _ => format!("{dia} {mes}"),
+    }
+}
+
+/// Hora de 12 horas con su marca de manana o tarde: "1:39 p. m.", "1:39 PM", "下午1:39".
+pub fn hora_12(tiempo: &str, pm: bool) -> String {
+    match codigo() {
+        "es" => format!("{tiempo} {}", if pm { "p. m." } else { "a. m." }),
+        "zh" => format!("{}{tiempo}", if pm { "下午" } else { "上午" }),
+        "ja" => format!("{}{tiempo}", if pm { "午後" } else { "午前" }),
+        _ => format!("{tiempo} {}", if pm { "PM" } else { "AM" }),
+    }
+}
+
+/// Mes y año para el titulo del calendario: "diciembre de 2026", "December 2026", "2026年12月".
+pub fn mes_anio(m: usize, anio: i32) -> String {
+    let mes = mes_largo(m);
+    match codigo() {
+        "es" | "pt" => format!("{mes} de {anio}"),
+        "zh" | "ja" => format!("{anio}年{mes}"),
+        _ => format!("{mes} {anio}"),
+    }
+}
+
+/// Dia y mes sin año: "4 de diciembre", "December 4", "4. Dezember", "12月4日".
+pub fn dia_mes(dia: u32, m: usize) -> String {
+    let mes = mes_largo(m);
+    match codigo() {
+        "es" | "pt" => format!("{dia} de {mes}"),
+        "en" => format!("{mes} {dia}"),
+        "de" => format!("{dia}. {mes}"),
+        "ru" => format!("{dia} {}", MES_FECHA_RU[m % 12]),
+        "zh" | "ja" => format!("{mes}{dia}日"),
+        _ => format!("{dia} {mes}"),
+    }
+}
+
+/// Fecha completa con dia de la semana (0 = lunes): "jueves 4 de diciembre de 2026".
+pub fn fecha_larga(dia_sem: usize, dia: u32, m: usize, anio: i32) -> String {
+    let ds = dia_largo(dia_sem);
+    match codigo() {
+        "es" | "pt" => format!("{ds} {} de {anio}", dia_mes(dia, m)),
+        "en" => format!("{ds}, {} {anio}", dia_mes(dia, m)),
+        "de" => format!("{ds}, {} {anio}", dia_mes(dia, m)),
+        "fr" => format!("{ds} {} {anio}", dia_mes(dia, m)),
+        "ru" => format!("{ds}, {} {anio} г.", dia_mes(dia, m)),
+        _ => format!("{anio}年{} {ds}", dia_mes(dia, m)),
+    }
+}

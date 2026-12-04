@@ -54,6 +54,16 @@ Vantel only connects to the internet to check for updates, for support when you 
 
 Updates are checked against an Ed25519 signature before they are installed.
 
+### If Windows blocks the installation
+
+- **"Windows protected your PC" (SmartScreen):** click **More info**, then **Run anyway**.
+- **"Smart App Control" (Windows 11)** blocks the installer and has **no exception button**. The only way through is to turn it off: Windows Security > App & browser control > Smart App Control settings > Off. It is your decision. On recent Windows 11 updates you can turn it back on later; on older versions, turning it back on means reinstalling Windows.
+- **Why it happens:** the installer does not have a paid publisher signature yet, so Windows does not know it. The code is public so you can review it, and you can check your download against the SHA256 of `Vantel-Setup.exe` 1.0.0 (PowerShell: `Get-FileHash .\Vantel-Setup.exe`):
+
+```
+bbc793c842cb12ed093b0d5597a4e9354176fd479d2069db51c599546849c976
+```
+
 ## Support
 
 One person maintains Vantel. If it is useful to you, you can [make a donation](https://vantel.capataz.cl/#apoyar). It pays for development time, the installer signature and the update server. Donating does not unlock anything: everything is already yours.
