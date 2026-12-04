@@ -103,13 +103,13 @@ fn revisar() {
 /// Texto del aviso en la barra (None = sin aviso).
 pub fn aviso() -> Option<String> {
     if let Some(falta) = cuenta_regresiva() {
-        return Some(format!("Actualizando en {} s", falta.max(1)));
+        return Some(crate::i18n::fmt("Actualizando en {} s", &[&falta.max(1)]));
     }
     let i = estado();
     if !i.disponible {
         return None;
     }
-    Some(if i.version.is_empty() { "Actualización disponible".to_string() } else { format!("Actualización a v{}", i.version) })
+    Some(if i.version.is_empty() { crate::i18n::tr("Actualización disponible").to_string() } else { crate::i18n::fmt("Actualización a v{}", &[&i.version]) })
 }
 
 /// Descarga la nueva version, verifica su sha256 y prepara el cambio; Vantel se cierra solo al final.
@@ -152,16 +152,16 @@ fn lanzar_descarga() {
 fn instalar_trabajo() -> Result<(), String> {
     let (url, sha, firma, ver) = destino().lock().map(|g| g.clone()).unwrap_or_default();
     if url.is_empty() {
-        return Err("No se encontro la descarga. Intenta mas tarde.".into());
+        return Err(crate::i18n::tr("No se encontro la descarga. Intenta mas tarde.").into());
     }
-    // Auditoria 02/12/2026: solo se baja por HTTPS desde el servidor propio, y el sha256 es
+    // solo se baja por HTTPS desde el servidor propio, y el sha256 es
     // obligatorio y debe ser un hash completo (64 hex); sin el no se instala nada.
     if !url_permitida(&url) {
-        return Err("La direccion de descarga no es valida. Intenta mas tarde.".into());
+        return Err(crate::i18n::tr("La direccion de descarga no es valida. Intenta mas tarde.").into());
     }
     let sha = sha.trim().to_lowercase();
     if !es_sha256(&sha) {
-        return Err("La actualizacion no trae una verificacion valida. Intenta mas tarde.".into());
+        return Err(crate::i18n::tr("La actualizacion no trae una verificacion valida. Intenta mas tarde.").into());
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = crate::config::carpeta().join("actualizacion");
@@ -174,10 +174,10 @@ fn instalar_trabajo() -> Result<(), String> {
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut std::io::Read::take(r.into_reader(), MAX_DESCARGA + 1), &mut bytes).map_err(|e| e.to_string())?;
     if bytes.len() as u64 > MAX_DESCARGA {
-        return Err("La descarga es demasiado grande. Intenta mas tarde.".into());
+        return Err(crate::i18n::tr("La descarga es demasiado grande. Intenta mas tarde.").into());
     }
     if bytes.len() < 100_000 {
-        return Err("La descarga llego incompleta. Intenta mas tarde.".into());
+        return Err(crate::i18n::tr("La descarga llego incompleta. Intenta mas tarde.").into());
     }
     std::fs::write(&setup, &bytes).map_err(|e| e.to_string())?;
     // Verifica el sha256 que publica el servidor (con certutil de Windows): igualdad exacta
@@ -192,25 +192,25 @@ fn instalar_trabajo() -> Result<(), String> {
         .any(|l| es_sha256(&l) && l == sha);
     if !calza {
         let _ = std::fs::remove_file(&setup);
-        return Err("El archivo llego corrupto (no coincide el sha256).".into());
+        return Err(crate::i18n::tr("El archivo llego corrupto (no coincide el sha256).").into());
     }
-    // Firma Ed25519 de la release (02/12/2026): la hace el autor en su PC con
+    // Firma Ed25519 de la release: la hace el autor en su PC con
     // installer/firmar-release.py y la clave privada NO esta en el servidor. Sin firma
     // valida sobre "vantel-release|<version>|<canal>|<sha256>" no se instala nada: asi,
     // aunque alguien tome el servidor, no puede hacer que las apps instalen un exe suyo.
     if !firma_valida(&ver, &sha, &firma) {
         let _ = std::fs::remove_file(&setup);
-        return Err("La actualizacion no trae una firma valida. Avisa a soporte.".into());
+        return Err(crate::i18n::tr("La actualizacion no trae una firma valida. Avisa a soporte.").into());
     }
     // .bat: espera a que Vantel cierre, corre el instalador en silencio y vuelve a abrir Vantel.
-    // Revision 02/12/2026: lo que se baja es el instalador (vantel-setup-X.exe);
+    // lo que se baja es el instalador (Vantel-Setup.exe);
     // antes el .bat lo movia encima de vantel.exe y Vantel quedaba reemplazado por el instalador.
     // El instalador deja Vantel en su carpeta de siempre (%LOCALAPPDATA%\Programs\Vantel); se abre
     // ese, y si no existe (por ejemplo, una copia de desarrollo), el exe que estaba corriendo.
     let instalado = std::env::var("LOCALAPPDATA").map(|l| std::path::Path::new(&l).join("Programs").join("Vantel").join("vantel.exe")).unwrap_or_else(|_| exe.clone());
     let bat = dir.join("actualizar.bat");
     let contenido = format!(
-        // Auditoria 02/12/2026: espera como maximo ~60 s (por ejemplo si Configurar quedo abierto)
+        // espera como maximo ~60 s (por ejemplo si Configurar quedo abierto)
         // y despues cierra lo que quede de Vantel del usuario, igual que el desinstalador.
         "@echo off\r\nset /a n=0\r\n:espera\r\ntasklist /FI \"IMAGENAME eq vantel.exe\" /FI \"USERNAME eq %USERNAME%\" /NH | find /I \"vantel.exe\" >nul\r\nif errorlevel 1 goto listo\r\nset /a n+=1\r\nif %n% GEQ 60 (taskkill /F /IM vantel.exe /FI \"USERNAME eq %USERNAME%\" >nul 2>&1 & timeout /t 2 /nobreak >nul & goto listo)\r\ntimeout /t 1 /nobreak >nul\r\ngoto espera\r\n:listo\r\n\"{setup}\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART\r\nif exist \"{inst}\" (start \"\" \"{inst}\") else (start \"\" \"{exe}\")\r\ndel \"{setup}\"\r\ndel \"%~f0\"\r\n",
         setup = setup.to_string_lossy(), inst = instalado.to_string_lossy(), exe = exe.to_string_lossy());
@@ -255,7 +255,7 @@ pub fn posponer() {
     if let Ok(mut i) = info().lock() {
         i.auto = false;
         i.descargando = false;
-        // Auditoria 02/12/2026: sin esto, al vencer las 4 h no se reintentaba nunca.
+        // sin esto, al vencer las 4 h no se reintentaba nunca.
         i.auto_intentado = false;
     }
     CAMBIO.store(true, Ordering::Relaxed);
@@ -273,14 +273,20 @@ pub fn parpadea() -> bool {
     cuenta_regresiva().is_some() || (estado().disponible && !VISTO.load(Ordering::Relaxed))
 }
 
-/// Solo se descarga por HTTPS desde el mismo servidor de Vantel.
+/// Solo se descarga por HTTPS desde el servidor de Vantel o las releases del repo oficial en GitHub.
 fn url_permitida(url: &str) -> bool {
     let base = format!("{}/", crate::datos::BASE);
-    url.starts_with(&base) && !url.contains('@') && !url.contains('\\')
+    // 1.0.0: tambien se acepta el repo publico de GitHub.
+    let github = "https://github.com/vastadev/vantel/releases/download/";
+    (url.starts_with(&base) || url.starts_with(github))
+        && !url.contains('@')
+        && !url.contains('\\')
+        && !url.contains("..")
+        && !url.to_ascii_lowercase().contains("%2e")
 }
 
-/// Clave publica Ed25519 para verificar releases (la privada esta solo en el PC del autor,
-/// en fuera del repo, nunca en el servidor ni en este repo).
+/// Clave publica Ed25519 para verificar releases (la privada la guarda el autor fuera del
+/// servidor y de este repo).
 const LLAVE_RELEASE: [u8; 32] = [91, 123, 136, 38, 145, 220, 179, 5, 47, 228, 50, 152, 146, 209, 231, 41, 71, 48, 103, 25, 2, 3, 61, 17, 143, 221, 151, 94, 171, 185, 43, 15];
 
 /// Verifica la firma de la release sobre "vantel-release|<version>|<canal>|<sha256>".

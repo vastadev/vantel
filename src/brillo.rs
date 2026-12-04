@@ -71,7 +71,7 @@ impl Brillo {
                     let fin = desc.iter().position(|&c| c == 0).unwrap_or(0);
                     let nombre = String::from_utf16_lossy(&desc[..fin]);
                     let _ = nombre;
-                    v.push(Monitor { nombre: format!("Monitor {}", i + 1), valor: cur, min, max, indice: i });
+                    v.push(Monitor { nombre: crate::i18n::fmt("Monitor {}", &[&(i + 1)]), valor: cur, min, max, indice: i });
                 }
             }
             liberar(&f);

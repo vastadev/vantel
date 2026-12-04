@@ -279,7 +279,7 @@ pub fn tipo_plan(nombre: &str) -> TipoPlan {
     let n = nombre.to_lowercase();
     if ["ahorro", "econom", "saver", "bater"].iter().any(|k| n.contains(k)) {
         TipoPlan::Ahorro
-    } else if ["rendimiento", "performance", "máximo", "maximo", "ultimate", "alto"].iter().any(|k| n.contains(k)) {
+    } else if ["rendimiento", "performance", crate::i18n::tr("máximo"), "maximo", "ultimate", "alto"].iter().any(|k| n.contains(k)) {
         TipoPlan::Rendimiento
     } else {
         TipoPlan::Equilibrado

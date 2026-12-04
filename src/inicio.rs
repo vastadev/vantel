@@ -1,4 +1,4 @@
-//! Menu Inicio de VAS7AB: carpetas y apps propias, herramientas del sistema y energia.
+//! Menu Inicio de Vantel: carpetas y apps propias, herramientas del sistema y energia.
 
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, RRF_RT_REG_SZ};

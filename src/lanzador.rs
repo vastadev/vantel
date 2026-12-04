@@ -114,7 +114,7 @@ pub fn alternar() {
         let _ = GetMonitorInfoW(hm, &mut mi);
         let m = mi.rcMonitor;
         let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
-        let Ok(hwnd) = CreateWindowExW(ex, CLASE, w!("Lanzador de Vantel"), WS_POPUP, m.left, m.top, m.right - m.left, m.bottom - m.top, None, None, hinst, None) else { return };
+        let Ok(hwnd) = CreateWindowExW(ex, CLASE, crate::i18n::w("Lanzador de Vantel"), WS_POPUP, m.left, m.top, m.right - m.left, m.bottom - m.top, None, None, hinst, None) else { return };
         let d = (GetDpiForWindow(hwnd) as f32 / 96.0).max(1.0);
         let apps = ordenadas(indice::apps());
         let visibles = (0..apps.len()).collect();
@@ -422,12 +422,12 @@ fn dibujar(app: &mut crate::App, l: &mut Lanzador) {
             );
         }
         if let Some(f) = f_buscar.as_ref() {
-            let (txt, c) = if l.texto.is_empty() { ("Buscar apps".to_string(), t(0.45 * p)) } else { (format!("{}{}", l.texto, if l.cursor { "|" } else { "" }), t(0.95 * p)) };
+            let (txt, c) = if l.texto.is_empty() { (crate::i18n::tr("Buscar apps").to_string(), t(0.45 * p)) } else { (format!("{}{}", l.texto, if l.cursor { "|" } else { "" }), t(0.95 * p)) };
             render::draw_text(&dc, f, &txt, rect(bq.left + px(42.0), bq.top, bq.right - px(14.0), bq.bottom), c, DWRITE_TEXT_ALIGNMENT_LEADING);
         }
         // Debajo del buscador: como ocultar apps, o en modo edicion, que se puede hacer.
         if let Some(f) = f_nombre.as_ref() {
-            let ayuda = if l.editando { "Toca la X de una app para ocultarla" } else { "Clic derecho para ocultar apps" };
+            let ayuda = if l.editando { crate::i18n::tr("Toca la X de una app para ocultarla") } else { crate::i18n::tr("Clic derecho para ocultar apps") };
             render::draw_text(&dc, f, ayuda, rect(0.0, bq.bottom + px(8.0), wf, bq.bottom + px(28.0)), t(0.4 * p), DWRITE_TEXT_ALIGNMENT_CENTER);
         }
         l.botones.clear();
@@ -452,7 +452,7 @@ fn dibujar(app: &mut crate::App, l: &mut Lanzador) {
             }
             if n_ocultas > 0 {
                 let n = n_ocultas;
-                let texto = if n == 1 { "Mostrar 1 oculta".to_string() } else { format!("Mostrar {n} ocultas") };
+                let texto = if n == 1 { crate::i18n::tr("Mostrar 1 oculta").to_string() } else { format!("Mostrar {n} ocultas") };
                 boton("restaurar", &texto, false, &mut x);
             }
         }
@@ -527,7 +527,7 @@ fn dibujar(app: &mut crate::App, l: &mut Lanzador) {
         }
         if l.visibles.is_empty() {
             if let Some(f) = f_buscar.as_ref() {
-                let msg = if l.apps.is_empty() { "Cargando apps..." } else { "No hay apps con ese nombre" };
+                let msg = if l.apps.is_empty() { crate::i18n::tr("Cargando apps...") } else { crate::i18n::tr("No hay apps con ese nombre") };
                 render::draw_text(&dc, f, msg, rect(0.0, hf / 2.0 - px(20.0), wf, hf / 2.0 + px(20.0)), t(0.55 * p), DWRITE_TEXT_ALIGNMENT_CENTER);
             }
         }

@@ -271,35 +271,35 @@ pub fn iconos_de(id: &str) -> &'static [&'static str] {
 /// Explicacion corta de cada widget, para quien no sabe que hace.
 pub fn descripcion_widget(id: &str) -> &'static str {
     match id {
-        "reloj" => "La hora y la fecha. Al tocarlo se abre un calendario.",
-        "cpu" => "Cuánto está trabajando el procesador.",
-        "gpu" => "Cuánto está trabajando la tarjeta gráfica.",
-        "ram" => "Cuánta memoria se está usando.",
-        "discos" => "Espacio libre en tus discos.",
-        "energia" => "Cambia entre ahorro de batería y máximo rendimiento.",
-        "bateria" => "Carga de la batería (en notebooks).",
-        "sonido" => "Sube o baja el volumen. También con la rueda del mouse.",
-        "microfono" => "Volumen del micrófono y silenciarlo.",
-        "red" => "Velocidad de subida y bajada de internet.",
-        "wifi" => "Estado de la conexión y redes Wi-Fi cercanas.",
-        "usb" => "Expulsa memorias USB de forma segura.",
-        "idioma" => "Cambia el idioma del teclado.",
-        "clima" => "Temperatura y pronóstico de tu ciudad.",
-        "cuenta" => "Cuántos días faltan para una fecha importante.",
-        "media" => "La canción o video que suena, con botones para pausar.",
-        "visualizador" => "Barras que se mueven con el sonido.",
-        "bluetooth" => "Enciende el Bluetooth y conecta audífonos u otros equipos.",
-        "ventana" => "El nombre de la ventana que estás usando.",
-        "captura" => "Saca una captura de pantalla.",
-        "brillo" => "Brillo de tus monitores externos.",
-        "inicio" => "Menú con tus carpetas, apps y opciones de apagado.",
-        "alarmas" => "Alarmas, temporizador, cronómetro y pomodoro.",
-        "portapapeles" => "Lo último que copiaste, para pegarlo de nuevo.",
-        "notas" => "Notas rápidas que quedan guardadas.",
-        "tareas" => "Una lista de pendientes para marcar.",
-        "apps" => "Las apps abiertas; al pasar el mouse ves sus ventanas.",
-        "procesos" => "Qué programas usan más procesador y memoria.",
-        "activo" => "Un clic y el equipo no se suspende ni apaga la pantalla. Otro clic y vuelve a lo normal.",
+        "reloj" => crate::i18n::tr("La hora y la fecha. Al tocarlo se abre un calendario."),
+        "cpu" => crate::i18n::tr("Cuánto está trabajando el procesador."),
+        "gpu" => crate::i18n::tr("Cuánto está trabajando la tarjeta gráfica."),
+        "ram" => crate::i18n::tr("Cuánta memoria se está usando."),
+        "discos" => crate::i18n::tr("Espacio libre en tus discos."),
+        "energia" => crate::i18n::tr("Cambia entre ahorro de batería y máximo rendimiento."),
+        "bateria" => crate::i18n::tr("Carga de la batería (en notebooks)."),
+        "sonido" => crate::i18n::tr("Sube o baja el volumen. También con la rueda del mouse."),
+        "microfono" => crate::i18n::tr("Volumen del micrófono y silenciarlo."),
+        "red" => crate::i18n::tr("Velocidad de subida y bajada de internet."),
+        "wifi" => crate::i18n::tr("Estado de la conexión y redes Wi-Fi cercanas."),
+        "usb" => crate::i18n::tr("Expulsa memorias USB de forma segura."),
+        "idioma" => crate::i18n::tr("Cambia el idioma del teclado."),
+        "clima" => crate::i18n::tr("Temperatura y pronóstico de tu ciudad."),
+        "cuenta" => crate::i18n::tr("Cuántos días faltan para una fecha importante."),
+        "media" => crate::i18n::tr("La canción o video que suena, con botones para pausar."),
+        "visualizador" => crate::i18n::tr("Barras que se mueven con el sonido."),
+        "bluetooth" => crate::i18n::tr("Enciende el Bluetooth y conecta audífonos u otros equipos."),
+        "ventana" => crate::i18n::tr("El nombre de la ventana que estás usando."),
+        "captura" => crate::i18n::tr("Saca una captura de pantalla."),
+        "brillo" => crate::i18n::tr("Brillo de tus monitores externos."),
+        "inicio" => crate::i18n::tr("Menú con tus carpetas, apps y opciones de apagado."),
+        "alarmas" => crate::i18n::tr("Alarmas, temporizador, cronómetro y pomodoro."),
+        "portapapeles" => crate::i18n::tr("Lo último que copiaste, para pegarlo de nuevo."),
+        "notas" => crate::i18n::tr("Notas rápidas que quedan guardadas."),
+        "tareas" => crate::i18n::tr("Una lista de pendientes para marcar."),
+        "apps" => crate::i18n::tr("Las apps abiertas; al pasar el mouse ves sus ventanas."),
+        "procesos" => crate::i18n::tr("Qué programas usan más procesador y memoria."),
+        "activo" => crate::i18n::tr("Un clic y el equipo no se suspende ni apaga la pantalla. Otro clic y vuelve a lo normal."),
         _ => "",
     }
 }
@@ -313,7 +313,7 @@ pub const CATEGORIAS: [(&str, &[&str]); 4] = [
 ];
 
 pub fn nombre_widget(id: &str) -> &'static str {
-    CATALOGO.iter().find(|w| w.id == id).map(|w| w.nombre).unwrap_or("Widget")
+    CATALOGO.iter().find(|w| w.id == id).map(|w| crate::i18n::tr(w.nombre)).unwrap_or("Widget")
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -421,11 +421,11 @@ impl Default for Inicio {
         let e = |n: &str, r: &str, i: &str| Entrada { nombre: n.into(), ruta: r.into(), icono: i.into() };
         Self {
             entradas: vec![
-                e("Carpeta personal", "{Personal}", "casa"),
+                e(crate::i18n::tr("Carpeta personal"), "{Personal}", "casa"),
                 e("Escritorio", "{Escritorio}", "monitor"),
                 e("Descargas", "{Descargas}", "bajada"),
                 e("Documentos", "{Documentos}", "documento"),
-                e("Imágenes", "{Imagenes}", "imagen"),
+                e(crate::i18n::tr("Imágenes"), "{Imagenes}", "imagen"),
                 e("Terminal", "wt.exe", "terminal"),
             ],
             mostrar_sistema: true,
@@ -658,7 +658,7 @@ pub struct Cuenta {
 
 impl Default for Cuenta {
     fn default() -> Self {
-        Self { titulo: "Año nuevo".into(), fecha: "2027-01-01 00:00".into() }
+        Self { titulo: crate::i18n::tr("Año nuevo").into(), fecha: "2027-01-01 00:00".into() }
     }
 }
 
@@ -679,6 +679,8 @@ impl Default for Energia {
 #[serde(default)]
 pub struct Config {
     pub version: u32,
+    /// Idioma de la interfaz (1.0.0): "en", "es", "pt", "zh", "ru", "de", "fr" o "ja". Vacio = el de Windows.
+    pub idioma: String,
     pub barra: Barra,
     pub reloj: Reloj,
     pub iconos: Iconos,
@@ -775,7 +777,7 @@ impl Anclado {
         Self { tipo: "inicio".into(), nombre: "Inicio".into(), icono: "logo_vantel".into(), ..Default::default() }
     }
     pub fn papelera() -> Self {
-        Self { tipo: "papelera".into(), nombre: "Papelera de reciclaje".into(), ..Default::default() }
+        Self { tipo: "papelera".into(), nombre: crate::i18n::tr("Papelera de reciclaje").into(), ..Default::default() }
     }
 }
 
@@ -813,10 +815,10 @@ impl Default for BarraTareas {
 }
 
 /// La configuracion de fabrica: el perfil Vantel, elegido por el autor como lo que recibe
-/// la gente nueva (03/12/2026). Es su configuracion real sin datos personales: barra, dock,
+/// la gente nueva. Es su configuracion real sin datos personales: barra, dock,
 /// fondo de escritorio, iconos, colores y widgets. Si el texto no calza con esta version
 /// del codigo, se arma a mano como antes.
-pub const PERFIL_VANTEL_TOML: &str = r##"# Perfil Vantel: configuracion de fabrica (03/12/2026). Es la configuracion real del
+pub const PERFIL_VANTEL_TOML: &str = r##"# Perfil Vantel: configuracion de fabrica. Es la configuracion real del
 # autor sin datos personales; es lo primero que ve una instalacion nueva.
 # Configuracion de Vantel. Los cambios se aplican al guardar.
 
@@ -1440,11 +1442,11 @@ icono = ""
 
 /// La configuracion de fabrica (perfil Vantel), armada una sola vez por proceso.
 /// Ojo: no puede ser Config::default(), porque serde(default) usa Default como base al
-/// deserializar y eso seria recursivo (03/12/2026, 0xC00000FD medido en vivo).
+/// deserializar y eso seria recursivo (0xC00000FD comprobado).
 pub fn fabrica() -> &'static Config {
     static F: std::sync::OnceLock<Config> = std::sync::OnceLock::new();
     F.get_or_init(|| {
-        // Revision 03/12/2026: el error queda en el log (antes se perdia) y el perfil se
+        // el error queda en el log (antes se perdia) y el perfil se
         // normaliza como cualquier config, para que los widgets nuevos del catalogo aparezcan.
         let mut c = toml::from_str::<Config>(PERFIL_VANTEL_TOML).unwrap_or_else(|e| {
             log(&format!("El perfil Vantel de fabrica no calza con esta version, uso el armado a mano: {e}"));
@@ -1457,7 +1459,7 @@ pub fn fabrica() -> &'static Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let mut c = Self { version: 0, barra: Barra::default(), reloj: Reloj::default(), iconos: Iconos::default(), energia: Energia::default(), clima: Clima::default(), cuenta: Cuenta::default(), multimedia: Multimedia::default(), visualizador: Visualizador::default(), ventana: Ventana::default(), inicio: Inicio::default(), alarmas: Alarmas::default(), portapapeles: Portapapeles::default(), google: Google::default(), animacion: Animacion::default(), notificaciones: Notificaciones::default(), widgets: Vec::new(), fondos: Fondos::default(), barra_tareas: BarraTareas::default() };
+        let mut c = Self { version: 0, idioma: String::new(), barra: Barra::default(), reloj: Reloj::default(), iconos: Iconos::default(), energia: Energia::default(), clima: Clima::default(), cuenta: Cuenta::default(), multimedia: Multimedia::default(), visualizador: Visualizador::default(), ventana: Ventana::default(), inicio: Inicio::default(), alarmas: Alarmas::default(), portapapeles: Portapapeles::default(), google: Google::default(), animacion: Animacion::default(), notificaciones: Notificaciones::default(), widgets: Vec::new(), fondos: Fondos::default(), barra_tareas: BarraTareas::default() };
         c.normalizar();
         c
     }
@@ -1533,7 +1535,7 @@ impl Config {
         // El estilo de fondo "geometrico" (Cristales) se elimino: quien lo tuviera elegido vuelve al
         // estilo Vantel sin romperse. Si solo quedaba la etiqueta, se borra (la galeria no marca nada).
         if self.fondos.animacion == "geometrico" && self.fondos.tipo != "generado" {
-            // Revision 02/12/2026: Cristales encima de una imagen, video o carpeta
+            // Cristales encima de una imagen, video o carpeta
             // se quita sin poner otras formas encima de lo del usuario.
             self.fondos.animacion = "ninguna".into();
             if self.fondos.estilo == "geometrico" {
@@ -1577,7 +1579,7 @@ impl Config {
 pub fn carpeta() -> PathBuf {
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
     let nueva = base.join("Vantel");
-    // Antes se llamaba VAS7AB: se mueve la carpeta una sola vez para no perder nada.
+    // Antes la carpeta tenia otro nombre: se mueve la carpeta una sola vez para no perder nada.
     let vieja = base.join(concat!("VAS", "7AB"));
     if !nueva.exists() && vieja.exists() {
         let _ = std::fs::rename(&vieja, &nueva);
@@ -1592,7 +1594,25 @@ pub fn ruta() -> PathBuf {
 const CABECERA: &str = "# Configuracion de Vantel. Los cambios se aplican al guardar.\n\n";
 
 pub fn cargar() -> Config {
-    let c = cargar_archivo();
+    // El instalador deja el idioma elegido en `idioma-instalador` junto al exe. Se aplica una vez
+    // y se borra la marca, para que despues mande Configurar. El idioma se fija antes de leer la
+    // configuracion para que los nombres de fabrica del primer arranque salgan en ese idioma.
+    let marca = std::env::current_exe().ok().map(|exe| exe.with_file_name("idioma-instalador"));
+    let del_instalador = marca
+        .as_ref()
+        .and_then(|m| std::fs::read_to_string(m).ok())
+        .map(|t| t.trim().to_lowercase())
+        .filter(|cod| crate::i18n::indice_de(cod).is_some());
+    crate::i18n::fijar(del_instalador.as_deref().unwrap_or(""));
+    let mut c = cargar_archivo();
+    if let Some(cod) = del_instalador {
+        c.idioma = cod;
+        guardar(&c);
+    }
+    if let Some(m) = marca {
+        let _ = std::fs::remove_file(m);
+    }
+    crate::i18n::fijar(&c.idioma);
     crate::tema::fijar_forma(&c.barra.forma);
     c
 }
@@ -1606,7 +1626,7 @@ fn cargar_archivo() -> Config {
                 Config::default()
             });
             c.normalizar();
-            // Auditoria 02/12/2026: la casilla del instalador tambien vale al reinstalar sobre una
+            // la casilla del instalador tambien vale al reinstalar sobre una
             // config existente. La marca se aplica una vez y se borra, para que despues mande Ajustes.
             if let Ok(exe) = std::env::current_exe() {
                 let marca = exe.with_file_name("sin-actualizaciones-auto");
@@ -1619,14 +1639,14 @@ fn cargar_archivo() -> Config {
             }
             c
         }
-        // Revision 03/12/2026: solo "no existe" es primer arranque. Si el archivo existe pero no
+        // solo "no existe" es primer arranque. Si el archivo existe pero no
         // se pudo leer (bloqueado, sin permiso), se usa la fabrica en memoria SIN guardar encima.
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             log(&format!("No se pudo leer config.toml ({e}); uso la fabrica sin tocar el archivo."));
             fabrica().clone()
         }
         Err(_) => {
-            // Sin config propia: se parte del perfil Vantel de fabrica (03/12/2026).
+            // Sin config propia: se parte del perfil Vantel de fabrica.
             let mut c = fabrica().clone();
             // Casilla del instalador: si desmarco las actualizaciones automaticas, parten apagadas.
             if let Ok(exe) = std::env::current_exe() {
@@ -1739,7 +1759,7 @@ pub fn fijar_autoinicio(activo: bool) {
     unsafe {
         let mut clave = HKEY::default();
         if RegOpenKeyExW(HKEY_CURRENT_USER, &windows::core::HSTRING::from(RUN_CLAVE), 0, KEY_SET_VALUE | KEY_QUERY_VALUE, &mut clave).is_err() {
-            log("No se pudo abrir la llave de autoinicio de Windows.");
+            log(crate::i18n::tr("No se pudo abrir la llave de autoinicio de Windows."));
             return;
         }
         if activo {
@@ -1747,7 +1767,7 @@ pub fn fijar_autoinicio(activo: bool) {
                 let valor: Vec<u16> = format!("\"{}\"", exe.to_string_lossy()).encode_utf16().chain(std::iter::once(0)).collect();
                 let bytes = std::slice::from_raw_parts(valor.as_ptr() as *const u8, valor.len() * 2);
                 if RegSetValueExW(clave, windows::core::w!("Vantel"), 0, REG_SZ, Some(bytes)).is_err() {
-                    log("No se pudo registrar el autoinicio de Vantel.");
+                    log(crate::i18n::tr("No se pudo registrar el autoinicio de Vantel."));
                 }
             }
         } else {

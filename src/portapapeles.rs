@@ -2,7 +2,7 @@
 //! De archivos e imágenes solo se guarda la ruta; la barra muestra el ícono o una miniatura,
 //! y al elegirlo se vuelve a copiar el archivo original desde su carpeta.
 //! Una imagen sin archivo (captura o copiada desde una app) se busca en la carpeta de capturas;
-//! si no está ahí, se guarda una copia en %APPDATA%\VAS7AB\portapapeles\.
+//! si no está ahí, se guarda una copia en %APPDATA%\Vantel\portapapeles\.
 //! Respeta a los gestores de contraseñas: lo que marcan como privado no entra al historial.
 
 use std::cell::RefCell;
@@ -78,21 +78,21 @@ impl Entrada {
     /// Detalle bajo el titulo.
     pub fn detalle(&self) -> String {
         if !self.archivos.is_empty() && !self.existe() {
-            return "Ya no está en su carpeta".into();
+            return crate::i18n::tr("Ya no está en su carpeta").into();
         }
         let carpeta = || self.archivos.first().and_then(|a| Path::new(a).parent()).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
         match self.tipo {
             Tipo::Texto => detalle_texto(&self.texto),
-            Tipo::Enlace => format!("Enlace · {}", dominio(&self.texto)),
+            Tipo::Enlace => crate::i18n::fmt("Enlace · {}", &[&dominio(&self.texto)]),
             Tipo::Archivos => {
                 let n = self.archivos.len();
-                format!("{} · {}", if n == 1 { "1 archivo".to_string() } else { format!("{n} archivos") }, carpeta())
+                format!("{} · {}", if n == 1 { crate::i18n::tr("1 archivo").to_string() } else { format!("{n} archivos") }, carpeta())
             }
             Tipo::Imagen => {
                 if self.archivos.first().map(|a| Path::new(a).starts_with(carpeta_propia())).unwrap_or(false) {
-                    "Imagen copiada".into()
+                    crate::i18n::tr("Imagen copiada").into()
                 } else {
-                    format!("Imagen · {}", carpeta())
+                    crate::i18n::fmt("Imagen · {}", &[&carpeta()])
                 }
             }
         }
@@ -669,8 +669,8 @@ fn detalle_texto(t: &str) -> String {
     let car = t.chars().count();
     let fmt = |n: usize| crate::num(n as f32, 0);
     if lineas > 1 {
-        format!("{} líneas · {} caracteres", fmt(lineas), fmt(car))
+        crate::i18n::fmt("{} líneas · {} caracteres", &[&fmt(lineas), &fmt(car)])
     } else {
-        format!("{} caracteres", fmt(car))
+        crate::i18n::fmt("{} caracteres", &[&fmt(car)])
     }
 }

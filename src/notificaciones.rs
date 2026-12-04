@@ -188,9 +188,9 @@ pub fn hace(llegada: i64) -> String {
     match min {
         0 => "ahora".into(),
         1..=59 => format!("hace {min} min"),
-        60..=1439 => format!("hace {} h", min / 60),
+        60..=1439 => crate::i18n::fmt("hace {} h", &[&(min / 60)]),
         1440..=2879 => "ayer".into(),
-        _ => format!("hace {} días", min / 1440),
+        _ => crate::i18n::fmt("hace {} días", &[&(min / 1440)]),
     }
 }
 
@@ -235,7 +235,7 @@ fn leer(u: &UserNotification) -> Option<Noti> {
     let titulo = lineas.first().cloned().unwrap_or_else(|| app.clone());
     let cuerpo = lineas.iter().skip(1).cloned().collect::<Vec<_>>().join(" · ");
     let llegada = u.CreationTime().map(|t| t.UniversalTime).unwrap_or(0);
-    Some(Noti { id, app: if app.is_empty() { "Notificación".into() } else { app }, aumid, titulo, cuerpo, llegada })
+    Some(Noti { id, app: if app.is_empty() { crate::i18n::tr("Notificación").into() } else { app }, aumid, titulo, cuerpo, llegada })
 }
 
 fn ciclo() {
@@ -246,7 +246,7 @@ fn ciclo() {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
     }
     let Ok(l) = UserNotificationListener::Current() else {
-        crate::config::log("No se pudo abrir el lector de notificaciones de Windows.");
+        crate::config::log(crate::i18n::tr("No se pudo abrir el lector de notificaciones de Windows."));
         return;
     };
     let mut acceso = l.GetAccessStatus().unwrap_or(UserNotificationListenerAccessStatus::Unspecified);
@@ -257,7 +257,7 @@ fn ciclo() {
         if let Ok(mut e) = estado().lock() {
             e.sin_acceso = true;
         }
-        crate::config::log("Windows no dio acceso a las notificaciones.");
+        crate::config::log(crate::i18n::tr("Windows no dio acceso a las notificaciones."));
         return;
     }
     // Carpeta donde Windows guarda las notificaciones: cuando cambia, hay algo nuevo.

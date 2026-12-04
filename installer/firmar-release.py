@@ -1,15 +1,15 @@
-"""Firma una release de Vantel antes de subirla a /mod (paso 4 del 02/12/2026).
+"""Firma una release de Vantel antes de publicarla.
 
 Uso:   python installer\\firmar-release.py <version> <canal> <ruta-del-instalador>
-Ej.:   python installer\\firmar-release.py 0.2.5 stable salida\\vantel-setup-0.2.5.exe
+Ej.:   python installer\\firmar-release.py 0.2.5 stable salida\\Vantel-Setup.exe
 
 Muestra el sha256 del instalador y la firma (base64) del texto
 "vantel-release|<version>|<canal>|<sha256>". Esa firma se pega en el campo
-"Firma" de /mod al subir la release; la app (desde la 0.2.5) no instala nada
+"Firma" del panel de releases; la app (desde la 0.2.5) no instala nada
 sin una firma valida.
 
-La clave PRIVADA vive fuera del repo y del servidor:
-(respaldo en pendrive, nunca en el repo ni en el chat).
+La clave PRIVADA vive fuera del repo y del servidor. Su ruta se pasa en la
+variable de entorno VANTEL_CLAVE_RELEASE.
 """
 import base64
 import hashlib

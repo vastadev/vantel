@@ -4,3 +4,8 @@ target/
 *.pem
 .env
 salida/
+client_secret*.json
+*.key
+vantel-claves/
+*.antes
+.env.*

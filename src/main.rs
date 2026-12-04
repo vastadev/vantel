@@ -10,6 +10,9 @@ mod brillo;
 mod bt;
 mod clima;
 mod config;
+mod i18n;
+mod i18n_tablas;
+mod i18n_ui;
 mod datos;
 mod desplegables;
 mod diag;
@@ -412,7 +415,7 @@ fn con_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 }
 
 fn main() -> Result<()> {
-    // Diagnostico (repaso 0.2.0, 02/12/2026): anota cualquier panic en panic.log antes de abortar.
+    // Diagnostico: anota cualquier panic en panic.log antes de abortar.
     std::panic::set_hook(Box::new(|info| {
         let msg = format!("PANIC: {info}");
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(crate::config::carpeta().join("panic.log")) {
@@ -442,7 +445,7 @@ fn main() -> Result<()> {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let _m = CreateMutexW(None, true, w!("Local\\Vantel_ajustes"))?;
             if GetLastError() == ERROR_ALREADY_EXISTS {
-                if let Ok(h) = FindWindowW(None, w!("Configuración de Vantel")) {
+                if let Ok(h) = FindWindowW(None, crate::i18n::w("Configuración de Vantel")) {
                     let _ = ShowWindow(h, SW_RESTORE);
                     let _ = SetForegroundWindow(h);
                 }
@@ -475,7 +478,7 @@ fn main() -> Result<()> {
         // Primera instalacion (aun no hay config): autoinicio activado de fabrica (recomendado).
         let es_nuevo = !config::ruta().exists();
         let cfg = config::cargar();
-        // Revision 02/12/2026: si Vantel corre desde la carpeta del instalador, el
+        // si Vantel corre desde la carpeta del instalador, el
         // instalador ya decidio el autoinicio con su casilla; no se pisa esa eleccion.
         let instalado = std::env::current_exe()
             .map(|e| e.to_string_lossy().to_lowercase().contains("\\programs\\vantel\\"))
@@ -683,7 +686,7 @@ fn poner_appbar(hwnd: HWND, r: RECT, ajuste: i32) -> RECT {
         let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: hwnd, uCallbackMessage: WM_APPBAR, uEdge: ABE_TOP, rc: r, ..Default::default() };
         let ya = con_app(|a| a.bars.iter().find(|b| b.hwnd == hwnd).map(|b| b.appbar).unwrap_or(false)).unwrap_or(false);
         let alto_reserva = (r.bottom - r.top + ajuste).max(0);
-        // La reserva de una ventana ya registrada no cambia (03/12/2026, medido en vivo):
+        // La reserva de una ventana ya registrada no cambia (comprobado):
         // cuando cambia la altura pedida, revisar_config recrea la ventana entera.
         // Aqui solo se registra si falta.
         if !ya {
@@ -698,7 +701,7 @@ fn poner_appbar(hwnd: HWND, r: RECT, ajuste: i32) -> RECT {
 
 /// Registra la barra para reservar espacio, limpiando registros pegados. Si una
 /// instancia anterior cerro mal (taskkill, crash), Windows puede guardar una o MAS
-/// reservas viejas para el mismo hwnd reutilizado y ABM_NEW falla (03/12/2026: se
+/// reservas viejas para el mismo hwnd reutilizado y ABM_NEW falla (se
 /// midieron dos registros pegados a la vez y NEW fallo hasta con 4 REMOVE de por
 /// medio desde fuera). Se alterna NEW/REMOVE unas veces; aunque falle, el
 /// QUERYPOS/SETPOS de poner_appbar igual actualiza la reserva del registro viejo.
@@ -736,7 +739,7 @@ fn reserva_cambio(hwnd: HWND) -> bool {
 }
 
 /// Verifica que la reserva de cada barra exista y tenga la medida pedida, y la repara
-/// si Windows la perdio, la duplico o la dejo congelada (03/12/2026: el autor reporto
+/// si Windows la perdio, la duplico o la dejo congelada (se reporto
 /// dos veces el espacio mal reservado; la causa son cierres malos que dejan registros
 /// viejos). Corre cada ~5 s desde TIMER_CONFIG; no toca nada si todo esta bien.
 fn verificar_reservas() {
@@ -770,7 +773,7 @@ fn verificar_reservas() {
         todas_sanas = false;
         // Pasada 1: re-aplicar por si fue un roce. Pasadas 2-3: recrear la ventana entera,
         // porque la reserva de una ventana registrada no cambia y un hwnd nuevo la fija bien
-        // (03/12/2026, medido en vivo). Nunca se quita el registro a mano: eso dejaba la
+        // (comprobado). Nunca se quita el registro a mano: eso dejaba la
         // reserva en 0 y las ventanas se metian bajo la barra.
         let pasada = REPAROS_RESERVA.with(|v| {
             let mut v = v.borrow_mut();
@@ -785,7 +788,7 @@ fn verificar_reservas() {
         if pasada == 1 {
             aplicar_geometria(hwnd);
         } else {
-            // Revision 03/12/2026: antes el contador volvia a 0 al recrear y esto se repetia
+            // antes el contador volvia a 0 al recrear y esto se repetia
             // para siempre; y se recreaba dentro del wndproc de la propia barra (posible causa
             // del 0xC0000374). Ahora se recrea fuera (WM_RECREAR_BARRAS) y, tras 2 recreaciones
             // sin arreglo, se espera 10 minutos antes de volver a intentar.
@@ -961,7 +964,7 @@ pub(crate) fn items(app: &App, zona: &str) -> Vec<Item> {
         let (texto, metrica): (String, Option<f32>) = match w.id.as_str() {
             "reloj" => (hora(&c.reloj), None),
             "cpu" => match f {
-                "frecuencia" if d.cpu_ghz > 0.0 => (format!("{} GHz", num(d.cpu_ghz, 2)), Some(d.cpu)),
+                "frecuencia" if d.cpu_ghz > 0.0 => (crate::i18n::fmt("{} GHz", &[&num(d.cpu_ghz, 2)]), Some(d.cpu)),
                 "temperatura" => (temperatura::texto(d.cpu_temp), Some(d.cpu)),
                 "uso_temperatura" => (format!("{} % · {}", d.cpu.round(), temperatura::texto(d.cpu_temp)), Some(d.cpu)),
                 _ => (format!("{} %", d.cpu.round()), Some(d.cpu)),
@@ -1019,7 +1022,7 @@ pub(crate) fn items(app: &App, zona: &str) -> Vec<Item> {
                     ("senal", Some(wf), _) => format!("{} %", wf.senal),
                     (_, Some(wf), _) => wf.ssid.clone(),
                     (_, None, "cable") => "Cable".into(),
-                    _ => "Sin conexión".into(),
+                    _ => crate::i18n::tr("Sin conexión").into(),
                 };
                 (t, None)
             }
@@ -1043,7 +1046,7 @@ pub(crate) fn items(app: &App, zona: &str) -> Vec<Item> {
                     let (dd, hh) = (seg / 86400, (seg % 86400) / 3600);
                     (if f == "completo" { format!("{dd} d {hh} h") } else { format!("{dd} d") }, None)
                 }
-                Some(_) => ("¡Llegó!".into(), None),
+                Some(_) => (crate::i18n::tr("¡Llegó!").into(), None),
                 None => ("--".into(), None),
             },
             "media" => {
@@ -1089,8 +1092,8 @@ pub(crate) fn items(app: &App, zona: &str) -> Vec<Item> {
                 (recortar(&t, c.ventana.max_caracteres as usize), None)
             }
             "captura" => (String::new(), None),
-            "activo" => ((if mantener_activo() { "Siempre activo" } else { "Normal" }).to_string(), None),
-            "nomolestar" => ((if notificaciones::no_molestar(c.notificaciones.no_molestar) { "No molestar" } else { "Avisos" }).to_string(), None),
+            "activo" => ((if mantener_activo() { crate::i18n::tr("Siempre activo") } else { "Normal" }).to_string(), None),
+            "nomolestar" => ((if notificaciones::no_molestar(c.notificaciones.no_molestar) { crate::i18n::tr("No molestar") } else { "Avisos" }).to_string(), None),
             "inicio" => (String::new(), None),
             "alarmas" => {
                 let r = &app.reloj;
@@ -1208,7 +1211,7 @@ pub(crate) fn items(app: &App, zona: &str) -> Vec<Item> {
     // Aviso de actualizacion de Vantel: se agrega solo a la zona derecha cuando hay una nueva.
     if zona == "derecha" {
         if let Some(aviso) = actualizacion::aviso() {
-            // Parpadeo verde (pedido del autor 02/12): alterna cada segundo con el color de acento.
+            // Parpadeo verde: alterna cada segundo con el color de acento.
             let seg = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
             // Tras "Despues" queda fijo en verde (sin repintar cada segundo).
             let color = if !actualizacion::parpadea() || seg % 2 == 0 { tema::estado(tema::Estado::Bien) } else { tm.acento };
@@ -1880,7 +1883,7 @@ fn pintar(hwnd: HWND) {
                         if !tm.clasico {
                             brillo(rr, radio, if tm.desenfoque { 0.1 } else { 0.05 });
                         }
-                        // Sin borde en ningun lado (pedido del autor 03/12): primero se quito
+                        // Sin borde en ningun lado: primero se quito
                         // el de abajo porque se veia como una linea que separaba la barra de los
                         // paneles pegados; despues pidio quitar tambien arriba y los lados.
                         match tm.barra_borde {
@@ -1899,7 +1902,7 @@ fn pintar(hwnd: HWND) {
                             }
                         }
                         // Sin la linea de brillo inferior: con paneles pegados se leia como un
-                        // corte en la union y al usuario no le gustaba (pedido del autor 03/12).
+                        // corte en la union y al usuario no le gustaba.
                     }
                 }
             }
@@ -2277,7 +2280,7 @@ fn revisar_config() {
         a.clima.ubicar(lugar(&cfg));
         // Si cambia lo que define el espacio reservado, la ventana se recrea entera (hwnd
         // nuevo): Windows no cambia la reserva de una ventana ya registrada, ni con SETPOS
-        // ni quitando y registrando de nuevo (03/12/2026, medido en vivo en este PC).
+        // ni quitando y registrando de nuevo (comprobado).
         let (vb, nb) = (&a.cfg.barra, &cfg.barra);
         let r = vb.todos_los_monitores != nb.todos_los_monitores
             || (nb.reservar_espacio

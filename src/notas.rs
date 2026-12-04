@@ -1,5 +1,5 @@
 //! Notas y tareas. Se escriben dentro del desplegable de la barra (ver campo.rs).
-//! Se guardan en %APPDATA%\VAS7AB\notas.json y tareas.json.
+//! Se guardan en %APPDATA%\Vantel\notas.json y tareas.json.
 
 use std::path::PathBuf;
 use std::time::SystemTime;

@@ -1,9 +1,8 @@
 [package]
 name = "vantel"
-version = "0.4.0"
+version = "1.0.0"
 edition = "2021"
 license-file = "LICENSE"
-repository = "https://github.com/bastianarellano/vantel"
 publish = false
 
 [dependencies]
@@ -13,7 +12,7 @@ serde_json = "1"
 windows-core = "0.58"
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow"] }
-# Verificacion de la licencia firmada por el servidor (Ed25519, JWT) (02/12/2026).
+# Verificacion de la firma Ed25519 de las actualizaciones.
 ed25519-dalek = "2"
 base64 = "0.22"
 

@@ -167,8 +167,8 @@ pub fn buscar_ciudades(nombre: &str) -> Vec<(String, f64, f64)> {
 pub fn estado(codigo: i64, dia: bool) -> (&'static str, &'static str) {
     match codigo {
         0 => ("Despejado", if dia { "sol" } else { "luna" }),
-        1 => ("Mayormente despejado", if dia { "sol" } else { "luna" }),
-        2 => ("Parcialmente nublado", "nube_sol"),
+        1 => (crate::i18n::tr("Mayormente despejado"), if dia { "sol" } else { "luna" }),
+        2 => (crate::i18n::tr("Parcialmente nublado"), "nube_sol"),
         3 => ("Nublado", "nube"),
         45 | 48 => ("Niebla", "niebla"),
         51..=57 => ("Llovizna", "lluvia"),
@@ -176,6 +176,6 @@ pub fn estado(codigo: i64, dia: bool) -> (&'static str, &'static str) {
         71..=77 | 85 | 86 => ("Nieve", "nieve"),
         80..=82 => ("Chubascos", "lluvia"),
         95..=99 => ("Tormenta", "tormenta"),
-        _ => ("Sin datos", "nube"),
+        _ => (crate::i18n::tr("Sin datos"), "nube"),
     }
 }

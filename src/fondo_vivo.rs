@@ -428,7 +428,7 @@ fn crear() -> Result<Fondo> {
         let mut rc = RECT::default();
         let _ = GetClientRect(padre, &mut rc);
         let (w, h) = ((rc.right - rc.left).max(1), (rc.bottom - rc.top).max(1));
-        let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), CLASE, w!("Fondo de Vantel"), WS_CHILD | WS_VISIBLE, 0, 0, w, h, padre, None, hinst, None)?;
+        let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), CLASE, crate::i18n::w("Fondo de Vantel"), WS_CHILD | WS_VISIBLE, 0, 0, w, h, padre, None, hinst, None)?;
         // Justo debajo de los iconos (en 24H2 comparten padre).
         if let Some(i) = iconos {
             let _ = SetWindowPos(hwnd, i, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);

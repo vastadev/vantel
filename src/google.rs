@@ -13,9 +13,9 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::{Deserialize, Serialize};
 
 /// Credenciales de Vantel en Google Cloud (ID de cliente de OAuth tipo "App de escritorio").
-/// Se crean UNA vez y quedan dentro del programa: el usuario solo ve "Conectar con Google".
+/// El usuario solo ve "Conectar con Google".
 /// En apps de escritorio Google no considera confidencial el secreto (no se puede ocultar en un exe).
-/// Open source (03/12/2026): ya no van escritas en el codigo. Se inyectan al compilar con las
+/// No van escritas en el codigo. Se inyectan al compilar con las
 /// variables de entorno VANTEL_GOOGLE_ID y VANTEL_GOOGLE_SECRETO (los builds oficiales las traen);
 /// sin ellas, cada quien pone las suyas en Configurar (avanzado).
 pub const CLIENTE_ID: &str = match option_env!("VANTEL_GOOGLE_ID") { Some(v) => v, None => "" };
@@ -329,7 +329,7 @@ fn login(id: &str, secreto: &str) -> Result<Sesion, String> {
             Ok(c) => break c,
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 if Instant::now() > limite {
-                    return Err("Se acabó el tiempo para iniciar sesión".into());
+                    return Err(crate::i18n::tr("Se acabó el tiempo para iniciar sesión").into());
                 }
                 std::thread::sleep(Duration::from_millis(150));
             }
@@ -345,7 +345,7 @@ fn login(id: &str, secreto: &str) -> Result<Sesion, String> {
     let consulta = linea.split_whitespace().nth(1).and_then(|r| r.split_once('?')).map(|(_, q)| q.to_string()).unwrap_or_default();
     let param = |k: &str| consulta.split('&').find_map(|p| p.split_once('=').filter(|(a, _)| *a == k).map(|(_, v)| decodificar(v)));
     let ok = param("code").is_some() && param("state").as_deref() == Some(estado.as_str());
-    let pagina = if ok { "Listo, Vantel ya está conectado a tu cuenta de Google. Puedes cerrar esta pestaña." } else { "No se pudo iniciar sesión. Vuelve a intentarlo desde Vantel." };
+    let pagina = if ok { crate::i18n::tr("Listo, Vantel ya está conectado a tu cuenta de Google. Puedes cerrar esta pestaña.") } else { crate::i18n::tr("No se pudo iniciar sesión. Vuelve a intentarlo desde Vantel.") };
     let html = format!("<html><head><meta charset=\"utf-8\"><title>Vantel</title></head><body style=\"font-family:Segoe UI;background:#101013;color:#eee;display:flex;align-items:center;justify-content:center;height:100vh\"><h2 style=\"color:#2fa866\">{pagina}</h2></body></html>");
     let _ = con.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}", html.len()).as_bytes());
     let codigo = param("code").filter(|_| ok).ok_or_else(|| param("error").unwrap_or_else(|| "Google no entregó el código".into()))?;
@@ -363,7 +363,7 @@ fn login(id: &str, secreto: &str) -> Result<Sesion, String> {
         correo: String::new(),
     };
     if s.refresh.is_empty() {
-        return Err("Google no entregó la sesión. Vuelve a intentarlo.".into());
+        return Err(crate::i18n::tr("Google no entregó la sesión. Vuelve a intentarlo.").into());
     }
     if let Ok(u) = ureq::get("https://openidconnect.googleapis.com/v1/userinfo").set("Authorization", &format!("Bearer {}", s.access)).call() {
         if let Ok(v) = u.into_json::<serde_json::Value>() {
@@ -387,7 +387,7 @@ fn error_red(e: ureq::Error) -> String {
 /// Token de acceso vigente (lo renueva si vencio).
 fn token(s: &mut Sesion) -> Result<String, String> {
     if s.refresh.is_empty() {
-        return Err("Conecta tu Google desde el calendario del reloj.".into());
+        return Err(crate::i18n::tr("Conecta tu Google desde el calendario del reloj.").into());
     }
     if s.expira > segundos() + 60 && !s.access.is_empty() {
         return Ok(s.access.clone());
@@ -441,7 +441,7 @@ fn eventos(s: &mut Sesion, a: i32, m: i32) -> Result<Vec<Evento>, String> {
         };
         res.push(Evento {
             id: it["id"].as_str().unwrap_or_default().into(),
-            titulo: it["summary"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or("(Sin título)").into(),
+            titulo: it["summary"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or(crate::i18n::tr("(Sin título)")).into(),
             fecha,
             hora,
         });

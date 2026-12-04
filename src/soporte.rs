@@ -3,9 +3,9 @@
 //! Soporte pide un diagnostico desde /mod para ese codigo; la app lo ve en la revision de
 //! version (cada 4 horas) y envia un reporte tecnico. El reporte nunca incluye notas, tareas,
 //! portapapeles, calendario ni archivos; el servidor lo borra solo a las 24 horas y la app
-//! avisa con una notificacion cuando lo envia. Hecho por Instinct (02/12/2026).
+//! avisa con una notificacion cuando lo envia. 
 
-use windows::core::{w, HSTRING};
+use windows::core::HSTRING;
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ};
 use windows::Win32::System::SystemInformation::{GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -76,14 +76,14 @@ fn enviar() {
         .send_json(ureq::json!({ "codigo": codigo(), "reporte": cuerpo }));
     match r {
         Ok(_) => {
-            crate::config::log("Soporte: reporte enviado.");
+            crate::config::log(crate::i18n::tr("Soporte: reporte enviado."));
             crate::notificaciones::notificar_propio(
-                "Reporte enviado a soporte",
-                "Vantel envio el diagnostico que soporte pidio para tu instalacion. Se borra solo en 24 horas y no incluye tus notas, tu portapapeles ni tus archivos.",
+                crate::i18n::tr("Reporte enviado a soporte"),
+                crate::i18n::tr("Vantel envio el diagnostico que soporte pidio para tu instalacion. Se borra solo en 24 horas y no incluye tus notas, tu portapapeles ni tus archivos."),
             );
         }
         Err(ureq::Error::Status(403, _)) => {
-            // Instalacion sancionada: el servidor rechaza el reporte; queda en el log (02/12/2026).
+            // Instalacion sancionada: el servidor rechaza el reporte; queda en el log.
             crate::config::log("Soporte: reporte no enviado (instalacion sancionada).");
         }
         Err(e) => crate::config::log(&format!("Soporte: no se pudo enviar el reporte ({e}).")),
@@ -174,7 +174,7 @@ fn cola_registro(max: usize) -> String {
     let desde = lineas.len().saturating_sub(60);
     let mut s = lineas[desde..].join("\n");
     if s.len() > max {
-        // Revision 02/12/2026: cortar por bytes podia caer en medio de una letra con
+        // cortar por bytes podia caer en medio de una letra con
         // tilde y cerrar Vantel (panic con panic = "abort"); ahora se corta en un limite de letra.
         let mut corte = s.len() - max;
         while !s.is_char_boundary(corte) {

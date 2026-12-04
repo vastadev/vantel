@@ -9,7 +9,7 @@ Barra superior, dock, menú Inicio y fondos animados para Windows 10 y 11.<br>
 
 <p align="center">
 <a href="https://vantel.capataz.cl">Sitio</a> ·
-<a href="https://github.com/bastianarellano/vantel/releases/latest">Descargar</a> ·
+<a href="https://github.com/vastadev/vantel/releases/latest">Descargar</a> ·
 <a href="https://vantel.capataz.cl/#apoyar">Apoyar el proyecto</a>
 </p>
 
@@ -32,7 +32,7 @@ Vantel solo se conecta a internet para buscar actualizaciones, para el soporte c
 
 ## Instalar
 
-Descarga el instalador desde [Releases](https://github.com/bastianarellano/vantel/releases/latest). Las actualizaciones se verifican con firma Ed25519 antes de instalarse.
+Descarga el instalador desde [Releases](https://github.com/vastadev/vantel/releases/latest). Las actualizaciones se verifican con firma Ed25519 antes de instalarse.
 
 ## Compilar
 

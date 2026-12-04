@@ -55,7 +55,7 @@ fn revisar() {
                 *g = t;
             }
         }
-        None => crate::config::log("Actualizaciones: no se pudo consultar Windows Update."),
+        None => crate::config::log(crate::i18n::tr("Actualizaciones: no se pudo consultar Windows Update.")),
     }
 }
 
@@ -115,7 +115,7 @@ pub fn texto() -> String {
     }
     match pendientes() {
         None => "…".into(),
-        Some(0) => "Al día".into(),
+        Some(0) => crate::i18n::tr("Al día").into(),
         Some(n) => n.to_string(),
     }
 }

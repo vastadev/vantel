@@ -12,9 +12,9 @@ pub enum Fase {
 impl Fase {
     pub fn nombre(&self) -> &'static str {
         match self {
-            Fase::Trabajo => "Concentración",
-            Fase::Descanso => "Descanso corto",
-            Fase::DescansoLargo => "Descanso largo",
+            Fase::Trabajo => crate::i18n::tr("Concentración"),
+            Fase::Descanso => crate::i18n::tr("Descanso corto"),
+            Fase::DescansoLargo => crate::i18n::tr("Descanso largo"),
         }
     }
 }
@@ -117,7 +117,7 @@ impl Reloj {
         if let Some(t) = self.temporizador {
             if t.terminada() {
                 self.temporizador = None;
-                self.aviso = Some(("Temporizador".into(), format!("Terminaron los {}.", texto_duracion(t.total))));
+                self.aviso = Some(("Temporizador".into(), crate::i18n::fmt("Terminaron los {}.", &[&texto_duracion(t.total)])));
             }
         }
         if let Some((fase, c, ciclos)) = self.pomodoro {
@@ -139,7 +139,7 @@ impl Reloj {
         if let Some((t, nombre)) = self.pospuesta.clone() {
             if Instant::now() >= t {
                 self.pospuesta = None;
-                self.aviso = Some((nombre, "Alarma pospuesta.".into()));
+                self.aviso = Some((nombre, crate::i18n::tr("Alarma pospuesta.").into()));
             }
         }
         let marca = dia_anio * 1440 + hora * 60 + minuto;

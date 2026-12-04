@@ -310,16 +310,16 @@ fn menu_contextual(hwnd: HWND, zona: &str) {
         };
         item(ABRIR, "Abrir");
         if es_archivo {
-            item(UBICACION, "Abrir ubicación");
+            item(UBICACION, crate::i18n::tr("Abrir ubicación"));
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         if es_anclada {
-            item(QUITAR, "Quitar de Ancladas");
+            item(QUITAR, crate::i18n::tr("Quitar de Ancladas"));
         } else if e.clase != Clase::Ajuste {
-            item(ANCLAR, "Anclar a Inicio");
+            item(ANCLAR, crate::i18n::tr("Anclar a Inicio"));
         }
         if e.clase == Clase::App {
-            item(DOCK, "Anclar al dock");
+            item(DOCK, crate::i18n::tr("Anclar al dock"));
         }
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
@@ -370,11 +370,11 @@ fn recientes() -> Vec<(Entrada, String)> {
 
 fn hace(s: u64) -> String {
     match s {
-        0..=59 => "Hace un momento".into(),
-        60..=3599 => format!("Hace {} min", s / 60),
-        3600..=86399 => format!("Hace {} h", s / 3600),
+        0..=59 => crate::i18n::tr("Hace un momento").into(),
+        60..=3599 => crate::i18n::fmt("Hace {} min", &[&(s / 60)]),
+        3600..=86399 => crate::i18n::fmt("Hace {} h", &[&(s / 3600)]),
         86400..=172799 => "Ayer".into(),
-        _ => format!("Hace {} días", s / 86400),
+        _ => crate::i18n::fmt("Hace {} días", &[&(s / 86400)]),
     }
 }
 
@@ -412,7 +412,7 @@ pub fn alternar(ancla: Option<Ancla>) {
             Ancla::Arriba(x, y) => (x, y),
         };
         let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
-        let Ok(hwnd) = CreateWindowExW(ex, CLASE_V, w!("Inicio de Vantel"), WS_POPUP, x0, y0, 10, 10, None, None, hinst, None) else { return };
+        let Ok(hwnd) = CreateWindowExW(ex, CLASE_V, crate::i18n::w("Inicio de Vantel"), WS_POPUP, x0, y0, 10, 10, None, None, hinst, None) else { return };
         let d = (GetDpiForWindow(hwnd) as f32 / 96.0).max(1.0);
         let (w, h) = ((ANCHO * d) as i32, (ALTO * d) as i32);
         let mon = monitor_de(hwnd);
@@ -893,7 +893,7 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
         }
         let zona_txt = rect(caja.left + px(50.0), caja.top, caja.right - px(20.0), caja.bottom);
         if m.texto.is_empty() {
-            l.texto(&f_busca, "Busca apps, ajustes y archivos", rect(zona_txt.left + px(5.0), zona_txt.top, zona_txt.right, zona_txt.bottom), t(0.42), DWRITE_TEXT_ALIGNMENT_LEADING);
+            l.texto(&f_busca, crate::i18n::tr("Busca apps, ajustes y archivos"), rect(zona_txt.left + px(5.0), zona_txt.top, zona_txt.right, zona_txt.bottom), t(0.42), DWRITE_TEXT_ALIGNMENT_LEADING);
         } else {
             l.texto(&f_busca, &m.texto, zona_txt, t(0.96), DWRITE_TEXT_ALIGNMENT_LEADING);
         }
@@ -919,25 +919,25 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
         };
         if buscando {
             if m.resultados.is_empty() {
-                l.texto(&f_nombre_n, "Sin resultados", rect(area.left, y + px(30.0), area.right, y + px(54.0)), t(0.7), DWRITE_TEXT_ALIGNMENT_CENTER);
-                l.texto(&f_chico, "Prueba con otra palabra o revisa cómo está escrita.", rect(area.left, y + px(56.0), area.right, y + px(76.0)), t(0.45), DWRITE_TEXT_ALIGNMENT_CENTER);
+                l.texto(&f_nombre_n, crate::i18n::tr("Sin resultados"), rect(area.left, y + px(30.0), area.right, y + px(54.0)), t(0.7), DWRITE_TEXT_ALIGNMENT_CENTER);
+                l.texto(&f_chico, crate::i18n::tr("Prueba con otra palabra o revisa cómo está escrita."), rect(area.left, y + px(56.0), area.right, y + px(76.0)), t(0.45), DWRITE_TEXT_ALIGNMENT_CENTER);
             }
             // Mejor coincidencia en grande.
             if let Some(e) = m.resultados.first() {
                 let q = rect(area.left, y, area.right, y + px(104.0));
                 l.caja(q, 16.0, if m.sel == 0 { ac(0.20) } else { t(0.06) });
                 l.borde(q, 16.0, if m.sel == 0 { ac(0.55) } else { t(0.08) }, 1.0);
-                l.texto(&f_chico, "MEJOR COINCIDENCIA", rect(q.left + px(18.0), q.top + px(8.0), q.right, q.top + px(30.0)), ac(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto(&f_chico, crate::i18n::tr("MEJOR COINCIDENCIA"), rect(q.left + px(18.0), q.top + px(8.0), q.right, q.top + px(30.0)), ac(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
                 let iq = rect(q.left + px(18.0), q.top + px(36.0), q.left + px(18.0 + 52.0), q.top + px(36.0 + 52.0));
                 icono(iq, e);
                 let ancho_t = q.right - px(230.0) - (iq.right + px(16.0));
                 l.texto(&f_grande, &l.cabe(&f_grande, &e.nombre, ancho_t), rect(iq.right + px(16.0), iq.top, q.right - px(230.0), iq.top + px(30.0)), t(0.97), DWRITE_TEXT_ALIGNMENT_LEADING);
                 let det = match e.clase {
                     Clase::App => "App".to_string(),
-                    Clase::Ajuste => "Ajuste de Windows".to_string(),
-                    Clase::Carpeta => format!("Carpeta · {}", e.detalle),
+                    Clase::Ajuste => crate::i18n::tr("Ajuste de Windows").to_string(),
+                    Clase::Carpeta => crate::i18n::fmt("Carpeta · {}", &[&e.detalle]),
                     Clase::Archivo => e.detalle.clone(),
-                    Clase::Calculo => format!("{} · Enter para copiar el resultado", e.detalle),
+                    Clase::Calculo => crate::i18n::fmt("{} · Enter para copiar el resultado", &[&e.detalle]),
                     Clase::Web => e.detalle.clone(),
                 };
                 l.texto(&f_chico, &l.cabe(&f_chico, &det, ancho_t), rect(iq.right + px(16.0), iq.top + px(30.0), q.right - px(230.0), iq.bottom), t(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -956,7 +956,7 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
                     _ => "Abrir",
                 }, true, &mut zonas);
                 if matches!(e.clase, Clase::Archivo | Clase::Carpeta) {
-                    boton("ubicacion:0", "Abrir ubicación", false, &mut zonas);
+                    boton("ubicacion:0", crate::i18n::tr("Abrir ubicación"), false, &mut zonas);
                 }
                 zonas.push(("res:0".to_string(), q));
                 y += px(118.0);
@@ -965,8 +965,8 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
             let grupos: [(&str, &dyn Fn(Clase) -> bool); 4] = [
                 ("Apps", &|c: Clase| c == Clase::App),
                 ("Ajustes", &|c: Clase| c == Clase::Ajuste),
-                ("Archivos y carpetas", &|c: Clase| matches!(c, Clase::Archivo | Clase::Carpeta)),
-                ("En la web", &|c: Clase| c == Clase::Web),
+                (crate::i18n::tr("Archivos y carpetas"), &|c: Clase| matches!(c, Clase::Archivo | Clase::Carpeta)),
+                (crate::i18n::tr("En la web"), &|c: Clase| c == Clase::Web),
             ];
             for (titulo, es) in grupos {
                 let idx: Vec<usize> = (1..m.resultados.len()).filter(|&i| es(m.resultados[i].clase)).collect();
@@ -994,7 +994,7 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
                     l.texto(&f_nombre_n, &l.cabe(&f_nombre_n, &e.nombre, ancho_t), rect(iq.right + px(14.0), q.top + px(3.0), q.right - px(12.0), q.top + px(23.0)), t(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
                     let det = match e.clase {
                         Clase::App => "App".to_string(),
-                        Clase::Ajuste => "Ajuste de Windows".to_string(),
+                        Clase::Ajuste => crate::i18n::tr("Ajuste de Windows").to_string(),
                         _ => e.detalle.clone(),
                     };
                     l.texto(&f_chico, &l.cabe(&f_chico, &det, ancho_t), rect(iq.right + px(14.0), q.top + px(23.0), q.right - px(12.0), q.bottom - px(3.0)), t(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -1004,11 +1004,11 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
             }
         } else if m.vista == Vista::Inicio {
             // Ancladas
-            encabezado(y, "Ancladas", Some(("ver:todas", "Todas las apps  ›")), &mut zonas);
+            encabezado(y, "Ancladas", Some(("ver:todas", crate::i18n::tr("Todas las apps  ›"))), &mut zonas);
             y += px(40.0);
             let bw = aw / COLUMNAS as f32;
             if m.ancladas.is_empty() {
-                l.texto(&f_chico, "Ancla apps al dock con clic derecho y aparecen aquí.", rect(area.left + px(4.0), y, area.right, y + px(20.0)), t(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto(&f_chico, crate::i18n::tr("Ancla apps al dock con clic derecho y aparecen aquí."), rect(area.left + px(4.0), y, area.right, y + px(20.0)), t(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
                 y += px(30.0);
             }
             for (i, e) in m.ancladas.iter().enumerate() {
@@ -1029,7 +1029,7 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
             encabezado(y, "Recientes", None, &mut zonas);
             y += px(40.0);
             if m.recientes.is_empty() {
-                l.texto(&f_chico, "Los archivos que abras van a aparecer aquí.", rect(area.left + px(4.0), y, area.right, y + px(20.0)), t(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto(&f_chico, crate::i18n::tr("Los archivos que abras van a aparecer aquí."), rect(area.left + px(4.0), y, area.right, y + px(20.0)), t(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
             }
             let cw = aw / 2.0;
             for (i, (e, cuando)) in m.recientes.iter().enumerate() {
@@ -1048,10 +1048,10 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
             }
         } else {
             // Todas las apps, con su letra.
-            encabezado(y, "Todas las apps", Some(("ver:inicio", "‹  Volver")), &mut zonas);
+            encabezado(y, crate::i18n::tr("Todas las apps"), Some(("ver:inicio", crate::i18n::tr("‹  Volver"))), &mut zonas);
             y += px(44.0);
             if m.apps.is_empty() {
-                l.texto(&f_nombre, "Cargando tus apps…", rect(area.left + px(4.0), y, area.right, y + px(22.0)), t(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto(&f_nombre, crate::i18n::tr("Cargando tus apps…"), rect(area.left + px(4.0), y, area.right, y + px(22.0)), t(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
             }
             let mut letra = ' ';
             for (i, e) in m.apps.iter().enumerate() {
@@ -1094,9 +1094,9 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
         l.texto(&f_letra, &inicial(&usuario).to_string(), av, rgba(1.0, 1.0, 1.0, 1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
         let (napps, nar, indexando, contados) = indice::estado();
         let estado = if buscando && indexando {
-            format!("Buscando en tus archivos… {} revisados", miles(contados))
+            crate::i18n::fmt("Buscando en tus archivos… {} revisados", &[&miles(contados)])
         } else if buscando {
-            format!("{} apps · {} archivos", miles(napps), miles(nar))
+            crate::i18n::fmt("{} apps · {} archivos", &[&miles(napps), &miles(nar)])
         } else {
             String::new()
         };
@@ -1107,11 +1107,11 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
             l.texto(&f_chico, &estado, rect(av.right + px(12.0), av.top + px(18.0), wf / 2.0 + px(80.0), av.bottom + px(2.0)), t(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
         }
         let botones: [(&str, &str, &str); 5] = [
-            ("sis:activo", "sol", "Mantener activo"),
-            ("sis:vantel", "estrella", "Configurar Vantel"),
-            ("sis:ajustes", "ajustes", "Configuración"),
+            ("sis:activo", "sol", crate::i18n::tr("Mantener activo")),
+            ("sis:vantel", "estrella", crate::i18n::tr("Configurar Vantel")),
+            ("sis:ajustes", "ajustes", crate::i18n::tr("Configuración")),
             ("sis:archivos", "carpeta", "Archivos"),
-            ("energia", "apagar", "Energía"),
+            ("energia", "apagar", crate::i18n::tr("Energía")),
         ];
         let lado = px(40.0);
         let mut x = wf - px(M) - botones.len() as f32 * (lado + px(6.0)) + px(6.0);
@@ -1128,7 +1128,7 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
                 render::draw_icono(&dc, &app.gpu.dwrite, f, &glifo(ico), q, t(0.88));
             }
             if sobre(k) {
-                aviso = Some(if k == "sis:activo" { format!("Mantener activo: {}", if crate::mantener_activo() { "encendido" } else { "apagado" }) } else { nombre.to_string() });
+                aviso = Some(if k == "sis:activo" { crate::i18n::fmt("Mantener activo: {}", &[&if crate::mantener_activo() { "encendido" } else { "apagado" }]) } else { nombre.to_string() });
             }
             zonas.push((k.to_string(), q));
             x += lado + px(6.0);
@@ -1147,16 +1147,16 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
             let mut opciones: Vec<(&str, &str, String)> = vec![
                 ("ener:bloquear", "candado", "Bloquear".into()),
                 ("ener:suspender", "luna", "Suspender".into()),
-                ("ener:salir", "salir", "Cerrar sesión".into()),
+                ("ener:salir", "salir", crate::i18n::tr("Cerrar sesión").into()),
                 ("ener:reiniciar", "reiniciar", "Reiniciar".into()),
                 ("ener:apagar", "apagar", "Apagar".into()),
             ];
             match &programado {
                 Some(hora) => opciones.push(("ener:cancelar", "reloj_arena", format!("Cancelar apagado de las {hora}"))),
                 None => {
-                    opciones.push(("ener:t30", "reloj_arena", "Apagar en 30 minutos".into()));
-                    opciones.push(("ener:t60", "reloj_arena", "Apagar en 1 hora".into()));
-                    opciones.push(("ener:t120", "reloj_arena", "Apagar en 2 horas".into()));
+                    opciones.push(("ener:t30", "reloj_arena", crate::i18n::tr("Apagar en 30 minutos").into()));
+                    opciones.push(("ener:t60", "reloj_arena", crate::i18n::tr("Apagar en 1 hora").into()));
+                    opciones.push(("ener:t120", "reloj_arena", crate::i18n::tr("Apagar en 2 horas").into()));
                 }
             }
             let (ow, oh) = (px(250.0), px(42.0));
@@ -1181,7 +1181,7 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
                 if let Some(f) = &f_ico {
                     render::draw_icono(&dc, &app.gpu.dwrite, f, &glifo(ico), rect(q.left + px(8.0), q.top, q.left + px(38.0), q.bottom), t(0.85));
                 }
-                let txt = if conf { format!("Clic de nuevo para {}", nombre.to_lowercase()) } else { nombre.to_string() };
+                let txt = if conf { crate::i18n::fmt("Clic de nuevo para {}", &[&nombre.to_lowercase()]) } else { nombre.to_string() };
                 l.texto(&f_nombre_n, &txt, rect(q.left + px(46.0), q.top, q.right - px(8.0), q.bottom), t(0.93), DWRITE_TEXT_ALIGNMENT_LEADING);
                 zonas.push((k.to_string(), q));
                 y += oh;

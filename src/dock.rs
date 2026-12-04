@@ -377,7 +377,7 @@ fn firma_tamano() -> String {
 pub fn sincronizar() {
     let (activa, ocultar, todos) = crate::con_app(|a| {
         let t = &a.cfg.barra_tareas;
-        // 03/12/2026: el dock pasa a ser gratis (perfiles Vantel y Minima sin cuenta).
+        // El dock es gratis (perfiles Vantel y Minima sin cuenta).
         let activa = t.activa;
         (activa, activa && t.ocultar_windows, t.todos_los_monitores)
     })
@@ -405,7 +405,7 @@ pub fn sincronizar() {
         return;
     }
     // Si cambio el tamano o la reserva, se recrean las ventanas: la reserva de una ventana
-    // ya registrada no cambia (03/12/2026, medido en vivo); solo un hwnd nuevo la fija.
+    // ya registrada no cambia (comprobado); solo un hwnd nuevo la fija.
     let firma = firma_tamano();
     let cambia = DOCK.with(|d| d.try_borrow().map(|v| v.iter().any(|k| k.firma_tam != firma)).unwrap_or(false));
     if cambia {
@@ -540,7 +540,7 @@ fn crear(hmon: isize) {
         match CreateWindowExW(ex, CLASE, w!("Vantel dock"), WS_POPUP, x0, y0, 10, 10, None, None, hinst, None) {
             Ok(h) => h,
             Err(_) => {
-                crate::config::log("No se pudo crear el dock.");
+                crate::config::log(crate::i18n::tr("No se pudo crear el dock."));
                 return;
             }
         }
@@ -704,7 +704,7 @@ pub(crate) fn verificar_reserva() {
         RECREACIONES_DOCK.with(|c| c.set((0, None)));
         return;
     }
-    // Revision 03/12/2026: la pasada 1 ya no marca appbar=false (eso hacia fallar ABM_NEW sobre
+    // la pasada 1 ya no marca appbar=false (eso hacia fallar ABM_NEW sobre
     // un hwnd aun registrado y dejaba un registro huerfano al destruirlo); solo fuerza a pedir
     // de nuevo la posicion. La recreacion va por el bucle de mensajes (nunca dentro de un
     // wndproc, por ejemplo con el menu del dock abierto) y tiene tope: el contador ya no vuelve
@@ -715,7 +715,7 @@ pub(crate) fn verificar_reserva() {
         ubicar();
     } else {
         REPAROS.with(|c| c.set(0));
-        if crate::permitir_recreacion(&RECREACIONES_DOCK, "barra de tareas (dock)") {
+        if crate::permitir_recreacion(&RECREACIONES_DOCK, crate::i18n::tr("barra de tareas (dock)")) {
             crate::pedir_recrear_barras();
         }
     }
@@ -823,7 +823,7 @@ fn barra_windows(ocultar: bool) {
         if ocultar {
             if !ruta.exists() {
                 let mut estado = SHAppBarMessage(ABM_GETSTATE, &mut abd);
-                // Revision 03/12/2026: si el autoocultar lo dejo puesto Vantel (marca sin archivo),
+                // si el autoocultar lo dejo puesto Vantel (marca sin archivo),
                 // no se guarda como "lo que tenia la persona": eso la dejaba pegada para siempre.
                 if marca_autoocultar() {
                     estado &= !(ABS_AUTOHIDE as usize);
@@ -868,7 +868,7 @@ fn barra_windows(ocultar: bool) {
 }
 
 /// Marca en el registro (HKCU\Software\Vantel) de que el autoocultar de la barra de Windows lo
-/// puso Vantel. Vive fuera de la carpeta de datos para sobrevivir a limpiezas (03/12/2026).
+/// puso Vantel. Vive fuera de la carpeta de datos para sobrevivir a limpiezas.
 fn marca_autoocultar() -> bool {
     use windows::Win32::System::Registry::*;
     let (mut v, mut tam) = (0u32, 4u32);
@@ -936,7 +936,7 @@ fn armar(app: &crate::App, hmon: isize) -> Vec<Elem> {
         match a.tipo.as_str() {
             "separador" => v.push(separador(format!("sep:{i}"), Some(i))),
             "inicio" => v.push(Elem { clave: "inicio".into(), tipo: Tipo::Inicio, nombre: "Inicio".into(), ruta: String::new(), grupo: if a.icono.is_empty() { "logo_vantel".into() } else { a.icono.clone() }, ventanas: Vec::new(), minimizadas: 0, anclado: Some(i), saliendo: false }),
-            "papelera" => v.push(Elem { clave: "papelera".into(), tipo: Tipo::Papelera, nombre: "Papelera de reciclaje".into(), ruta: "shell:RecycleBinFolder".into(), grupo: String::new(), ventanas: Vec::new(), minimizadas: 0, anclado: Some(i), saliendo: false }),
+            "papelera" => v.push(Elem { clave: "papelera".into(), tipo: Tipo::Papelera, nombre: crate::i18n::tr("Papelera de reciclaje").into(), ruta: "shell:RecycleBinFolder".into(), grupo: String::new(), ventanas: Vec::new(), minimizadas: 0, anclado: Some(i), saliendo: false }),
             _ => {
                 let g = app.apps.grupos.iter().find(|g| !a.clave.is_empty() && g.exe == a.clave);
                 if let Some(g) = g {
@@ -1679,7 +1679,7 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
                     _ => rr(q, lado * 0.22, D2D1_COLOR_F { a: 0.6 * alfa_a, ..tm.acento }),
                 }
                 if fuera && e.anclado.is_some() {
-                    globo = Some(("Soltar para quitar del dock".into(), q));
+                    globo = Some((crate::i18n::tr("Soltar para quitar del dock").into(), q));
                 }
             }
         }
@@ -1890,18 +1890,18 @@ fn menu(hwnd: HWND, x: f32) {
             Tipo::App => {
                 // Lo primero: abrir otra ventana de la app.
                 if !e.ruta.is_empty() || !e.ventanas.is_empty() {
-                    item(M_NUEVA, if e.ventanas.is_empty() { "Abrir" } else { "Abrir otra ventana" });
+                    item(M_NUEVA, if e.ventanas.is_empty() { "Abrir" } else { crate::i18n::tr("Abrir otra ventana") });
                     let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
                 }
                 if e.anclado.is_some() {
-                    item(M_DESANCLAR, "Quitar del dock");
+                    item(M_DESANCLAR, crate::i18n::tr("Quitar del dock"));
                 } else {
-                    item(M_ANCLAR, "Anclar al dock");
+                    item(M_ANCLAR, crate::i18n::tr("Anclar al dock"));
                 }
                 if !e.ruta.is_empty() || !e.ventanas.is_empty() {
-                    item(M_INICIO, "Anclar al menú Inicio");
+                    item(M_INICIO, crate::i18n::tr("Anclar al menú Inicio"));
                 }
-                item(M_ICONO, "Cambiar ícono…");
+                item(M_ICONO, crate::i18n::tr("Cambiar ícono…"));
                 if !recientes_app.is_empty() {
                     if let Ok(sub) = CreatePopupMenu() {
                         for (i, (nombre, _)) in recientes_app.iter().enumerate() {
@@ -1911,30 +1911,30 @@ fn menu(hwnd: HWND, x: f32) {
                     }
                 }
                 if !e.ventanas.is_empty() {
-                    item(M_CERRAR, if e.ventanas.len() > 1 { "Cerrar todas las ventanas" } else { "Cerrar ventana" });
+                    item(M_CERRAR, if e.ventanas.len() > 1 { crate::i18n::tr("Cerrar todas las ventanas") } else { crate::i18n::tr("Cerrar ventana") });
                 }
                 let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-                item(M_SEPARADOR, "Agregar un separador aquí");
+                item(M_SEPARADOR, crate::i18n::tr("Agregar un separador aquí"));
             }
             Tipo::Separador => {
                 if e.anclado.is_some() {
-                    item(M_QUITAR_SEP, "Quitar este separador");
+                    item(M_QUITAR_SEP, crate::i18n::tr("Quitar este separador"));
                 }
             }
             Tipo::Inicio => {
-                item(M_DESANCLAR, "Quitar del dock");
+                item(M_DESANCLAR, crate::i18n::tr("Quitar del dock"));
             }
             Tipo::Papelera => {
-                item(M_ABRIR_PAPELERA, "Abrir la papelera");
-                item(M_VACIAR, "Vaciar la papelera");
+                item(M_ABRIR_PAPELERA, crate::i18n::tr("Abrir la papelera"));
+                item(M_VACIAR, crate::i18n::tr("Vaciar la papelera"));
                 let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-                item(M_DESANCLAR, "Quitar del dock");
+                item(M_DESANCLAR, crate::i18n::tr("Quitar del dock"));
             }
         }
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
         let marca = if crate::mantener_activo() { MF_CHECKED } else { MF_UNCHECKED };
-        let _ = AppendMenuW(m, MF_STRING | marca, M_ACTIVO, w!("Mantener el equipo activo"));
-        item(M_CONFIGURAR, "Configurar el dock…");
+        let _ = AppendMenuW(m, MF_STRING | marca, M_ACTIVO, crate::i18n::w("Mantener el equipo activo"));
+        item(M_CONFIGURAR, crate::i18n::tr("Configurar el dock…"));
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
         let _ = SetForegroundWindow(hwnd);
@@ -2326,7 +2326,7 @@ fn abrir_vista_pendiente() {
     let hwnd = unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
-        match CreateWindowExW(ex, CLASE_VISTA, w!("Vantel vista previa"), WS_POPUP, x as i32, y as i32, w as i32, h as i32, None, None, hinst, None) {
+        match CreateWindowExW(ex, CLASE_VISTA, crate::i18n::w("Vantel vista previa"), WS_POPUP, x as i32, y as i32, w as i32, h as i32, None, None, hinst, None) {
             Ok(h) => h,
             Err(_) => return,
         }

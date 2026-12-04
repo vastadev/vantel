@@ -111,7 +111,7 @@ pub fn iniciar() {
         let wc = WNDCLASSW { lpfnWndProc: Some(proc_), hInstance: hinst.into(), lpszClassName: CLASE, ..Default::default() };
         RegisterClassW(&wc);
         let Ok(h) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, CLASE, w!(""), WS_POPUP, 0, 0, 0, 0, None, None, hinst, None) else {
-            crate::config::log("No se pudo crear la ventana de la bandeja.");
+            crate::config::log(crate::i18n::tr("No se pudo crear la ventana de la bandeja."));
             return;
         };
         VENTANA.store(h.0 as isize, Ordering::Relaxed);

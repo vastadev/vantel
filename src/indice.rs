@@ -555,8 +555,9 @@ pub fn buscar(texto: &str, max: usize) -> Vec<Entrada> {
     let mut aj: Vec<(u8, usize, Entrada)> = AJUSTES
         .iter()
         .filter_map(|(n, r)| {
+            let n = &crate::i18n::tr(n);
             let m = plegar(n);
-            puntaje(&m, &q, &palabras, true).map(|p| (p, m.len(), Entrada { nombre: n.to_string(), ruta: r.to_string(), detalle: "Ajuste de Windows".into(), clase: Clase::Ajuste }))
+            puntaje(&m, &q, &palabras, true).map(|p| (p, m.len(), Entrada { nombre: n.to_string(), ruta: r.to_string(), detalle: crate::i18n::tr("Ajuste de Windows").into(), clase: Clase::Ajuste }))
         })
         .collect();
     aj.sort_by_key(|x| (x.0, x.1));
@@ -586,6 +587,6 @@ pub fn buscar(texto: &str, max: usize) -> Vec<Entrada> {
         }
     }
     // Al final, buscarlo en la web.
-    res.push(Entrada { nombre: format!("Buscar «{}» en la web", texto.trim()), ruta: url_web(texto), detalle: "Se abre en tu navegador".into(), clase: Clase::Web });
+    res.push(Entrada { nombre: crate::i18n::fmt("Buscar «{}» en la web", &[&texto.trim()]), ruta: url_web(texto), detalle: crate::i18n::tr("Se abre en tu navegador").into(), clase: Clase::Web });
     res
 }

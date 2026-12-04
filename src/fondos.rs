@@ -28,7 +28,7 @@ fn estado() -> std::sync::MutexGuard<'static, Estado> {
     ESTADO.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Lo que se muestra: siempre la configuracion elegida (open source, todo es gratis).
+/// Lo que se muestra: siempre la configuracion elegida (todo es gratis).
 pub fn efectivo(f: &Fondos) -> Fondos {
     f.clone()
 }
