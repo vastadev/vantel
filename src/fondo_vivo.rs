@@ -364,12 +364,47 @@ unsafe fn cubrir(dc: &ID2D1DeviceContext, bmp: &ID2D1Bitmap1, opacidad: f32) {
 /// Muestra u oculta los iconos del escritorio. No cambia ningun ajuste guardado de Windows:
 /// solo esconde la lista de iconos mientras Vantel esta abierto.
 pub fn iconos(visibles: bool) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    /// Vantel escondio los iconos. Solo entonces los vuelve a mostrar: antes se mostraban en cada
+    /// cambio de configuracion aunque el usuario los tuviera ocultos desde Windows (Ver > Mostrar
+    /// iconos del escritorio), y Windows quedaba desfasado (habia que tocar su opcion dos veces).
+    static ESCONDIDOS: AtomicBool = AtomicBool::new(false);
+    if visibles && (!ESCONDIDOS.swap(false, Ordering::Relaxed) || ocultos_en_windows()) {
+        return;
+    }
+    if !visibles {
+        ESCONDIDOS.store(true, Ordering::Relaxed);
+    }
     unsafe {
         let Some((padre, defview)) = contenedor_iconos() else { return };
         let _ = padre;
         let Ok(lista) = FindWindowExW(defview, None, w!("SysListView32"), PCWSTR::null()) else { return };
         if IsWindowVisible(lista).as_bool() != visibles {
             let _ = ShowWindow(lista, if visibles { SW_SHOW } else { SW_HIDE });
+        }
+    }
+}
+
+/// El usuario oculto los iconos del escritorio desde Windows.
+pub fn ocultos_en_windows() -> bool {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let (mut v, mut tam) = (0u32, 4u32);
+    let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"), w!("HideIcons"), RRF_RT_REG_DWORD, None, Some(&mut v as *mut u32 as *mut _), Some(&mut tam)) };
+    r.is_ok() && v != 0
+}
+
+/// Windows a veces vuelve a mostrar la lista de iconos al cambiar el area de trabajo (al
+/// reservar espacio la barra o el dock) aunque esten ocultos en su ajuste: se esconde otra vez.
+pub fn respetar_iconos_ocultos() {
+    if !ocultos_en_windows() {
+        return;
+    }
+    unsafe {
+        let Some((_, defview)) = contenedor_iconos() else { return };
+        if let Ok(lista) = FindWindowExW(defview, None, w!("SysListView32"), PCWSTR::null()) {
+            if IsWindowVisible(lista).as_bool() {
+                let _ = ShowWindow(lista, SW_HIDE);
+            }
         }
     }
 }

@@ -1,5 +1,17 @@
 # Cambios
 
+## 1.0.9 - Arreglos de dock, barra y escritorio
+- El dock aparece al abrir el buscador con la tecla Windows, aunque esté oculto o haya un juego en pantalla completa, para poder cerrar apps desde ahí. Con el dock oculto, el menú ya no queda tapado por él.
+- La barra superior se vuelve a ocultar al regresar a un juego en pantalla completa (ya no la confunden el dock, las ventanas de Vantel, los overlays de Discord, NVIDIA o Steam ni las ventanitas "siempre encima").
+- Íconos del dock más nítidos: se usa la imagen grande del ícono en vez de agrandar la chica.
+- Los íconos del escritorio ocultos desde Windows ya no reaparecen al cambiar opciones de Vantel ni al reservar espacio.
+- "No tapar las ventanas" se aplica al tiro, sin reiniciar.
+- "Ajuste del espacio para las ventanas" se aplica al soltar el control, sin hacer saltar las ventanas.
+
+## 1.0.8 - Prueba de actualización automática
+- Solo cambia el número de versión, para probar que Vantel se actualiza solo desde GitHub.
+- El instalador toma la versión y el exe como parámetros.
+
 ## 1.0.7 - Estante de arrastre
 - Nuevo widget "Estante de arrastre": guarda por un rato archivos, textos y enlaces. Se suelta algo sobre el widget o se deja encima y el panel se abre solo. Desde el panel se arrastran a otra app.
 - Guarda solo referencias, no copia archivos. Hasta 20 elementos, con botón Vaciar. No envía nada a internet.

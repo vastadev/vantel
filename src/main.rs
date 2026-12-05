@@ -730,6 +730,9 @@ fn poner_appbar(hwnd: HWND, r: RECT, ajuste: i32) -> RECT {
         SHAppBarMessage(ABM_QUERYPOS, &mut abd);
         abd.rc.bottom = abd.rc.top + alto_reserva;
         SHAppBarMessage(ABM_SETPOS, &mut abd);
+        if !ya {
+            avisar_area_trabajo();
+        }
         abd.rc
     }
 }
@@ -890,6 +893,28 @@ fn quitar_appbar(hwnd: HWND) {
         }
     }
     con_app(|a| a.bars.iter_mut().filter(|b| b.hwnd == hwnd).for_each(|b| b.appbar = false));
+    avisar_area_trabajo();
+}
+
+static PASADAS_ICONOS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Tras reservar o soltar el espacio: avisa a Windows del area de trabajo para que las ventanas
+/// maximizadas se acomoden al tiro (antes "No tapar las ventanas" a veces no se notaba hasta
+/// reiniciar) y revisa unos segundos que los iconos ocultos del escritorio sigan ocultos.
+pub(crate) fn avisar_area_trabajo() {
+    unsafe {
+        let mut wa = RECT::default();
+        if SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut wa as *mut RECT as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).is_ok() {
+            let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&wa as *const RECT as *mut _), SPIF_SENDCHANGE);
+        }
+    }
+    pedir_revision_iconos();
+}
+
+/// Revisa ahora y durante unos segundos que los iconos ocultos del escritorio sigan ocultos.
+pub(crate) fn pedir_revision_iconos() {
+    fondo_vivo::respetar_iconos_ocultos();
+    PASADAS_ICONOS.store(30, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub(crate) fn hora(cfg: &config::Reloj) -> String {
@@ -1343,6 +1368,13 @@ fn pantalla_completa(_fg: HWND) {
                 continue;
             }
             unsafe {
+                // Ninguna ventana de Vantel (dock, buscador, estante, avisos) cuenta: el dock queda
+                // encima de todo y, al volver al juego, tapaba la revision y la barra no se ocultaba.
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(h, Some(&mut pid));
+                if pid == std::process::id() {
+                    continue;
+                }
                 if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
                     continue;
                 }
@@ -1366,13 +1398,21 @@ fn pantalla_completa(_fg: HWND) {
                     break;
                 }
                 let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
-                if ex & WS_EX_TOOLWINDOW.0 != 0 {
+                // Capas transparentes al mouse (overlays de Discord, NVIDIA, Steam) tampoco cuentan.
+                if ex & WS_EX_TOOLWINDOW.0 != 0 || ex & WS_EX_TRANSPARENT.0 != 0 {
                     continue;
                 }
                 // Una ventana maximizada no es pantalla completa: si la barra todavia no reservo su
                 // espacio (recien abierta), la maximizada tapa el monitor entero y la barra se quedaba
                 // oculta para siempre, sin reserva.
-                if r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom && !IsZoomed(h).as_bool() {
+                let cubre = r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom;
+                // Ventanitas "siempre encima" de otras apps (avisos, mini reproductores, contadores
+                // de FPS) que no tapan el monitor: se miran las de abajo. Antes decidian ellas y la
+                // barra quedaba visible sobre el juego hasta hacer clic en el.
+                if !cubre && ex & WS_EX_TOPMOST.0 != 0 {
+                    continue;
+                }
+                if cubre && !IsZoomed(h).as_bool() {
                     llenos.push(*m);
                 }
                 break;
@@ -3149,6 +3189,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_TIMER if wp.0 == TIMER_CONFIG => {
             if con_app(|a| a.bars.first().map(|b| b.hwnd) == Some(hwnd)).unwrap_or(false) {
                 revisar_config();
+                // Unos segundos despues de cambiar el area de trabajo, Windows puede volver a mostrar
+                // los iconos del escritorio: se revisa cada ~450 ms.
+                let p = PASADAS_ICONOS.load(std::sync::atomic::Ordering::Relaxed);
+                if p > 0 {
+                    PASADAS_ICONOS.store(p - 1, std::sync::atomic::Ordering::Relaxed);
+                    if p % 3 == 0 {
+                        fondo_vivo::respetar_iconos_ocultos();
+                    }
+                }
                 // Cada ~5 s (150 ms x 34): la reserva de espacio se verifica y repara sola.
                 if TICKS_RESERVA.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 34 == 33 {
                     verificar_reservas();

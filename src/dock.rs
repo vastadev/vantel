@@ -684,6 +684,7 @@ fn ubicar() {
                 // que Windows rehiciera todo y las ventanas saltaran. Como maximo cada 5 segundos.
                 if con_dock(|k| std::mem::replace(&mut k.reserva, r) != r).unwrap_or(true) {
                     SHAppBarMessage(ABM_SETPOS, &mut abd);
+                    crate::pedir_revision_iconos();
                 }
                 let (_, ahora) = monitor();
                 if ahora.bottom > abd.rc.top + 1 {
@@ -693,6 +694,7 @@ fn ubicar() {
                         ULTIMA.with(|u| u.set(Some(Instant::now())));
                         let area = RECT { left: ahora.left, top: ahora.top, right: ahora.right, bottom: abd.rc.top };
                         let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&area as *const RECT as *mut _), SPIF_SENDCHANGE);
+                        crate::pedir_revision_iconos();
                     }
                 }
                 abd.rc.bottom
@@ -780,6 +782,7 @@ fn quitar_appbar(hwnd: HWND) {
                 }
             }
         }
+        crate::pedir_revision_iconos();
     }
 }
 
@@ -1092,7 +1095,11 @@ fn completo(bm: ID2D1Bitmap1) -> (ID2D1Bitmap1, D2D_RECT_F) {
 fn icono_ajustado(dc: &ID2D1DeviceContext, nombre: &str, tam: i32) -> Option<(ID2D1Bitmap1, D2D_RECT_F)> {
     unsafe {
         let f: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(nombre), None::<&IBindCtx>).ok()?;
-        let hbm = f.GetImage(SIZE { cx: tam, cy: tam }, SIIGBF(SIIGBF_ICONONLY.0 | SIIGBF_BIGGERSIZEOK.0)).ok()?;
+        // Se pide siempre la imagen grande (256) y Direct2D la achica con buena calidad. Pedir el
+        // tamano exacto del dock (que no es uno estandar) hacia que Windows entregara la de 32 o 48
+        // agrandada, y varios iconos se veian pixelados.
+        let pedido = tam.max(256);
+        let hbm = f.GetImage(SIZE { cx: pedido, cy: pedido }, SIIGBF(SIIGBF_ICONONLY.0 | SIIGBF_BIGGERSIZEOK.0)).ok()?;
         let r = render::bitmap_hbitmap_ajustado(dc, hbm);
         let _ = DeleteObject(hbm);
         r
@@ -1140,6 +1147,21 @@ fn icono_propio(dc: &ID2D1DeviceContext, propio: &str, tam: i32) -> Option<(ID2D
     None
 }
 
+/// Icono de la ventana, el grande primero (el chico es de 16 px y en el dock se ve pixelado).
+fn icono_ventana_grande(h: HWND) -> Option<HICON> {
+    unsafe {
+        let mut res = 0usize;
+        let _ = SendMessageTimeoutW(h, WM_GETICON, WPARAM(ICON_BIG as usize), LPARAM(0), SMTO_ABORTIFHUNG, 50, Some(&mut res));
+        if res == 0 {
+            res = GetClassLongPtrW(h, GCLP_HICON);
+        }
+        if res != 0 {
+            return Some(HICON(res as *mut _));
+        }
+    }
+    crate::icono_ventana(h)
+}
+
 fn cargar_icono(dc: &ID2D1DeviceContext, e: &Elem, tam: i32, propio: Option<&str>) -> Option<(ID2D1Bitmap1, D2D_RECT_F)> {
     if let Some(b) = propio.and_then(|p| icono_propio(dc, p, tam)) {
         return Some(b);
@@ -1172,7 +1194,7 @@ fn cargar_icono(dc: &ID2D1DeviceContext, e: &Elem, tam: i32, propio: Option<&str
                     return Some(b);
                 }
             }
-            primera.and_then(|h| crate::icono_ventana(HWND(h as *mut _))).and_then(|ic| render::bitmap_icono(dc, ic)).map(completo)
+            primera.and_then(|h| icono_ventana_grande(HWND(h as *mut _))).and_then(|ic| render::bitmap_icono(dc, ic)).map(completo)
         }
     }
 }
@@ -1927,7 +1949,11 @@ pub(crate) fn ancla_inicio() -> Option<crate::menu_inicio::Ancla> {
         unsafe {
             let _ = GetWindowRect(k.hwnd, &mut r);
         }
-        Some(crate::menu_inicio::Ancla::Abajo((r.left + r.right) / 2, r.top + k.fondo.top as i32 - (6.0 * k.dpi) as i32))
+        // Con el dock oculto la ventana esta corrida hacia abajo; el menu va donde quedara el dock
+        // ya visible (aparece al abrir el menu), no encima.
+        let alto = r.bottom - r.top;
+        let top = r.top - ((alto - FRANJA) as f32 * k.escondido).round() as i32;
+        Some(crate::menu_inicio::Ancla::Abajo((r.left + r.right) / 2, top + k.fondo.top as i32 - (6.0 * k.dpi) as i32))
     })
 }
 
@@ -2143,8 +2169,9 @@ fn revisar_oculto() {
     }
     let en_monitor = p.x >= mon.left && p.x < mon.right;
     if esconder {
-        // Escondido: aparece al llegar a la franja del borde.
-        if en_monitor && p.y >= wr.top && p.y < mon.bottom {
+        // Escondido: aparece al llegar a la franja del borde, o al abrir el buscador (tecla Windows),
+        // para poder cerrar desde el dock las apps abiertas.
+        if (en_monitor && p.y >= wr.top && p.y < mon.bottom) || crate::menu_inicio::abierto() {
             con_dock(|k| {
                 k.esconder = false;
                 k.visto = Instant::now();
@@ -2173,7 +2200,10 @@ fn pantalla_completa() {
     let (mon, _) = monitor();
     let tapa = unsafe {
         let fg = GetForegroundWindow();
-        if fg.is_invalid() || fg == h {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        // Las ventanas de Vantel (buscador, paneles) no son un juego en pantalla completa.
+        if fg.is_invalid() || fg == h || pid == std::process::id() {
             false
         } else {
             let mut c = [0u16; 64];

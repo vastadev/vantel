@@ -650,7 +650,23 @@ impl Ajustes {
         if b.reservar_espacio {
             ui.add_space(6.0);
             egui::CollapsingHeader::new(RichText::new(crate::i18n::tr("Opciones avanzadas")).color(tenue())).id_salt("avanzado_comportamiento").show(ui, |ui| {
-                c |= fila(ui, crate::i18n::tr("Ajuste del espacio para las ventanas"), crate::i18n::tr("Si queda un hueco entre la barra y las ventanas, réstale; si la barra las tapa, súmale."), |ui| ui.add(egui::Slider::new(&mut b.ajuste_reserva, -30..=30).suffix(" px")).changed());
+                c |= fila(ui, crate::i18n::tr("Ajuste del espacio para las ventanas"), crate::i18n::tr("Si queda un hueco entre la barra y las ventanas, réstale; si la barra las tapa, súmale."), |ui| {
+                    // Se aplica al soltar el control: cada pixel recreaba la barra y cambiaba el area
+                    // de trabajo de Windows, las ventanas saltaban y reaparecian los iconos del escritorio.
+                    let id = egui::Id::new("ajuste_reserva_temp");
+                    let mut v: i32 = ui.data(|d| d.get_temp(id)).unwrap_or(b.ajuste_reserva);
+                    let r = ui.add(egui::Slider::new(&mut v, -30..=30).suffix(" px"));
+                    if r.dragged() {
+                        ui.data_mut(|d| d.insert_temp(id, v));
+                        return false;
+                    }
+                    ui.data_mut(|d| d.remove::<i32>(id));
+                    if (r.drag_stopped() || r.changed()) && v != b.ajuste_reserva {
+                        b.ajuste_reserva = v;
+                        return true;
+                    }
+                    false
+                });
             });
         }
         c

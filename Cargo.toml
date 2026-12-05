@@ -1,6 +1,6 @@
 [package]
 name = "vantel"
-version = "1.0.7"
+version = "1.0.9"
 edition = "2021"
 license-file = "LICENSE"
 publish = false

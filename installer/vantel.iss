@@ -3,7 +3,12 @@
 ; Solo 64 bits, una sola version. 1.0.0: 8 idiomas (en predeterminado), se elige al instalar.
 ; Instala por usuario en %LOCALAPPDATA%\Programs\Vantel: no pide admin (sin UAC).
 
-#define AppVersion "1.0.0"
+#ifndef AppVersion
+#define AppVersion "1.0.9"
+#endif
+#ifndef ExeOrigen
+#define ExeOrigen "..\target\release\vantel.exe"
+#endif
 
 [Setup]
 AppId={{7F3A2C1E-9B4D-4E8F-A6C5-2D1B0E9F8A77}}
@@ -52,7 +57,7 @@ Name: "escritorio"; Description: "{cm:TareaEscritorio}"; GroupDescription: "{cm:
 Name: "autoact"; Description: "{cm:TareaAutoAct}"; GroupDescription: "{cm:GrupoAuto}"; Flags: checkedonce
 
 [Files]
-Source: "..\target\release\vantel.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ExeOrigen}"; DestDir: "{app}"; Flags: ignoreversion
 ; Si la casilla de actualizaciones automaticas viene desmarcada, la app parte con ellas apagadas.
 Source: "flags\sin-autoact.txt"; DestDir: "{app}"; DestName: "sin-actualizaciones-auto"; Flags: ignoreversion; Check: not WizardIsTaskSelected('autoact')
 
