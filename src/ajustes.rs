@@ -637,7 +637,10 @@ impl Ajustes {
         let mut c = false;
         titulo_seccion(ui, crate::i18n::tr("Comportamiento"), crate::i18n::tr("Cómo convive la barra superior con tus ventanas y monitores."));
         let b = &mut self.cfg.barra;
-        c |= fila(ui, crate::i18n::tr("No tapar las ventanas"), crate::i18n::tr("Las ventanas maximizadas empiezan debajo de la barra, como pasa con la barra de tareas de Windows."), |ui| interruptor(ui, &mut b.reservar_espacio));
+        c |= fila(ui, crate::i18n::tr("Solo en el escritorio"), crate::i18n::tr("La barra queda debajo de las ventanas y se ve en el escritorio. Para traerla al frente sin ir al escritorio, aprieta Ctrl+Alt+B (otra vez para devolverla)."), |ui| interruptor(ui, &mut b.solo_escritorio));
+        if !b.solo_escritorio {
+            c |= fila(ui, crate::i18n::tr("No tapar las ventanas"), crate::i18n::tr("Las ventanas maximizadas empiezan debajo de la barra, como pasa con la barra de tareas de Windows."), |ui| interruptor(ui, &mut b.reservar_espacio));
+        }
         c |= fila(ui, crate::i18n::tr("Mostrar en todos los monitores"), crate::i18n::tr("Si lo apagas, la barra sale solo en el monitor principal."), |ui| interruptor(ui, &mut b.todos_los_monitores));
         {
             let mut auto = crate::config::autoinicio_activo();
@@ -647,28 +650,8 @@ impl Ajustes {
             }
         }
         c |= fila(ui, crate::i18n::tr("Actualizaciones automáticas (recomendado)"), crate::i18n::tr("Vantel descarga e instala las versiones nuevas solo, con aviso y cuenta regresiva antes de reiniciarse (puedes posponerlo)."), |ui| interruptor(ui, &mut b.actualizaciones_auto));
-        if b.reservar_espacio {
-            ui.add_space(6.0);
-            egui::CollapsingHeader::new(RichText::new(crate::i18n::tr("Opciones avanzadas")).color(tenue())).id_salt("avanzado_comportamiento").show(ui, |ui| {
-                c |= fila(ui, crate::i18n::tr("Ajuste del espacio para las ventanas"), crate::i18n::tr("Si queda un hueco entre la barra y las ventanas, réstale; si la barra las tapa, súmale."), |ui| {
-                    // Se aplica al soltar el control: cada pixel recreaba la barra y cambiaba el area
-                    // de trabajo de Windows, las ventanas saltaban y reaparecian los iconos del escritorio.
-                    let id = egui::Id::new("ajuste_reserva_temp");
-                    let mut v: i32 = ui.data(|d| d.get_temp(id)).unwrap_or(b.ajuste_reserva);
-                    let r = ui.add(egui::Slider::new(&mut v, -30..=30).suffix(" px"));
-                    if r.dragged() {
-                        ui.data_mut(|d| d.insert_temp(id, v));
-                        return false;
-                    }
-                    ui.data_mut(|d| d.remove::<i32>(id));
-                    if (r.drag_stopped() || r.changed()) && v != b.ajuste_reserva {
-                        b.ajuste_reserva = v;
-                        return true;
-                    }
-                    false
-                });
-            });
-        }
+        // El espacio para las ventanas se calcula solo: termina justo en el borde de la barra.
+        // (Antes habia un "Ajuste del espacio" manual en px.)
         c
     }
 

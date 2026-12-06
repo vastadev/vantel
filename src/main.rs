@@ -170,6 +170,64 @@ fn animar(hwnd: HWND) {
     }
 }
 const HOTKEY_SALIR: i32 = 1;
+/// Ctrl+Alt+B: con la barra "solo en el escritorio", la trae al frente (o la devuelve al fondo).
+const HOTKEY_FRENTE: i32 = 2;
+
+/// La barra "solo en el escritorio" esta traida al frente con el atajo.
+static AL_FRENTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// La barra reserva espacio (con "solo en el escritorio" nunca: quedaria un hueco vacio).
+fn reserva_activa(b: &config::Barra) -> bool {
+    b.reservar_espacio && !b.solo_escritorio
+}
+
+/// Donde va la barra en el orden de las ventanas: encima de todo, o con "solo en el escritorio"
+/// como una ventana normal, que las demas tapan (salvo traida al frente con Ctrl+Alt+B).
+fn z_barra() -> HWND {
+    let solo = con_app(|a| a.cfg.barra.solo_escritorio).unwrap_or(false);
+    if solo && !AL_FRENTE.load(std::sync::atomic::Ordering::Relaxed) { HWND_NOTOPMOST } else { HWND_TOPMOST }
+}
+
+/// Aplica el orden a todas las barras. `arriba`: ademas la sube sobre las ventanas normales
+/// (al mostrar el escritorio o al cambiar la opcion).
+fn ordenar_barras(arriba: bool) {
+    let hwnds: Vec<HWND> = con_app(|a| a.bars.iter().filter(|b| b.panel.is_none() && !b.oculta).map(|b| b.hwnd).collect()).unwrap_or_default();
+    let z = z_barra();
+    for h in hwnds {
+        unsafe {
+            let _ = SetWindowPos(h, z, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            if arriba && z == HWND_NOTOPMOST {
+                let _ = SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+    }
+}
+
+/// Ctrl+Alt+B: alterna la barra al frente / de vuelta al escritorio.
+fn alternar_frente() {
+    if !con_app(|a| a.cfg.barra.solo_escritorio).unwrap_or(false) {
+        return;
+    }
+    let ahora = !AL_FRENTE.load(std::sync::atomic::Ordering::Relaxed);
+    AL_FRENTE.store(ahora, std::sync::atomic::Ordering::Relaxed);
+    if !ahora {
+        cerrar_panel();
+    }
+    ordenar_barras(false);
+    if !ahora {
+        // Devuelta al fondo: queda debajo de la ventana activa.
+        let fg = unsafe { GetForegroundWindow() };
+        let nuestra = con_app(|a| a.bars.iter().any(|b| b.hwnd == fg)).unwrap_or(true);
+        if !fg.is_invalid() && !nuestra {
+            let hwnds: Vec<HWND> = con_app(|a| a.bars.iter().filter(|b| b.panel.is_none()).map(|b| b.hwnd).collect()).unwrap_or_default();
+            for h in hwnds {
+                unsafe {
+                    let _ = SetWindowPos(h, fg, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
+        }
+    }
+}
 /// Elemento de la barra con la ultima notificacion.
 const ID_CAPSULA: &str = "noti";
 /// Elemento de aviso de actualizacion de Vantel en la barra (aparece solo cuando hay una nueva).
@@ -527,6 +585,9 @@ fn main() -> Result<()> {
         });
 
         let _ = RegisterHotKey(None, HOTKEY_SALIR, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'Q' as u32);
+        if RegisterHotKey(None, HOTKEY_FRENTE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'B' as u32).is_err() {
+            config::log("No se pudo registrar Ctrl+Alt+B (otra app ya lo usa).");
+        }
 
         // Bucle principal. Con el dock animandose se atiende primero TODO lo pendiente (mouse,
         // teclado, barra, temporizadores) y recien despues se dibuja un cuadro, como en un juego.
@@ -573,6 +634,10 @@ fn main() -> Result<()> {
 unsafe fn procesar(msg: &MSG) -> bool {
     if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_SALIR {
         return false;
+    }
+    if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_FRENTE {
+        alternar_frente();
+        return true;
     }
     if msg.message == menu_inicio::WM_ABRIR_INICIO {
         menu_inicio::alternar(None);
@@ -699,11 +764,12 @@ fn geometria(cfg: &config::Barra, m: RECT, dpi: f32) -> RECT {
 
 fn aplicar_geometria(hwnd: HWND) {
     let Some(Some((cfg, m, dpi))) = con_app(|a| a.bars.iter().find(|b| b.hwnd == hwnd && b.panel.is_none()).map(|b| (a.cfg.barra.clone(), b.monitor, b.dpi))) else { return };
+    let _ = dpi;
     render::desenfoque(hwnd, tema::por_id(&cfg.estilo).desenfoque);
     let mut r = geometria(&cfg, m, dpi);
-    if cfg.reservar_espacio {
+    if reserva_activa(&cfg) {
         // Windows puede mover la barra si hay otra reservando arriba: se usa la posicion que confirma.
-        let final_ = poner_appbar(hwnd, r, (cfg.ajuste_reserva as f32 * dpi).round() as i32);
+        let final_ = poner_appbar(hwnd, r, 0);
         let alto = r.bottom - r.top;
         r.top = final_.top;
         r.bottom = final_.top + alto;
@@ -711,7 +777,7 @@ fn aplicar_geometria(hwnd: HWND) {
         quitar_appbar(hwnd);
     }
     unsafe {
-        let _ = SetWindowPos(hwnd, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
+        let _ = SetWindowPos(hwnd, z_barra(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
     }
 }
 
@@ -761,7 +827,7 @@ fn registrar_appbar(hwnd: HWND, r: RECT) {
 /// y dice si es distinto de donde esta.
 fn reserva_cambio(hwnd: HWND) -> bool {
     let Some(Some((cfg, m, dpi, ya))) = con_app(|a| a.bars.iter().find(|b| b.hwnd == hwnd && b.panel.is_none()).map(|b| (a.cfg.barra.clone(), b.monitor, b.dpi, b.appbar))) else { return false };
-    if !cfg.reservar_espacio || !ya {
+    if !reserva_activa(&cfg) || !ya {
         return false;
     }
     let r = geometria(&cfg, m, dpi);
@@ -783,7 +849,7 @@ fn reserva_cambio(hwnd: HWND) -> bool {
 fn verificar_reservas() {
     let barras: Vec<(HWND, RECT, i32)> = con_app(|a| {
         a.bars.iter().filter(|b| b.panel.is_none() && b.appbar).map(|b| {
-            (b.hwnd, geometria(&a.cfg.barra, b.monitor, b.dpi), (a.cfg.barra.ajuste_reserva as f32 * b.dpi).round() as i32)
+            (b.hwnd, geometria(&a.cfg.barra, b.monitor, b.dpi), 0)
         }).collect()
     }).unwrap_or_default();
     let mut todas_sanas = true;
@@ -792,7 +858,12 @@ fn verificar_reservas() {
         let (sano, _vacio) = unsafe {
             let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: hwnd, uCallbackMessage: WM_APPBAR, uEdge: ABE_TOP, rc: r, ..Default::default() };
             SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-            ((abd.rc.bottom - abd.rc.top) == alto && abd.rc.top == r.top && abd.rc.left == r.left && abd.rc.right == r.right, abd.rc.bottom <= abd.rc.top)
+            // El alto no se compara: QUERYPOS devuelve el alto de la ventana, no el reservado, y con
+            // un "Ajuste del espacio" distinto de 0 la reserva parecia siempre mala. Se reparaba y
+            // recreaba la barra cada 5 s (las ventanas saltaban) y el ajuste no quedaba nunca. El
+            // alto se comprueba con el area de trabajo, abajo.
+            let _ = alto;
+            (abd.rc.top == r.top && abd.rc.left == r.left && abd.rc.right == r.right, abd.rc.bottom <= abd.rc.top)
         };
         // En el monitor principal ademas se mide la workarea: si su tope no calza con el
         // final de la barra, la reserva se perdio (ventanas bajo la barra) o hay una
@@ -802,7 +873,8 @@ fn verificar_reservas() {
             SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut wa as *mut RECT as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
             let mut wr = RECT::default();
             let _ = GetWindowRect(hwnd, &mut wr);
-            wr.bottom > 0 && wa.top != wr.bottom
+            // La reserva termina en el final de la barra mas el ajuste (antes no se sumaba el ajuste).
+            wr.bottom > 0 && wa.top != wr.bottom + ajuste
         };
         if sano && !wa_mal {
             REPAROS_RESERVA.with(|v| v.borrow_mut().retain(|(h, _)| *h != hwnd.0 as isize));
@@ -909,6 +981,56 @@ pub(crate) fn avisar_area_trabajo() {
         }
     }
     pedir_revision_iconos();
+}
+
+/// Ventanas maximizadas que no quedaron calzadas con el area de trabajo nueva (Windows no
+/// siempre las mueve al cambiar la reserva): se ajustan sin activarlas. Antes habia que cerrar
+/// y abrir las apps para que tomaran el "Ajuste del espacio para las ventanas".
+fn reajustar_maximizadas() {
+    unsafe extern "system" fn cada(h: HWND, lp: LPARAM) -> BOOL {
+        (*(lp.0 as *mut Vec<HWND>)).push(h);
+        TRUE
+    }
+    let mut todas: Vec<HWND> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(cada), LPARAM(&mut todas as *mut _ as isize));
+    }
+    let propio = std::process::id();
+    for h in todas {
+        unsafe {
+            if !IsWindowVisible(h).as_bool() || !IsZoomed(h).as_bool() {
+                continue;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if pid == propio {
+                continue;
+            }
+            let hm = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if !GetMonitorInfoW(hm, &mut mi).as_bool() {
+                continue;
+            }
+            let (mut wr, mut vis) = (RECT::default(), RECT::default());
+            if GetWindowRect(h, &mut wr).is_err() {
+                continue;
+            }
+            // Borde visible (sin la sombra invisible de Windows 10/11).
+            if windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(h, windows::Win32::Graphics::Dwm::DWMWA_EXTENDED_FRAME_BOUNDS, &mut vis as *mut _ as *mut _, std::mem::size_of::<RECT>() as u32).is_err() {
+                vis = wr;
+            }
+            let w = mi.rcWork;
+            if (vis.top - w.top).abs() <= 1 && (vis.bottom - w.bottom).abs() <= 1 && (vis.left - w.left).abs() <= 1 && (vis.right - w.right).abs() <= 1 {
+                continue;
+            }
+            // Solo las que siguen en su monitor de siempre, ocupando casi todo (no juegos ni raras).
+            if vis.right - vis.left < (w.right - w.left) / 2 {
+                continue;
+            }
+            let (ml, mt, mr, mb) = (vis.left - wr.left, vis.top - wr.top, wr.right - vis.right, wr.bottom - vis.bottom);
+            let _ = SetWindowPos(h, None, w.left - ml, w.top - mt, (w.right - w.left) + ml + mr, (w.bottom - w.top) + mt + mb, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+        }
+    }
 }
 
 /// Revisa ahora y durante unos segundos que los iconos ocultos del escritorio sigan ocultos.
@@ -1440,7 +1562,7 @@ fn pantalla_completa(_fg: HWND) {
                 let _ = ShowWindow(h, SW_HIDE);
             } else {
                 let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
-                let _ = SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                let _ = SetWindowPos(h, z_barra(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
         }
     }
@@ -2360,8 +2482,11 @@ fn revisar_config() {
         // ni quitando y registrando de nuevo (comprobado).
         let (vb, nb) = (&a.cfg.barra, &cfg.barra);
         let r = vb.todos_los_monitores != nb.todos_los_monitores
-            || (nb.reservar_espacio
-                && (vb.alto != nb.alto || vb.margen_arriba != nb.margen_arriba || vb.margen_abajo != nb.margen_abajo || vb.ajuste_reserva != nb.ajuste_reserva || !vb.reservar_espacio));
+            || (reserva_activa(nb)
+                && (vb.alto != nb.alto || vb.margen_arriba != nb.margen_arriba || vb.margen_abajo != nb.margen_abajo || !reserva_activa(vb)));
+        if !nb.solo_escritorio {
+            AL_FRENTE.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
         a.cfg = cfg;
         a.cfg_mtime = nuevo;
         r
@@ -3134,6 +3259,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             .unwrap_or(false);
             if fg_cambio {
                 pantalla_completa(fg);
+                // "Solo en el escritorio": al ir al escritorio (clic en el o Win+D) la barra sube sobre
+                // las ventanas normales; al activar otra app esa app la tapa sola. Traida al frente con
+                // el atajo, vuelve al fondo cuando se activa otra ventana.
+                if con_app(|a| a.cfg.barra.solo_escritorio).unwrap_or(false) && !fg.is_invalid() {
+                    let mut c = [0u16; 64];
+                    let n = GetClassNameW(fg, &mut c);
+                    let clase = String::from_utf16_lossy(&c[..n.max(0) as usize]);
+                    let escritorio = matches!(clase.as_str(), "Progman" | "WorkerW");
+                    let mut pid = 0u32;
+                    GetWindowThreadProcessId(fg, Some(&mut pid));
+                    if escritorio {
+                        ordenar_barras(true);
+                    } else if pid != std::process::id() && AL_FRENTE.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                        ordenar_barras(false);
+                    }
+                }
             }
             let cambio_ventana = con_app(|a| {
                 let nuestra = a.bars.iter().any(|b| b.hwnd == fg) || fg.0.is_null();
@@ -3196,6 +3337,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     PASADAS_ICONOS.store(p - 1, std::sync::atomic::Ordering::Relaxed);
                     if p % 3 == 0 {
                         fondo_vivo::respetar_iconos_ocultos();
+                    }
+                    if p == 28 || p == 15 {
+                        reajustar_maximizadas();
                     }
                 }
                 // Cada ~5 s (150 ms x 34): la reserva de espacio se verifica y repara sola.
@@ -3422,7 +3566,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
             } else if wp.0 as u32 == ABN_FULLSCREENAPP {
                 let entra = lp.0 != 0;
-                let _ = SetWindowPos(hwnd, if entra { HWND_BOTTOM } else { HWND_TOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                let _ = SetWindowPos(hwnd, if entra { HWND_BOTTOM } else { z_barra() }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
             LRESULT(0)
         }

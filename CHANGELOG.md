@@ -1,5 +1,9 @@
 # Cambios
 
+## 1.0.10 - Barra solo en el escritorio
+- Nueva opción "Solo en el escritorio" (Configurar > Comportamiento): la barra queda debajo de las ventanas y se ve al ir al escritorio. Ctrl+Alt+B la trae al frente sin ir al escritorio; otra vez (o al activar otra ventana) vuelve al fondo. Con esta opción la barra no reserva espacio.
+- El espacio para las ventanas ahora es automático: las ventanas maximizadas empiezan justo en el borde de la barra, sin hueco ni quedar tapadas, y se acomodan solas al cambiar la barra (sin reiniciar Vantel ni cerrar apps). Se quitó el "Ajuste del espacio para las ventanas" manual. Antes, con ese ajuste distinto de 0, Vantel rehacía la barra cada 5 segundos (de ahí los saltos y el retraso al navegar).
+
 ## 1.0.9 - Arreglos de dock, barra y escritorio
 - El dock aparece al abrir el buscador con la tecla Windows, aunque esté oculto o haya un juego en pantalla completa, para poder cerrar apps desde ahí. Con el dock oculto, el menú ya no queda tapado por él.
 - La barra superior se vuelve a ocultar al regresar a un juego en pantalla completa (ya no la confunden el dock, las ventanas de Vantel, los overlays de Discord, NVIDIA o Steam ni las ventanitas "siempre encima").

@@ -29,6 +29,9 @@ pub struct Barra {
     pub color_texto: String,
     /// Reserva espacio para que las ventanas maximizadas no queden debajo.
     pub reservar_espacio: bool,
+    /// La barra queda en el escritorio, debajo de las ventanas (no reserva espacio). Ctrl+Alt+B la
+    /// trae al frente.
+    pub solo_escritorio: bool,
     pub todos_los_monitores: bool,
     /// Descargar e instalar sola las actualizaciones (con aviso y cuenta regresiva).
     pub actualizaciones_auto: bool,
@@ -36,7 +39,7 @@ pub struct Barra {
     pub espaciado: u32,
     /// Margen interno de cada widget (izquierda y derecha) en pixeles.
     pub relleno: u32,
-    /// Pixeles que se suman (o restan) al espacio que se reserva para la barra.
+    /// Ya no se usa: el espacio se calcula solo. Se conserva para leer configs viejas.
     pub ajuste_reserva: i32,
     /// Estilo visual: "vantel", "cristal" o "islas".
     pub estilo: String,
@@ -74,6 +77,7 @@ impl Default for Barra {
             tamano_fuente: 13.0,
             color_texto: "#FFFFFF".into(),
             reservar_espacio: true,
+            solo_escritorio: false,
             estilo: "vantel".into(),
             todos_los_monitores: true,
             actualizaciones_auto: true,
@@ -861,6 +865,7 @@ fuente = "Segoe UI Variable Text"
 tamano_fuente = 13.0
 color_texto = "#FFFFFF"
 reservar_espacio = true
+solo_escritorio = false
 todos_los_monitores = true
 actualizaciones_auto = true
 espaciado = 0

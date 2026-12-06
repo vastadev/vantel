@@ -1,6 +1,8 @@
 //! Tablas de traduccion de Vantel 1.0.0 (generadas desde i18n-app\tr\*.tsv). Cada par es
 //! (frase en espanol del codigo, traduccion). Lo que falta cae al espanol.
 pub static EN: &[(&str, &str)] = &[
+    ("Solo en el escritorio", "Only on the desktop"),
+    ("La barra queda debajo de las ventanas y se ve en el escritorio. Para traerla al frente sin ir al escritorio, aprieta Ctrl+Alt+B (otra vez para devolverla).", "The bar stays below your windows and shows on the desktop. To bring it to the front without going to the desktop, press Ctrl+Alt+B (again to send it back)."),
     ("Actualizando en {} s", "Updating in {} s"),
     ("Actualización disponible", "Update available"),
     ("Actualización a v{}", "Update to v{}"),
@@ -1009,6 +1011,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "If you turn this off, what you left on the shelf is still there next time."),
 ];
 pub static PT: &[(&str, &str)] = &[
+    ("Solo en el escritorio", "Só na área de trabalho"),
+    ("La barra queda debajo de las ventanas y se ve en el escritorio. Para traerla al frente sin ir al escritorio, aprieta Ctrl+Alt+B (otra vez para devolverla).", "A barra fica abaixo das janelas e aparece na área de trabalho. Para trazê-la para a frente sem ir à área de trabalho, pressione Ctrl+Alt+B (de novo para devolvê-la)."),
     ("Actualizando en {} s", "Atualizando em {} s"),
     ("Actualización disponible", "Atualização disponível"),
     ("Actualización a v{}", "Atualização para a v{}"),
@@ -2017,6 +2021,8 @@ pub static PT: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Se desativar, o que você deixou na prateleira continua lá na próxima vez."),
 ];
 pub static ZH: &[(&str, &str)] = &[
+    ("Solo en el escritorio", "仅在桌面显示"),
+    ("La barra queda debajo de las ventanas y se ve en el escritorio. Para traerla al frente sin ir al escritorio, aprieta Ctrl+Alt+B (otra vez para devolverla).", "栏位于窗口下方，在桌面上可见。无需返回桌面即可将其置于最前：按 Ctrl+Alt+B（再按一次放回）。"),
     ("Actualizando en {} s", "{} 秒后更新"),
     ("Actualización disponible", "有可用更新"),
     ("Actualización a v{}", "更新到 v{}"),
@@ -3025,6 +3031,8 @@ pub static ZH: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "关闭此项后，下次打开时拖放架里的东西仍在。"),
 ];
 pub static RU: &[(&str, &str)] = &[
+    ("Solo en el escritorio", "Только на рабочем столе"),
+    ("La barra queda debajo de las ventanas y se ve en el escritorio. Para traerla al frente sin ir al escritorio, aprieta Ctrl+Alt+B (otra vez para devolverla).", "Панель остаётся под окнами и видна на рабочем столе. Чтобы вывести её поверх окон, не переходя на рабочий стол, нажмите Ctrl+Alt+B (ещё раз — чтобы вернуть)."),
     ("Actualizando en {} s", "Обновление через {} с"),
     ("Actualización disponible", "Доступно обновление"),
     ("Actualización a v{}", "Обновление до v{}"),
@@ -4033,6 +4041,8 @@ pub static RU: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Если выключить, оставленное на полке сохранится до следующего раза."),
 ];
 pub static DE: &[(&str, &str)] = &[
+    ("Solo en el escritorio", "Nur auf dem Desktop"),
+    ("La barra queda debajo de las ventanas y se ve en el escritorio. Para traerla al frente sin ir al escritorio, aprieta Ctrl+Alt+B (otra vez para devolverla).", "Die Leiste bleibt unter deinen Fenstern und ist auf dem Desktop sichtbar. Um sie nach vorne zu holen, ohne zum Desktop zu wechseln, drücke Strg+Alt+B (erneut, um sie zurückzuschicken)."),
     ("Actualizando en {} s", "Aktualisierung in {} s"),
     ("Actualización disponible", "Update verfügbar"),
     ("Actualización a v{}", "Update auf v{}"),
@@ -5041,6 +5051,8 @@ pub static DE: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Wenn du das ausschaltest, bleibt der Inhalt der Ablage bis zum nächsten Mal erhalten."),
 ];
 pub static FR: &[(&str, &str)] = &[
+    ("Solo en el escritorio", "Uniquement sur le bureau"),
+    ("La barra queda debajo de las ventanas y se ve en el escritorio. Para traerla al frente sin ir al escritorio, aprieta Ctrl+Alt+B (otra vez para devolverla).", "La barre reste sous vos fenêtres et s'affiche sur le bureau. Pour la mettre au premier plan sans aller sur le bureau, appuyez sur Ctrl+Alt+B (à nouveau pour la renvoyer)."),
     ("Actualizando en {} s", "Mise à jour dans {} s"),
     ("Actualización disponible", "Mise à jour disponible"),
     ("Actualización a v{}", "Mise à jour vers v{}"),
@@ -6049,6 +6061,8 @@ pub static FR: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Si vous le désactivez, ce que vous avez laissé sur l’étagère y sera encore la prochaine fois."),
 ];
 pub static JA: &[(&str, &str)] = &[
+    ("Solo en el escritorio", "デスクトップのみ"),
+    ("La barra queda debajo de las ventanas y se ve en el escritorio. Para traerla al frente sin ir al escritorio, aprieta Ctrl+Alt+B (otra vez para devolverla).", "バーはウィンドウの下にあり、デスクトップで表示されます。デスクトップに戻らずに前面へ出すには Ctrl+Alt+B を押します（もう一度押すと戻ります）。"),
     ("Actualizando en {} s", "{} 秒後に更新します"),
     ("Actualización disponible", "アップデートがあります"),
     ("Actualización a v{}", "v{} へのアップデート"),
