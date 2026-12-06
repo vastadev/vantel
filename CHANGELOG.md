@@ -1,5 +1,9 @@
 # Cambios
 
+## 1.0.11 - Vuelve Google
+- Vuelve "Conectar con Google" en el calendario: las versiones 1.0.9 y 1.0.10 salieron compiladas sin las credenciales de Google y mostraban "Esta versión de Vantel no trae credenciales de Google".
+- Incluye todo lo de la 1.0.10 (barra solo en el escritorio y espacio automático para las ventanas).
+
 ## 1.0.10 - Barra solo en el escritorio
 - Nueva opción "Solo en el escritorio" (Configurar > Comportamiento): la barra queda debajo de las ventanas y se ve al ir al escritorio. Ctrl+Alt+B la trae al frente sin ir al escritorio; otra vez (o al activar otra ventana) vuelve al fondo. Con esta opción la barra no reserva espacio.
 - El espacio para las ventanas ahora es automático: las ventanas maximizadas empiezan justo en el borde de la barra, sin hueco ni quedar tapadas, y se acomodan solas al cambiar la barra (sin reiniciar Vantel ni cerrar apps). Se quitó el "Ajuste del espacio para las ventanas" manual. Antes, con ese ajuste distinto de 0, Vantel rehacía la barra cada 5 segundos (de ahí los saltos y el retraso al navegar).
