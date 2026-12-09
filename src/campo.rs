@@ -8,14 +8,17 @@ pub enum Destino {
     Nota(u64),
     NuevaTarea,
     Tarea(u64),
-    NuevoEvento,
+    /// Campos del editor de eventos del reloj.
+    EvTitulo,
+    EvLugar,
+    EvNota,
 }
 
 impl Destino {
     pub fn panel(&self) -> &'static str {
         match self {
             Destino::NuevaNota | Destino::Nota(_) => "notas",
-            Destino::NuevoEvento => "reloj",
+            Destino::EvTitulo | Destino::EvLugar | Destino::EvNota => "reloj",
             _ => "tareas",
         }
     }

@@ -1,5 +1,42 @@
 # Cambios
 
+## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
+
+### Actualizador de programas (nuevo)
+- Nuevo widget "Actualizar programas": revisa si tus programas tienen versión nueva con winget, Scoop y Chocolatey (las fuentes que no estén instaladas se saltan solas).
+- Se activa y desactiva desde Configurar > Actualizador. Apagado no revisa nada ni consume.
+- Se elige cada cuánto revisar (1 h a 1 semana, o solo cuando lo pidas), si avisar en la barra y si actualizar solo.
+- En el panel se marca qué actualizar, se ve el avance de cada programa (en cola, instalando, listo, error con su motivo) y se puede ignorar un programa. Los ignorados se pueden volver a ofrecer desde Configurar.
+- Chocolatey pide permiso de administrador solo para el paquete que actualiza, nunca para Vantel entero. Cada actualización tiene un tiempo máximo y no deja la barra esperando.
+
+### Configurar con pestañas
+- Arriba de la ventana hay una fila de pestañas: General, Barra superior, Escritorio, Dock, Actualizador y Otros. A la izquierda solo se ven las páginas de la pestaña elegida.
+
+### Calendario del reloj
+- Ahora se pueden abrir y editar los eventos existentes: nombre, fecha, todo el día, hora de inicio y de término, lugar y descripción. Los cambios se guardan en Google Calendar.
+- Los eventos de calendarios u organizadores donde no puedes escribir se muestran como "Solo lectura", con un aviso claro y sin botones de guardar o borrar (no se intenta guardar para después fallar).
+- Mensajes claros cuando no hay internet, cuando la sesión de Google venció o fue revocada (pide volver a conectar) y cuando el evento ya no existe porque lo borraron en otra parte.
+- Si el evento cambió en otra parte mientras lo editabas, Google lo rechaza en vez de pisarlo y Vantel carga la versión nueva.
+- Las llamadas a Google tienen tiempo máximo: sin red, nada queda esperando para siempre, y lo que escribiste queda en el editor para reintentar.
+- Panel del reloj rediseñado: más ancho, letras y días más grandes, eventos en tarjetas con hora de inicio y término, y lugar.
+
+### Paneles más grandes y visibles
+- Nueva opción "Tamaño de los desplegables" (Configurar > Barra superior > Tamaño y forma). De fábrica los paneles de todos los widgets se ven un 15 % más grandes.
+- Rediseño de todos los paneles, coherente con cada tema (Vantel es el de referencia):
+  - Letra un paso más grande en todos los niveles (los textos chicos ya no bajan de 11,75 pt).
+  - Encabezado con ícono y título más grandes.
+  - La cifra principal de Procesador, Tarjeta gráfica y Memoria es más grande y, en porcentajes, toma el color de su estado (bien, aviso, alto) o el acento del tema, según el modo de color de los íconos.
+  - Barras de progreso un tercio más gruesas.
+
+### Arranque más rápido
+- La barra queda lista en unos 0,4 s en vez de 1,5 s:
+  - El hilo principal ya no vuelve a leer el procesador, la gráfica y la memoria al arrancar (eso lo hace el hilo de fondo, que se usaba igual): unos 600 ms menos.
+  - Ocultar o devolver la barra de tareas de Windows se hace en otro hilo, así el dock y la barra no esperan al Explorador: unos 650 ms menos.
+- Vantel anota en vantel.log cuánto tardó cada parte del arranque.
+
+### Idiomas
+- Todos los textos nuevos están en los 8 idiomas (español, inglés, portugués, chino, ruso, alemán, francés y japonés).
+
 ## 1.0.12 - Dock y notificaciones
 - El dock vuelve a aparecer al apretar la tecla Windows con un juego en pantalla completa (con el menú de Vantel o el de Windows), para cerrar apps desde ahí.
 - Las insignias del dock ya no quedan pegadas: al abrir una app se dan por vistas sus notificaciones.

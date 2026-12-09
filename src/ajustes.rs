@@ -59,6 +59,28 @@ fn texto() -> Color32 {
     opaco(c32(crate::tema::t().texto))
 }
 
+/// Pestanas de arriba: (icono, nombre, primera seccion que abre).
+const PESTANAS: [(&str, &str, Seccion); 6] = [
+    ("ajustes", "General", Seccion::Bienvenida),
+    ("monitor", "Barra superior", Seccion::Widgets),
+    ("imagen", "Escritorio", Seccion::Fondos),
+    ("ventana", "Dock", Seccion::Tareas),
+    ("subida", "Actualizador", Seccion::Paquetes),
+    ("corazon", "Otros", Seccion::Apoyar),
+];
+
+/// A que pestana pertenece cada seccion (indice en PESTANAS).
+fn pestana_de(s: Seccion) -> usize {
+    match s {
+        Seccion::Bienvenida | Seccion::Estilo | Seccion::Apariencia => 0,
+        Seccion::Widgets | Seccion::Iconos | Seccion::Tamano | Seccion::Comportamiento | Seccion::Notificaciones | Seccion::Clima | Seccion::Multimedia | Seccion::Inicio | Seccion::Alarmas | Seccion::Portapapeles | Seccion::CuentaRegresiva | Seccion::Energia => 1,
+        Seccion::Fondos => 2,
+        Seccion::Tareas => 3,
+        Seccion::Paquetes => 4,
+        Seccion::Apoyar | Seccion::Datos | Seccion::Acerca => 5,
+    }
+}
+
 #[derive(PartialEq, Clone, Copy)]
 enum Seccion {
     Bienvenida,
@@ -76,6 +98,7 @@ enum Seccion {
     Inicio,
     Alarmas,
     Portapapeles,
+    Paquetes,
     Notificaciones,
     Fondos,
     Datos,
@@ -596,6 +619,14 @@ impl Ajustes {
             ch
         });
         c |= fila(ui, crate::i18n::tr("Espacio entre widgets"), crate::i18n::tr("Más espacio deja la barra más despejada."), |ui| deslizador(ui, &mut b.espaciado, 0..=30, " px"));
+        c |= fila(ui, crate::i18n::tr("Tamaño de los desplegables"), crate::i18n::tr("Qué tan grandes se ven los paneles que se abren desde cada widget."), |ui| {
+            let mut p = (b.escala_paneles * 100.0).round() as u32;
+            let ch = deslizador(ui, &mut p, 80..=160, " %");
+            if ch {
+                b.escala_paneles = p as f32 / 100.0;
+            }
+            ch
+        });
         subtitulo(ui, crate::i18n::tr("COLOR DE FONDO"));
         if propio {
             c |= fila(ui, crate::i18n::tr("Color"), "", |ui| {
@@ -2440,6 +2471,54 @@ impl Ajustes {
         c
     }
 
+    fn paquetes(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut c = false;
+        titulo_seccion(ui, crate::i18n::tr("Actualizar programas"), crate::i18n::tr("Revisa si tus programas tienen versión nueva con winget, Scoop y Chocolatey. Tú eliges qué actualizar desde el panel de la barra; las fuentes que no tengas instaladas se saltan solas."));
+        ui.add_space(4.0);
+        if let Some(w) = self.cfg.widgets.iter_mut().find(|w| w.id == "paquetes") {
+            c |= fila(ui, crate::i18n::tr("Activado"), crate::i18n::tr("Muestra el widget en la barra y revisa en segundo plano. Apagado, no revisa nada."), |ui| interruptor(ui, &mut w.activo));
+        }
+        let p = &mut self.cfg.paquetes;
+        c |= fila(ui, crate::i18n::tr("Revisar cada"), crate::i18n::tr("Cada cuánto busca versiones nuevas."), |ui| {
+            let nombre = |h: u32| if h == 0 { crate::i18n::tr("Solo cuando lo pida").to_string() } else if h % 24 == 0 { crate::i18n::fmt("{} días", &[&(h / 24)]) } else { crate::i18n::fmt("{} horas", &[&h]) };
+            let mut ch = false;
+            egui::ComboBox::from_id_salt("paquetes_cada").selected_text(nombre(p.cada_horas)).width(190.0).show_ui(ui, |ui| {
+                for h in [1, 2, 4, 6, 12, 24, 72, 168, 0] {
+                    ch |= ui.selectable_value(&mut p.cada_horas, h, nombre(h)).changed();
+                }
+            });
+            ch
+        });
+        c |= fila(ui, crate::i18n::tr("Avisar"), crate::i18n::tr("Muestra un aviso en la barra cuando hay actualizaciones nuevas."), |ui| interruptor(ui, &mut p.avisar));
+        c |= fila(ui, crate::i18n::tr("Actualizar solo"), crate::i18n::tr("Instala todo lo que encuentre sin preguntar (lo ignorado nunca). Algunos programas igual pueden pedir permiso de administrador."), |ui| interruptor(ui, &mut p.auto));
+
+        subtitulo(ui, crate::i18n::tr("FUENTES"));
+        c |= fila(ui, "winget", crate::i18n::tr("El gestor de paquetes de Windows. Viene instalado en Windows 10 y 11."), |ui| interruptor(ui, &mut p.winget));
+        c |= fila(ui, crate::i18n::tr("winget: versiones desconocidas"), crate::i18n::tr("Incluye programas cuya versión instalada winget no sabe leer. Puede ofrecer actualizaciones que ya tienes."), |ui| interruptor(ui, &mut p.desconocidos));
+        c |= fila(ui, "Scoop", crate::i18n::tr("Gestor de paquetes de línea de comandos, sin administrador."), |ui| interruptor(ui, &mut p.scoop));
+        c |= fila(ui, "Chocolatey", crate::i18n::tr("Pide permiso de administrador (UAC) por cada programa que actualiza."), |ui| interruptor(ui, &mut p.choco));
+
+        subtitulo(ui, crate::i18n::tr("IGNORADOS"));
+        if p.ignorados.is_empty() {
+            ui.label(RichText::new(crate::i18n::tr("Ninguno. En el panel, pasa el mouse sobre un programa y toca Ignorar.")).small().color(tenue()));
+        } else {
+            let mut quitar = None;
+            for (i, k) in p.ignorados.iter().enumerate() {
+                c |= fila(ui, k, "", |ui| {
+                    if ui.button(crate::i18n::tr("Volver a ofrecer")).clicked() {
+                        quitar = Some(i);
+                    }
+                    false
+                });
+            }
+            if let Some(i) = quitar {
+                p.ignorados.remove(i);
+                c = true;
+            }
+        }
+        c
+    }
+
     fn apoyar(&mut self, ui: &mut egui::Ui) {
         titulo_seccion(ui, crate::i18n::tr("Apoyar Vantel"), crate::i18n::tr("Vantel es gratis y su código es público para que cualquiera lo revise: todas sus funciones son para todos, sin planes ni candados. Si te sirve y quieres que siga creciendo, puedes apoyarlo."));
         ui.add_space(6.0);
@@ -2564,6 +2643,27 @@ impl eframe::App for Ajustes {
         crate::tema::fijar_forma(&self.cfg.barra.forma);
         crate::tema::fijar(&self.cfg.barra.estilo);
         visuales(ui.ctx());
+        // Pestanas en fila arriba: cada una agrupa lo de una parte de Vantel.
+        let pestana = pestana_de(self.seccion);
+        egui::Panel::top("pestanas").frame(egui::Frame::new().fill(if crate::tema::t().claro { mezcla(fondo(), texto(), 0.05) } else { mezcla(fondo(), Color32::BLACK, 0.3) }).inner_margin(Margin::symmetric(14, 10))).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for (i, (icono, nombre, primera)) in PESTANAS.iter().enumerate() {
+                    let sel = i == pestana;
+                    let txt = RichText::new(crate::i18n::tr(nombre)).size(14.5).strong().color(if sel { c32(crate::tema::sobre_acento()) } else { texto() });
+                    let ico = self.icono_txt(icono, 16.0).color(if sel { c32(crate::tema::sobre_acento()) } else { verde() });
+                    let mut job = egui::text::LayoutJob::default();
+                    ico.append_to(&mut job, ui.style(), egui::FontSelection::Default, egui::Align::Center);
+                    RichText::new("  ").append_to(&mut job, ui.style(), egui::FontSelection::Default, egui::Align::Center);
+                    txt.append_to(&mut job, ui.style(), egui::FontSelection::Default, egui::Align::Center);
+                    let b = egui::Button::new(job).fill(if sel { verde() } else { tarjeta() }).stroke(Stroke::new(1.0, if sel { verde() } else { borde() })).corner_radius(CornerRadius::same(12)).min_size(egui::vec2(0.0, 38.0));
+                    if ui.add(b).clicked() && !sel {
+                        self.seccion = *primera;
+                        self.agregando = None;
+                    }
+                }
+            });
+        });
         egui::Panel::left("menu").exact_size(200.0).frame(egui::Frame::new().fill(if crate::tema::t().claro { mezcla(fondo(), texto(), 0.05) } else { mezcla(fondo(), Color32::BLACK, 0.3) }).inner_margin(Margin::same(14))).show(ui, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -2574,13 +2674,14 @@ impl eframe::App for Ajustes {
             });
             ui.add_space(16.0);
             // Menu agrupado: lo comun a las dos barras, lo de cada barra y las opciones de cada widget.
-            let grupos: [(&str, &str, &str, &[(Seccion, &str)]); 7] = [
-                ("", "", "", &[(Seccion::Bienvenida, crate::i18n::tr("Empezar aquí"))]),
-                ("General", crate::i18n::tr("Para las dos barras"), "ajustes", &[(Seccion::Estilo, "Tema"), (Seccion::Apariencia, crate::i18n::tr("Letra y efectos"))]),
-                (crate::i18n::tr("Barra superior"), crate::i18n::tr("Arriba de la pantalla"), "monitor", &[(Seccion::Widgets, "Widgets"), (Seccion::Iconos, "Íconos"), (Seccion::Tamano, crate::i18n::tr("Tamaño y forma")), (Seccion::Comportamiento, "Comportamiento")]),
-                (crate::i18n::tr("Barra de tareas"), crate::i18n::tr("Abajo, estilo dock"), "ventana", &[(Seccion::Tareas, "Dock")]),
-                ("Escritorio", crate::i18n::tr("Tu fondo de pantalla"), "imagen", &[(Seccion::Fondos, crate::i18n::tr("Fondo de escritorio"))]),
+            let grupos: [(usize, &str, &str, &str, &[(Seccion, &str)]); 8] = [
+                (0, "", "", "", &[(Seccion::Bienvenida, crate::i18n::tr("Empezar aquí"))]),
+                (0, "General", crate::i18n::tr("Para las dos barras"), "ajustes", &[(Seccion::Estilo, "Tema"), (Seccion::Apariencia, crate::i18n::tr("Letra y efectos"))]),
+                (1, crate::i18n::tr("Barra superior"), crate::i18n::tr("Arriba de la pantalla"), "monitor", &[(Seccion::Widgets, "Widgets"), (Seccion::Iconos, "Íconos"), (Seccion::Tamano, crate::i18n::tr("Tamaño y forma")), (Seccion::Comportamiento, "Comportamiento")]),
+                (3, crate::i18n::tr("Barra de tareas"), crate::i18n::tr("Abajo, estilo dock"), "ventana", &[(Seccion::Tareas, "Dock")]),
+                (2, "Escritorio", crate::i18n::tr("Tu fondo de pantalla"), "imagen", &[(Seccion::Fondos, crate::i18n::tr("Fondo de escritorio"))]),
                 (
+                    1,
                     crate::i18n::tr("Opciones de widgets"),
                     crate::i18n::tr("Ajustes de cada widget"),
                     "estrella",
@@ -2595,11 +2696,12 @@ impl eframe::App for Ajustes {
                         (Seccion::Energia, crate::i18n::tr("Plan de energía")),
                     ],
                 ),
-                ("Otros", "", "corazon", &[(Seccion::Apoyar, crate::i18n::tr("Apoyar Vantel")), (Seccion::Datos, crate::i18n::tr("Tus datos")), (Seccion::Acerca, crate::i18n::tr("Acerca de"))]),
+                (4, crate::i18n::tr("Actualizador"), crate::i18n::tr("Tus programas al día"), "subida", &[(Seccion::Paquetes, crate::i18n::tr("Actualizar programas"))]),
+                (5, "Otros", "", "corazon", &[(Seccion::Apoyar, crate::i18n::tr("Apoyar Vantel")), (Seccion::Datos, crate::i18n::tr("Tus datos")), (Seccion::Acerca, crate::i18n::tr("Acerca de"))]),
             ];
             let alto_reset = if self.confirmar_reset { 96.0 } else { 44.0 };
             egui::ScrollArea::vertical().max_height((ui.available_height() - alto_reset).max(100.0)).auto_shrink([false, false]).show(ui, |ui| {
-                for (grupo, sub, icono, secciones) in grupos {
+                for (_, grupo, sub, icono, secciones) in grupos.into_iter().filter(|g| g.0 == pestana) {
                     let activo = secciones.iter().any(|(s, _)| *s == self.seccion);
                     // Cada grupo es una tarjeta propia con su icono y titulo, y sus paginas adentro.
                     egui::Frame::new()
@@ -2686,6 +2788,7 @@ impl eframe::App for Ajustes {
                     Seccion::Inicio => self.inicio(ui),
                     Seccion::Alarmas => self.alarmas(ui),
                     Seccion::Portapapeles => self.portapapeles(ui),
+                    Seccion::Paquetes => self.paquetes(ui),
                     Seccion::Notificaciones => self.notificaciones(ui),
                     Seccion::Datos => self.datos(ui),
                     Seccion::Apoyar => {

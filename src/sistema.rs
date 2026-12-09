@@ -139,6 +139,12 @@ pub fn medir_en_segundo_plano() -> Muestra {
 }
 
 impl Sistema {
+    /// Para el hilo principal: sus datos los trae cada segundo el hilo de fondo
+    /// (`medir_en_segundo_plano`), asi que no repite la lectura del hardware al arrancar.
+    pub fn liviano() -> Self {
+        Self { d: Datos::default(), prev: None, pdh: None, ticks: 0, red: crate::red::Red::new(), volumen: None, mic: None }
+    }
+
     pub fn new() -> Self {
         let mut s = Self { d: Datos::default(), prev: None, pdh: abrir_pdh(), ticks: 0, red: crate::red::Red::new(), volumen: None, mic: None };
         s.d.cpu_base_mhz = mhz_base();

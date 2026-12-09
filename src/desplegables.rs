@@ -18,7 +18,7 @@ const ANCHO: f32 = 330.0;
 const M: f32 = 18.0;
 
 pub fn tiene(id: &str) -> bool {
-    matches!(id, "cpu" | "gpu" | "ram" | "discos" | "energia" | "bateria" | "reloj" | "sonido" | "microfono" | "red" | "wifi" | "usb" | "clima" | "cuenta" | "media" | "bluetooth" | "brillo" | "inicio" | "alarmas" | "portapapeles" | "notas" | "tareas" | "procesos" | "selector" | "vantel_update" | "estante")
+    matches!(id, "cpu" | "gpu" | "ram" | "discos" | "energia" | "bateria" | "reloj" | "sonido" | "microfono" | "red" | "wifi" | "usb" | "clima" | "cuenta" | "media" | "bluetooth" | "brillo" | "inicio" | "alarmas" | "portapapeles" | "notas" | "tareas" | "procesos" | "selector" | "vantel_update" | "estante" | "paquetes")
 }
 
 fn blanco(a: f32) -> D2D1_COLOR_F {
@@ -56,6 +56,7 @@ pub fn tamano(app: &App, id: &str, d: f32) -> (f32, f32) {
         "alarmas" => alto_alarmas(app),
         "portapapeles" => alto_portapapeles(app),
         "estante" => alto_estante(),
+        "paquetes" => alto_paquetes(),
         "notas" => alto_notas(app),
         "tareas" => alto_tareas(app),
         "procesos" => M + 56.0 + 62.0 + 42.0 + 20.0 + PROC_FILA * app.procesos.lista.len().clamp(1, crate::procesos::FILAS) as f32 + 6.0 + 32.0 + M,
@@ -71,13 +72,14 @@ pub fn tamano(app: &App, id: &str, d: f32) -> (f32, f32) {
         _ => 120.0,
     };
     let ancho = match id {
-        "clima" => 420.0,
+        "clima" | "reloj" => 420.0,
         "red" | "wifi" | "sonido" | "microfono" | "media" | "bluetooth" | "brillo" | "alarmas" | "portapapeles" | "notas" | "tareas" | "aviso" | "vantel_update" | "estante" => 380.0,
         "inicio" => 300.0,
         "menu" => ANCHO_MENU,
         "toast" => 360.0,
         "selector" => 420.0,
         "procesos" => 440.0,
+        "paquetes" => 400.0,
         x if x.starts_with("app:") => 400.0,
         _ => ANCHO,
     };
@@ -441,6 +443,8 @@ impl Lienzo<'_> {
     /// Barra de progreso: pista tenue y relleno con degradado que se aclara hacia la punta.
     fn progreso(&self, x: f32, y: f32, w: f32, h: f32, pct: f32, color: D2D1_COLOR_F) {
         use crate::tema::Superficie;
+        // Barras un tercio mas gruesas (mas faciles de leer), centradas donde estaban.
+        let (y, h) = (y - h * 0.17, h * 1.34);
         let tm = crate::tema::t();
         let lleno = (w * pct / 100.0).clamp(0.0, w);
         match tm.superficie {
@@ -981,7 +985,7 @@ impl Lienzo<'_> {
         }
         {
             use crate::tema::{acento_a, sobre_acento, Superficie};
-            let (tx, ty, ts) = (M - 4.0, M - 5.0, 30.0);
+            let (tx, ty, ts) = (M - 5.0, M - 7.0, 34.0);
             let tm = crate::tema::t();
             let ico = match tm.superficie {
                 Superficie::Contorno => {
@@ -1019,11 +1023,11 @@ impl Lienzo<'_> {
                     sobre_acento()
                 }
             };
-            self.icono_centrado(clave, tx, ty, ts, ts, 16.0, ico);
+            self.icono_centrado(clave, tx, ty, ts, ts, 18.0, ico);
         }
-        self.texto(&crate::tema::titulo(titulo), M + 34.0, M - 2.0, self.w - M * 2.0 - 34.0, 26.0, 15.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+        self.texto(&crate::tema::titulo(titulo), M + 38.0, M - 4.0, self.w - M * 2.0 - 38.0, 28.0, 17.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
         let fin = if !sub.is_empty() {
-            self.texto(sub, M, M + 28.0, self.w - M * 2.0, 20.0, 11.5, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+            self.texto(sub, M, M + 29.0, self.w - M * 2.0, 20.0, 11.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
             M + 56.0
         } else {
             M + 38.0
@@ -2157,7 +2161,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 zonas.push(("campo".into(), l.zona(M, y, ancho, ch)));
                 y += ch + 8.0;
                 let bw = (ancho - 8.0) / 2.0;
-                l.boton("campo:cancelar", "Cancelar", M, y, bw, false, hover, &mut zonas);
+                l.boton("campo:cancelar", crate::i18n::tr("Cancelar"), M, y, bw, false, hover, &mut zonas);
                 l.boton("campo:guardar", "Guardar", M + bw + 8.0, y, bw, true, hover, &mut zonas);
                 y += 38.0;
                 l.texto(crate::i18n::tr("Enter: nueva línea · Ctrl+Enter: guardar · Esc: cancelar"), M, y, ancho, 18.0, 10.5, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -2375,6 +2379,97 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             }
             y += 6.0;
             l.boton("pr:taskmgr", crate::i18n::tr("Abrir Administrador de tareas"), M, y, ancho, false, hover, &mut zonas);
+        }
+        "paquetes" => {
+            use crate::paquetes::{self as pq, Resultado};
+            let (lista, revisando, instalando, elegidos, resultados, pagina, halladas, ultima) =
+                pq::leer(|e| (e.lista.clone(), e.revisando, e.instalando, e.elegidos.clone(), e.resultados.clone(), e.pagina, e.halladas.clone(), e.ultima));
+            let sub = if revisando {
+                crate::i18n::tr("Revisando…").to_string()
+            } else if instalando {
+                crate::i18n::tr("Actualizando…").to_string()
+            } else {
+                match pq::revisado_hace() {
+                    Some(h) => crate::i18n::fmt("{} pendientes · revisado {}", &[&lista.len(), &h]),
+                    None => crate::i18n::tr("Sin revisar todavía").to_string(),
+                }
+            };
+            let mut y = l.encabezado("subida", crate::i18n::tr("Actualizar programas"), &sub);
+            if lista.is_empty() {
+                let t = if revisando {
+                    crate::i18n::tr("Buscando versiones nuevas…")
+                } else if ultima.is_none() {
+                    crate::i18n::tr("Toca Revisar para buscar actualizaciones.")
+                } else if halladas.is_empty() {
+                    crate::i18n::tr("No se encontró winget, Scoop ni Chocolatey en este equipo.")
+                } else {
+                    crate::i18n::tr("Todo está al día.")
+                };
+                l.texto(t, M, y + 6.0, ancho, 36.0, 12.5, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
+                y += PQ_VACIO;
+            } else {
+                let paginas = lista.len().div_ceil(PQ_POR);
+                let pagina = pagina.min(paginas - 1);
+                let x_der = M + ancho - 92.0;
+                for p in lista.iter().skip(pagina * PQ_POR).take(PQ_POR) {
+                    let k = p.clave();
+                    let (ks, ki) = (format!("pq:sel:{k}"), format!("pq:ign:{k}"));
+                    let sobre = hover == Some(ks.as_str()) || hover == Some(ki.as_str());
+                    let fh = PQ_FILA - 4.0;
+                    l.caja(M, y, ancho, fh, 8.0, if sobre { blanco(0.08) } else { blanco(0.03) });
+                    let on = elegidos.contains(&k);
+                    l.caja(M + 10.0, y + (fh - 18.0) / 2.0, 18.0, 18.0, 5.0, if on { crate::tema::acento_a(0.9) } else { blanco(0.12) });
+                    if on {
+                        l.texto("✓", M + 10.0, y + (fh - 20.0) / 2.0, 18.0, 20.0, 11.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
+                    }
+                    let res = resultados.get(&k);
+                    let detalle = match res {
+                        Some(Resultado::Fallo(m)) => recorte(m, 60),
+                        _ => format!("{} · {} → {}", p.fuente.nombre(), p.actual, p.nueva),
+                    };
+                    l.texto(&p.nombre, M + 38.0, y + 4.0, x_der - M - 42.0, 20.0, 12.5, true, blanco(0.92), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    l.texto(&detalle, M + 38.0, y + 22.0, x_der - M - 42.0, 18.0, 10.5, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    let (estado, color) = match res {
+                        Some(Resultado::EnCola) => (crate::i18n::tr("En cola"), blanco(0.55)),
+                        Some(Resultado::Instalando) => (crate::i18n::tr("Instalando…"), crate::tema::acento_a(1.0)),
+                        Some(Resultado::Listo) => (crate::i18n::tr("✓ Listo"), verde()),
+                        Some(Resultado::Fallo(_)) => (crate::i18n::tr("✕ Error"), crate::tema::estado_a(crate::tema::Estado::Peligro, 1.0)),
+                        None => ("", blanco(0.0)),
+                    };
+                    if !estado.is_empty() {
+                        l.texto(estado, x_der, y + (fh - 20.0) / 2.0, 84.0, 20.0, 11.0, true, color, DWRITE_TEXT_ALIGNMENT_TRAILING);
+                    } else if sobre && !instalando {
+                        let hi = hover == Some(ki.as_str());
+                        l.caja(x_der + 8.0, y + (fh - 24.0) / 2.0, 76.0, 24.0, 7.0, blanco(if hi { 0.18 } else { 0.09 }));
+                        l.texto(crate::i18n::tr("Ignorar"), x_der + 8.0, y + (fh - 20.0) / 2.0, 76.0, 20.0, 11.0, false, blanco(0.85), DWRITE_TEXT_ALIGNMENT_CENTER);
+                    }
+                    if !instalando {
+                        if res.is_none() {
+                            zonas.push((ki, l.zona(x_der + 8.0, y, 84.0, fh)));
+                        }
+                        zonas.push((ks, l.zona(M, y, ancho, fh)));
+                    }
+                    y += PQ_FILA;
+                }
+                if paginas > 1 {
+                    l.boton("pq:ant", "‹", M, y, 60.0, false, hover, &mut zonas);
+                    l.texto(&format!("{} / {}", pagina + 1, paginas), M + 60.0, y + 6.0, ancho - 120.0, 20.0, 11.5, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
+                    l.boton("pq:sig", "›", M + ancho - 60.0, y, 60.0, false, hover, &mut zonas);
+                    y += 40.0;
+                }
+                y += 4.0;
+            }
+            let bw = (ancho - 20.0) / 3.0;
+            if !revisando && !instalando {
+                l.boton("pq:revisar", crate::i18n::tr("Revisar"), M, y, bw, false, hover, &mut zonas);
+                if !lista.is_empty() {
+                    let todos = elegidos.len() == lista.len();
+                    l.boton("pq:todos", if todos { crate::i18n::tr("Ninguno") } else { crate::i18n::tr("Todos") }, M + bw + 10.0, y, bw, false, hover, &mut zonas);
+                    if !elegidos.is_empty() {
+                        l.boton("pq:actualizar", &crate::i18n::fmt("Actualizar ({})", &[&elegidos.len()]), M + 2.0 * (bw + 10.0), y, bw, true, hover, &mut zonas);
+                    }
+                }
+            }
         }
         "aviso" => {
             let (titulo, texto) = app.reloj.aviso.clone().unwrap_or_else(|| ("Alarma".into(), String::new()));
@@ -2648,11 +2743,29 @@ fn ajustar(app: &mut App, k: &str, dir: i32, rueda: bool) {
             *v = mover(*v, if rueda { 1 } else { 5.min(max - min) }, min, max);
             crate::guardar_cfg(app);
         }
-        "evh" | "evm" => {
-            let (h, m) = app.ev_hora;
-            let paso = if k == "evh" { 60 } else if rueda { 1 } else { 5 };
-            let n = ((h * 60 + m) as i64 + dir as i64 * paso).rem_euclid(24 * 60) as u32;
-            app.ev_hora = (n / 60, n % 60);
+        "evd" | "evh" | "evm" | "efh" | "efm" => {
+            let Some(b) = app.ev_editor.as_mut().filter(|b| b.editable && b.esperando.is_none()) else { return };
+            b.aviso = None;
+            if k == "evd" {
+                b.fecha = crate::google::mover_fecha(b.fecha, dir);
+                return;
+            }
+            let paso = if k.ends_with('h') { 60 } else if rueda { 1 } else { 5 };
+            let mover = |(h, m): (u32, u32)| {
+                let n = ((h * 60 + m) as i64 + dir as i64 * paso).rem_euclid(24 * 60) as u32;
+                (n / 60, n % 60)
+            };
+            if k.starts_with("ev") {
+                // Al mover el inicio, el termino se corre igual (se conserva la duracion).
+                let dur = (b.fin.0 * 60 + b.fin.1) as i64 - (b.inicio.0 * 60 + b.inicio.1) as i64;
+                b.inicio = mover(b.inicio);
+                if dur > 0 && b.dias_extra == 0 {
+                    let f = ((b.inicio.0 * 60 + b.inicio.1) as i64 + dur).min(23 * 60 + 59) as u32;
+                    b.fin = (f / 60, f % 60);
+                }
+            } else {
+                b.fin = mover(b.fin);
+            }
         }
         "almh" | "almm" => {
             let (h, m) = hora_nueva(app);
@@ -2703,11 +2816,18 @@ fn temperatura_panel(l: &Lienzo, y: f32, t: Option<f32>) {
 
 /// Cifra principal de un panel: numero grande, unidad mas chica pegada y una etiqueta tenue.
 fn cifra(l: &Lienzo, y: f32, numero: &str, unidad: &str, etiqueta: &str) {
-    let wn = l.medir(numero, 38.0, true);
-    l.texto(numero, M - 1.0, y - 8.0, wn + 8.0, 50.0, 38.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
-    let wu = l.medir(unidad, 17.0, false);
-    l.texto(unidad, M + wn + 2.0, y + 8.0, wu + 6.0, 24.0, 17.0, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
-    l.texto(etiqueta, M + wn + wu + 12.0, y + 11.0, 160.0, 20.0, 11.5, false, blanco(0.45), DWRITE_TEXT_ALIGNMENT_LEADING);
+    // Un porcentaje se pinta con el color de su estado (bien, aviso, alto) del tema; lo demas, en blanco.
+    let consumo = l.app.cfg.iconos.modo_color == "consumo";
+    let color = match numero.parse::<f32>() {
+        Ok(v) if unidad == "%" && consumo => por_consumo(v),
+        Ok(_) if unidad == "%" => verde(),
+        _ => blanco(1.0),
+    };
+    let wn = l.medir(numero, 42.0, true);
+    l.texto(numero, M - 1.0, y - 11.0, wn + 8.0, 54.0, 42.0, true, color, DWRITE_TEXT_ALIGNMENT_LEADING);
+    let wu = l.medir(unidad, 18.0, true);
+    l.texto(unidad, M + wn + 2.0, y + 7.0, wu + 6.0, 26.0, 18.0, true, D2D1_COLOR_F { a: 0.75, ..color }, DWRITE_TEXT_ALIGNMENT_LEADING);
+    l.texto(etiqueta, M + wn + wu + 12.0, y + 11.0, 160.0, 20.0, 11.5, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
 }
 
 /// Nombre legible de una app de sonido: "WhatsApp.Root" pasa a "WhatsApp", "msedgewebview2" a "Edge WebView".
@@ -2732,6 +2852,16 @@ pub fn fuente_panel(tam: f32) -> &'static str {
 const CAMPO_TAM: f32 = 12.5;
 const APP_TARJETA: f32 = 200.0;
 const PROC_FILA: f32 = 34.0;
+const PQ_FILA: f32 = 48.0;
+const PQ_POR: usize = 7;
+const PQ_VACIO: f32 = 50.0;
+
+/// Alto del panel de actualizaciones de programas: encabezado, filas de la pagina, paginas y botones.
+fn alto_paquetes() -> f32 {
+    let n = crate::paquetes::leer(|e| e.lista.len());
+    let cuerpo = if n == 0 { PQ_VACIO } else { PQ_FILA * n.min(PQ_POR) as f32 + if n > PQ_POR { 40.0 } else { 0.0 } + 4.0 };
+    M + 56.0 + cuerpo + 32.0 + M
+}
 const TAREA_FILA: f32 = 40.0;
 const TAREA_CAMPO: f32 = 36.0;
 
@@ -2864,39 +2994,43 @@ pub fn dia_elegido(app: &App) -> (i32, i32, i32) {
     }
 }
 
-const CAL_EV_FILA: f32 = 30.0;
+const CAL_EV_FILA: f32 = 54.0;
+const CAL_FILA: f32 = 44.0;
 const CAL_EV_MAX: usize = 6;
 
-/// Alto del bloque de eventos bajo el calendario.
+/// Alto del bloque de eventos bajo el calendario (debe calzar con `calendario`).
 fn alto_eventos(app: &App) -> f32 {
     let st = app.google.estado.lock();
     let Ok(st) = st else { return 0.0 };
     let mut h = 10.0;
     if !st.conectado {
-        h += 22.0 + 6.0 + 32.0;
+        h += 30.0 + if st.cargando { 0.0 } else { 36.0 };
+    } else if let Some(b) = app.ev_editor.as_ref() {
+        h += alto_editor(b);
     } else {
         let (a, m, d) = dia_elegido(app);
         let f = format!("{a}-{m:02}-{d:02}");
         let n = st.eventos.iter().filter(|e| e.fecha == f).count().min(CAL_EV_MAX);
-        h += 24.0 + CAL_EV_FILA * n.max(1) as f32 + 6.0;
-        if app.campo.as_ref().map(|c| c.destino == crate::campo::Destino::NuevoEvento).unwrap_or(false) {
-            h += 36.0 + 8.0 + 32.0 + 8.0 + 32.0;
-        } else {
-            h += 32.0;
-        }
+        h += 30.0 + CAL_EV_FILA * n.max(1) as f32 + 4.0 + 36.0;
     }
     if st.error.is_some() {
-        h += 34.0;
+        h += 58.0;
     }
     h
 }
+
+const ED_CAB: f32 = 30.0;
+const ED_AVISO: f32 = 60.0;
+const ED_CAMPO: f32 = 48.0;
+const ED_FILA: f32 = 40.0;
+const ED_BOTONES: f32 = 34.0;
 
 fn alto_reloj(app: &App) -> f32 {
     let hoy = unsafe { GetLocalTime() };
     let total = hoy.wYear as i32 * 12 + (hoy.wMonth as i32 - 1) + app.cal_offset;
     let (a, m) = (total / 12, total % 12 + 1);
     let filas = (dia_semana(a, m, 1) + dias_mes(a, m) + 6) / 7;
-    M + 58.0 + 34.0 + (filas - 1) as f32 * 38.0 + 22.0 + alto_notis(app) + alto_eventos(app) + M
+    M + 66.0 + 38.0 + (filas - 1) as f32 * CAL_FILA + 24.0 + alto_notis(app) + alto_eventos(app) + M
 }
 
 /// Notificaciones que se ven en el panel del reloj (las mas nuevas).
@@ -3015,25 +3149,23 @@ fn calendario(l: &Lienzo, app: &App, hover: Option<&str>, zonas: &mut Vec<(Strin
     let st = app.google.estado.lock().ok();
     let fechas: Vec<String> = st.as_ref().map(|s| s.eventos.iter().map(|e| e.fecha.clone()).collect()).unwrap_or_default();
 
-    l.texto(&crate::i18n::fecha_larga(dia_semana(ha, hm, hd) as usize, hd as u32, (hm - 1) as usize, ha), M, M - 4.0, ancho, 24.0, 12.0, false, verde(), DWRITE_TEXT_ALIGNMENT_LEADING);
-    l.texto(&crate::i18n::mes_anio((m - 1) as usize, a), M, M + 18.0, ancho - 140.0, 30.0, 17.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+    l.texto(&crate::i18n::fecha_larga(dia_semana(ha, hm, hd) as usize, hd as u32, (hm - 1) as usize, ha), M, M - 4.0, ancho, 24.0, 13.0, true, verde(), DWRITE_TEXT_ALIGNMENT_LEADING);
+    l.texto(&crate::i18n::mes_anio((m - 1) as usize, a), M, M + 18.0, ancho - 150.0, 34.0, 21.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
     if offset != 0 {
-        let x = l.w - M - 64.0 - 62.0;
-        l.caja(x, M + 20.0, 56.0, 26.0, 8.0, if hover == Some("cal:hoy") { blanco(0.14) } else { blanco(0.07) });
-        l.texto("Hoy", x, M + 21.0, 56.0, 24.0, 12.0, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_CENTER);
-        zonas.push(("cal:hoy".into(), l.zona(x, M + 20.0, 56.0, 26.0)));
+        let x = l.w - M - 76.0 - 68.0;
+        l.caja(x, M + 20.0, 60.0, 30.0, 9.0, if hover == Some("cal:hoy") { crate::tema::acento_a(0.35) } else { crate::tema::acento_a(0.18) });
+        l.texto(crate::i18n::tr("Hoy"), x, M + 23.0, 60.0, 24.0, 12.5, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_CENTER);
+        zonas.push(("cal:hoy".into(), l.zona(x, M + 20.0, 60.0, 30.0)));
     }
-    for (k, flecha, x) in [("cal:prev", "‹", l.w - M - 64.0), ("cal:next", "›", l.w - M - 30.0)] {
-        if hover == Some(k) {
-            l.caja(x, M + 18.0, 30.0, 30.0, 8.0, blanco(0.08));
-        }
-        l.texto(flecha, x, M + 15.0, 30.0, 30.0, 22.0, false, blanco(0.85), DWRITE_TEXT_ALIGNMENT_CENTER);
-        zonas.push((k.to_string(), l.zona(x, M + 18.0, 30.0, 30.0)));
+    for (k, flecha, x) in [("cal:prev", "‹", l.w - M - 76.0), ("cal:next", "›", l.w - M - 36.0)] {
+        l.caja(x, M + 18.0, 34.0, 34.0, 10.0, blanco(if hover == Some(k) { 0.14 } else { 0.06 }));
+        l.texto(flecha, x, M + 16.0, 34.0, 32.0, 24.0, false, blanco(0.9), DWRITE_TEXT_ALIGNMENT_CENTER);
+        zonas.push((k.to_string(), l.zona(x, M + 18.0, 34.0, 34.0)));
     }
     let celda = ancho / 7.0;
-    let y0 = M + 58.0;
+    let y0 = M + 66.0;
     for (i, n) in (0..7).map(crate::i18n::dia_min).enumerate() {
-        l.texto(n, M + i as f32 * celda, y0, celda, 20.0, 11.0, true, blanco(0.4), DWRITE_TEXT_ALIGNMENT_CENTER);
+        l.texto(n, M + i as f32 * celda, y0, celda, 20.0, 12.0, true, blanco(0.45), DWRITE_TEXT_ALIGNMENT_CENTER);
     }
     let primero = dia_semana(a, m, 1);
     let n = dias_mes(a, m);
@@ -3041,29 +3173,29 @@ fn calendario(l: &Lienzo, app: &App, hover: Option<&str>, zonas: &mut Vec<(Strin
         let pos = primero + dia - 1;
         let (col, fila) = (pos % 7, pos / 7);
         let cx = M + col as f32 * celda + celda / 2.0;
-        let cy = y0 + 34.0 + fila as f32 * 38.0;
+        let cy = y0 + 38.0 + fila as f32 * CAL_FILA;
         let es_hoy = a == ha && m == hm && dia == hd;
         let k = format!("cal:dia:{dia}");
         if es_hoy {
-            l.circulo(cx, cy, 16.0, verde());
+            l.circulo(cx, cy, 19.0, verde());
         } else if dia == sel {
-            l.circulo(cx, cy, 16.0, blanco(0.16));
+            l.circulo(cx, cy, 19.0, crate::tema::acento_a(0.25));
         } else {
             let hv = l.hv(&k, hover);
             if hv > 0.01 {
-                l.circulo(cx, cy, 16.0, blanco(0.08 * hv));
+                l.circulo(cx, cy, 19.0, blanco(0.08 * hv));
             }
         }
         let finde = col >= 5;
         let color = if es_hoy { crate::tema::sobre_acento() } else if finde { blanco(0.5) } else { blanco(0.88) };
-        l.texto(&dia.to_string(), cx - celda / 2.0, cy - 12.0, celda, 24.0, 13.0, es_hoy || dia == sel, color, DWRITE_TEXT_ALIGNMENT_CENTER);
+        l.texto(&dia.to_string(), cx - celda / 2.0, cy - 13.0, celda, 26.0, 15.0, es_hoy || dia == sel, color, DWRITE_TEXT_ALIGNMENT_CENTER);
         if fechas.iter().any(|f| *f == format!("{a}-{m:02}-{dia:02}")) {
-            l.circulo(cx, cy + 12.0, 2.2, if es_hoy { crate::tema::sobre_acento() } else { verde() });
+            l.circulo(cx, cy + 13.5, 2.6, if es_hoy { crate::tema::sobre_acento() } else { verde() });
         }
-        zonas.push((k, l.zona(cx - celda / 2.0, cy - 17.0, celda, 34.0)));
+        zonas.push((k, l.zona(cx - celda / 2.0, cy - CAL_FILA / 2.0, celda, CAL_FILA)));
     }
     let filas = (primero + n + 6) / 7;
-    let mut y = y0 + 34.0 + (filas - 1) as f32 * 38.0 + 22.0 + 10.0;
+    let mut y = y0 + 38.0 + (filas - 1) as f32 * CAL_FILA + 24.0 + 10.0;
     l.caja(M, y - 6.0, ancho, 1.0, 0.0, blanco(0.08));
     y = notis_reloj(l, app, hover, zonas, y);
 
@@ -3072,76 +3204,216 @@ fn calendario(l: &Lienzo, app: &App, hover: Option<&str>, zonas: &mut Vec<(Strin
         let t = if st.cargando {
             crate::i18n::tr("Termina de iniciar sesión en el navegador…")
         } else {
-            crate::i18n::tr("Conecta tu Google para ver y crear eventos.")
+            crate::i18n::tr("Conecta tu Google para ver, crear y editar eventos.")
         };
-        l.texto(t, M, y, ancho, 20.0, 11.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
-        y += 28.0;
+        l.texto(t, M, y, ancho, 22.0, 12.5, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
+        y += 30.0;
         if !st.cargando {
             l.boton("g:login", crate::i18n::tr("Conectar con Google"), M, y, ancho, true, hover, zonas);
-            y += 32.0;
+            y += 36.0;
         }
+    } else if let Some(b) = app.ev_editor.as_ref() {
+        y = editor_evento(l, app, b, st.guardando, hover, zonas, y);
     } else {
         let f = format!("{a}-{m:02}-{sel:02}");
         let titulo = if a == ha && m == hm && sel == hd { crate::i18n::tr("Hoy").to_string() } else { format!("{} {}", nombre_dia(&f), crate::i18n::dia_mes(sel as u32, (m - 1) as usize)) };
-        l.texto(&titulo, M, y, ancho - 30.0, 20.0, 12.0, true, blanco(0.85), DWRITE_TEXT_ALIGNMENT_LEADING);
-        if st.cargando {
-            l.texto("…", M + ancho - 30.0, y, 30.0, 20.0, 12.0, true, blanco(0.5), DWRITE_TEXT_ALIGNMENT_TRAILING);
+        l.texto(&titulo, M, y, ancho - 30.0, 22.0, 14.0, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+        if st.cargando || st.guardando {
+            l.texto("…", M + ancho - 30.0, y, 30.0, 22.0, 14.0, true, verde(), DWRITE_TEXT_ALIGNMENT_TRAILING);
         }
-        y += 24.0;
+        y += 30.0;
         let del_dia: Vec<&crate::google::Evento> = st.eventos.iter().filter(|e| e.fecha == f).take(CAL_EV_MAX).collect();
         if del_dia.is_empty() {
-            l.texto(crate::i18n::tr("Sin eventos este día."), M, y + 5.0, ancho, 20.0, 11.5, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_LEADING);
+            l.caja(M, y, ancho, CAL_EV_FILA - 6.0, 10.0, blanco(0.03));
+            l.texto(crate::i18n::tr("Sin eventos este día."), M, y + 12.0, ancho, 20.0, 12.5, false, blanco(0.45), DWRITE_TEXT_ALIGNMENT_CENTER);
             y += CAL_EV_FILA;
         }
         for e in del_dia {
-            let kb = format!("ev:borrar:{}", e.id);
+            let (ka, kb) = (format!("ev:abrir:{}", e.id), format!("ev:borrar:{}", e.id));
             let conf = app.ev_confirmar.as_deref() == Some(e.id.as_str());
-            let fh = CAL_EV_FILA - 4.0;
-            l.caja(M, y, ancho, fh, 8.0, if conf { crate::tema::estado_a(crate::tema::Estado::Peligro, 0.2) } else { blanco(0.05) });
-            l.caja(M, y + 5.0, 3.0, fh - 10.0, 1.5, verde());
-            l.texto(e.hora.as_deref().unwrap_or(crate::i18n::tr("Todo el día")), M + 10.0, y + 4.0, 72.0, 18.0, 11.0, true, verde(), DWRITE_TEXT_ALIGNMENT_LEADING);
-            let t = if conf { crate::i18n::tr("Clic en ✕ otra vez para borrar") } else { e.titulo.as_str() };
-            l.texto(t, M + 86.0, y + 4.0, ancho - 120.0, 18.0, 11.5, false, blanco(0.9), DWRITE_TEXT_ALIGNMENT_LEADING);
-            let bx = M + ancho - 28.0;
-            if hover == Some(kb.as_str()) || conf {
-                l.caja(bx, y + 2.0, 24.0, fh - 4.0, 7.0, crate::tema::estado_a(crate::tema::Estado::Peligro, 0.55));
+            let sobre = hover == Some(ka.as_str()) || hover == Some(kb.as_str());
+            let fh = CAL_EV_FILA - 6.0;
+            if conf {
+                l.caja(M, y, ancho, fh, 10.0, crate::tema::estado_a(crate::tema::Estado::Peligro, 0.2));
+            } else {
+                l.relleno_inactivo(M, y, ancho, fh, 10.0, if sobre { 0.7 } else { 0.0 });
             }
-            l.texto("✕", bx, y + 3.0, 24.0, 20.0, 10.0, true, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
-            zonas.push((kb, l.zona(bx, y, 26.0, fh)));
+            l.caja(M + 6.0, y + 8.0, 4.0, fh - 16.0, 2.0, if e.editable { verde() } else { blanco(0.35) });
+            let (ini, fin) = match (&e.hora, &e.fin_hora) {
+                (Some(h), Some(fh)) => (h.clone(), fh.clone()),
+                (Some(h), None) => (h.clone(), String::new()),
+                _ => (crate::i18n::tr("Todo el día").to_string(), String::new()),
+            };
+            l.texto(&ini, M + 18.0, y + 6.0, 80.0, 20.0, 12.5, true, verde(), DWRITE_TEXT_ALIGNMENT_LEADING);
+            if !fin.is_empty() {
+                l.texto(&fin, M + 18.0, y + 25.0, 80.0, 18.0, 11.0, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+            let tx = M + 100.0;
+            let tw = ancho - 100.0 - 36.0;
+            let titulo = if conf { crate::i18n::tr("Clic en ✕ otra vez para borrar").to_string() } else { e.titulo.clone() };
+            l.texto(&titulo, tx, y + 6.0, tw, 20.0, 13.5, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+            let sub = if !e.editable { crate::i18n::tr("Solo lectura").to_string() } else if !e.lugar.is_empty() { e.lugar.clone() } else { crate::i18n::tr("Toca para ver o editar").to_string() };
+            l.texto(&sub, tx, y + 25.0, tw, 18.0, 11.0, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+            if e.editable && !st.guardando {
+                let bx = M + ancho - 32.0;
+                if hover == Some(kb.as_str()) || conf {
+                    l.caja(bx, y + (fh - 26.0) / 2.0, 26.0, 26.0, 8.0, crate::tema::estado_a(crate::tema::Estado::Peligro, 0.6));
+                }
+                if sobre || conf {
+                    l.texto("✕", bx, y + (fh - 20.0) / 2.0, 26.0, 20.0, 11.0, true, blanco(0.8), DWRITE_TEXT_ALIGNMENT_CENTER);
+                }
+                zonas.push((kb, l.zona(bx - 2.0, y, 32.0, fh)));
+            }
+            if !st.guardando {
+                zonas.push((ka, l.zona(M, y, ancho, fh)));
+            }
             y += CAL_EV_FILA;
         }
-        y += 6.0;
-        match app.campo.as_ref().filter(|c| c.destino == crate::campo::Destino::NuevoEvento) {
+        y += 4.0;
+        if !st.guardando {
+            l.boton("ev:nuevo", crate::i18n::tr("Agregar evento"), M, y, ancho, true, hover, zonas);
+        }
+        y += 36.0;
+    }
+    if let Some(err) = &st.error {
+        l.caja(M, y + 6.0, ancho, 46.0, 10.0, crate::tema::estado_a(crate::tema::Estado::Peligro, 0.16));
+        l.texto(err, M + 12.0, y + 10.0, ancho - 24.0, 40.0, 11.5, false, crate::tema::estado_a(crate::tema::Estado::Peligro, 1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+    }
+}
+
+/// Alto del editor de eventos (debe calzar con `editor_evento`).
+fn alto_editor(b: &crate::google::Borrador) -> f32 {
+    let mut h = ED_CAB + 3.0 * ED_CAMPO + 2.0 * ED_FILA + ED_BOTONES;
+    if !b.editable {
+        h += ED_AVISO;
+    }
+    if !b.todo_dia {
+        h += 2.0 * ED_FILA;
+    }
+    if b.aviso.is_some() {
+        h += 26.0;
+    }
+    h
+}
+
+/// Editor de un evento: nuevo, existente o solo lectura.
+fn editor_evento(l: &Lienzo, app: &App, b: &crate::google::Borrador, guardando: bool, hover: Option<&str>, zonas: &mut Vec<(String, D2D_RECT_F)>, mut y: f32) -> f32 {
+    use crate::campo::Destino;
+    let ancho = l.w - M * 2.0;
+    let activo = b.editable && b.esperando.is_none() && !guardando;
+    let cab = if b.id.is_none() { crate::i18n::tr("Nuevo evento") } else if b.editable { crate::i18n::tr("Editar evento") } else { crate::i18n::tr("Detalle del evento") };
+    l.texto(cab, M, y, ancho, 22.0, 14.0, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+    y += ED_CAB;
+    if !b.editable {
+        l.caja(M, y, ancho, ED_AVISO - 8.0, 10.0, crate::tema::estado_a(crate::tema::Estado::Aviso, 0.16));
+        l.texto(crate::i18n::tr("Solo lectura: este evento es de un calendario u organizador donde no puedes hacer cambios."), M + 12.0, y + 5.0, ancho - 24.0, ED_AVISO - 16.0, 11.5, false, crate::tema::estado_a(crate::tema::Estado::Aviso, 1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+        y += ED_AVISO;
+    }
+    // Campos de texto: el que se esta escribiendo se dibuja como campo; los demas, como caja con su valor.
+    let campo_txt = |dest: Destino, clave: &str, valor: &str, pista: &str, y: f32, zonas: &mut Vec<(String, D2D_RECT_F)>| {
+        let h = ED_CAMPO - 8.0;
+        match app.campo.as_ref().filter(|c| c.destino == dest) {
             Some(c) => {
-                l.campo(c, M, y, ancho, 36.0, crate::i18n::tr("Nombre del evento"));
-                zonas.push(("campo".into(), l.zona(M, y, ancho, 36.0)));
-                y += 44.0;
-                let (eh, em) = app.ev_hora;
-                let sw = 104.0;
-                if app.ev_todo {
-                    l.texto(crate::i18n::tr("Todo el día"), M, y + 6.0, sw * 2.0 + 14.0, 20.0, 12.0, true, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
-                } else {
-                    l.paso("evh", &format!("{eh:02} h"), M, y, sw, hover, zonas);
-                    l.texto(":", M + sw, y + 3.0, 14.0, 26.0, 16.0, true, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
-                    l.paso("evm", &format!("{em:02} min"), M + sw + 14.0, y, sw, hover, zonas);
-                }
-                let bx = M + sw * 2.0 + 22.0;
-                l.boton("ev:todo", if app.ev_todo { crate::i18n::tr("Con hora") } else { crate::i18n::tr("Todo el día") }, bx, y, M + ancho - bx, false, hover, zonas);
-                y += 40.0;
-                let bw = (ancho - 8.0) / 2.0;
-                l.boton("campo:cancelar", "Cancelar", M, y, bw, false, hover, zonas);
-                l.boton("campo:guardar", "Guardar", M + bw + 8.0, y, bw, true, hover, zonas);
-                y += 32.0;
+                l.campo(c, M, y, ancho, h, pista);
+                zonas.push(("campo".into(), l.zona(M, y, ancho, h)));
             }
             None => {
-                l.boton("ev:nuevo", crate::i18n::tr("Agregar evento"), M, y, ancho, true, hover, zonas);
-                y += 32.0;
+                let k = format!("ev:f:{clave}");
+                l.relleno_inactivo(M, y, ancho, h, 9.0, if activo && hover == Some(k.as_str()) { 0.6 } else { 0.0 });
+                let (t, c) = if valor.is_empty() { (pista, blanco(0.35)) } else { (valor, blanco(if activo { 0.95 } else { 0.7 })) };
+                l.texto(t, M + 13.0, y + 8.0, ancho - 26.0, 20.0, CAMPO_TAM, false, c, DWRITE_TEXT_ALIGNMENT_LEADING);
+                if activo {
+                    zonas.push((k, l.zona(M, y, ancho, h)));
+                }
+            }
+        }
+    };
+    campo_txt(Destino::EvTitulo, "titulo", &b.titulo, crate::i18n::tr("Nombre del evento"), y, zonas);
+    y += ED_CAMPO;
+    // Selector: con botones si se puede editar; si no, solo el valor.
+    let selector = |k: &str, valor: &str, x: f32, y: f32, w: f32, zonas: &mut Vec<(String, D2D_RECT_F)>| {
+        if activo {
+            l.paso(k, valor, x, y, w, hover, zonas);
+        } else {
+            l.relleno_inactivo(x, y, w, 32.0, 9.0, 0.0);
+            l.texto(valor, x, y + 5.0, w, 22.0, 13.0, true, blanco(0.7), DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+    };
+    let (fa, fm, fd) = b.fecha;
+    let fecha = format!("{} {}", nombre_dia(&format!("{fa}-{fm:02}-{fd:02}")), crate::i18n::dia_mes(fd as u32, (fm - 1) as usize));
+    let fecha = if b.dias_extra > 0 { crate::i18n::fmt("{} (+{} días)", &[&fecha, &b.dias_extra]) } else { fecha };
+    selector("evd", &fecha, M, y, ancho, zonas);
+    y += ED_FILA;
+    l.texto(crate::i18n::tr("Todo el día"), M, y + 5.0, ancho - 60.0, 22.0, 13.0, false, blanco(0.85), DWRITE_TEXT_ALIGNMENT_LEADING);
+    interruptor(l, M + ancho - 44.0, y + 5.0, b.todo_dia, if activo { l.hv("ev:todo", hover) } else { 0.0 });
+    if activo {
+        zonas.push(("ev:todo".into(), l.zona(M, y, ancho, 32.0)));
+    }
+    y += ED_FILA;
+    if !b.todo_dia {
+        let et = 70.0;
+        let sw = (ancho - et - 14.0) / 2.0;
+        for (nombre, (h, mi), kh, km) in [(crate::i18n::tr("Inicio"), b.inicio, "evh", "evm"), (crate::i18n::tr("Término"), b.fin, "efh", "efm")] {
+            l.texto(nombre, M, y + 6.0, et, 20.0, 12.5, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
+            selector(kh, &format!("{h:02} h"), M + et, y, sw, zonas);
+            l.texto(":", M + et + sw, y + 3.0, 14.0, 26.0, 16.0, true, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
+            selector(km, &format!("{mi:02} min"), M + et + sw + 14.0, y, sw, zonas);
+            y += ED_FILA;
+        }
+    }
+    campo_txt(Destino::EvLugar, "lugar", &b.lugar, crate::i18n::tr("Lugar (opcional)"), y, zonas);
+    y += ED_CAMPO;
+    campo_txt(Destino::EvNota, "nota", &b.descripcion, crate::i18n::tr("Descripción (opcional)"), y, zonas);
+    y += ED_CAMPO;
+    if let Some(av) = &b.aviso {
+        l.texto(av, M, y, ancho, 20.0, 11.5, true, crate::tema::estado_a(crate::tema::Estado::Aviso, 1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+        y += 26.0;
+    }
+    if b.esperando.is_some() || guardando {
+        l.relleno_inactivo(M, y, ancho, 32.0, 9.0, 0.0);
+        l.texto(crate::i18n::tr("Guardando en Google…"), M, y + 5.0, ancho, 22.0, 12.5, true, verde(), DWRITE_TEXT_ALIGNMENT_CENTER);
+    } else if !b.editable {
+        l.boton("ev:cancelar", crate::i18n::tr("Cerrar"), M, y, ancho, false, hover, zonas);
+    } else {
+        let id = b.id.clone().unwrap_or_default();
+        let conf = !id.is_empty() && app.ev_confirmar.as_deref() == Some(id.as_str());
+        let n = if b.id.is_some() { 3.0 } else { 2.0 };
+        let bw = (ancho - 8.0 * (n - 1.0)) / n;
+        l.boton("ev:cancelar", crate::i18n::tr("Cancelar"), M, y, bw, false, hover, zonas);
+        let mut x = M + bw + 8.0;
+        if b.id.is_some() {
+            l.boton("ev:eliminar", if conf { crate::i18n::tr("¿Seguro?") } else { crate::i18n::tr("Borrar") }, x, y, bw, false, hover, zonas);
+            x += bw + 8.0;
+        }
+        l.boton("ev:guardar", crate::i18n::tr("Guardar"), x, y, bw, true, hover, zonas);
+    }
+    y + ED_BOTONES
+}
+
+/// Cierra el editor cuando Google ya respondio el guardado (o lo deja abierto con el error).
+pub fn sincronizar_editor(app: &mut App) {
+    let Some(n) = app.ev_editor.as_ref().and_then(|b| b.esperando) else { return };
+    let Ok((hechos, fallo)) = app.google.estado.lock().map(|e| (e.guardados + e.fallidos, e.ultimo_fallo.clone())) else { return };
+    if hechos <= n {
+        return;
+    }
+    use crate::google::Fallo;
+    match fallo {
+        // Salio bien, o el evento ya no existe, o hay que volver a conectar: el borrador ya no sirve.
+        None | Some(Fallo::NoExiste) | Some(Fallo::Sesion) => {
+            app.ev_editor = None;
+            app.campo = None;
+        }
+        // Cambiado en otra parte: se cierra para que vea la version nueva que se recargo.
+        Some(Fallo::Cambiado) => app.ev_editor = None,
+        // Sin red, sin permiso u otro: queda abierto con lo escrito para reintentar.
+        Some(_) => {
+            if let Some(b) = app.ev_editor.as_mut() {
+                b.esperando = None;
             }
         }
     }
-    if let Some(err) = &st.error {
-        l.texto(err, M, y + 8.0, ancho, 28.0, 10.5, false, crate::tema::estado_a(crate::tema::Estado::Peligro, 0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
-    }
+    app.ev_confirmar = None;
 }
 
 fn nombre_dia(fecha: &str) -> String {
@@ -3349,11 +3621,77 @@ pub fn clic(app: &mut App, zona: &str, frac: f32) -> (bool, bool) {
     }
     if zona == "ev:nuevo" {
         crate::confirmar_campo(app, false);
-        app.campo = Some(crate::campo::Campo::nuevo(crate::campo::Destino::NuevoEvento, ""));
+        app.ev_editor = Some(crate::google::Borrador::nuevo(dia_elegido(app)));
+        app.campo = Some(crate::campo::Campo::nuevo(crate::campo::Destino::EvTitulo, ""));
+        app.ev_confirmar = None;
+        return (true, false);
+    }
+    if let Some(id) = zona.strip_prefix("ev:abrir:") {
+        crate::confirmar_campo(app, false);
+        let ev = app.google.estado.lock().ok().and_then(|e| e.eventos.iter().find(|x| x.id == id).cloned());
+        if let Some(ev) = ev {
+            app.ev_editor = Some(crate::google::Borrador::desde(&ev));
+        }
+        app.ev_confirmar = None;
+        return (true, false);
+    }
+    if let Some(f) = zona.strip_prefix("ev:f:") {
+        use crate::campo::{Campo, Destino};
+        crate::confirmar_campo(app, false);
+        if let Some(b) = app.ev_editor.as_ref().filter(|b| b.editable && b.esperando.is_none()) {
+            let (d, t) = match f {
+                "titulo" => (Destino::EvTitulo, b.titulo.clone()),
+                "lugar" => (Destino::EvLugar, b.lugar.clone()),
+                _ => (Destino::EvNota, b.descripcion.clone()),
+            };
+            app.campo = Some(Campo::nuevo(d, &t));
+        }
         return (true, false);
     }
     if zona == "ev:todo" {
-        app.ev_todo = !app.ev_todo;
+        if let Some(b) = app.ev_editor.as_mut().filter(|b| b.editable && b.esperando.is_none()) {
+            b.todo_dia = !b.todo_dia;
+            b.aviso = None;
+        }
+        return (true, false);
+    }
+    if zona == "ev:cancelar" {
+        app.campo = None;
+        app.ev_editor = None;
+        app.ev_confirmar = None;
+        return (true, false);
+    }
+    if zona == "ev:guardar" {
+        crate::confirmar_campo(app, false);
+        if let Some(b) = app.ev_editor.clone().filter(|b| b.editable && b.esperando.is_none()) {
+            match b.validar() {
+                Err(av) => {
+                    if let Some(e) = app.ev_editor.as_mut() {
+                        e.aviso = Some(av.to_string());
+                    }
+                }
+                Ok(()) => {
+                    let n = app.google.guardar(b);
+                    if let Some(e) = app.ev_editor.as_mut() {
+                        e.esperando = Some(n);
+                    }
+                }
+            }
+        }
+        return (true, false);
+    }
+    if zona == "ev:eliminar" {
+        crate::confirmar_campo(app, false);
+        let Some(id) = app.ev_editor.as_ref().filter(|b| b.editable && b.esperando.is_none()).and_then(|b| b.id.clone()) else { return (true, false) };
+        if app.ev_confirmar.as_deref() == Some(id.as_str()) {
+            let n = app.google.borrar(&id);
+            if let Some(e) = app.ev_editor.as_mut() {
+                e.esperando = Some(n);
+            }
+            app.ev_confirmar = None;
+        } else {
+            app.ev_confirmar = Some(id);
+        }
         return (true, false);
     }
     if let Some(id) = zona.strip_prefix("ev:borrar:") {
@@ -3373,6 +3711,28 @@ pub fn clic(app: &mut App, zona: &str, frac: f32) -> (bool, bool) {
         crate::apps::cerrar(h);
         std::thread::sleep(std::time::Duration::from_millis(150));
         app.apps.forzar();
+        return (true, false);
+    }
+    if let Some(r) = zona.strip_prefix("pq:") {
+        use crate::paquetes as pq;
+        match r {
+            "revisar" => pq::revisar_ahora(),
+            "todos" => pq::alternar_todos(),
+            "actualizar" => pq::actualizar_elegidos(),
+            "ant" => pq::pagina(-1, PQ_POR),
+            "sig" => pq::pagina(1, PQ_POR),
+            _ => {
+                if let Some(k) = r.strip_prefix("sel:") {
+                    pq::alternar(k);
+                } else if let Some(k) = r.strip_prefix("ign:") {
+                    if !app.cfg.paquetes.ignorados.iter().any(|x| x == k) {
+                        app.cfg.paquetes.ignorados.push(k.to_string());
+                    }
+                    crate::guardar_cfg(app);
+                    pq::configurar(&app.cfg.paquetes, true);
+                }
+            }
+        }
         return (true, false);
     }
     if zona == "pr:cpu" || zona == "pr:ram" {
@@ -3723,17 +4083,19 @@ pub fn clic(app: &mut App, zona: &str, frac: f32) -> (bool, bool) {
 
 /// Escala tipografica de los paneles: pocos tamanos fijos en vez de medios puntos sueltos.
 /// Leyendas 11, texto 12,5 y destacados 13,5; los titulos y las cifras grandes no cambian.
+/// Escala tipografica de los paneles: pocos tamanos fijos, todos legibles a distancia.
+/// (1.0.13: un paso mas grande en todos los niveles.)
 fn escala(tam: f32) -> f32 {
     if tam < 10.25 {
-        tam
+        tam + 0.75
     } else if tam < 11.75 {
-        11.0
+        11.75
     } else if tam < 13.25 {
-        12.5
+        13.0
     } else if tam < 14.5 {
-        13.5
+        14.0
     } else {
-        tam
+        tam * 1.05
     }
 }
 

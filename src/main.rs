@@ -19,6 +19,7 @@ mod diag;
 mod guardian;
 mod actualizacion;
 mod actualizaciones;
+mod paquetes;
 mod fondos;
 mod fondo_vivo;
 mod lanzador;
@@ -351,8 +352,8 @@ pub(crate) struct App {
     /// Dia elegido en el calendario (año, mes, dia).
     pub cal_dia: Option<(i32, i32, i32)>,
     /// Hora y minuto del evento nuevo.
-    pub ev_hora: (u32, u32),
-    pub ev_todo: bool,
+    /// Evento abierto en el editor del reloj (nuevo o existente).
+    pub ev_editor: Option<google::Borrador>,
     /// Evento con "borrar" pendiente de confirmar.
     pub ev_confirmar: Option<String>,
     /// Abrir el calendario en el proximo tic (despues de conectar Google).
@@ -388,12 +389,16 @@ pub(crate) fn confirmar_campo(app: &mut App, seguir: bool) {
             }
         }
         campo::Destino::Tarea(id) => app.tareas.escribir(Some(id), &c.texto),
-        campo::Destino::NuevoEvento => {
-            let t = c.texto.trim().to_string();
-            if !t.is_empty() {
-                let (a, m, d) = desplegables::dia_elegido(app);
-                let hora = if app.ev_todo { None } else { Some(app.ev_hora) };
-                app.google.crear(format!("{a}-{m:02}-{d:02}"), hora, t);
+        // Los campos del editor de eventos solo guardan el texto en el borrador; se envia con Guardar.
+        campo::Destino::EvTitulo | campo::Destino::EvLugar | campo::Destino::EvNota => {
+            if let Some(b) = app.ev_editor.as_mut() {
+                let t = c.texto.trim().to_string();
+                match c.destino {
+                    campo::Destino::EvTitulo => b.titulo = t,
+                    campo::Destino::EvLugar => b.lugar = t,
+                    _ => b.descripcion = t,
+                }
+                b.aviso = None;
             }
         }
     }
@@ -498,6 +503,9 @@ fn main() -> Result<()> {
         guardian::ejecutar();
         return Ok(());
     }
+    let t0 = std::time::Instant::now();
+    let mut tiempos = String::new();
+    let mut marca = |paso: &str| tiempos.push_str(&format!(" {paso}={}ms", t0.elapsed().as_millis()));
     diag::iniciar();
     if std::env::args().any(|a| a == "--configurar") {
         unsafe {
@@ -538,7 +546,9 @@ fn main() -> Result<()> {
         // Primera instalacion (aun no hay config): autoinicio activado de fabrica (recomendado).
         let es_nuevo = !config::ruta().exists();
         let cfg = config::cargar();
+        marca("config");
         estante::iniciar(cfg.estante.vaciar_al_cerrar);
+        paquetes::configurar(&cfg.paquetes, cfg.widgets.iter().any(|w| w.id == "paquetes" && w.activo));
         // si Vantel corre desde la carpeta del instalador, el
         // instalador ya decidio el autoinicio con su casilla; no se pisa esa eleccion.
         let instalado = std::env::current_exe()
@@ -555,34 +565,58 @@ fn main() -> Result<()> {
                 abrir(&exe.to_string_lossy(), "--configurar");
             }
         }
+        marca("previo");
         let gpu = Gpu::new()?;
+        marca("gpu");
         if gpu.iconos.is_none() {
             config::log("No se pudieron cargar las fuentes de iconos (requiere Windows 10 1703 o superior).");
         }
-        APP.with(|a| *a.borrow_mut() = Some(App { muestra: sistema::medir_en_segundo_plano(), cfg_mtime: config::modificado(), gpu, sis: Sistema::new(), bars: Vec::new(), cal_offset: 0, clima: clima::Clima::new(lugar(&cfg)), radios: radios::Radios::default(), anchos: Default::default(), media: media::Multimedia::new(), bt: bt::Bluetooth::new(), brillo: brillo::Brillo::default(), medidor: audio::Medidor::new(), vis: Vec::new(), vis_t: 0.0, ultima_ventana: 0, reloj: alarmas::Reloj { ajuste_tmr: 10, ..Default::default() }, inicio_confirmar: None, inicio_apagado: false, apagado_en: None, portapapeles: portapapeles::Historial::cargar(), notas: notas::Notas::cargar(), tareas: notas::Tareas::cargar(), apps: Default::default(), google: google::Google::iniciar(), cal_dia: None, ev_hora: (9, 0), ev_todo: false, ev_confirmar: None, abrir_calendario: false, anim: Default::default(), ultimo_fg: 0, vis_quieto: false, firma_barra: 0, procesos: Default::default(), campo: None, ajuste_apagado: 45, alto_objetivo: 0, cfg }));
+        let muestra = sistema::medir_en_segundo_plano();
+        let sis = Sistema::liviano();
+        marca("sis");
+        let clima_ = clima::Clima::new(lugar(&cfg));
+        let media_ = media::Multimedia::new();
+        marca("media");
+        let bt_ = bt::Bluetooth::new();
+        marca("bt");
+        let medidor = audio::Medidor::new();
+        marca("audio");
+        let portapapeles_ = portapapeles::Historial::cargar();
+        let notas_ = notas::Notas::cargar();
+        let tareas_ = notas::Tareas::cargar();
+        marca("datos");
+        let google_ = google::Google::iniciar();
+        APP.with(|a| *a.borrow_mut() = Some(App { muestra, cfg_mtime: config::modificado(), gpu, sis, bars: Vec::new(), cal_offset: 0, clima: clima_, radios: radios::Radios::default(), anchos: Default::default(), media: media_, bt: bt_, brillo: brillo::Brillo::default(), medidor, vis: Vec::new(), vis_t: 0.0, ultima_ventana: 0, reloj: alarmas::Reloj { ajuste_tmr: 10, ..Default::default() }, inicio_confirmar: None, inicio_apagado: false, apagado_en: None, portapapeles: portapapeles_, notas: notas_, tareas: tareas_, apps: Default::default(), google: google_, cal_dia: None, ev_editor: None, ev_confirmar: None, abrir_calendario: false, anim: Default::default(), ultimo_fg: 0, vis_quieto: false, firma_barra: 0, procesos: Default::default(), campo: None, ajuste_apagado: 45, alto_objetivo: 0, cfg }));
+        marca("app");
         crear_barras();
+        marca("barras");
         // Presentacion: el logo de Inicio llega girando a su lugar.
         animar_logo(0.0, Some(1.0));
         // Si Vantel se cerro de golpe con la barra de Windows oculta, se devuelve antes de seguir.
-        dock::recuperar();
-        dock::sincronizar();
+        dock::sincronizar_inicio();
+        marca("dock");
         // Menu Inicio propio: gancho de la tecla Windows e indice del buscador en segundo plano.
         menu_inicio::instalar_gancho();
         menu_inicio::sincronizar();
+        marca("inicio");
         // Fondo de pantalla de Vantel (si esta activo).
         if let Some(f) = con_app(|a| a.cfg.fondos.clone()) {
             fondos::aplicar(&f);
         }
         // Solo la lista de apps (liviana); los archivos se indexan recien al abrir el menu Inicio.
+        marca("fondo");
         indice::iniciar_apps();
         notificaciones::iniciar();
+        marca("notis");
         if app_bandeja_activa() {
             bandeja::iniciar();
         }
-        con_app(|a| {
-            a.radios.actualizar();
-            a.brillo.actualizar();
-        });
+        marca("bandeja");
+        con_app(|a| a.radios.actualizar());
+        marca("radios");
+        con_app(|a| a.brillo.actualizar());
+        marca("brillo");
+        config::log(&format!("Arranque:{tiempos}"));
 
         let _ = RegisterHotKey(None, HOTKEY_SALIR, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'Q' as u32);
         if RegisterHotKey(None, HOTKEY_FRENTE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'B' as u32).is_err() {
@@ -1297,6 +1331,7 @@ pub(crate) fn items(app: &App, zona: &str) -> Vec<Item> {
             "lanzador" => ("Apps".to_string(), None),
             "selector" => (app.apps.grupos.iter().map(|g| g.ventanas.len()).sum::<usize>().to_string(), None),
             "actualizaciones" => (actualizaciones::texto(), None),
+            "paquetes" => (paquetes::texto(), None),
             "fondos" => (String::new(), None),
             "estante" => (estante::cantidad().to_string(), None),
             "tareas" => {
@@ -1362,6 +1397,7 @@ pub(crate) fn items(app: &App, zona: &str) -> Vec<Item> {
         // Mantener activo: del color del tema cuando esta encendido, tenue cuando no.
         let color = if w.id == "activo" { if mantener_activo() { tm.acento } else { D2D1_COLOR_F { a: 0.45, ..color } } } else { color };
         let color = if w.id == "actualizaciones" { if actualizaciones::hay_algo() { tm.acento } else { D2D1_COLOR_F { a: 0.55, ..color } } } else { color };
+        let color = if w.id == "paquetes" { if paquetes::hay_algo() { tm.acento } else { D2D1_COLOR_F { a: 0.55, ..color } } } else { color };
         let color = if w.id == "nomolestar" { if notificaciones::no_molestar(c.notificaciones.no_molestar) { tm.acento } else { D2D1_COLOR_F { a: 0.45, ..color } } } else { color };
         let imagen = match w.id.as_str() {
             "media" if c.multimedia.portada => app.media.leer().and_then(|m| m.portada).map(|(k, b)| if c.multimedia.estilo_portada == "fondo" { Imagen::Fondo(k, b) } else { Imagen::Portada(k, b) }),
@@ -2494,6 +2530,9 @@ fn revisar_config() {
     .unwrap_or(false);
     // El estante se guarda o se borra del disco segun su opcion.
     estante::sincronizar_disco();
+    if let Some((p, activo)) = con_app(|a| (a.cfg.paquetes.clone(), a.cfg.widgets.iter().any(|w| w.id == "paquetes" && w.activo))) {
+        paquetes::configurar(&p, activo);
+    }
     // El dock se crea, se mueve o se quita segun la barra de tareas en la config.
     dock::sincronizar();
     menu_inicio::sincronizar();
@@ -2623,6 +2662,10 @@ fn cerrar_panel() {
         a.apps.soltar();
         a.procesos.confirmar = None;
         a.ev_confirmar = None;
+        // Un borrador sin enviar se descarta; si se esta guardando, se espera la respuesta.
+        if a.ev_editor.as_ref().is_some_and(|b| b.esperando.is_none()) {
+            a.ev_editor = None;
+        }
     });
     if panel_id().as_deref() == Some("aviso") {
         con_app(|a| a.reloj.sonando = false);
@@ -2721,7 +2764,8 @@ fn abrir_panel(barra: HWND, id: &str) {
         let x_menu = (cursor.x - wr0.left) as f32;
         let r_menu = D2D_RECT_F { left: x_menu, top: 0.0, right: x_menu, bottom: 0.0 };
         let r = if id == ID_MENU { r_menu } else { b.zonas.iter().find(|(z, _)| z == id).or_else(|| b.zonas.iter().find(|(z, _)| z == ID_FLECHA))?.1 };
-        let d = b.dpi;
+        // Los desplegables usan su propia escala (mas grandes y faciles de leer); la flecha sigue a la barra.
+        let d = if id == ID_FLECHA { b.dpi } else { b.dpi * a.cfg.barra.escala_paneles.clamp(0.8, 1.6) };
         let (w, h) = if id == ID_FLECHA { (ancho_panel(a, d), (a.cfg.barra.alto as f32 * d).max(30.0 * d)) } else { desplegables::tamano(a, id, d) };
         let mut wr = RECT::default();
         unsafe {
@@ -3050,6 +3094,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         a.sis.mic = mic;
                     }
                     a.sis.red.actualizar();
+                    desplegables::sincronizar_editor(a);
                     if wifi_abierto {
                         a.sis.red.listar();
                     }

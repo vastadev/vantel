@@ -12,6 +12,8 @@ pub struct Barra {
     pub forma: String,
     /// Alto de la barra en pixeles (a 100 % de escala).
     pub alto: u32,
+    /// Tamano de los desplegables de los widgets (1 = como antes; 1.15 de fabrica, mas legible).
+    pub escala_paneles: f32,
     /// Color de fondo en formato #RRGGBB.
     pub color: String,
     /// Opacidad del fondo, de 0.0 (invisible) a 1.0 (solido).
@@ -66,6 +68,7 @@ impl Default for Barra {
         Self {
             forma: "tema".into(),
             alto: 34,
+            escala_paneles: 1.15,
             color: "#0C0C0F".into(),
             opacidad: 0.92,
             radio: 0.0,
@@ -162,7 +165,7 @@ const fn def(id: &'static str, nombre: &'static str, icono: &'static str, zona: 
 }
 
 /// Widgets disponibles.
-pub const CATALOGO: [Def; 37] = [
+pub const CATALOGO: [Def; 38] = [
     def("reloj", "Reloj y calendario", "reloj", "centro", false, true, true),
     def("cpu", "Procesador (CPU)", "cpu", "derecha", true, true, true),
     def("gpu", "Tarjeta gráfica (GPU)", "gpu", "derecha", true, true, true),
@@ -198,6 +201,7 @@ pub const CATALOGO: [Def; 37] = [
     def("lanzador", "Lanzador de apps (pantalla completa)", "cuadricula", "izquierda", true, false, false),
     def("selector", "Selector de ventanas", "ventana", "izquierda", true, false, false),
     def("actualizaciones", "Actualizaciones de Windows", "reiniciar", "derecha", true, true, false),
+    def("paquetes", "Actualizar programas (winget, Scoop, Chocolatey)", "subida", "derecha", true, true, false),
     def("fondos", "Fondo de pantalla (cambiar)", "imagen", "derecha", true, false, false),
     def("estante", "Estante de arrastre", "carpeta", "derecha", true, true, false),
 ];
@@ -269,6 +273,7 @@ pub fn iconos_de(id: &str) -> &'static [&'static str] {
         "lanzador" => &["cuadricula", "cohete", "menu"],
         "selector" => &["ventana", "menu", "cuadricula"],
         "actualizaciones" => &["reiniciar", "subida", "estrella"],
+        "paquetes" => &["subida", "bajada", "cuadricula", "estrella"],
         "fondos" => &["imagen", "estrella", "monitor"],
         "estante" => &["carpeta", "bajada", "documento", "estrella"],
         _ => &["circulo"],
@@ -308,6 +313,7 @@ pub fn descripcion_widget(id: &str) -> &'static str {
         "procesos" => crate::i18n::tr("Qué programas usan más procesador y memoria."),
         "activo" => crate::i18n::tr("Un clic y el equipo no se suspende ni apaga la pantalla. Otro clic y vuelve a lo normal."),
         "estante" => crate::i18n::tr("Suelta ahí archivos, textos o enlaces mientras arrastras y después sácalos hacia otra ventana."),
+        "paquetes" => crate::i18n::tr("Revisa si tus programas tienen versión nueva (winget, Scoop y Chocolatey) y elige cuáles actualizar."),
         _ => "",
     }
 }
@@ -581,6 +587,31 @@ pub struct EstanteCfg {
     pub vaciar_al_cerrar: bool,
 }
 
+/// Actualizaciones de programas (paquetes.rs). Se enciende con el widget "paquetes".
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Paquetes {
+    /// Horas entre una revision y otra. 0 = solo cuando se pide.
+    pub cada_horas: u32,
+    pub winget: bool,
+    pub scoop: bool,
+    pub choco: bool,
+    /// winget: incluir programas cuya version instalada no se conoce.
+    pub desconocidos: bool,
+    /// Avisar en la barra cuando hay actualizaciones nuevas.
+    pub avisar: bool,
+    /// Actualizar solo todo lo encontrado (lo ignorado nunca).
+    pub auto: bool,
+    /// Programas que no se ofrecen nunca ("fuente:id").
+    pub ignorados: Vec<String>,
+}
+
+impl Default for Paquetes {
+    fn default() -> Self {
+        Self { cada_horas: 6, winget: true, scoop: true, choco: true, desconocidos: false, avisar: true, auto: false, ignorados: Vec::new() }
+    }
+}
+
 impl Default for EstanteCfg {
     fn default() -> Self {
         Self { vaciar_al_cerrar: true }
@@ -716,6 +747,7 @@ pub struct Config {
     pub alarmas: Alarmas,
     pub portapapeles: Portapapeles,
     pub estante: EstanteCfg,
+    pub paquetes: Paquetes,
     pub google: Google,
     pub animacion: Animacion,
     pub notificaciones: Notificaciones,
@@ -1487,7 +1519,7 @@ pub fn fabrica() -> &'static Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let mut c = Self { version: 0, idioma: String::new(), barra: Barra::default(), reloj: Reloj::default(), iconos: Iconos::default(), energia: Energia::default(), clima: Clima::default(), cuenta: Cuenta::default(), multimedia: Multimedia::default(), visualizador: Visualizador::default(), ventana: Ventana::default(), inicio: Inicio::default(), alarmas: Alarmas::default(), portapapeles: Portapapeles::default(), estante: EstanteCfg::default(), google: Google::default(), animacion: Animacion::default(), notificaciones: Notificaciones::default(), widgets: Vec::new(), fondos: Fondos::default(), barra_tareas: BarraTareas::default() };
+        let mut c = Self { version: 0, idioma: String::new(), barra: Barra::default(), reloj: Reloj::default(), iconos: Iconos::default(), energia: Energia::default(), clima: Clima::default(), cuenta: Cuenta::default(), multimedia: Multimedia::default(), visualizador: Visualizador::default(), ventana: Ventana::default(), inicio: Inicio::default(), alarmas: Alarmas::default(), portapapeles: Portapapeles::default(), estante: EstanteCfg::default(), paquetes: Paquetes::default(), google: Google::default(), animacion: Animacion::default(), notificaciones: Notificaciones::default(), widgets: Vec::new(), fondos: Fondos::default(), barra_tareas: BarraTareas::default() };
         c.normalizar();
         c
     }

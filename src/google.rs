@@ -42,7 +42,7 @@ pub fn conectar(cfg: &crate::config::Google) -> Result<String, String> {
 
 const ALCANCES: &str = "openid email https://www.googleapis.com/auth/calendar.events";
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Evento {
     pub id: String,
     pub titulo: String,
@@ -50,6 +50,77 @@ pub struct Evento {
     pub fecha: String,
     /// "hh:mm"; None si es de todo el dia.
     pub hora: Option<String>,
+    /// Dia en que termina (en los de todo el dia, el ultimo dia incluido).
+    pub fin_fecha: String,
+    pub fin_hora: Option<String>,
+    pub lugar: String,
+    pub descripcion: String,
+    /// Se puede modificar: el calendario es tuyo y el evento lo organizas tu (o te dejan editarlo).
+    pub editable: bool,
+    /// Version del evento en Google, para no pisar cambios hechos en otra parte.
+    pub etag: String,
+}
+
+/// Evento que se esta creando o editando en el panel del reloj.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Borrador {
+    /// None = evento nuevo.
+    pub id: Option<String>,
+    pub etag: String,
+    pub titulo: String,
+    pub lugar: String,
+    pub descripcion: String,
+    /// (año, mes, dia) de inicio.
+    pub fecha: (i32, i32, i32),
+    /// Dias extra que dura (se conserva al editar un evento de varios dias).
+    pub dias_extra: u32,
+    pub todo_dia: bool,
+    pub inicio: (u32, u32),
+    pub fin: (u32, u32),
+    pub editable: bool,
+    /// Numero de guardado que se espera (mientras Google responde).
+    pub esperando: Option<u32>,
+    /// Problema detectado antes de enviar (titulo vacio, horas al reves).
+    pub aviso: Option<String>,
+}
+
+impl Borrador {
+    pub fn nuevo(fecha: (i32, i32, i32)) -> Self {
+        Self { id: None, etag: String::new(), titulo: String::new(), lugar: String::new(), descripcion: String::new(), fecha, dias_extra: 0, todo_dia: false, inicio: (9, 0), fin: (10, 0), editable: true, esperando: None, aviso: None }
+    }
+
+    pub fn desde(e: &Evento) -> Self {
+        let hm = |h: &Option<String>, def: (u32, u32)| h.as_deref().and_then(|t| Some((t.get(..2)?.parse().ok()?, t.get(3..5)?.parse().ok()?))).unwrap_or(def);
+        let fecha = partes(&e.fecha).unwrap_or((2000, 1, 1));
+        let inicio = hm(&e.hora, (9, 0));
+        let fin = hm(&e.fin_hora, ((inicio.0 + 1).min(23), inicio.1));
+        Self {
+            id: Some(e.id.clone()),
+            etag: e.etag.clone(),
+            titulo: e.titulo.clone(),
+            lugar: e.lugar.clone(),
+            descripcion: e.descripcion.clone(),
+            fecha,
+            dias_extra: dias_entre(&e.fecha, &e.fin_fecha),
+            todo_dia: e.hora.is_none(),
+            inicio,
+            fin,
+            editable: e.editable,
+            esperando: None,
+            aviso: None,
+        }
+    }
+
+    /// Revisa lo que se puede revisar sin preguntar a Google.
+    pub fn validar(&self) -> Result<(), &'static str> {
+        if self.titulo.trim().is_empty() {
+            return Err(crate::i18n::tr("Ponle un nombre al evento."));
+        }
+        if !self.todo_dia && self.dias_extra == 0 && self.fin.0 * 60 + self.fin.1 <= self.inicio.0 * 60 + self.inicio.1 {
+            return Err(crate::i18n::tr("La hora de término debe ser después de la de inicio."));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -61,13 +132,21 @@ pub struct Estado {
     pub mes: Option<(i32, i32)>,
     pub cargando: bool,
     pub error: Option<String>,
+    /// Hay un guardado (crear, editar o borrar) esperando respuesta de Google.
+    pub guardando: bool,
+    /// Sube con cada guardado que salio bien.
+    pub guardados: u32,
+    /// Sube con cada guardado que fallo.
+    pub fallidos: u32,
+    /// Que fallo en el ultimo guardado (None si salio bien).
+    pub ultimo_fallo: Option<Fallo>,
     /// Se acaba de conectar desde la barra: hay que mostrar el calendario.
     pub recien_conectado: bool,
 }
 
 enum Pedido {
     Mes(i32, i32),
-    Crear { fecha: String, hora: Option<(u32, u32)>, titulo: String },
+    Guardar(Borrador),
     Borrar(String),
     Login(String, String),
 }
@@ -151,6 +230,43 @@ impl Google {
                     e.correo = correo.clone();
                 });
             }
+            // Cierra un guardado: avisa el resultado y, si la sesion ya no sirve, la olvida.
+            let terminar = |sesion: &mut Option<Sesion>, mtime: &mut Option<SystemTime>, r: Result<(), Fallo>, id: Option<&str>| {
+                if r == Err(Fallo::Sesion) {
+                    *sesion = None;
+                    desconectar();
+                    *mtime = modificado();
+                }
+                let id = id.map(String::from);
+                fijar(&|e| {
+                    e.guardando = false;
+                    match &r {
+                        Ok(()) => {
+                            e.guardados += 1;
+                            e.error = None;
+                            e.ultimo_fallo = None;
+                        }
+                        Err(f) => {
+                            e.fallidos += 1;
+                            e.ultimo_fallo = Some(f.clone());
+                            e.error = Some(f.mensaje());
+                            match f {
+                                Fallo::NoExiste => {
+                                    if let Some(id) = &id {
+                                        e.eventos.retain(|x| &x.id != id);
+                                    }
+                                }
+                                Fallo::Sesion => {
+                                    e.conectado = false;
+                                    e.eventos.clear();
+                                    e.mes = None;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                });
+            };
             loop {
                 let pedido = match rx.recv_timeout(Duration::from_secs(3)) {
                     Ok(p) => Some(p),
@@ -201,33 +317,44 @@ impl Google {
                         }
                         fijar(&|e| e.cargando = false);
                     }
-                    Some(Pedido::Crear { fecha, hora, titulo }) => {
-                        if let Some(s) = sesion.as_mut() {
-                            if let Err(err) = crear(s, &fecha, hora, &titulo) {
-                                fijar(&|e| e.error = Some(err.clone()));
-                            }
-                            recargar = true;
-                        }
+                    Some(Pedido::Guardar(b)) => {
+                        let r = match sesion.as_mut() {
+                            Some(s) => guardar(s, &b),
+                            None => Err(Fallo::Sesion),
+                        };
+                        terminar(&mut sesion, &mut mtime, r, b.id.as_deref());
+                        recargar = true;
                     }
                     Some(Pedido::Borrar(id)) => {
-                        if let Some(s) = sesion.as_mut() {
-                            if let Err(err) = borrar(s, &id) {
-                                fijar(&|e| e.error = Some(err.clone()));
-                            }
-                            recargar = true;
-                        }
+                        let r = match sesion.as_mut() {
+                            Some(s) => borrar(s, &id),
+                            None => Err(Fallo::Sesion),
+                        };
+                        // Si ya no existia, el resultado es el mismo que se buscaba.
+                        let r = if r == Err(Fallo::NoExiste) { Ok(()) } else { r };
+                        terminar(&mut sesion, &mut mtime, r, Some(id.as_str()));
+                        recargar = true;
                     }
                     None => {}
                 }
-                if let (true, Some(s), Some((a, mm))) = (recargar, sesion.as_mut(), mes) {
+                if let (true, true, Some((a, mm))) = (recargar, sesion.is_some(), mes) {
                     fijar(&|e| e.cargando = true);
-                    match eventos(s, a, mm) {
+                    let r = match sesion.as_mut() {
+                        Some(s) => eventos(s, a, mm),
+                        None => Err(Fallo::Sesion),
+                    };
+                    match r {
                         Ok(v) => fijar(&|e| {
                             e.eventos = v.clone();
                             e.mes = Some((a, mm));
-                            e.error = None;
+                            if !e.guardando {
+                                e.error = None;
+                            }
                         }),
-                        Err(err) => fijar(&|e| e.error = Some(err.clone())),
+                        Err(Fallo::Sesion) => {
+                            terminar(&mut sesion, &mut mtime, Err(Fallo::Sesion), None);
+                        }
+                        Err(f) => fijar(&|e| e.error = Some(f.mensaje())),
                     }
                     fijar(&|e| e.cargando = false);
                     ultima = Instant::now();
@@ -250,15 +377,30 @@ impl Google {
         let _ = self.tx.send(Pedido::Login(id.trim().to_string(), secreto.trim().to_string()));
     }
 
-    pub fn crear(&self, fecha: String, hora: Option<(u32, u32)>, titulo: String) {
-        let _ = self.tx.send(Pedido::Crear { fecha, hora, titulo });
+    /// Crea o modifica un evento. Devuelve el numero de guardado que hay que esperar.
+    pub fn guardar(&self, b: Borrador) -> u32 {
+        let n = self.marcar_guardando();
+        let _ = self.tx.send(Pedido::Guardar(b));
+        n
     }
 
-    pub fn borrar(&self, id: &str) {
-        if let Ok(mut e) = self.estado.lock() {
-            e.eventos.retain(|x| x.id != id);
-        }
+    /// Borra un evento. Devuelve el numero de guardado que hay que esperar.
+    pub fn borrar(&self, id: &str) -> u32 {
+        let n = self.marcar_guardando();
         let _ = self.tx.send(Pedido::Borrar(id.to_string()));
+        n
+    }
+
+    fn marcar_guardando(&self) -> u32 {
+        self.cambio.store(true, Ordering::Relaxed);
+        self.estado
+            .lock()
+            .map(|mut e| {
+                e.guardando = true;
+                e.error = None;
+                e.guardados + e.fallidos
+            })
+            .unwrap_or(0)
     }
 
     /// true una sola vez despues de conectarse desde la barra.
@@ -349,7 +491,7 @@ fn login(id: &str, secreto: &str) -> Result<Sesion, String> {
     let html = format!("<html><head><meta charset=\"utf-8\"><title>Vantel</title></head><body style=\"font-family:Segoe UI;background:#101013;color:#eee;display:flex;align-items:center;justify-content:center;height:100vh\"><h2 style=\"color:#2fa866\">{pagina}</h2></body></html>");
     let _ = con.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}", html.len()).as_bytes());
     let codigo = param("code").filter(|_| ok).ok_or_else(|| param("error").unwrap_or_else(|| "Google no entregó el código".into()))?;
-    let r: serde_json::Value = ureq::post("https://oauth2.googleapis.com/token")
+    let r: serde_json::Value = agente().post("https://oauth2.googleapis.com/token")
         .send_form(&[("code", codigo.as_str()), ("client_id", id), ("client_secret", secreto), ("redirect_uri", redir.as_str()), ("grant_type", "authorization_code")])
         .map_err(error_red)?
         .into_json()
@@ -365,7 +507,7 @@ fn login(id: &str, secreto: &str) -> Result<Sesion, String> {
     if s.refresh.is_empty() {
         return Err(crate::i18n::tr("Google no entregó la sesión. Vuelve a intentarlo.").into());
     }
-    if let Ok(u) = ureq::get("https://openidconnect.googleapis.com/v1/userinfo").set("Authorization", &format!("Bearer {}", s.access)).call() {
+    if let Ok(u) = agente().get("https://openidconnect.googleapis.com/v1/userinfo").set("Authorization", &format!("Bearer {}", s.access)).call() {
         if let Ok(v) = u.into_json::<serde_json::Value>() {
             s.correo = v["email"].as_str().unwrap_or_default().into();
         }
@@ -374,30 +516,95 @@ fn login(id: &str, secreto: &str) -> Result<Sesion, String> {
 }
 
 fn error_red(e: ureq::Error) -> String {
+    clasificar(e).mensaje()
+}
+
+/// Lo que puede salir mal al hablar con Google, para explicarlo claro.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Fallo {
+    SinConexion,
+    /// La sesion vencio o la revocaron: hay que volver a conectar.
+    Sesion,
+    /// El evento ya no existe (lo borraron en otra parte).
+    NoExiste,
+    /// Sin permiso para modificarlo.
+    SinPermiso,
+    /// Alguien lo cambio en otra parte mientras se editaba.
+    Cambiado,
+    Otro(String),
+}
+
+impl Fallo {
+    pub fn mensaje(&self) -> String {
+        match self {
+            Fallo::SinConexion => crate::i18n::tr("Sin conexión a internet. No se guardó nada; inténtalo de nuevo cuando vuelva la red.").into(),
+            Fallo::Sesion => crate::i18n::tr("Tu sesión de Google venció o fue revocada. Vuelve a conectar tu cuenta.").into(),
+            Fallo::NoExiste => crate::i18n::tr("Este evento ya no existe: lo borraron en otra parte.").into(),
+            Fallo::SinPermiso => crate::i18n::tr("No tienes permiso para modificar este evento.").into(),
+            Fallo::Cambiado => crate::i18n::tr("El evento cambió en otra parte. Se cargó la versión nueva: revísala y guarda otra vez.").into(),
+            Fallo::Otro(m) => crate::i18n::fmt("Google no pudo hacerlo: {}", &[&crate::portapapeles::vista(m, 120)]),
+        }
+    }
+}
+
+fn clasificar(e: ureq::Error) -> Fallo {
     match e {
         ureq::Error::Status(c, r) => {
             let cuerpo = r.into_string().unwrap_or_default();
-            let msg = serde_json::from_str::<serde_json::Value>(&cuerpo).ok().and_then(|v| v["error"]["message"].as_str().or(v["error_description"].as_str()).map(String::from)).unwrap_or(cuerpo);
-            format!("Google respondió {c}: {}", crate::portapapeles::vista(&msg, 120))
+            let v = serde_json::from_str::<serde_json::Value>(&cuerpo).ok();
+            let codigo = v.as_ref().and_then(|v| v["error"].as_str().map(String::from)).unwrap_or_default();
+            let msg = v.as_ref().and_then(|v| v["error"]["message"].as_str().or(v["error_description"].as_str()).map(String::from)).unwrap_or(cuerpo);
+            match c {
+                // invalid_grant: el refresh ya no sirve (revocado o vencido).
+                400 if codigo == "invalid_grant" => Fallo::Sesion,
+                401 => Fallo::Sesion,
+                403 => Fallo::SinPermiso,
+                404 | 410 => Fallo::NoExiste,
+                412 => Fallo::Cambiado,
+                _ => Fallo::Otro(format!("{c} {msg}")),
+            }
         }
-        ureq::Error::Transport(t) => format!("Sin conexión: {t}"),
+        ureq::Error::Transport(_) => Fallo::SinConexion,
+    }
+}
+
+/// Cliente con tiempo maximo: sin red, nada queda esperando para siempre.
+fn agente() -> &'static ureq::Agent {
+    static A: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    A.get_or_init(|| ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(8)).timeout(Duration::from_secs(20)).build())
+}
+
+/// Hace un pedido con el token; si Google lo rechaza por token vencido, lo renueva y reintenta una vez.
+fn con_token<T>(s: &mut Sesion, pedido: impl Fn(&str) -> Result<T, ureq::Error>) -> Result<T, Fallo> {
+    let t = token(s)?;
+    match pedido(&t) {
+        Err(ureq::Error::Status(401, _)) => {
+            s.expira = 0;
+            let t = token(s)?;
+            pedido(&t).map_err(clasificar)
+        }
+        r => r.map_err(clasificar),
     }
 }
 
 /// Token de acceso vigente (lo renueva si vencio).
-fn token(s: &mut Sesion) -> Result<String, String> {
+fn token(s: &mut Sesion) -> Result<String, Fallo> {
     if s.refresh.is_empty() {
-        return Err(crate::i18n::tr("Conecta tu Google desde el calendario del reloj.").into());
+        return Err(Fallo::Sesion);
     }
     if s.expira > segundos() + 60 && !s.access.is_empty() {
         return Ok(s.access.clone());
     }
-    let r: serde_json::Value = ureq::post("https://oauth2.googleapis.com/token")
+    let r: serde_json::Value = agente()
+        .post("https://oauth2.googleapis.com/token")
         .send_form(&[("client_id", s.cliente_id.as_str()), ("client_secret", s.cliente_secreto.as_str()), ("refresh_token", s.refresh.as_str()), ("grant_type", "refresh_token")])
-        .map_err(error_red)?
+        .map_err(clasificar)?
         .into_json()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| Fallo::Otro(e.to_string()))?;
     s.access = r["access_token"].as_str().unwrap_or_default().into();
+    if s.access.is_empty() {
+        return Err(Fallo::Sesion);
+    }
     s.expira = segundos() + r["expires_in"].as_u64().unwrap_or(3600);
     guardar_sesion(s);
     Ok(s.access.clone())
@@ -421,72 +628,204 @@ fn desfase() -> String {
     format!("{}{:02}:{:02}", if d < 0 { '-' } else { '+' }, d.abs() / 60, d.abs() % 60)
 }
 
-fn eventos(s: &mut Sesion, a: i32, m: i32) -> Result<Vec<Evento>, String> {
-    let t = token(s)?;
+fn eventos(s: &mut Sesion, a: i32, m: i32) -> Result<Vec<Evento>, Fallo> {
     let (sa, sm) = if m == 12 { (a + 1, 1) } else { (a, m + 1) };
     let z = desfase();
     let desde = format!("{a}-{m:02}-01T00:00:00{z}");
     let hasta = format!("{sa}-{sm:02}-01T00:00:00{z}");
     let url = format!("{API}?timeMin={}&timeMax={}&singleEvents=true&orderBy=startTime&maxResults=250", codificar(&desde), codificar(&hasta));
-    let v: serde_json::Value = ureq::get(&url).set("Authorization", &format!("Bearer {t}")).call().map_err(error_red)?.into_json().map_err(|e| e.to_string())?;
+    let v: serde_json::Value = con_token(s, |t| agente().get(&url).set("Authorization", &format!("Bearer {t}")).call())?.into_json().map_err(|e| Fallo::Otro(e.to_string()))?;
+    // Permiso sobre el calendario: solo dueño o editor pueden modificar.
+    let escribe = matches!(v["accessRole"].as_str(), Some("owner") | Some("writer"));
     let mut res = Vec::new();
     for it in v["items"].as_array().cloned().unwrap_or_default() {
         if it["status"].as_str() == Some("cancelled") {
             continue;
         }
-        let (fecha, hora) = if let Some(dt) = it["start"]["dateTime"].as_str() {
-            (dt.get(..10).unwrap_or_default().to_string(), dt.get(11..16).map(String::from))
-        } else {
-            (it["start"]["date"].as_str().unwrap_or_default().to_string(), None)
+        let lado = |k: &str| -> (String, Option<String>) {
+            if let Some(dt) = it[k]["dateTime"].as_str() {
+                (dt.get(..10).unwrap_or_default().to_string(), dt.get(11..16).map(String::from))
+            } else {
+                (it[k]["date"].as_str().unwrap_or_default().to_string(), None)
+            }
         };
+        let (fecha, hora) = lado("start");
+        let (mut fin_fecha, fin_hora) = lado("end");
+        // En Google el fin de un evento de todo el dia es el dia siguiente (excluido).
+        if fin_hora.is_none() && hora.is_none() && fin_fecha > fecha {
+            fin_fecha = dia_anterior(&fin_fecha);
+        }
+        if fin_fecha.is_empty() {
+            fin_fecha = fecha.clone();
+        }
+        let organiza = it["organizer"]["self"].as_bool().unwrap_or(false);
+        let invitado_edita = it["guestsCanModify"].as_bool().unwrap_or(false);
+        let tipo_normal = matches!(it["eventType"].as_str(), None | Some("default"));
+        let bloqueado = it["locked"].as_bool().unwrap_or(false);
         res.push(Evento {
             id: it["id"].as_str().unwrap_or_default().into(),
             titulo: it["summary"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or(crate::i18n::tr("(Sin título)")).into(),
             fecha,
             hora,
+            fin_fecha,
+            fin_hora,
+            lugar: it["location"].as_str().unwrap_or_default().into(),
+            descripcion: it["description"].as_str().unwrap_or_default().into(),
+            editable: escribe && (organiza || invitado_edita) && tipo_normal && !bloqueado,
+            etag: it["etag"].as_str().unwrap_or_default().into(),
         });
     }
     Ok(res)
 }
 
-fn crear(s: &mut Sesion, fecha: &str, hora: Option<(u32, u32)>, titulo: &str) -> Result<(), String> {
-    let t = token(s)?;
-    let cuerpo = match hora {
-        Some((h, m)) => {
-            let z = desfase();
-            let fin = h * 60 + m + 60;
-            // Si termina despues de medianoche, se corta a las 23:59 del mismo dia.
-            let (fh, fm) = if fin >= 1440 { (23, 59) } else { (fin / 60, fin % 60) };
-            serde_json::json!({
-                "summary": titulo,
-                "start": { "dateTime": format!("{fecha}T{h:02}:{m:02}:00{z}") },
-                "end": { "dateTime": format!("{fecha}T{fh:02}:{fm:02}:00{z}") },
-            })
-        }
-        None => {
-            let sig = dia_siguiente(fecha);
-            serde_json::json!({ "summary": titulo, "start": { "date": fecha }, "end": { "date": sig } })
-        }
+/// Cuerpo JSON de un evento a partir del borrador.
+fn cuerpo(b: &Borrador) -> serde_json::Value {
+    let (a, m, d) = b.fecha;
+    let fecha = format!("{a}-{m:02}-{d:02}");
+    let (start, end) = if b.todo_dia {
+        // Google pide el dia siguiente al ultimo como fin.
+        let fin = sumar_dias(&fecha, b.dias_extra + 1);
+        (serde_json::json!({ "date": fecha, "dateTime": null }), serde_json::json!({ "date": fin, "dateTime": null }))
+    } else {
+        let z = desfase();
+        let fin_fecha = sumar_dias(&fecha, b.dias_extra);
+        let ((h, mi), (fh, fm)) = (b.inicio, b.fin);
+        (
+            serde_json::json!({ "dateTime": format!("{fecha}T{h:02}:{mi:02}:00{z}"), "date": null }),
+            serde_json::json!({ "dateTime": format!("{fin_fecha}T{fh:02}:{fm:02}:00{z}"), "date": null }),
+        )
     };
-    ureq::post(API).set("Authorization", &format!("Bearer {t}")).send_json(cuerpo).map_err(error_red)?;
-    Ok(())
+    serde_json::json!({
+        "summary": b.titulo.trim(),
+        "location": b.lugar.trim(),
+        "description": b.descripcion.trim(),
+        "start": start,
+        "end": end,
+    })
 }
 
-fn borrar(s: &mut Sesion, id: &str) -> Result<(), String> {
-    let t = token(s)?;
-    ureq::delete(&format!("{API}/{}", codificar(id))).set("Authorization", &format!("Bearer {t}")).call().map_err(error_red)?;
-    Ok(())
+fn guardar(s: &mut Sesion, b: &Borrador) -> Result<(), Fallo> {
+    if !b.editable {
+        return Err(Fallo::SinPermiso);
+    }
+    let c = cuerpo(b);
+    match &b.id {
+        None => con_token(s, |t| agente().post(API).set("Authorization", &format!("Bearer {t}")).send_json(c.clone())).map(|_| ()),
+        Some(id) => {
+            let url = format!("{API}/{}", codificar(id));
+            con_token(s, |t| {
+                let mut r = agente().request("PATCH", &url).set("Authorization", &format!("Bearer {t}"));
+                // Si alguien lo cambio en otra parte, Google responde 412 en vez de pisarlo.
+                if !b.etag.is_empty() {
+                    r = r.set("If-Match", &b.etag);
+                }
+                r.send_json(c.clone())
+            })
+            .map(|_| ())
+        }
+    }
+}
+
+fn borrar(s: &mut Sesion, id: &str) -> Result<(), Fallo> {
+    let url = format!("{API}/{}", codificar(id));
+    con_token(s, |t| agente().delete(&url).set("Authorization", &format!("Bearer {t}")).call()).map(|_| ())
+}
+
+fn partes(f: &str) -> Option<(i32, i32, i32)> {
+    let mut p = f.split('-').filter_map(|x| x.parse::<i32>().ok());
+    Some((p.next()?, p.next()?, p.next()?))
+}
+
+fn sumar_dias(f: &str, n: u32) -> String {
+    let mut f = f.to_string();
+    for _ in 0..n.min(366) {
+        f = dia_siguiente(&f);
+    }
+    f
+}
+
+/// Dias entre dos fechas "aaaa-mm-dd" (0 si la segunda no es posterior).
+fn dias_entre(a: &str, b: &str) -> u32 {
+    let mut f = a.to_string();
+    for n in 0..366 {
+        if f.as_str() >= b {
+            return n;
+        }
+        f = dia_siguiente(&f);
+    }
+    0
+}
+
+fn dia_anterior(f: &str) -> String {
+    let Some((a, m, d)) = partes(f) else { return f.to_string() };
+    if d > 1 {
+        return format!("{a}-{m:02}-{:02}", d - 1);
+    }
+    let (a, m) = if m > 1 { (a, m - 1) } else { (a - 1, 12) };
+    format!("{a}-{m:02}-{:02}", dias_mes(a, m))
+}
+
+fn dias_mes(a: i32, m: i32) -> i32 {
+    match m {
+        2 if (a % 4 == 0 && a % 100 != 0) || a % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Mueve una fecha n dias (para el selector de fecha del editor).
+pub fn mover_fecha((a, m, d): (i32, i32, i32), n: i32) -> (i32, i32, i32) {
+    let (mut a, mut m, mut d) = (a, m, d + n);
+    while d < 1 {
+        m -= 1;
+        if m < 1 {
+            m = 12;
+            a -= 1;
+        }
+        d += dias_mes(a, m);
+    }
+    while d > dias_mes(a, m) {
+        d -= dias_mes(a, m);
+        m += 1;
+        if m > 12 {
+            m = 1;
+            a += 1;
+        }
+    }
+    (a, m, d)
 }
 
 fn dia_siguiente(f: &str) -> String {
     let mut p = f.split('-').filter_map(|x| x.parse::<i32>().ok());
     let (Some(a), Some(m), Some(d)) = (p.next(), p.next(), p.next()) else { return f.to_string() };
-    let dm = match m {
-        2 if (a % 4 == 0 && a % 100 != 0) || a % 400 == 0 => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    };
+    let dm = dias_mes(a, m);
     let (a, m, d) = if d < dm { (a, m, d + 1) } else if m < 12 { (a, m + 1, 1) } else { (a + 1, 1, 1) };
     format!("{a}-{m:02}-{d:02}")
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn fechas() {
+        assert_eq!(dia_anterior("2026-03-01"), "2026-02-28");
+        assert_eq!(dias_entre("2026-12-30", "2027-01-02"), 3);
+        assert_eq!(sumar_dias("2026-12-31", 1), "2027-01-01");
+        assert_eq!(mover_fecha((2026, 1, 1), -1), (2025, 12, 31));
+        assert_eq!(mover_fecha((2024, 2, 28), 1), (2024, 2, 29));
+    }
+
+    #[test]
+    fn validar() {
+        let mut b = Borrador::nuevo((2026, 12, 9));
+        assert!(b.validar().is_err());
+        b.titulo = "x".into();
+        assert!(b.validar().is_ok());
+        b.fin = (8, 0);
+        assert!(b.validar().is_err());
+        b.todo_dia = true;
+        assert!(b.validar().is_ok());
+    }
 }

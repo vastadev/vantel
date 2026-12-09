@@ -417,6 +417,22 @@ fn firma_tamano() -> String {
 }
 
 pub fn sincronizar() {
+    sincronizar_con(false);
+}
+
+/// Al arrancar: lo que habla con la barra de Windows (recuperarla si quedo oculta y volver a
+/// ocultarla) tarda cientos de milisegundos porque espera al Explorador, asi que va en otro
+/// hilo y el dock aparece sin esperar.
+pub fn sincronizar_inicio() {
+    let ocultar = crate::con_app(|a| a.cfg.barra_tareas.activa && a.cfg.barra_tareas.ocultar_windows).unwrap_or(false);
+    std::thread::spawn(move || {
+        recuperar();
+        barra_windows(ocultar);
+    });
+    sincronizar_con(true);
+}
+
+fn sincronizar_con(sin_barra_windows: bool) {
     let (activa, ocultar, todos, elegido) = crate::con_app(|a| {
         let t = &a.cfg.barra_tareas;
         // El dock es gratis (perfiles Vantel y Minima sin cuenta).
@@ -424,7 +440,9 @@ pub fn sincronizar() {
         (activa, activa && t.ocultar_windows, t.todos_los_monitores, t.monitor_dock.clone())
     })
     .unwrap_or((false, false, false, String::new()));
-    barra_windows(ocultar);
+    if !sin_barra_windows {
+        barra_windows(ocultar);
+    }
     if !activa {
         quitar_docks();
         return;
