@@ -203,6 +203,14 @@ thread_local! {
     static ARRASTRE: Cell<Option<Arrastre>> = const { Cell::new(None) };
     /// El menu del clic derecho del dock esta abierto (el dock oculto no se esconde mientras tanto).
     static MENU: Cell<bool> = const { Cell::new(false) };
+    /// Ultima vez (hora de Windows) que cada app del dock estuvo en primer plano: sus notificaciones
+    /// anteriores ya se vieron y no cuentan en la insignia.
+    static VISTAS: RefCell<HashMap<String, i64>> = RefCell::new(HashMap::new());
+}
+
+fn ahora_ft() -> i64 {
+    let ft = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
+    ((ft.dwHighDateTime as i64) << 32) | ft.dwLowDateTime as i64
 }
 
 fn en_atencion(h: isize) -> bool {
@@ -219,6 +227,9 @@ fn aviso_shell(codigo: u32, h: isize) {
         }
         HSHELL_WINDOWACTIVATED | HSHELL_RUDEAPPACTIVATED => {
             ATENCION.with(|a| a.borrow_mut().remove(&h));
+            marcar_vista(h);
+            // Al abrirse el menu Inicio o el buscador de Windows sobre un juego, el dock vuelve.
+            pantalla_completa();
         }
         _ => return,
     }
@@ -260,13 +271,23 @@ fn aumid_de(e: &Elem) -> Option<String> {
 }
 
 /// Cuantas notificaciones tiene una app en el centro de notificaciones (para su insignia).
-fn insignia(e: &Elem, conteo: &HashMap<String, usize>) -> usize {
+/// Solo cuentan las que llegaron despues de la ultima vez que la app estuvo en primer plano.
+fn insignia(e: &Elem, conteo: &HashMap<String, Vec<i64>>) -> usize {
     if e.tipo != Tipo::App {
         return 0;
     }
-    let por_id = aumid_de(e).and_then(|a| conteo.get(&a.to_lowercase()).copied()).unwrap_or(0);
-    let por_nombre = conteo.get(&format!("nombre:{}", e.nombre.to_lowercase())).copied().unwrap_or(0);
+    let visto = VISTAS.with(|v| v.borrow().get(&e.clave).copied()).unwrap_or(0);
+    let nuevas = |l: Option<&Vec<i64>>| l.map(|l| l.iter().filter(|t| **t > visto).count()).unwrap_or(0);
+    let por_id = aumid_de(e).map(|a| nuevas(conteo.get(&a.to_lowercase()))).unwrap_or(0);
+    let por_nombre = nuevas(conteo.get(&format!("nombre:{}", e.nombre.to_lowercase())));
     por_id.max(por_nombre)
+}
+
+/// Marca como vistas las notificaciones de la app que esta en primer plano.
+fn marcar_vista(fg: isize) {
+    let Some(clave) = con_dock(|k| k.elems.iter().find(|e| e.ventanas.contains(&fg)).map(|e| e.clave.clone())).flatten() else { return };
+    let t = ahora_ft();
+    VISTAS.with(|v| v.borrow_mut().insert(clave, t));
 }
 
 /// Archivos recientes de una app (su lista de salto): (nombre, ruta).
@@ -1554,7 +1575,7 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
     }
 
     let fg = unsafe { GetForegroundWindow() }.0 as isize;
-    let conteo = crate::notificaciones::conteo_por_app();
+    let conteo = crate::notificaciones::llegadas_por_app();
     let arrastre = ARRASTRE.with(|a| a.get());
     let tam_ins = 11.0 * d;
     if k.fmt_insignia.as_ref().map(|(s, _)| *s != tam_ins).unwrap_or(true) {
@@ -2130,6 +2151,7 @@ fn tick() {
     // Ventanas que ya no piden atencion: la activa y las que se cerraron.
     let fg = unsafe { GetForegroundWindow() }.0 as isize;
     ATENCION.with(|a| a.borrow_mut().retain(|h| *h != fg && unsafe { IsWindow(HWND(*h as *mut _)) }.as_bool()));
+    marcar_vista(fg);
     let ticks = con_dock(|k| {
         k.ticks = k.ticks.wrapping_add(1);
         // El icono de la papelera cambia si esta vacia o llena.
@@ -2195,10 +2217,11 @@ fn revisar_oculto() {
 }
 
 /// Oculta el dock si una app ocupa todo el monitor (juegos, videos).
-fn pantalla_completa() {
+pub(crate) fn pantalla_completa() {
     let Some(h) = hwnd_dock() else { return };
     let (mon, _) = monitor();
-    let tapa = unsafe {
+    // Con el menu Inicio de Vantel abierto el dock se muestra siempre (para cerrar apps desde ahi).
+    let tapa = !crate::menu_inicio::abierto() && unsafe {
         let fg = GetForegroundWindow();
         let mut pid = 0u32;
         GetWindowThreadProcessId(fg, Some(&mut pid));
@@ -2211,13 +2234,19 @@ fn pantalla_completa() {
             let clase = String::from_utf16_lossy(&c[..n.max(0) as usize]);
             let mut r = RECT::default();
             // Maximizada no cuenta (no es un juego o video en pantalla completa).
-            clase != "Progman" && clase != "WorkerW" && !IsZoomed(fg).as_bool() && GetWindowRect(fg, &mut r).is_ok() && r.left <= mon.left && r.top <= mon.top && r.right >= mon.right && r.bottom >= mon.bottom
+            // El menu Inicio, el buscador y la barra de Windows tampoco (tapan todo el monitor).
+            let shell = ["Progman", "WorkerW", "Windows.UI.Core.CoreWindow", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "XamlExplorerHostIslandWindow", "TopLevelWindowForOverflowXamlIsland", "MultitaskingViewFrame", "ForegroundStaging"];
+            !shell.contains(&clase.as_str()) && !IsZoomed(fg).as_bool() && GetWindowRect(fg, &mut r).is_ok() && r.left <= mon.left && r.top <= mon.top && r.right >= mon.right && r.bottom >= mon.bottom
         }
     };
     let cambiar = con_dock(|k| std::mem::replace(&mut k.oculta, tapa) != tapa).unwrap_or(false);
     if cambiar {
         unsafe {
             let _ = ShowWindow(h, if tapa { SW_HIDE } else { SW_SHOWNOACTIVATE });
+            if !tapa {
+                // Encima del juego, que puede estar tambien siempre visible.
+                let _ = SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
         }
     }
 }

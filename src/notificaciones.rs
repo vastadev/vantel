@@ -2,8 +2,8 @@
 //! reloj, las insignias del dock y "No molestar".
 //!
 //! Se leen con la API oficial de Windows (UserNotificationListener), que da acceso a las apps
-//! de escritorio sin pedir permiso. No se consulta cada segundo: un hilo espera a que cambie la
-//! carpeta donde Windows guarda las notificaciones y solo entonces las vuelve a pedir.
+//! de escritorio sin pedir permiso. Un hilo las vuelve a pedir cuando Windows avisa un cambio,
+//! cuando cambia la carpeta donde las guarda, o cada segundo y medio como respaldo.
 //!
 //! "No molestar" es el de Windows (el mismo interruptor del centro de notificaciones). Si
 //! Windows no deja cambiarlo, queda un "No molestar" propio de Vantel que solo calla la capsula.
@@ -51,8 +51,10 @@ static VERSION: AtomicU64 = AtomicU64::new(0);
 static ORDENES: OnceLock<Mutex<Vec<Orden>>> = OnceLock::new();
 
 enum Orden {
-    Borrar(u32),
-    BorrarTodas,
+    /// id, identificador de la app y textos (para buscarla en el historial si falla por id).
+    Borrar(u32, String, String, String),
+    /// Identificadores de las apps que tenian notificaciones.
+    BorrarTodas(Vec<String>),
 }
 
 fn estado() -> &'static Mutex<Estado> {
@@ -140,13 +142,13 @@ pub fn cerrar_capsula() {
     VERSION.fetch_add(1, Ordering::Relaxed);
 }
 
-/// Cuantas notificaciones hay de una app, buscando por su identificador o por su nombre.
-pub fn conteo_por_app() -> HashMap<String, usize> {
-    let mut m: HashMap<String, usize> = HashMap::new();
+/// Momentos de llegada de las notificaciones de cada app (por AUMID y por "nombre:app").
+pub fn llegadas_por_app() -> HashMap<String, Vec<i64>> {
+    let mut m: HashMap<String, Vec<i64>> = HashMap::new();
     if let Ok(e) = estado().lock() {
         for n in &e.lista {
-            *m.entry(n.aumid.to_lowercase()).or_insert(0) += 1;
-            *m.entry(format!("nombre:{}", n.app.to_lowercase())).or_insert(0) += 1;
+            m.entry(n.aumid.to_lowercase()).or_default().push(n.llegada);
+            m.entry(format!("nombre:{}", n.app.to_lowercase())).or_default().push(n.llegada);
         }
     }
     m
@@ -154,28 +156,38 @@ pub fn conteo_por_app() -> HashMap<String, usize> {
 
 /// Borra una notificacion del centro de notificaciones de Windows.
 pub fn borrar(id: u32) {
+    let mut orden = Orden::Borrar(id, String::new(), String::new(), String::new());
     if let Ok(mut e) = estado().lock() {
         e.descartadas.insert(id);
+        if let Some(n) = e.lista.iter().find(|n| n.id == id) {
+            orden = Orden::Borrar(id, n.aumid.clone(), n.titulo.clone(), n.cuerpo.clone());
+        }
         e.lista.retain(|n| n.id != id);
     }
     VERSION.fetch_add(1, Ordering::Relaxed);
     if let Ok(mut o) = ordenes().lock() {
-        o.push(Orden::Borrar(id));
+        o.push(orden);
     }
     despertar();
 }
 
 /// Borra todas las notificaciones.
 pub fn borrar_todas() {
+    let mut apps: Vec<String> = Vec::new();
     if let Ok(mut e) = estado().lock() {
         let ids: Vec<u32> = e.lista.iter().map(|n| n.id).collect();
+        for n in &e.lista {
+            if !n.aumid.is_empty() && !apps.contains(&n.aumid) {
+                apps.push(n.aumid.clone());
+            }
+        }
         e.descartadas.extend(ids);
         e.lista.clear();
         e.capsula = None;
     }
     VERSION.fetch_add(1, Ordering::Relaxed);
     if let Ok(mut o) = ordenes().lock() {
-        o.push(Orden::BorrarTodas);
+        o.push(Orden::BorrarTodas(apps));
     }
     despertar();
 }
@@ -238,6 +250,34 @@ fn leer(u: &UserNotification) -> Option<Noti> {
     Some(Noti { id, app: if app.is_empty() { crate::i18n::tr("Notificación").into() } else { app }, aumid, titulo, cuerpo, llegada })
 }
 
+/// Plan B para borrar una notificacion cuando Windows no la encuentra por su id: se busca en el
+/// historial de su app por los textos y se quita por su etiqueta y grupo.
+fn quitar_del_historial(aumid: &str, titulo: &str, cuerpo: &str) -> Option<()> {
+    use windows::UI::Notifications::ToastNotificationManager;
+    if aumid.is_empty() {
+        return None;
+    }
+    let app = HSTRING::from(aumid);
+    let h = ToastNotificationManager::History().ok()?;
+    let lista = h.GetHistoryWithId(&app).ok()?;
+    let limpiar = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (t, c) = (limpiar(titulo), limpiar(cuerpo));
+    let mut borrada = false;
+    for n in lista {
+        let xml = n.Content().and_then(|d| d.GetXml()).map(|x| x.to_string()).unwrap_or_default();
+        let xml = limpiar(&xml.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'"));
+        let parecida = (!t.is_empty() && xml.contains(&t)) && (c.is_empty() || c.split(" · ").all(|p| xml.contains(p)));
+        if !parecida {
+            continue;
+        }
+        let (tag, grupo) = (n.Tag().unwrap_or_default(), n.Group().unwrap_or_default());
+        if h.RemoveGroupedTagWithId(&tag, &grupo, &app).is_ok() {
+            borrada = true;
+        }
+    }
+    borrada.then_some(())
+}
+
 fn ciclo() {
     use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
     use windows::Win32::Storage::FileSystem::{FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE};
@@ -267,6 +307,22 @@ fn ciclo() {
     if let Some(ev) = evento {
         let _ = EVENTO.set(ev.0 as isize);
     }
+    // Aviso inmediato de Windows cuando llega o se va una notificacion: con el no se revisa cada
+    // tanto (solo un respaldo cada minuto). Si Windows no lo da, se revisa cada segundo y medio.
+    let mut con_aviso = false;
+    if let Some(ev) = evento {
+        let ev = ev.0 as isize;
+        let r = l.NotificationChanged(&windows::Foundation::TypedEventHandler::new(move |_, _| {
+            unsafe {
+                let _ = windows::Win32::System::Threading::SetEvent(HANDLE(ev as *mut _));
+            }
+            Ok(())
+        }));
+        con_aviso = r.is_ok();
+        if let Err(e) = r {
+            crate::config::log(&format!("Windows no da el aviso de notificaciones nuevas: {e}"));
+        }
+    }
     let mut vistos: HashSet<u32> = HashSet::new();
     let mut primera = true;
     loop {
@@ -274,8 +330,16 @@ fn ciclo() {
         let pendientes: Vec<Orden> = ordenes().lock().map(|mut o| std::mem::take(&mut *o)).unwrap_or_default();
         for o in pendientes {
             let r = match o {
-                Orden::Borrar(id) => l.RemoveNotification(id),
-                Orden::BorrarTodas => l.ClearNotifications(),
+                Orden::Borrar(id, aumid, titulo, cuerpo) => l.RemoveNotification(id).or_else(|e| quitar_del_historial(&aumid, &titulo, &cuerpo).ok_or(e)),
+                Orden::BorrarTodas(apps) => l.ClearNotifications().or_else(|e| {
+                    // Plan B: el historial de cada app.
+                    let h = windows::UI::Notifications::ToastNotificationManager::History()?;
+                    let mut ok = false;
+                    for a in &apps {
+                        ok |= h.ClearWithId(&HSTRING::from(a.as_str())).is_ok();
+                    }
+                    if ok { Ok(()) } else { Err(e) }
+                }),
             };
             if let Err(e) = r {
                 crate::config::log(&format!("Windows no dejo borrar notificaciones: {e}"));
@@ -314,10 +378,10 @@ fn ciclo() {
                 std::thread::sleep(Duration::from_secs(5));
                 continue;
             }
-            let r = WaitForMultipleObjects(&esperar, false, 60_000);
+            let r = WaitForMultipleObjects(&esperar, false, if con_aviso { 60_000 } else { 1_500 });
             if cambio.is_some() && r == WAIT_OBJECT_0 {
                 // Windows escribe en rafagas: se espera un poco para leer todo de una vez.
-                std::thread::sleep(Duration::from_millis(250));
+                std::thread::sleep(Duration::from_millis(80));
                 if let Some(c) = cambio {
                     let _ = FindNextChangeNotification(c);
                 }

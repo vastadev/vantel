@@ -452,6 +452,7 @@ pub fn alternar(ancla: Option<Ancla>) {
         }
         let _ = SetForegroundWindow(hwnd);
         let _ = SetFocus(hwnd);
+        crate::dock::pantalla_completa();
         SetTimer(hwnd, TIMER_CURSOR, 530, None);
         SetTimer(hwnd, TIMER_INDICE, 700, None);
         SetTimer(hwnd, TIMER_ANIM, 10, None);

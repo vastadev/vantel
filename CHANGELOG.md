@@ -1,5 +1,11 @@
 # Cambios
 
+## 1.0.12 - Dock y notificaciones
+- El dock vuelve a aparecer al apretar la tecla Windows con un juego en pantalla completa (con el menú de Vantel o el de Windows), para cerrar apps desde ahí.
+- Las insignias del dock ya no quedan pegadas: al abrir una app se dan por vistas sus notificaciones.
+- Borrar notificaciones desde la barra también las borra de Windows.
+- Las notificaciones llegan al instante (Vantel las lee cuando Windows avisa, sin esperar).
+
 ## 1.0.11 - Vuelve Google
 - Vuelve "Conectar con Google" en el calendario: las versiones 1.0.9 y 1.0.10 salieron compiladas sin las credenciales de Google y mostraban "Esta versión de Vantel no trae credenciales de Google".
 - Incluye todo lo de la 1.0.10 (barra solo en el escritorio y espacio automático para las ventanas).
