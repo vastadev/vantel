@@ -6,6 +6,11 @@
 - **El problema:** los íconos se pedían a Windows mientras se dibujaba el menú, de a 2 por cuadro y ninguno durante la animación de apertura, así que aparecían de a poco.
 - **El cambio:** ahora un hilo aparte (`menu_inicio::precarga`) los pide y guarda sus píxeles. Al arrancar Vantel se precargan las apps ancladas y todas las apps del índice. Al abrir el menú solo se crea el bitmap, que es inmediato, también durante la animación.
 - Lo que no estaba precargado (por ejemplo, un resultado de búsqueda) pasa al frente de la cola.
+- **Corrección de la misma fecha:** la precarga no incluía lo que se ve al abrir el menú.
+  - Las ancladas se leían desde un hilo sin acceso a la configuración; ahora se leen en el hilo de la app.
+  - Ahora se precargan también los recientes, otra vez al cerrar el menú.
+  - Trabajan 3 hilos en vez de 1.
+  - Al abrir, el menú espera hasta 150 ms a que estén los íconos visibles, así aparece completo de una vez.
 
 
 ### Explorador renovado (2026-12-10)

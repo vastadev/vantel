@@ -446,6 +446,14 @@ pub fn alternar(ancla: Option<Ancla>) {
                 area: rect(0.0, 0.0, 0.0, 0.0),
             })
         });
+        // Antes de mostrarse espera (hasta 150 ms) a que esten los iconos de lo que se ve al
+        // abrir: casi siempre ya estan precargados, y asi el menu aparece completo de una vez.
+        let visibles: Vec<String> = con_menu(|m| m.ancladas.iter().map(|e| e.ruta.clone()).chain(m.recientes.iter().map(|e| e.0.ruta.clone())).collect()).unwrap_or_default();
+        precarga::pedir(visibles.clone(), true);
+        let t0 = Instant::now();
+        while t0.elapsed().as_millis() < 150 && visibles.iter().any(|r| precarga::tomar(r).is_none()) {
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
         let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW);
         if crate::con_app(|a| crate::tema::por_id(&a.cfg.barra.estilo).desenfoque).unwrap_or(false) {
             render::desenfoque(hwnd, true);
@@ -466,6 +474,8 @@ pub fn cerrar() {
         m.try_borrow_mut().ok().and_then(|mut g| {
             g.take().map(|x| {
                 ICONOS.with(|c| *c.borrow_mut() = x.iconos);
+                // Los recientes cambian: se dejan listos para la proxima vez.
+                std::thread::spawn(|| precarga::pedir(recientes().into_iter().map(|e| e.0.ruta).collect(), false));
                 x.hwnd
             })
         })
@@ -1471,7 +1481,9 @@ pub mod precarga {
     fn estado() -> &'static (Mutex<Estado>, Condvar) {
         static E: OnceLock<(Mutex<Estado>, Condvar)> = OnceLock::new();
         E.get_or_init(|| {
-            std::thread::spawn(trabajar);
+            for _ in 0..3 {
+                std::thread::spawn(trabajar);
+            }
             (Mutex::new(Estado { listos: HashMap::new(), cola: VecDeque::new() }), Condvar::new())
         })
     }
@@ -1512,13 +1524,19 @@ pub mod precarga {
 
     /// Precarga al arrancar: espera a que el indice tenga las apps y pide todas.
     pub fn iniciar() {
-        std::thread::spawn(|| {
+        // La configuracion solo se lee en este hilo (el de la app); lo demas, en otro.
+        let mut primero: Vec<String> = crate::con_app(|a| {
+            a.cfg.inicio.ancladas.iter().map(|x| x.ruta.clone()).chain(a.cfg.barra_tareas.anclados.iter().filter(|x| x.tipo == "app" && !x.ruta.is_empty()).map(|x| x.ruta.clone())).collect()
+        })
+        .unwrap_or_default();
+        std::thread::spawn(move || {
+            primero.extend(super::recientes().into_iter().map(|e| e.0.ruta));
+            pedir(primero, false);
             for _ in 0..40 {
                 let apps = crate::indice::apps();
                 if !apps.is_empty() {
-                    let mut v: Vec<String> = crate::con_app(|a| a.cfg.inicio.ancladas.iter().map(|x| x.ruta.clone()).collect()).unwrap_or_default();
-                    v.extend(apps.into_iter().map(|e| e.ruta));
-                    pedir(v, false);
+                    // Primero las que el menu muestra ancladas (mismo calculo que el menu).
+                    pedir(apps.into_iter().map(|e| e.ruta).collect(), false);
                     return;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(500));
