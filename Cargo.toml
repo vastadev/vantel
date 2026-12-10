@@ -44,6 +44,7 @@ features = [
   "implement",
   "Win32_System_Performance",
   "Win32_Storage_FileSystem",
+  "Win32_System_IO",
   "Win32_Storage_Packaging_Appx",
   "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_Ndis",

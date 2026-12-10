@@ -1352,6 +1352,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             DragFinish(hd);
             for r in rutas.into_iter().filter(|r| r.is_file()) {
+                crate::explorador::biblioteca::registrar(&r);
                 abrir(r);
             }
             LRESULT(0)
@@ -1532,6 +1533,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 VK_O if ctrl => {
                     if let Some(r) = dialogo(false, None) {
+                        crate::explorador::biblioteca::registrar(&r);
                         abrir(r);
                     }
                     return LRESULT(0);

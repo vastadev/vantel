@@ -481,6 +481,12 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                     pintar();
                     true
                 }
+                Some(Zona::Lugar(r)) if biblioteca::es_favorito(&r) => {
+                    let mut pt = POINT { x: x as i32, y: y as i32 };
+                    let _ = ClientToScreen(hwnd, &mut pt);
+                    menu_fijado(hwnd, pt, r);
+                    return LRESULT(0);
+                }
                 Some(Zona::Lista(_)) => {
                     con(|e| e.pest().sel.clear());
                     pintar();
@@ -661,6 +667,17 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                     }
                     VK_RETURN => match foco {
                         Foco::Ruta => aceptar_ruta(),
+                        // Enter en el buscador: buscar en todas partes (con el indice).
+                        Foco::Buscar if con(|e| !e.campo.texto.trim().is_empty()).unwrap_or(false) => {
+                            let t = con(|e| {
+                                let t = e.campo.texto.trim().to_string();
+                                e.campo = Campo::default();
+                                t
+                            })
+                            .unwrap_or_default();
+                            aplicar_busqueda();
+                            ir(vistas::busqueda(&t));
+                        }
                         Foco::Renombrar(_) => terminar_renombrar(true),
                         _ => {
                             con(|e| e.foco = Foco::Lista);
@@ -765,4 +782,28 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
+}
+
+/// Menu de un favorito fijado del panel lateral: subir, bajar o quitar.
+fn menu_fijado(hwnd: HWND, pt: POINT, ruta: PathBuf) {
+    let tr = crate::i18n::tr;
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return };
+        let _ = AppendMenuW(m, MF_STRING, 1, &HSTRING::from(tr("Subir")));
+        let _ = AppendMenuW(m, MF_STRING, 2, &HSTRING::from(tr("Bajar")));
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(m, MF_STRING, 3, &HSTRING::from(tr("Quitar de favoritos")));
+        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, None);
+        let _ = DestroyMenu(m);
+        match r.0 {
+            1 => biblioteca::mover_favorito(&ruta, true),
+            2 => biblioteca::mover_favorito(&ruta, false),
+            3 => {
+                biblioteca::alternar_favorito(&ruta);
+            }
+            _ => return,
+        }
+    }
+    refrescar_biblioteca();
+    pintar();
 }

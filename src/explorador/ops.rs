@@ -140,6 +140,9 @@ pub fn nueva_carpeta(dir: &Path) -> Result<PathBuf, String> {
 
 /// Abre un archivo con su programa (o un programa directamente).
 pub fn abrir(ruta: &Path) {
+    // Para Recientes y Frecuentes (en otro hilo: escribe un archivo).
+    let r = ruta.to_path_buf();
+    std::thread::spawn(move || super::biblioteca::registrar(&r));
     // Las notas de texto (.txt, .log) se abren en Vantel Notas.
     if ruta.extension().map(|e| e.eq_ignore_ascii_case("txt") || e.eq_ignore_ascii_case("log")).unwrap_or(false) {
         if let Ok(exe) = std::env::current_exe() {

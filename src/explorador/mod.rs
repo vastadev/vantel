@@ -16,7 +16,10 @@ pub mod arrastre;
 pub mod campo;
 pub mod datos;
 mod dibujo;
+pub mod biblioteca;
 pub mod comprimir;
+pub mod indice;
+mod vistas;
 pub mod masivo;
 pub mod ops;
 mod renombrado;
@@ -92,6 +95,9 @@ mod g {
     pub const LISTA: char = '\u{E8FD}';
     pub const CUADRICULA: char = '\u{E80A}';
     pub const DOBLE: char = '\u{E89F}';
+    pub const RELOJ: char = '\u{E823}';
+    pub const ESTRELLA: char = '\u{E734}';
+    pub const FIJADO: char = '\u{E840}';
 }
 
 static GENERACION: AtomicU64 = AtomicU64::new(1);
@@ -237,6 +243,12 @@ pub(crate) struct Ex {
     calculando: HashSet<PathBuf>,
     /// Vista previa rapida abierta (Espacio).
     previa: Option<vista::Previa>,
+    /// Carpetas fijadas por el usuario (van despues de las carpetas conocidas).
+    fijados: Vec<Lugar>,
+    /// Etiquetas de cada ruta (en minusculas), para los puntos de color.
+    etiquetas: HashMap<String, Vec<u8>>,
+    /// Nombres de las 7 etiquetas.
+    nombres_etiquetas: Vec<String>,
 }
 
 impl Ex {
@@ -412,11 +424,16 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
                 tam_carpetas: HashMap::new(),
                 calculando: HashSet::new(),
                 previa: None,
+                fijados: Vec::new(),
+                etiquetas: HashMap::new(),
+                nombres_etiquetas: Vec::new(),
             })
         });
         // Fuerza el recalculo del marco (sin barra de titulo del sistema).
         let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
         arrastre::registrar(hwnd);
+        refrescar_biblioteca();
+        indice::iniciar();
         cargar(id_izq, false);
         if let Some(id) = id_der {
             cargar(id, false);
@@ -429,7 +446,21 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
             DispatchMessageW(&msg);
         }
         arrastre::quitar(hwnd);
+        indice::guardar_si_cambio();
     }
+}
+
+/// Vuelve a leer favoritos fijados y etiquetas (cambian desde el menu o desde otra ventana).
+fn refrescar_biblioteca() {
+    let d = biblioteca::cargar();
+    let fijados: Vec<Lugar> = d.favoritos.iter().map(PathBuf::from).filter(|p| p.exists()).map(|p| Lugar { nombre: datos::nombre_de(&p), ruta: p, detalle: String::new(), uso: None }).collect();
+    let nombres: Vec<String> = (0..biblioteca::COLORES.len()).map(|i| biblioteca::nombre_etiqueta(&d, i)).collect();
+    let mapa: HashMap<String, Vec<u8>> = d.marcas.into_iter().map(|(k, (_, v))| (k, v)).collect();
+    con(|e| {
+        e.fijados = fijados;
+        e.etiquetas = mapa;
+        e.nombres_etiquetas = nombres;
+    });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -451,7 +482,7 @@ fn cargar(id: u64, conservar: bool) {
     .flatten();
     let Some((h, gen, ruta)) = datos else { return };
     std::thread::spawn(move || {
-        let r = datos::leer(&ruta);
+        let r = if vistas::es_virtual(&ruta) { vistas::leer(&ruta) } else { datos::leer(&ruta) };
         if let Ok(mut v) = pendientes().lock() {
             v.push((id, gen, r));
         }
@@ -496,7 +527,10 @@ fn recibir_listas() {
             p.cargando = false;
             match r {
                 Ok(mut v) => {
-                    datos::ordenar(&mut v, col, asc, primero);
+                    // Recientes y busqueda llegan en su orden (lo mas nuevo o lo mejor primero).
+                    if vistas::ordena(p.ruta()) {
+                        datos::ordenar(&mut v, col, asc, primero);
+                    }
                     p.items = v;
                     p.error = None;
                 }
@@ -559,6 +593,10 @@ fn ir(ruta: PathBuf) {
             return id;
         }
         p.historia.truncate(p.pos + 1);
+        if !vistas::es_virtual(&ruta) {
+            let r = ruta.clone();
+            std::thread::spawn(move || biblioteca::registrar(&r));
+        }
         p.historia.push(ruta);
         p.pos = p.historia.len() - 1;
         p.filtro.clear();
@@ -593,6 +631,9 @@ fn historial(paso: i32) {
 }
 
 fn subir() {
+    if con(|e| vistas::es_virtual(e.pest_ref().ruta())).unwrap_or(false) {
+        return;
+    }
     let r = con(|e| {
         let p = e.pest_ref();
         p.ruta().parent().map(|x| (x.to_path_buf(), p.ruta().to_path_buf()))
@@ -799,6 +840,10 @@ fn copiar(cortar: bool) {
 
 fn pegar() {
     let (hwnd, dir, _) = seleccion_actual();
+    if vistas::es_virtual(&dir) {
+        avisar(crate::i18n::tr("Aquí no se puede pegar: abre una carpeta."), true);
+        return;
+    }
     let Some((lista, cortar)) = ops::portapapeles_leer(hwnd) else {
         avisar(crate::i18n::tr("No hay archivos copiados."), false);
         return;
@@ -835,7 +880,9 @@ fn terminar_renombrar(aceptar: bool) {
         return;
     }
     match ops::renombrar(&ruta, &nuevo) {
-        Ok(_) => {
+        Ok(nueva) => {
+            biblioteca::seguir(&ruta, &nueva);
+            refrescar_biblioteca();
             con(|e| e.pest().reseleccionar = vec![nuevo.trim().to_string()]);
             cargar_visibles(false);
         }
@@ -845,6 +892,10 @@ fn terminar_renombrar(aceptar: bool) {
 
 fn crear_carpeta() {
     let (_, dir, _) = seleccion_actual();
+    if vistas::es_virtual(&dir) {
+        avisar(crate::i18n::tr("Aquí no se pueden crear carpetas."), true);
+        return;
+    }
     match ops::nueva_carpeta(&dir) {
         Ok(p) => {
             let nombre = datos::nombre_de(&p);
@@ -880,6 +931,11 @@ fn calcular_tamano(ruta: PathBuf) {
 }
 
 /// Menu contextual de Windows con las acciones del explorador.
+fn sel_es_favorito() -> bool {
+    let (_, _, sel) = seleccion_actual();
+    sel.first().map(|p| biblioteca::es_favorito(p)).unwrap_or(false)
+}
+
 fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
     let Some((hwnd, varios, es_dir, hay_pegar, doble, comprimido)) = con(|e| {
         let p = e.pest_ref();
@@ -890,6 +946,15 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
     }) else {
         return;
     };
+    let (en_virtual, etiquetas_sel, nombres_et) = con(|e| {
+        let p = e.pest_ref();
+        let sel = p.seleccionados();
+        // Etiquetas que tienen todos los seleccionados (se muestran marcadas).
+        let todas: Vec<u8> = (0..biblioteca::COLORES.len() as u8).filter(|i| !sel.is_empty() && sel.iter().all(|r| biblioteca::etiquetas_de(&e.etiquetas, r).contains(i))).collect();
+        (vistas::es_virtual(p.ruta()), todas, e.nombres_etiquetas.clone())
+    })
+    .unwrap_or((false, Vec::new(), Vec::new()));
+
     let tr = crate::i18n::tr;
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
@@ -915,6 +980,23 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
                 item(17, tr("Copiar al otro panel\tShift+F5"), true);
                 item(18, tr("Mover al otro panel\tShift+F6"), true);
             }
+            // Etiquetas de color (submenu).
+            if let Ok(sub) = CreatePopupMenu() {
+                for (i, n) in nombres_et.iter().enumerate() {
+                    let f = if etiquetas_sel.contains(&(i as u8)) { MF_STRING | MF_CHECKED } else { MF_STRING };
+                    let _ = AppendMenuW(sub, f, 40 + i, &HSTRING::from(format!("●  {n}")));
+                }
+                let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
+                let _ = AppendMenuW(sub, MF_STRING, 49, &HSTRING::from(tr("Quitar etiquetas")));
+                let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &HSTRING::from(tr("Etiquetas")));
+            }
+            if es_dir && !varios {
+                let fav = sel_es_favorito();
+                item(21, if fav { tr("Quitar de favoritos") } else { tr("Agregar a favoritos") }, true);
+            }
+            if en_virtual {
+                item(22, tr("Abrir la ubicación"), !varios);
+            }
             sep();
             if comprimido {
                 item(20, tr("Extraer aquí"), true);
@@ -938,6 +1020,7 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
             item(8, tr("Copiar ruta"), true);
             item(15, tr("Abrir en el Explorador de Windows"), true);
             item(16, tr("Actualizar\tF5"), true);
+            item(23, tr("Rearmar el índice de búsqueda"), !indice::armando());
             sep();
             item(13, tr("Propiedades"), true);
         }
@@ -975,6 +1058,39 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
             16 => cargar_actual(true),
             17 => al_otro_panel(false),
             18 => al_otro_panel(true),
+            23 => {
+                indice::rearmar_ya();
+                avisar(crate::i18n::tr("Rearmando el índice en segundo plano…"), false);
+            }
+            21 => {
+                if let Some(p) = sel.first() {
+                    let ahora = biblioteca::alternar_favorito(p);
+                    refrescar_biblioteca();
+                    avisar(if ahora { crate::i18n::tr("Agregado a favoritos") } else { crate::i18n::tr("Quitado de favoritos") }, false);
+                }
+            }
+            22 => {
+                if let Some(p) = sel.first() {
+                    if let Some(padre) = p.parent() {
+                        con(|e| e.pest().reseleccionar = vec![datos::nombre_de(p)]);
+                        ir(padre.to_path_buf());
+                    }
+                }
+            }
+            40..=46 => {
+                biblioteca::alternar_etiqueta(&sel, (r.0 - 40) as u8);
+                refrescar_biblioteca();
+                if vistas::es_virtual(&dir) {
+                    cargar_actual(true);
+                }
+            }
+            49 => {
+                biblioteca::quitar_etiquetas(&sel);
+                refrescar_biblioteca();
+                if vistas::es_virtual(&dir) {
+                    cargar_actual(true);
+                }
+            }
             19 => {
                 if comprimir::comprimir(hwnd, sel, dir) {
                     avisar(crate::i18n::tr("Comprimiendo…"), false);

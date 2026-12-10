@@ -2,6 +2,38 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Fase 4: búsqueda en todas partes, etiquetas, favoritos, recientes y frecuentes (2026-12-10)
+
+**Índice de búsqueda** (`src/explorador/indice.rs`)
+- Es un índice propio, solo de nombres. Vive en el proceso del explorador (sin servicio ni proceso permanente) y se guarda en `%APPDATA%\Vantel\indice.txt`.
+- **Qué cubre:** Escritorio, Documentos, Descargas, Imágenes, Música, Videos, los favoritos fijados y las carpetas que se sumen en Configurar (`explorador.indice_extra`).
+- **Qué salta:** lo oculto, lo de sistema, los enlaces y carpetas como `node_modules`, `.git`, `target` o `AppData`. Tope de 3 millones de elementos.
+- **Cómo se mantiene al día:** al abrir el explorador usa lo guardado y, si tiene más de 1 hora, lo vuelve a recorrer en segundo plano. Mientras la ventana está abierta sigue los cambios de cada carpeta con `ReadDirectoryChangesW`; si llegan demasiados juntos, vuelve a recorrer esa carpeta. Al cerrar se guarda si cambió.
+- **Medido en este equipo:** 7161 elementos en 77 ms.
+- **Cómo busca:**
+  - Escribir en el buscador sigue filtrando la carpeta actual; **Enter busca en todas partes**.
+  - Busca por partes del nombre, sin importar mayúsculas ni tildes, con todas las palabras en cualquier orden.
+  - Ordena por relevancia: el nombre exacto primero, después lo que empieza igual o empieza en el borde de una palabra.
+  - Si hay pocos resultados, tolera un error de tipeo por palabra de 4 letras o más (letra cambiada, sobrante, faltante o dos vecinas intercambiadas).
+- Se rearma desde el menú del espacio libre ("Rearmar el índice de búsqueda") o desde Configurar.
+
+**Etiquetas, favoritos, recientes y frecuentes** (`src/explorador/biblioteca.rs`)
+- Todo va en `%APPDATA%\Vantel\explorador_datos.json`. Cada cambio lee el archivo, aplica el cambio y escribe con un archivo temporal, porque lo usan varios procesos.
+- **Etiquetas:** 7 colores fijos, cuyo nombre se cambia en Configurar. Se ponen y se sacan desde el menú "Etiquetas" del clic derecho, para varios archivos a la vez. Se ven como puntos de color al final del nombre en la lista.
+- **Favoritos:** "Agregar a favoritos" en el menú de una carpeta. En el panel lateral, el clic derecho sobre un favorito permite subirlo, bajarlo o quitarlo.
+- **Recientes y frecuentes:** solo cuentan lo que se abre desde Vantel (explorador, Notas y PDF). "Frecuentes" combina cuántas veces y qué tan reciente fue. El historial se borra en Configurar.
+- Al renombrar desde el explorador, las etiquetas, el uso y el favorito siguen al archivo.
+
+**Vistas** (`src/explorador/vistas.rs`)
+- Recientes, Frecuentes, cada etiqueta y los resultados de la búsqueda se recorren como carpetas: entran al historial y a las pestañas. Su ruta interna empieza con `vantel:`.
+- Son de solo lectura: no se pega ni se crean carpetas ahí. "Abrir la ubicación" va a la carpeta real del archivo.
+- Panel lateral: los favoritos fijados van bajo las carpetas conocidas, después la sección "Accesos" (Recientes y Frecuentes) y "Etiquetas" (solo las que se usan).
+
+**Configurar → Explorador:** carpetas extra del índice, rearmar el índice, nombres de las etiquetas y borrar el historial.
+
+**Pruebas:** 3 nuevas (tildes y palabras, errores de tipeo y el peso de "frecuentes"). Pasan las 27. Lo único verificado en la ventana es que el índice se arma al abrir el explorador (según el registro); el resto no se probó a mano porque otra aplicación quedaba al frente.
+
+
 ### Fase 3: renombrado masivo y compresión (2026-12-10)
 **Renombrado masivo** (`src/explorador/masivo.rs` la lógica, `renombrado.rs` el panel). Se abre con F2 cuando hay varios elementos seleccionados, o con "Renombrar varios…" en el menú.
 - El nombre nuevo sale de un patrón con marcas:

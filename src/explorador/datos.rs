@@ -45,6 +45,25 @@ pub enum Columna {
     Tam,
 }
 
+/// Un elemento suelto a partir de su ruta (para las vistas que juntan cosas de varias carpetas).
+pub fn item_de(ruta: &Path) -> Option<Item> {
+    let md = std::fs::metadata(ruta).ok()?;
+    let at = md.file_attributes();
+    let dir = md.is_dir();
+    let nombre = nombre_de(ruta);
+    let ext = if dir { String::new() } else { ruta.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default() };
+    Some(Item {
+        ruta: ruta.to_path_buf(),
+        dir,
+        tam: if dir { 0 } else { md.len() },
+        fecha: md.modified().ok(),
+        oculto: at & FILE_ATTRIBUTE_HIDDEN.0 != 0,
+        sistema: at & FILE_ATTRIBUTE_SYSTEM.0 != 0,
+        ext,
+        nombre,
+    })
+}
+
 /// Lee una carpeta. Devuelve el error con un texto claro si no se puede.
 pub fn leer(dir: &Path) -> Result<Vec<Item>, String> {
     let rd = std::fs::read_dir(dir).map_err(|e| error_claro(&e))?;
@@ -282,6 +301,9 @@ pub fn inicio() -> PathBuf {
 
 /// Nombre que se muestra para una ruta (la raiz de una unidad muestra "C:").
 pub fn nombre_de(p: &Path) -> String {
+    if let Some(n) = super::vistas::nombre(p) {
+        return n;
+    }
     match p.file_name() {
         Some(n) => n.to_string_lossy().to_string(),
         None => p.to_string_lossy().trim_end_matches('\\').to_string(),
@@ -290,6 +312,9 @@ pub fn nombre_de(p: &Path) -> String {
 
 /// Partes de la ruta para la barra por segmentos: (texto, ruta hasta ahi).
 pub fn segmentos(p: &Path) -> Vec<(String, PathBuf)> {
+    if super::vistas::es_virtual(p) {
+        return vec![(nombre_de(p), p.to_path_buf())];
+    }
     let mut v: Vec<(String, PathBuf)> = p.ancestors().map(|a| (nombre_de(a), a.to_path_buf())).filter(|(n, _)| !n.is_empty()).collect();
     v.reverse();
     v

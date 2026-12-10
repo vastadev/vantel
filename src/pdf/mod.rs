@@ -368,6 +368,7 @@ fn elegir_archivo() {
         })()
     };
     if let Some(r) = r {
+        crate::explorador::biblioteca::registrar(Path::new(&r));
         abrir(PathBuf::from(r), String::new());
     }
 }
@@ -1373,7 +1374,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             DragFinish(hd);
             match ruta {
-                Some(r) => abrir(r, String::new()),
+                Some(r) => {
+                    crate::explorador::biblioteca::registrar(&r);
+                    abrir(r, String::new())
+                }
                 None => {
                     con(|v| avisar(v, crate::i18n::tr("Eso no es un PDF.").into()));
                     pintar();

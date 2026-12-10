@@ -2508,6 +2508,61 @@ impl Ajustes {
         c |= fila(ui, crate::i18n::tr("Mostrar extensiones"), crate::i18n::tr("Muestra el final del nombre que indica el tipo (.pdf, .jpg…)."), |ui| interruptor(ui, &mut x.extensiones));
         c |= fila(ui, crate::i18n::tr("Carpetas primero"), crate::i18n::tr("Las carpetas van arriba de los archivos al ordenar."), |ui| interruptor(ui, &mut x.carpetas_primero));
         c |= fila(ui, crate::i18n::tr("Vista de íconos"), crate::i18n::tr("Muestra los archivos en cuadrícula con íconos grandes en vez de lista (también con Ctrl+Shift+6 y Ctrl+Shift+2 en el explorador)."), |ui| interruptor(ui, &mut x.iconos));
+
+        subtitulo(ui, crate::i18n::tr("BÚSQUEDA EN TODAS PARTES"));
+        ui.label(RichText::new(crate::i18n::tr("Escribe en el buscador del explorador y pulsa Enter. El índice cubre Escritorio, Documentos, Descargas, Imágenes, Música, Videos y tus favoritos; aquí puedes sumar otras carpetas.")).color(tenue()));
+        ui.add_space(4.0);
+        let mut quitar = None;
+        for (i, r) in x.indice_extra.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(r);
+                if ui.small_button(crate::i18n::tr("Quitar")).clicked() {
+                    quitar = Some(i);
+                }
+            });
+        }
+        if let Some(i) = quitar {
+            x.indice_extra.remove(i);
+            c = true;
+        }
+        ui.horizontal(|ui| {
+            if ui.button(crate::i18n::tr("Agregar carpeta…")).clicked() {
+                if let Some(r) = elegir_carpeta() {
+                    if !x.indice_extra.contains(&r) {
+                        x.indice_extra.push(r);
+                        c = true;
+                    }
+                }
+            }
+            if ui.button(crate::i18n::tr("Rearmar el índice")).on_hover_text(crate::i18n::tr("Se vuelve a recorrer todo la próxima vez que abras el explorador.")).clicked() {
+                let _ = std::fs::remove_file(crate::config::carpeta().join("indice.txt"));
+            }
+        });
+
+        subtitulo(ui, crate::i18n::tr("ETIQUETAS"));
+        let id = egui::Id::new("nombres_etiquetas");
+        let mut nombres: Vec<String> = ui.data_mut(|d| d.get_temp::<Vec<String>>(id)).unwrap_or_else(|| {
+            let d = crate::explorador::biblioteca::cargar();
+            (0..crate::explorador::biblioteca::COLORES.len()).map(|i| crate::explorador::biblioteca::nombre_etiqueta(&d, i)).collect()
+        });
+        for (i, (_, rgb)) in crate::explorador::biblioteca::COLORES.iter().enumerate() {
+            ui.horizontal(|ui| {
+                let col = egui::Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, *rgb as u8);
+                let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                ui.painter().circle_filled(r.center(), 6.0, col);
+                let resp = ui.add(egui::TextEdit::singleline(&mut nombres[i]).desired_width(220.0));
+                if resp.lost_focus() || (resp.changed() && !resp.has_focus()) {
+                    crate::explorador::biblioteca::renombrar_etiqueta(i, &nombres[i]);
+                }
+            });
+        }
+        ui.data_mut(|d| d.insert_temp(id, nombres));
+
+        subtitulo(ui, crate::i18n::tr("RECIENTES Y FRECUENTES"));
+        ui.label(RichText::new(crate::i18n::tr("Se anota solo lo que abres desde Vantel (explorador, Notas y PDF). Nada sale de tu equipo.")).color(tenue()));
+        if ui.button(crate::i18n::tr("Borrar el historial")).clicked() {
+            crate::explorador::biblioteca::olvidar_usos();
+        }
         c
     }
 
@@ -3229,6 +3284,21 @@ fn elegir_guardar() -> Option<String> {
 }
 
 /// Dialogo para abrir una exportacion (.vantel).
+fn elegir_carpeta() -> Option<String> {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
+    unsafe {
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let _ = d.SetOptions(d.GetOptions().ok()? | FOS_PICKFOLDERS);
+        d.Show(None).ok()?;
+        let r = d.GetResult().ok()?;
+        let p = r.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
+        s
+    }
+}
+
 fn elegir_archivo_vantel() -> Option<String> {
     use windows::core::w;
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};

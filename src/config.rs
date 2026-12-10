@@ -603,11 +603,13 @@ pub struct Explorador {
     pub iconos: bool,
     /// Doble panel (dos carpetas lado a lado).
     pub doble: bool,
+    /// Carpetas que se suman al indice de busqueda (ademas de las del usuario y los favoritos).
+    pub indice_extra: Vec<String>,
 }
 
 impl Default for Explorador {
     fn default() -> Self {
-        Self { predeterminado: false, densidad: "normal".into(), ocultos: false, extensiones: true, carpetas_primero: true, iconos: false, doble: false }
+        Self { predeterminado: false, densidad: "normal".into(), ocultos: false, extensiones: true, carpetas_primero: true, iconos: false, doble: false, indice_extra: Vec::new() }
     }
 }
 

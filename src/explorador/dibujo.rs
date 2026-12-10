@@ -79,6 +79,11 @@ fn borde(dc: &ID2D1DeviceContext, r: D2D_RECT_F, radio: f32, col: D2D1_COLOR_F, 
     }
 }
 
+fn color_etiqueta(i: usize) -> D2D1_COLOR_F {
+    let c = super::biblioteca::COLORES.get(i).map(|x| x.1).unwrap_or(0x888888);
+    rgba(((c >> 16) & 0xFF) as f32 / 255.0, ((c >> 8) & 0xFF) as f32 / 255.0, (c & 0xFF) as f32 / 255.0, 1.0)
+}
+
 fn simbolo(dc: &ID2D1DeviceContext, f: &Option<IDWriteTextFormat>, ch: char, r: D2D_RECT_F, col: D2D1_COLOR_F) {
     if let Some(f) = f.as_ref() {
         render::draw_text(dc, f, &ch.to_string(), r, col, DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -424,6 +429,38 @@ unsafe fn lateral(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zo
     for l in &e.favoritos {
         ly += fila(zonas, l, ly, g::CASA);
     }
+    for l in &e.fijados {
+        ly += fila(zonas, l, ly, g::FIJADO);
+    }
+    ly += px(10.0);
+    titulo(crate::i18n::tr("Accesos"), ly);
+    ly += px(24.0);
+    for (r, ch) in [(super::vistas::recientes(), g::RELOJ), (super::vistas::frecuentes(), g::ESTRELLA)] {
+        let l = Lugar { nombre: datos::nombre_de(&r), ruta: r, detalle: String::new(), uso: None };
+        ly += fila(zonas, &l, ly, ch);
+    }
+    // Etiquetas en uso, cada una con su punto de color.
+    let mut en_uso: Vec<u8> = e.etiquetas.values().flatten().copied().collect();
+    en_uso.sort();
+    en_uso.dedup();
+    if !en_uso.is_empty() {
+        ly += px(10.0);
+        titulo(crate::i18n::tr("Etiquetas"), ly);
+        ly += px(24.0);
+        for i in en_uso {
+            let i = i as usize;
+            if i >= super::biblioteca::COLORES.len() {
+                continue;
+            }
+            let r = super::vistas::etiqueta(i);
+            let nombre = e.nombres_etiquetas.get(i).cloned().unwrap_or_default();
+            let l = Lugar { nombre, ruta: r, detalle: String::new(), uso: None };
+            let alto = fila(zonas, &l, ly, ' ');
+            let (cx, cy) = (px(8.0) + px(20.0), ly + px(16.0));
+            caja(dc, rect(cx - px(5.0), cy - px(5.0), cx + px(5.0), cy + px(5.0)), px(5.0), color_etiqueta(i));
+            ly += alto;
+        }
+    }
     ly += px(10.0);
     titulo(crate::i18n::tr("Este equipo"), ly);
     ly += px(24.0);
@@ -577,7 +614,15 @@ unsafe fn panel(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zona
                 borde(dc, rc, px(4.0), c.acento, px(1.5));
                 campo(dc, e, &fs.txt, rect(rc.left + px(4.0), rc.top, rc.right - px(4.0), rc.bottom), c.tinta, c.acento);
             } else if let Some(f) = fs.txt.as_ref() {
-                render::draw_text(dc, f, &nombre, rn, t(0.95 * a), DWRITE_TEXT_ALIGNMENT_LEADING);
+                let marcas = super::biblioteca::etiquetas_de(&e.etiquetas, &it.ruta);
+                let ancho_m = marcas.len() as f32 * px(9.0);
+                render::draw_text(dc, f, &nombre, rect(rn.left, rn.top, rn.right - ancho_m - if marcas.is_empty() { 0.0 } else { px(6.0) }, rn.bottom), t(0.95 * a), DWRITE_TEXT_ALIGNMENT_LEADING);
+                // Puntos de las etiquetas al final de la columna del nombre.
+                let cy = (rn.top + rn.bottom) / 2.0;
+                for (k, m) in marcas.iter().enumerate() {
+                    let cx = rn.right - ancho_m + k as f32 * px(9.0) + px(4.0);
+                    caja(dc, rect(cx - px(4.0), cy - px(4.0), cx + px(4.0), cy + px(4.0)), px(4.0), color_etiqueta(*m as usize));
+                }
             }
             if let Some(f) = fs.peq.as_ref() {
                 if con_fecha {
