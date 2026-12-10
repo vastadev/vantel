@@ -75,6 +75,8 @@ features = [
   "Win32_System_SystemServices",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_UI_Shell_Common",
+  "Win32_System_Time",
+  "Win32_System_Environment",
   "Win32_UI_WindowsAndMessaging",
   "Win32_UI_Shell",
   "Win32_UI_Controls",

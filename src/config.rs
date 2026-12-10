@@ -588,6 +588,25 @@ pub struct EstanteCfg {
 }
 
 /// Actualizaciones de programas (paquetes.rs). Se enciende con el widget "paquetes".
+/// Explorador de archivos de Vantel (Windows 11).
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct Explorador {
+    /// Abrir las carpetas (desde Vantel, el dock y el menu Inicio) con el explorador de Vantel.
+    pub predeterminado: bool,
+    /// "compacta", "normal" o "comoda".
+    pub densidad: String,
+    pub ocultos: bool,
+    pub extensiones: bool,
+    pub carpetas_primero: bool,
+}
+
+impl Default for Explorador {
+    fn default() -> Self {
+        Self { predeterminado: false, densidad: "normal".into(), ocultos: false, extensiones: true, carpetas_primero: true }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Paquetes {
@@ -749,6 +768,7 @@ pub struct Config {
     pub portapapeles: Portapapeles,
     pub estante: EstanteCfg,
     pub paquetes: Paquetes,
+    pub explorador: Explorador,
     pub google: Google,
     pub animacion: Animacion,
     pub notificaciones: Notificaciones,
@@ -1520,7 +1540,7 @@ pub fn fabrica() -> &'static Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let mut c = Self { version: 0, idioma: String::new(), barra: Barra::default(), reloj: Reloj::default(), iconos: Iconos::default(), energia: Energia::default(), clima: Clima::default(), cuenta: Cuenta::default(), multimedia: Multimedia::default(), visualizador: Visualizador::default(), ventana: Ventana::default(), inicio: Inicio::default(), alarmas: Alarmas::default(), portapapeles: Portapapeles::default(), estante: EstanteCfg::default(), paquetes: Paquetes::default(), google: Google::default(), animacion: Animacion::default(), notificaciones: Notificaciones::default(), widgets: Vec::new(), fondos: Fondos::default(), barra_tareas: BarraTareas::default() };
+        let mut c = Self { version: 0, idioma: String::new(), barra: Barra::default(), reloj: Reloj::default(), iconos: Iconos::default(), energia: Energia::default(), clima: Clima::default(), cuenta: Cuenta::default(), multimedia: Multimedia::default(), visualizador: Visualizador::default(), ventana: Ventana::default(), inicio: Inicio::default(), alarmas: Alarmas::default(), portapapeles: Portapapeles::default(), estante: EstanteCfg::default(), paquetes: Paquetes::default(), explorador: Explorador::default(), google: Google::default(), animacion: Animacion::default(), notificaciones: Notificaciones::default(), widgets: Vec::new(), fondos: Fondos::default(), barra_tareas: BarraTareas::default() };
         c.normalizar();
         c
     }

@@ -23,6 +23,7 @@ mod paquetes;
 mod fondos;
 mod fondo_vivo;
 mod lanzador;
+mod explorador;
 mod buscador;
 mod escritorios;
 mod estante;
@@ -510,6 +511,11 @@ fn main() -> Result<()> {
     let mut tiempos = String::new();
     let mut marca = |paso: &str| tiempos.push_str(&format!(" {paso}={}ms", t0.elapsed().as_millis()));
     diag::iniciar();
+    if let Some(i) = std::env::args().position(|a| a == "--explorador") {
+        let ruta = std::env::args().nth(i + 1).map(std::path::PathBuf::from);
+        explorador::ejecutar(ruta);
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--configurar") {
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

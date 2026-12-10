@@ -96,6 +96,14 @@ fn shell(archivo: &str, args: &str) {
 pub fn abrir(ruta: &str, explorador: &str) {
     let r = resolver(ruta);
     if std::path::Path::new(&r).is_dir() {
+        // Explorador de Vantel como predeterminado (solo Windows 11).
+        let propio = crate::con_app(|a| a.cfg.explorador.predeterminado).unwrap_or(false) || explorador == "vantel";
+        if propio && crate::explorador::disponible() {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new(exe).arg("--explorador").arg(&r).spawn();
+                return;
+            }
+        }
         let cmd = if explorador.trim().is_empty() { explorador_predeterminado() } else { Some(explorador.to_string()) };
         if let Some(cmd) = cmd {
             let entre = format!("\"{r}\"");

@@ -1,0 +1,276 @@
+//! Operaciones de archivo del explorador.
+//!
+//! Copiar, mover, borrar y renombrar usan IFileOperation, el motor del propio Windows: muestra
+//! el progreso con boton Cancelar, pregunta en los choques de nombre, respeta permisos y deja
+//! deshacer en el Explorador. Corren en un hilo aparte para que la ventana nunca se trabe; al
+//! terminar avisan con un mensaje para recargar la carpeta.
+//!
+//! El portapapeles usa el formato de archivos de Windows (CF_HDROP), asi que copiar aqui y pegar
+//! en el Explorador de Windows (o al reves) funciona.
+
+use std::path::{Path, PathBuf};
+
+use windows::core::{w, HSTRING, PCWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::DataExchange::*;
+use windows::Win32::System::Memory::*;
+use windows::Win32::System::Ole::CF_HDROP;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// Mensaje que recibe la ventana cuando termina una operacion (wparam = 1 si se cancelo o fallo algo).
+pub const WM_OP_LISTA: u32 = WM_APP + 41;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tipo {
+    Copiar,
+    Mover,
+    /// A la papelera (se puede recuperar).
+    Papelera,
+    /// Borrado permanente (no se puede recuperar).
+    Borrar,
+    /// Copia junto al original con nombre nuevo.
+    Duplicar,
+}
+
+/// Lanza una operacion en un hilo aparte. `destino` es la carpeta (no se usa al borrar).
+pub fn lanzar(hwnd: HWND, tipo: Tipo, origen: Vec<PathBuf>, destino: Option<PathBuf>) {
+    if origen.is_empty() {
+        return;
+    }
+    let h = hwnd.0 as isize;
+    std::thread::spawn(move || {
+        let hwnd = HWND(h as *mut _);
+        let ok = unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            let r = realizar(hwnd, tipo, &origen, destino.as_deref());
+            CoUninitialize();
+            r
+        };
+        if let Err(e) = &ok {
+            crate::config::log(&format!("Explorador: operacion {tipo:?} con error: {e}"));
+        }
+        unsafe {
+            let _ = PostMessageW(hwnd, WM_OP_LISTA, WPARAM(ok.is_err() as usize), LPARAM(0));
+        }
+    });
+}
+
+unsafe fn item(p: &Path) -> windows::core::Result<IShellItem> {
+    SHCreateItemFromParsingName(&HSTRING::from(p.as_os_str()), None)
+}
+
+unsafe fn realizar(hwnd: HWND, tipo: Tipo, origen: &[PathBuf], destino: Option<&Path>) -> windows::core::Result<()> {
+    let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+    op.SetOwnerWindow(hwnd)?;
+    let mut flags = FOF_ALLOWUNDO.0 | FOF_NOCONFIRMMKDIR.0;
+    match tipo {
+        // La confirmacion ya la hizo el explorador con su propio aviso.
+        Tipo::Papelera => flags |= FOF_NOCONFIRMATION.0 | FOFX_RECYCLEONDELETE.0,
+        Tipo::Borrar => flags = FOF_NOCONFIRMATION.0 | FOF_NOCONFIRMMKDIR.0,
+        Tipo::Duplicar => flags |= FOF_RENAMEONCOLLISION.0,
+        _ => {}
+    }
+    op.SetOperationFlags(FILEOPERATION_FLAGS(flags))?;
+    let dest = match destino {
+        Some(d) => Some(item(d)?),
+        None => None,
+    };
+    for p in origen {
+        let Ok(it) = item(p) else { continue };
+        match tipo {
+            Tipo::Copiar | Tipo::Duplicar => {
+                let d = match (&dest, tipo) {
+                    (Some(d), _) => d.clone(),
+                    (None, _) => item(p.parent().unwrap_or(p))?,
+                };
+                op.CopyItem(&it, &d, PCWSTR::null(), None)?
+            }
+            Tipo::Mover => {
+                if let Some(d) = &dest {
+                    op.MoveItem(&it, d, PCWSTR::null(), None)?
+                }
+            }
+            Tipo::Papelera | Tipo::Borrar => op.DeleteItem(&it, None)?,
+        }
+    }
+    op.PerformOperations()?;
+    if op.GetAnyOperationsAborted()?.as_bool() {
+        return Err(windows::core::Error::from(E_ABORT));
+    }
+    Ok(())
+}
+
+/// Renombra un archivo o carpeta. Devuelve un texto claro si no se puede.
+pub fn renombrar(ruta: &Path, nuevo: &str) -> Result<PathBuf, String> {
+    let nuevo = nuevo.trim();
+    if nuevo.is_empty() {
+        return Err(crate::i18n::tr("El nombre no puede estar vacío.").into());
+    }
+    if nuevo.chars().any(|c| "\\/:*?\"<>|".contains(c)) {
+        return Err(crate::i18n::tr("El nombre no puede tener estos caracteres: \\ / : * ? \" < > |").into());
+    }
+    let destino = ruta.with_file_name(nuevo);
+    if destino == ruta {
+        return Ok(destino);
+    }
+    // Solo cambia mayusculas: Windows lo permite directo.
+    let solo_mayus = destino.to_string_lossy().to_lowercase() == ruta.to_string_lossy().to_lowercase();
+    if destino.exists() && !solo_mayus {
+        return Err(crate::i18n::tr("Ya existe un elemento con ese nombre.").into());
+    }
+    std::fs::rename(ruta, &destino).map_err(|e| crate::explorador::datos::error_claro(&e))?;
+    Ok(destino)
+}
+
+/// Crea "Nueva carpeta" (o "Nueva carpeta (2)"...) y devuelve su ruta.
+pub fn nueva_carpeta(dir: &Path) -> Result<PathBuf, String> {
+    let base = crate::i18n::tr("Nueva carpeta");
+    let mut n = 1;
+    loop {
+        let nombre = if n == 1 { base.to_string() } else { format!("{base} ({n})") };
+        let p = dir.join(&nombre);
+        if !p.exists() {
+            return std::fs::create_dir(&p).map(|_| p).map_err(|e| crate::explorador::datos::error_claro(&e));
+        }
+        n += 1;
+    }
+}
+
+/// Abre un archivo con su programa (o un programa directamente).
+pub fn abrir(ruta: &Path) {
+    unsafe {
+        ShellExecuteW(None, w!("open"), &HSTRING::from(ruta.as_os_str()), None, None, SW_SHOWNORMAL);
+    }
+}
+
+/// Ventana de Propiedades de Windows del archivo o carpeta.
+pub fn propiedades(hwnd: HWND, ruta: &Path) {
+    unsafe {
+        let _ = SHObjectProperties(hwnd, SHOP_FILEPATH, &HSTRING::from(ruta.as_os_str()), None);
+    }
+}
+
+/// Muestra el archivo marcado en el Explorador de Windows.
+pub fn en_explorador_windows(ruta: &Path) {
+    let args = HSTRING::from(format!("/select,\"{}\"", ruta.display()));
+    unsafe {
+        ShellExecuteW(None, w!("open"), w!("explorer.exe"), &args, None, SW_SHOWNORMAL);
+    }
+}
+
+/// Copia (o corta) archivos al portapapeles de Windows.
+pub fn portapapeles_poner(hwnd: HWND, rutas: &[PathBuf], cortar: bool) -> bool {
+    if rutas.is_empty() {
+        return false;
+    }
+    // DROPFILES (20 bytes) + rutas UTF-16 separadas por 0 + 0 final.
+    let mut texto: Vec<u16> = Vec::new();
+    for r in rutas {
+        texto.extend(r.as_os_str().to_string_lossy().encode_utf16());
+        texto.push(0);
+    }
+    texto.push(0);
+    unsafe {
+        if OpenClipboard(hwnd).is_err() {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let tam = 20 + texto.len() * 2;
+        let ok = (|| -> Option<()> {
+            let h = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, tam).ok()?;
+            let p = GlobalLock(h) as *mut u8;
+            if p.is_null() {
+                return None;
+            }
+            // pFiles = 20, fWide = 1.
+            *(p as *mut u32) = 20;
+            *(p.add(16) as *mut u32) = 1;
+            std::ptr::copy_nonoverlapping(texto.as_ptr() as *const u8, p.add(20), texto.len() * 2);
+            let _ = GlobalUnlock(h);
+            SetClipboardData(CF_HDROP.0 as u32, HANDLE(h.0)).ok()?;
+            // "Preferred DropEffect": 2 = mover (cortar), 5 = copiar.
+            let fmt = RegisterClipboardFormatW(w!("Preferred DropEffect"));
+            let h2 = GlobalAlloc(GMEM_MOVEABLE, 4).ok()?;
+            let p2 = GlobalLock(h2) as *mut u32;
+            if !p2.is_null() {
+                *p2 = if cortar { 2 } else { 5 };
+                let _ = GlobalUnlock(h2);
+                let _ = SetClipboardData(fmt, HANDLE(h2.0));
+            }
+            Some(())
+        })()
+        .is_some();
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
+/// Archivos del portapapeles de Windows y si venian cortados.
+pub fn portapapeles_leer(hwnd: HWND) -> Option<(Vec<PathBuf>, bool)> {
+    unsafe {
+        if IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_err() {
+            return None;
+        }
+        if OpenClipboard(hwnd).is_err() {
+            return None;
+        }
+        let res = (|| {
+            let h = GetClipboardData(CF_HDROP.0 as u32).ok()?;
+            let hd = HDROP(h.0);
+            let n = DragQueryFileW(hd, u32::MAX, None);
+            let mut v = Vec::new();
+            for i in 0..n {
+                let largo = DragQueryFileW(hd, i, None) as usize;
+                let mut buf = vec![0u16; largo + 1];
+                DragQueryFileW(hd, i, Some(&mut buf));
+                v.push(PathBuf::from(String::from_utf16_lossy(&buf[..largo])));
+            }
+            let fmt = RegisterClipboardFormatW(w!("Preferred DropEffect"));
+            let mut cortar = false;
+            if let Ok(h2) = GetClipboardData(fmt) {
+                let p = GlobalLock(HGLOBAL(h2.0)) as *const u32;
+                if !p.is_null() {
+                    cortar = *p & 2 != 0;
+                    let _ = GlobalUnlock(HGLOBAL(h2.0));
+                }
+            }
+            Some((v, cortar))
+        })();
+        let _ = CloseClipboard();
+        res
+    }
+}
+
+/// Texto del portapapeles (para pegar en la ruta, la busqueda o al renombrar).
+pub fn texto_leer(hwnd: HWND) -> Option<String> {
+    const CF_UNICODETEXT: u32 = 13;
+    unsafe {
+        if OpenClipboard(hwnd).is_err() {
+            return None;
+        }
+        let r = (|| {
+            let h = GetClipboardData(CF_UNICODETEXT).ok()?;
+            let p = GlobalLock(HGLOBAL(h.0)) as *const u16;
+            if p.is_null() {
+                return None;
+            }
+            let mut n = 0;
+            while *p.add(n) != 0 {
+                n += 1;
+            }
+            let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
+            let _ = GlobalUnlock(HGLOBAL(h.0));
+            Some(s)
+        })();
+        let _ = CloseClipboard();
+        r
+    }
+}
+
+/// Copia texto (la ruta) al portapapeles.
+pub fn texto_poner(texto: &str) {
+    crate::portapapeles::copiar_texto(texto);
+}
+

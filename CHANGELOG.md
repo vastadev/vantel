@@ -2,6 +2,46 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Vantel Explorador — Fase 1, primera tanda (2026-12-09)
+Nuevo explorador propio en `src/explorador/` (mod.rs, datos.rs, ops.rs, campo.rs). Corre en su propio proceso (`vantel.exe --explorador [ruta]`) y se dibuja con el motor de Vantel (Direct2D + DirectComposition) sobre Mica de Windows 11, sin barra de título del sistema.
+- Solo Windows 11: con un build menor a 22000 avisa y sale (`explorador::disponible()`).
+- Pestañas:
+  - Cada una tiene su propio historial.
+  - Atajos: Ctrl+T abre, Ctrl+W cierra, Ctrl+Tab cambia y el clic del medio cierra.
+  - Se reordenan arrastrándolas.
+  - El botón maximizar muestra los diseños de ajuste de Windows 11.
+- Navegación: botones atrás, adelante, subir y recargar, atajos Alt+←/→/↑ y Retroceso, y los botones laterales del mouse.
+- Ruta y búsqueda:
+  - La ruta va por segmentos clicables.
+  - Para escribir la ruta: clic en el espacio libre, Ctrl+L o Alt+D. Acepta variables como %USERPROFILE%.
+  - Búsqueda en la carpeta con Ctrl+F o F3, que filtra mientras escribes.
+  - Escribir letras en la lista salta al primer nombre que empieza así.
+- Panel lateral: carpetas del usuario, unidades con su barra de espacio (en rojo sobre el 90 %) y la Papelera.
+- Lista en detalles (Nombre, Fecha, Tipo y Tamaño):
+  - Orden natural de Windows, con carpetas primero y orden por cualquier columna.
+  - Selección múltiple con Ctrl, Shift y Ctrl+A.
+  - Solo dibuja las filas visibles, con desplazamiento suave e íconos en caché.
+  - Lee la carpeta en un hilo aparte, así la ventana no se traba.
+- Operaciones:
+  - Copiar, cortar y pegar con el portapapeles de Windows, así funciona también con el Explorador de Windows.
+  - Duplicar (Ctrl+D), cambiar nombre en línea (F2) y nueva carpeta (Ctrl+Shift+N).
+  - Copiar ruta (Ctrl+Shift+C), propiedades, mostrar en el Explorador de Windows y calcular el tamaño de una carpeta a pedido.
+  - Copiar, mover y borrar usan IFileOperation de Windows: muestran el progreso con Cancelar, preguntan en los choques de nombre y se pueden deshacer.
+- Borrar: Supr manda a la papelera con confirmación. Shift+Supr borra para siempre con un aviso fuerte, y uno doble si son varias cosas o carpetas.
+- Errores claros: carpeta que ya no existe, sin permiso, unidad no lista, red inalcanzable, o nombre inválido o repetido.
+- Al volver a la ventana recarga la carpeta y conserva la selección.
+- Configuración nueva `[explorador]`: `predeterminado`, `densidad` (compacta, normal o comoda), `ocultos`, `extensiones` y `carpetas_primero`. Con `predeterminado = true`, las carpetas que abre Vantel se abren en este explorador.
+- Textos en los 8 idiomas.
+
+Pendiente de la Fase 1:
+- Doble panel.
+- Arrastrar y soltar.
+- Sacar una pestaña a otra ventana.
+- Vistas de íconos.
+- Página en Configurar.
+- Abrir las carpetas de todo Windows con Vantel.
+
+
 ### Código abierto y firma gratis con SignPath (2026-12-09)
 Motivo: Defender marcó el exe como "Trojan:Win32/Bearfoos.B!ml" y VirusTotal da 3/70 (Arctic Wolf, SecureAge, Skyhigh "ObfuscatedPoly"). Son falsos positivos por heurística: exe e instalador sin firma digital más instalador con datos comprimidos al final. La solución definitiva es firmar con Authenticode. Como no hay presupuesto para un certificado, Vantel pasa a código abierto para usar SignPath Foundation, que firma gratis proyectos open source.
 
