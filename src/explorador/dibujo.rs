@@ -197,6 +197,7 @@ pub(super) fn dibujar(e: &mut Ex) {
     }
     // La vista previa va encima de todo (necesita `e` mutable para guardar la miniatura).
     super::vista::dibujar(e, &dc, c.tinta, c.superficie, c.acento);
+    super::renombrado::dibujar(e, &dc, c.tinta, c.superficie, c.acento);
     unsafe {
         let _ = dc.EndDraw(None, None);
     }

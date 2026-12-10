@@ -282,20 +282,52 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
             cargar_visibles(true);
             LRESULT(0)
         }
+        comprimir::WM_ZIP => {
+            if let Some((texto, marcar)) = comprimir::resultado() {
+                if let Some(n) = marcar.as_ref().and_then(|m| m.file_name()).map(|n| n.to_string_lossy().to_string()) {
+                    con(|e| e.pest().reseleccionar = vec![n]);
+                }
+                avisar(texto, wp.0 != 0);
+            }
+            cargar_visibles(true);
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == TIMER_ANIM => {
             let _ = KillTimer(hwnd, TIMER_ANIM);
             pintar();
             LRESULT(0)
         }
         WM_TIMER if wp.0 == TIMER_CURSOR => {
+            // Avance de la compresion en la barra de avisos.
+            if let Some(a) = comprimir::avance() {
+                con(|e| e.aviso = Some((crate::i18n::fmt("Trabajando… {} % · Esc para cancelar", &[&((a * 100.0) as u32)]), Instant::now(), false)));
+            }
             let editando = con(|e| {
                 e.cursor_vis = !e.cursor_vis;
-                e.foco != Foco::Lista || e.aviso.as_ref().map(|a| a.1.elapsed().as_secs() < 7).unwrap_or(false)
+                e.foco != Foco::Lista || renombrado::abierto() || e.aviso.as_ref().map(|a| a.1.elapsed().as_secs() < 7).unwrap_or(false)
             })
             .unwrap_or(false);
             if editando {
                 pintar();
             }
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if renombrado::abierto() => {
+            let (x, y) = punto(lp);
+            renombrado::clic(x, y);
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL if renombrado::abierto() => {
+            renombrado::rueda(((wp.0 >> 16) & 0xFFFF) as i16 as f32 / 120.0);
+            LRESULT(0)
+        }
+        WM_LBUTTONUP | WM_RBUTTONUP | WM_RBUTTONDOWN | WM_MOUSEMOVE if renombrado::abierto() => LRESULT(0),
+        WM_CHAR if renombrado::abierto() => {
+            renombrado::caracter(wp.0 as u32);
+            LRESULT(0)
+        }
+        WM_KEYDOWN if renombrado::abierto() => {
+            renombrado::tecla(VIRTUAL_KEY(wp.0 as u16), tecla_abajo(VK_CONTROL), tecla_abajo(VK_SHIFT), hwnd);
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
@@ -682,6 +714,11 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                 VK_RETURN => abrir_seleccion(ctrl),
                 VK_BACK => historial(-1),
                 VK_F2 => empezar_renombrar(),
+                VK_Z if ctrl => {
+                    if !renombrado::deshacer() {
+                        avisar(crate::i18n::tr("No hay nada que deshacer."), false);
+                    }
+                }
                 VK_DELETE => borrar(shift),
                 VK_A if ctrl => seleccionar_todo(),
                 VK_C if ctrl && shift => {
@@ -697,6 +734,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                     ops::lanzar(h, Tipo::Duplicar, sel, None);
                 }
                 VK_N if ctrl && shift => crear_carpeta(),
+                VK_ESCAPE if comprimir::avance().is_some() => comprimir::cancelar(),
                 VK_ESCAPE => {
                     con(|e| e.pest().sel.clear());
                     pintar();

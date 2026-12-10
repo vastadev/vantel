@@ -16,7 +16,10 @@ pub mod arrastre;
 pub mod campo;
 pub mod datos;
 mod dibujo;
+pub mod comprimir;
+pub mod masivo;
 pub mod ops;
+mod renombrado;
 mod ventana;
 mod vista;
 
@@ -806,6 +809,11 @@ fn pegar() {
 }
 
 fn empezar_renombrar() {
+    // Con varios seleccionados, el panel de renombrado masivo.
+    if con(|e| e.pest_ref().sel.len() > 1).unwrap_or(false) {
+        renombrado::mostrar();
+        return;
+    }
     con(|e| {
         let Some(it) = e.pest_ref().item_foco().cloned() else { return };
         e.campo = Campo::sin_extension(&it.nombre, it.dir);
@@ -873,10 +881,12 @@ fn calcular_tamano(ruta: PathBuf) {
 
 /// Menu contextual de Windows con las acciones del explorador.
 fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
-    let Some((hwnd, varios, es_dir, hay_pegar, doble)) = con(|e| {
+    let Some((hwnd, varios, es_dir, hay_pegar, doble, comprimido)) = con(|e| {
         let p = e.pest_ref();
-        let es_dir = p.seleccionados().first().map(|r| r.is_dir()).unwrap_or(false);
-        (e.hwnd, p.sel.len() > 1, es_dir, ops::portapapeles_leer(e.hwnd).is_some(), e.derecha.is_some())
+        let sel = p.seleccionados();
+        let es_dir = sel.first().map(|r| r.is_dir()).unwrap_or(false);
+        let comprimido = sel.len() == 1 && comprimir::se_puede_extraer(&sel[0]);
+        (e.hwnd, p.sel.len() > 1, es_dir, ops::portapapeles_leer(e.hwnd).is_some(), e.derecha.is_some(), comprimido)
     }) else {
         return;
     };
@@ -900,11 +910,16 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
             item(4, tr("Copiar\tCtrl+C"), true);
             item(5, tr("Pegar\tCtrl+V"), hay_pegar);
             item(6, tr("Duplicar\tCtrl+D"), true);
-            item(7, tr("Cambiar nombre\tF2"), !varios);
+            item(7, if varios { tr("Renombrar varios…\tF2") } else { tr("Cambiar nombre\tF2") }, true);
             if doble {
                 item(17, tr("Copiar al otro panel\tShift+F5"), true);
                 item(18, tr("Mover al otro panel\tShift+F6"), true);
             }
+            sep();
+            if comprimido {
+                item(20, tr("Extraer aquí"), true);
+            }
+            item(19, tr("Comprimir en ZIP"), true);
             sep();
             item(8, tr("Copiar ruta"), true);
             if es_dir && !varios {
@@ -960,6 +975,22 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
             16 => cargar_actual(true),
             17 => al_otro_panel(false),
             18 => al_otro_panel(true),
+            19 => {
+                if comprimir::comprimir(hwnd, sel, dir) {
+                    avisar(crate::i18n::tr("Comprimiendo…"), false);
+                } else {
+                    avisar(crate::i18n::tr("Ya hay una compresión en curso."), true);
+                }
+            }
+            20 => {
+                if let Some(a) = sel.into_iter().next() {
+                    if comprimir::extraer(hwnd, a) {
+                        avisar(crate::i18n::tr("Extrayendo…"), false);
+                    } else {
+                        avisar(crate::i18n::tr("Ya hay una compresión en curso."), true);
+                    }
+                }
+            }
             _ => {}
         }
     }

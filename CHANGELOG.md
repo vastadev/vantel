@@ -2,6 +2,28 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Fase 3: renombrado masivo y compresión (2026-12-10)
+**Renombrado masivo** (`src/explorador/masivo.rs` la lógica, `renombrado.rs` el panel). Se abre con F2 cuando hay varios elementos seleccionados, o con "Renombrar varios…" en el menú.
+- El nombre nuevo sale de un patrón con marcas:
+  - `[N]` el nombre, `[N2-5]` letras 2 a 5, `[N-3]` las 3 últimas;
+  - `[E]` la extensión, `[P]` la carpeta;
+  - `[C]` o `[C:3]` un contador con dígitos fijos, con su número de inicio;
+  - `[A] [M] [D] [h] [m]` la fecha de modificación.
+- Después del patrón se aplican buscar y reemplazar (acepta `*` y `?`, con o sin distinguir mayúsculas) y el cambio de mayúsculas (minúsculas, MAYÚSCULAS, Tipo Título, Tipo oración; también con Ctrl+U).
+- La lista muestra en vivo el nombre anterior y el nuevo, con los problemas en rojo: nombre vacío, letras prohibidas, nombres reservados de Windows, repetidos en el lote o que ya existen en la carpeta. Mientras haya un problema no se aplica. F1 o "?" muestran la ayuda de las marcas.
+- Se renombra en dos pasos (primero a nombres temporales), así intercambiar nombres funciona. Ctrl+Z en la lista deshace el último renombrado.
+
+**Compresión** (`src/explorador/comprimir.rs`), en el menú del clic derecho:
+- "Comprimir en ZIP": junto a lo seleccionado, con el nombre del elemento o de la carpeta, sin pisar otro archivo (agrega " (2)"). Lo que ya viene comprimido (fotos, videos, otros ZIP, documentos de Office) se guarda sin recomprimir, que es más rápido. Conserva las fechas.
+- "Extraer aquí": extrae en una carpeta con el nombre del archivo. Si adentro hay una sola carpeta, la sube un nivel para no dejar carpetas dobles.
+  - **ZIP:** con la librería `zip`. Ningún archivo puede salir de la carpeta de destino (protege del "zip slip").
+  - **7z, RAR, tar, tar.gz, tar.bz2, tar.xz, cab, iso y otros:** con el `tar.exe` que trae Windows 10/11, llamado con su ruta completa en System32 y sin ventana de consola.
+- Corre en un hilo aparte, con el avance en la barra de avisos. Esc cancela y borra lo que quedó a medias. Al terminar avisa y marca el resultado en la lista.
+- **Dependencia nueva:** `zip` 2.x (solo Deflate, Rust puro, licencia MIT).
+
+**Pruebas:** 6 nuevas (patrones, comodines, mayúsculas, problemas, intercambio de nombres con deshacer, y comprimir y extraer). Pasan las 24. No probado a mano en la ventana: otra aplicación quedaba al frente.
+
+
 ### Fase 2, tercera parte: Vantel Notas (2026-12-10)
 Editor de texto liviano en `src/editor/`: `texto.rs` es el núcleo de edición, `archivo.rs` maneja codificaciones y la sesión, y `ventana.rs` la interfaz. La carpeta se llama `editor` porque `src/notas.rs` ya existía: son las notas rápidas de la barra, que no se tocaron.
 - Proceso propio: `vantel.exe --notas [archivo]`. Hay una sola ventana: si Notas ya está abierto, el archivo se abre como pestaña nueva en esa ventana (WM_COPYDATA).
