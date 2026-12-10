@@ -2811,8 +2811,10 @@ fn abrir_panel(barra: HWND, id: &str) {
         let oreja = if pegado { desplegables::OREJA * d } else { 0.0 };
         let separacion = if pegado { 0.0 } else { 6.0 };
         // Pegado: las orejas no pueden pasar por debajo de las puntas redondeadas de la barra.
-        let x = if pegado { limitar_pegado(a, &wr, x, w, oreja, d) } else { x };
-        let y = wr.top as f32 + (a.cfg.barra.margen_arriba + a.cfg.barra.alto) as f32 * d + separacion * d;
+        // La barra usa su propia escala (b.dpi): con la de los paneles (mas grande) el panel
+        // quedaba unos pixeles separado de la barra.
+        let x = if pegado { limitar_pegado(a, &wr, x, w, oreja, b.dpi) } else { x };
+        let y = wr.top as f32 + (a.cfg.barra.margen_arriba + a.cfg.barra.alto) as f32 * b.dpi + separacion * d;
         Some(((x - oreja) as i32, y as i32, (w + 2.0 * oreja) as i32, h as i32, d, m))
     })
     .flatten();
