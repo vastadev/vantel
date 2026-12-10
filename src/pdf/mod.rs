@@ -278,7 +278,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
                 ajuste: Ajuste::Ancho,
                 zoom: 1.0,
                 giro: 0,
-                oscuro: false,
+                oscuro: crate::config::cargar().pdf.oscuro,
                 lateral: false,
                 completa: None,
                 scroll: 0.0,
@@ -322,7 +322,7 @@ fn abrir(ruta: PathBuf, clave: String) {
     guardar_posicion();
     con(|v| {
         v.estado = Estado::Cargando;
-        v.ir_al_abrir = recordada(&ruta);
+        v.ir_al_abrir = if v.cfg.pdf.recordar { recordada(&ruta) } else { None };
         v.ruta = Some(ruta.clone());
         v.clave = clave.clone();
         v.tams.clear();
@@ -523,7 +523,7 @@ fn recibir() {
                     v.estado = Estado::Listo;
                     v.tams = tams;
                     v.titulo = titulo;
-                    v.lateral = v.lateral || (!indice.is_empty() && v.completa.is_none() && tam(v.hwnd).0 > 900.0 * v.dpi);
+                    v.lateral = v.lateral || (v.cfg.pdf.indice && !indice.is_empty() && v.completa.is_none() && tam(v.hwnd).0 > 900.0 * v.dpi);
                     v.indice = indice;
                     reajustar(v);
                     if let Some(p) = v.ir_al_abrir.take() {

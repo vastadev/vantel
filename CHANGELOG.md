@@ -2,6 +2,25 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Fase 5: asociaciones con Windows y ajustes completos (2026-12-10)
+
+**Asociaciones** (`src/asociaciones.rs`). Todo va en HKEY_CURRENT_USER, sin pedir administrador.
+- Vantel se registra como aplicación con dos tipos:
+  - **Vantel.Texto**, que abre en Vantel Notas: .txt, .log, .md, .ini, .json, .xml, .csv, .yaml, .toml, .srt y otros.
+  - **Vantel.PDF**, que abre en Vantel PDF.
+- Lo que se escribe en el registro: `RegisteredApplications`, `Capabilities`, `OpenWithProgids` de cada extensión y `Applications\vantel.exe`. Con eso aparece en «Abrir con», pero **no cambia la aplicación predeterminada**.
+- La predeterminada la elige la persona en el diálogo oficial de Windows (`SHOpenWithDialog`, con «Usar siempre») o en la página de Vantel dentro de Aplicaciones predeterminadas (`ms-settings:defaultapps`). Windows protege esa elección con un hash, y Vantel no la escribe por su cuenta.
+- **Carpetas:** se puede agregar «Abrir con el explorador de Vantel» al clic derecho de carpetas, unidades y fondo de carpeta. También hay una opción, apagada de fábrica, para que el doble clic en una carpeta abra el explorador de Vantel; Win+E y el escritorio siguen con el de Windows.
+- `vantel.exe --restaurar`, que el desinstalador ya ejecuta, ahora también borra todo lo anterior.
+
+**Configurar → Explorador:**
+- Sección nueva «Abrir archivos y carpetas con Vantel»: muestra qué aplicación abre hoy .txt, .md, .log, .json y .pdf, con un botón «Elegir…» por tipo.
+- Secciones nuevas «Vantel Notas» (letra, tamaño, ancho de tabulación, Tab con espacios) y «Vantel PDF» (abrir en oscuro, recordar la página, mostrar el índice al abrir).
+- `config.rs` suma `notas` y `pdf`, con valores por defecto iguales al comportamiento anterior.
+
+**Pruebas:** compila y pasan las 27. No se probó a mano porque otra aplicación quedaba al frente.
+
+
 ### Fase 4: búsqueda en todas partes, etiquetas, favoritos, recientes y frecuentes (2026-12-10)
 
 **Índice de búsqueda** (`src/explorador/indice.rs`)

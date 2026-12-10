@@ -40,7 +40,6 @@ const BUSCADOR: f32 = 44.0;
 const ESTADO: f32 = 28.0;
 const BOTON_VENTANA: f32 = 46.0;
 const FUENTE: &str = "Cascadia Mono";
-const TAM_BASE: f32 = 14.0;
 const SIMBOLOS: &str = "Segoe Fluent Icons";
 
 #[derive(Clone, PartialEq, Debug)]
@@ -135,13 +134,28 @@ impl App {
         x * self.dpi
     }
     fn tam_letra(&self) -> f32 {
-        self.px(TAM_BASE * self.zoom)
+        self.px(self.cfg.notas.tam.clamp(8.0, 40.0) * self.zoom)
     }
     fn alto_linea(&self) -> f32 {
         (self.tam_letra() * 1.5).round()
     }
     fn formato(&self) -> Option<IDWriteTextFormat> {
-        render::text_format(&self.gpu.dwrite, FUENTE, self.tam_letra(), false).ok()
+        render::text_format(&self.gpu.dwrite, self.fuente(), self.tam_letra(), false).ok()
+    }
+    fn fuente(&self) -> &str {
+        if self.cfg.notas.fuente.trim().is_empty() {
+            FUENTE
+        } else {
+            self.cfg.notas.fuente.trim()
+        }
+    }
+    /// Lo que escribe Tab (y la unidad de sangria).
+    fn unidad_tab(&self) -> String {
+        if self.cfg.notas.espacios {
+            " ".repeat(self.cfg.notas.tab.clamp(1, 16) as usize)
+        } else {
+            "\t".into()
+        }
     }
     fn siguiente_numero(&self) -> usize {
         (1..).find(|n| !self.docs.iter().any(|d| d.ruta.is_none() && d.numero == *n)).unwrap_or(1)
@@ -496,7 +510,7 @@ fn layout(a: &App, f: &IDWriteTextFormat, s: &str) -> Option<IDWriteTextLayout> 
         let _ = l.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         let _ = l.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         let _ = l.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-        let _ = l.SetIncrementalTabStop(a.tam_letra() * 0.6 * 4.0);
+        let _ = l.SetIncrementalTabStop(a.tam_letra() * 0.6 * a.cfg.notas.tab.clamp(1, 16) as f32);
         Some(l)
     }
 }
@@ -632,7 +646,7 @@ fn dibujar(a: &mut App) {
     let f_ui = render::text_format(&a.gpu.dwrite, &fuente_ui, px(12.5), false).ok();
     let f_sim = render::text_format(&a.gpu.dwrite, SIMBOLOS, px(10.0), false).ok();
     let f_txt = a.formato();
-    let f_num = render::text_format(&a.gpu.dwrite, FUENTE, a.tam_letra() * 0.85, false).ok();
+    let f_num = render::text_format(&a.gpu.dwrite, a.fuente(), a.tam_letra() * 0.85, false).ok();
     let sim = |dc: &ID2D1DeviceContext, ch: char, r: D2D_RECT_F, col: D2D1_COLOR_F| {
         if let Some(f) = f_sim.as_ref() {
             render::draw_text(dc, f, &ch.to_string(), r, col, DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -1702,9 +1716,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     con(|a| {
                         let multi = a.d().texto.seleccion().map(|(s0, s1)| s1.l > s0.l).unwrap_or(false);
                         if shift || multi {
-                            a.doc().texto.sangrar(shift, "    ");
+                            let u = if a.cfg.notas.espacios { a.unidad_tab() } else { " ".repeat(a.cfg.notas.tab.clamp(1, 16) as usize) };
+                            a.doc().texto.sangrar(shift, &u);
                         } else {
-                            a.doc().texto.escribir("\t");
+                            let u = a.unidad_tab();
+                            a.doc().texto.escribir(&u);
                         }
                     });
                     tras_cambio();

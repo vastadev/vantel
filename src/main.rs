@@ -38,6 +38,7 @@ mod notificaciones;
 mod bandeja;
 mod notas;
 mod editor;
+mod asociaciones;
 mod tema;
 mod anim;
 mod temperatura;
@@ -502,6 +503,7 @@ fn main() -> Result<()> {
     if std::env::args().any(|a| a == "--restaurar") {
         config::fijar_autoinicio(false);
         dock::restaurar_barra_windows();
+        asociaciones::quitar_todo();
         return Ok(());
     }
     // Sin argumentos especiales, este proceso es el guardian y la barra corre en un proceso hijo.

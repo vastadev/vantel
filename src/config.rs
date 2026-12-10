@@ -588,6 +588,44 @@ pub struct EstanteCfg {
 }
 
 /// Actualizaciones de programas (paquetes.rs). Se enciende con el widget "paquetes".
+/// Vantel Notas (el editor de texto).
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct NotasCfg {
+    /// Letra del texto ("" = Cascadia Mono).
+    pub fuente: String,
+    /// Tamano de la letra en puntos (al 100 % de zoom).
+    pub tam: f32,
+    /// Ancho de la tabulacion en espacios.
+    pub tab: u32,
+    /// Tab escribe espacios en vez de una tabulacion.
+    pub espacios: bool,
+}
+
+impl Default for NotasCfg {
+    fn default() -> Self {
+        Self { fuente: String::new(), tam: 14.0, tab: 4, espacios: false }
+    }
+}
+
+/// Vantel PDF.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct PdfCfg {
+    /// Abrir los documentos en modo oscuro.
+    pub oscuro: bool,
+    /// Volver a la pagina en que se quedo cada archivo.
+    pub recordar: bool,
+    /// Mostrar el indice al abrir si el documento lo trae.
+    pub indice: bool,
+}
+
+impl Default for PdfCfg {
+    fn default() -> Self {
+        Self { oscuro: false, recordar: true, indice: true }
+    }
+}
+
 /// Explorador de archivos de Vantel (Windows 11).
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
@@ -775,6 +813,10 @@ pub struct Config {
     pub estante: EstanteCfg,
     pub paquetes: Paquetes,
     pub explorador: Explorador,
+    #[serde(default)]
+    pub notas: NotasCfg,
+    #[serde(default)]
+    pub pdf: PdfCfg,
     pub google: Google,
     pub animacion: Animacion,
     pub notificaciones: Notificaciones,
@@ -1546,7 +1588,7 @@ pub fn fabrica() -> &'static Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let mut c = Self { version: 0, idioma: String::new(), barra: Barra::default(), reloj: Reloj::default(), iconos: Iconos::default(), energia: Energia::default(), clima: Clima::default(), cuenta: Cuenta::default(), multimedia: Multimedia::default(), visualizador: Visualizador::default(), ventana: Ventana::default(), inicio: Inicio::default(), alarmas: Alarmas::default(), portapapeles: Portapapeles::default(), estante: EstanteCfg::default(), paquetes: Paquetes::default(), explorador: Explorador::default(), google: Google::default(), animacion: Animacion::default(), notificaciones: Notificaciones::default(), widgets: Vec::new(), fondos: Fondos::default(), barra_tareas: BarraTareas::default() };
+        let mut c = Self { version: 0, idioma: String::new(), barra: Barra::default(), reloj: Reloj::default(), iconos: Iconos::default(), energia: Energia::default(), clima: Clima::default(), cuenta: Cuenta::default(), multimedia: Multimedia::default(), visualizador: Visualizador::default(), ventana: Ventana::default(), inicio: Inicio::default(), alarmas: Alarmas::default(), portapapeles: Portapapeles::default(), estante: EstanteCfg::default(), paquetes: Paquetes::default(), explorador: Explorador::default(), notas: NotasCfg::default(), pdf: PdfCfg::default(), google: Google::default(), animacion: Animacion::default(), notificaciones: Notificaciones::default(), widgets: Vec::new(), fondos: Fondos::default(), barra_tareas: BarraTareas::default() };
         c.normalizar();
         c
     }

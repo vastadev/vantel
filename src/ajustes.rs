@@ -2563,6 +2563,60 @@ impl Ajustes {
         if ui.button(crate::i18n::tr("Borrar el historial")).clicked() {
             crate::explorador::biblioteca::olvidar_usos();
         }
+
+        // ---- Asociaciones con Windows ----
+        subtitulo(ui, crate::i18n::tr("ABRIR ARCHIVOS Y CARPETAS CON VANTEL"));
+        ui.label(RichText::new(crate::i18n::tr("Windows deja que la aplicación predeterminada la elijas tú en su propio diálogo; Vantel solo se ofrece como opción.")).color(tenue()));
+        ui.add_space(4.0);
+        let mut reg = crate::asociaciones::registrado();
+        if fila(ui, crate::i18n::tr("Ofrecer Vantel en «Abrir con»"), crate::i18n::tr("Vantel Notas para archivos de texto (.txt, .md, .log, .json…) y Vantel PDF para .pdf aparecen al elegir con qué abrir un archivo."), |ui| interruptor(ui, &mut reg)) {
+            if reg {
+                crate::asociaciones::registrar();
+            } else {
+                crate::asociaciones::quitar_tipos();
+            }
+        }
+        for (ext, nombre) in [("txt", "Archivos de texto (.txt)"), ("md", "Markdown (.md)"), ("log", "Registros (.log)"), ("json", "JSON (.json)"), ("pdf", "Documentos PDF (.pdf)")] {
+            let actual = crate::asociaciones::quien_abre(ext);
+            fila(ui, crate::i18n::tr(nombre), &crate::i18n::fmt("Hoy se abren con: {}", &[&actual]), |ui| {
+                if ui.button(crate::i18n::tr("Elegir…")).clicked() {
+                    crate::asociaciones::elegir_predeterminada(ext);
+                }
+                false
+            });
+        }
+        if ui.button(crate::i18n::tr("Abrir Vantel en Aplicaciones predeterminadas de Windows")).clicked() {
+            crate::asociaciones::abrir_pagina_windows();
+        }
+        ui.add_space(6.0);
+        let mut menu = crate::asociaciones::menu_carpetas();
+        if fila(ui, crate::i18n::tr("«Abrir con el explorador de Vantel» en las carpetas"), crate::i18n::tr("Agrega la opción al clic derecho de carpetas, unidades y el fondo de cada carpeta en el Explorador de Windows."), |ui| interruptor(ui, &mut menu)) {
+            crate::asociaciones::fijar_menu_carpetas(menu);
+        }
+        let mut pred = crate::asociaciones::carpetas_predeterminadas();
+        if fila(ui, crate::i18n::tr("Doble clic en una carpeta abre Vantel"), crate::i18n::tr("En el Explorador de Windows, abrir una carpeta la muestra en el explorador de Vantel. Win+E y el escritorio siguen con el de Windows. Se deshace al apagarlo o al desinstalar."), |ui| interruptor(ui, &mut pred)) {
+            crate::asociaciones::fijar_carpetas_predeterminadas(pred);
+        }
+
+        // ---- Vantel Notas ----
+        subtitulo(ui, crate::i18n::tr("VANTEL NOTAS"));
+        if ui.button(crate::i18n::tr("Abrir Vantel Notas")).clicked() {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new(exe).arg("--notas").spawn();
+            }
+        }
+        let n = &mut self.cfg.notas;
+        c |= fila(ui, crate::i18n::tr("Letra"), crate::i18n::tr("Nombre de la fuente del texto. Vacío usa Cascadia Mono."), |ui| ui.add(egui::TextEdit::singleline(&mut n.fuente).hint_text("Cascadia Mono").desired_width(200.0)).changed());
+        c |= fila(ui, crate::i18n::tr("Tamaño de la letra"), crate::i18n::tr("En puntos, con el zoom al 100 %."), |ui| ui.add(egui::Slider::new(&mut n.tam, 9.0..=28.0).step_by(1.0)).changed());
+        c |= fila(ui, crate::i18n::tr("Ancho de la tabulación"), crate::i18n::tr("Cuántos espacios ocupa una tabulación."), |ui| ui.add(egui::Slider::new(&mut n.tab, 2..=8)).changed());
+        c |= fila(ui, crate::i18n::tr("Tab escribe espacios"), crate::i18n::tr("La tecla Tab pone espacios en vez de una tabulación."), |ui| interruptor(ui, &mut n.espacios));
+
+        // ---- Vantel PDF ----
+        subtitulo(ui, crate::i18n::tr("VANTEL PDF"));
+        let p = &mut self.cfg.pdf;
+        c |= fila(ui, crate::i18n::tr("Abrir en modo oscuro"), crate::i18n::tr("Los documentos se abren con colores invertidos para leer de noche (Ctrl+D lo cambia)."), |ui| interruptor(ui, &mut p.oscuro));
+        c |= fila(ui, crate::i18n::tr("Recordar la página"), crate::i18n::tr("Cada documento vuelve a la página en que lo dejaste."), |ui| interruptor(ui, &mut p.recordar));
+        c |= fila(ui, crate::i18n::tr("Mostrar el índice al abrir"), crate::i18n::tr("Si el documento trae índice y la ventana es ancha, se abre el panel lateral."), |ui| interruptor(ui, &mut p.indice));
         c
     }
 
