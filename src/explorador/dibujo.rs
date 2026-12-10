@@ -194,6 +194,10 @@ pub(super) fn dibujar(e: &mut Ex) {
             caja(&dc, rect(a.right + px(DIVISION) / 2.0 - px(0.5), a.top + px(8.0), a.right + px(DIVISION) / 2.0 + px(0.5), a.bottom - px(8.0)), 0.0, con_a(c.tinta, 0.10));
         }
         estado(e, &dc, &fs, &c, wf, hf);
+    }
+    // La vista previa va encima de todo (necesita `e` mutable para guardar la miniatura).
+    super::vista::dibujar(e, &dc, c.tinta, c.superficie, c.acento);
+    unsafe {
         let _ = dc.EndDraw(None, None);
     }
     if let Some(s) = e.surface.as_ref() {

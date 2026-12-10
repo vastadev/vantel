@@ -18,6 +18,7 @@ pub mod datos;
 mod dibujo;
 pub mod ops;
 mod ventana;
+mod vista;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -231,6 +232,8 @@ pub(crate) struct Ex {
     salto: (String, Instant),
     tam_carpetas: HashMap<PathBuf, u64>,
     calculando: HashSet<PathBuf>,
+    /// Vista previa rapida abierta (Espacio).
+    previa: Option<vista::Previa>,
 }
 
 impl Ex {
@@ -405,6 +408,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
                 salto: (String::new(), Instant::now()),
                 tam_carpetas: HashMap::new(),
                 calculando: HashSet::new(),
+                previa: None,
             })
         });
         // Fuerza el recalculo del marco (sin barra de titulo del sistema).

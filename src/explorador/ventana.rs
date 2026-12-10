@@ -349,6 +349,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
             }
             LRESULT(0)
         }
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if vista::abierta() => {
+            vista::cerrar();
+            LRESULT(0)
+        }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             let (x, y) = punto(lp);
             let _ = SetFocus(hwnd);
@@ -485,6 +489,11 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
             let foco = con(|e| e.foco.clone()).unwrap_or(Foco::Lista);
             match foco {
                 Foco::Lista => {
+                    // El espacio de la vista previa no cuenta como letra (salvo en medio de un nombre).
+                    let escribiendo = con(|e| !e.salto.0.is_empty() && e.salto.1.elapsed().as_millis() <= 900).unwrap_or(false);
+                    if c == 32 && !escribiendo {
+                        return LRESULT(0);
+                    }
                     if let Some(ch) = char::from_u32(c).filter(|ch| !ch.is_control()) {
                         saltar(ch);
                     }
@@ -522,6 +531,13 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
         }
         WM_KEYDOWN => {
             let vk = VIRTUAL_KEY(wp.0 as u16);
+            // Con la vista previa abierta, las teclas son suyas.
+            if vista::abierta() {
+                if !vista::tecla(vk) {
+                    vista::cerrar();
+                }
+                return LRESULT(0);
+            }
             let ctrl = tecla_abajo(VK_CONTROL);
             let shift = tecla_abajo(VK_SHIFT);
             let foco = con(|e| e.foco.clone()).unwrap_or(Foco::Lista);
@@ -648,6 +664,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                 VK_NEXT => mover_foco(100, shift, ctrl),
                 VK_HOME => mover_foco(i32::MIN, shift, ctrl),
                 VK_END => mover_foco(i32::MAX, shift, ctrl),
+                // Espacio (sin letras escritas antes) abre la vista previa.
+                VK_SPACE if !ctrl && con(|e| e.salto.0.is_empty() || e.salto.1.elapsed().as_millis() > 900).unwrap_or(true) => {
+                    vista::mostrar();
+                }
                 VK_SPACE if ctrl => {
                     con(|e| {
                         let p = e.pest();

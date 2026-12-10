@@ -1,6 +1,10 @@
 //! Tablas de traduccion de Vantel 1.0.0 (generadas desde i18n-app\tr\*.tsv). Cada par es
 //! (frase en espanol del codigo, traduccion). Lo que falta cae al espanol.
 pub static EN: &[(&str, &str)] = &[
+    ("Espacio cierra · Enter abre · flechas: siguiente", "Space closes · Enter opens · arrows: next"),
+    ("(archivo vacío)", "(empty file)"),
+    ("No hay vista previa para este archivo.", "No preview for this file."),
+    ("Carpeta con {} elementos", "Folder with {} items"),
     ("Fecha", "Date"),
     ("Abre el doble panel para copiar o mover al otro lado.", "Open dual pane to copy or move to the other side."),
     ("Copiar al otro panel\tShift+F5", "Copy to other pane\tShift+F5"),
@@ -1181,6 +1185,10 @@ pub static EN: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "If you turn this off, what you left on the shelf is still there next time."),
 ];
 pub static PT: &[(&str, &str)] = &[
+    ("Espacio cierra · Enter abre · flechas: siguiente", "Espaço fecha · Enter abre · setas: próximo"),
+    ("(archivo vacío)", "(arquivo vazio)"),
+    ("No hay vista previa para este archivo.", "Não há pré-visualização para este arquivo."),
+    ("Carpeta con {} elementos", "Pasta com {} itens"),
     ("Fecha", "Data"),
     ("Abre el doble panel para copiar o mover al otro lado.", "Abra o painel duplo para copiar ou mover para o outro lado."),
     ("Copiar al otro panel\tShift+F5", "Copiar para o outro painel\tShift+F5"),
@@ -2361,6 +2369,10 @@ pub static PT: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Se desativar, o que você deixou na prateleira continua lá na próxima vez."),
 ];
 pub static ZH: &[(&str, &str)] = &[
+    ("Espacio cierra · Enter abre · flechas: siguiente", "空格关闭 · Enter 打开 · 方向键：下一个"),
+    ("(archivo vacío)", "（空文件）"),
+    ("No hay vista previa para este archivo.", "此文件没有预览。"),
+    ("Carpeta con {} elementos", "包含 {} 个项目的文件夹"),
     ("Fecha", "日期"),
     ("Abre el doble panel para copiar o mover al otro lado.", "打开双窗格即可复制或移动到另一侧。"),
     ("Copiar al otro panel\tShift+F5", "复制到另一窗格\tShift+F5"),
@@ -3541,6 +3553,10 @@ pub static ZH: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "关闭此项后，下次打开时拖放架里的东西仍在。"),
 ];
 pub static RU: &[(&str, &str)] = &[
+    ("Espacio cierra · Enter abre · flechas: siguiente", "Пробел — закрыть · Enter — открыть · стрелки — дальше"),
+    ("(archivo vacío)", "(пустой файл)"),
+    ("No hay vista previa para este archivo.", "Для этого файла нет предпросмотра."),
+    ("Carpeta con {} elementos", "Папка, элементов: {}"),
     ("Fecha", "Дата"),
     ("Abre el doble panel para copiar o mover al otro lado.", "Откройте двойную панель, чтобы копировать или перемещать на другую сторону."),
     ("Copiar al otro panel\tShift+F5", "Копировать на другую панель\tShift+F5"),
@@ -4721,6 +4737,10 @@ pub static RU: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Если выключить, оставленное на полке сохранится до следующего раза."),
 ];
 pub static DE: &[(&str, &str)] = &[
+    ("Espacio cierra · Enter abre · flechas: siguiente", "Leertaste schließt · Enter öffnet · Pfeile: weiter"),
+    ("(archivo vacío)", "(leere Datei)"),
+    ("No hay vista previa para este archivo.", "Für diese Datei gibt es keine Vorschau."),
+    ("Carpeta con {} elementos", "Ordner mit {} Elementen"),
     ("Fecha", "Datum"),
     ("Abre el doble panel para copiar o mover al otro lado.", "Öffnen Sie die Doppelansicht, um auf die andere Seite zu kopieren oder zu verschieben."),
     ("Copiar al otro panel\tShift+F5", "In anderen Bereich kopieren\tUmschalt+F5"),
@@ -5901,6 +5921,10 @@ pub static DE: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Wenn du das ausschaltest, bleibt der Inhalt der Ablage bis zum nächsten Mal erhalten."),
 ];
 pub static FR: &[(&str, &str)] = &[
+    ("Espacio cierra · Enter abre · flechas: siguiente", "Espace ferme · Entrée ouvre · flèches : suivant"),
+    ("(archivo vacío)", "(fichier vide)"),
+    ("No hay vista previa para este archivo.", "Aucun aperçu pour ce fichier."),
+    ("Carpeta con {} elementos", "Dossier contenant {} éléments"),
     ("Fecha", "Date"),
     ("Abre el doble panel para copiar o mover al otro lado.", "Ouvrez le double volet pour copier ou déplacer vers l’autre côté."),
     ("Copiar al otro panel\tShift+F5", "Copier vers l’autre volet\tMaj+F5"),
@@ -7081,6 +7105,10 @@ pub static FR: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Si vous le désactivez, ce que vous avez laissé sur l’étagère y sera encore la prochaine fois."),
 ];
 pub static JA: &[(&str, &str)] = &[
+    ("Espacio cierra · Enter abre · flechas: siguiente", "Space で閉じる · Enter で開く · 矢印で次へ"),
+    ("(archivo vacío)", "（空のファイル）"),
+    ("No hay vista previa para este archivo.", "このファイルのプレビューはありません。"),
+    ("Carpeta con {} elementos", "{} 個の項目があるフォルダー"),
     ("Fecha", "日付"),
     ("Abre el doble panel para copiar o mover al otro lado.", "デュアル ペインを開くと反対側へコピーまたは移動できます。"),
     ("Copiar al otro panel\tShift+F5", "反対側にコピー\tShift+F5"),

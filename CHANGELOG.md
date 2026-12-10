@@ -2,6 +2,18 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Fase 2, primera parte: vista previa con Espacio (2026-12-10)
+Nuevo `src/explorador/vista.rs`.
+- Espacio abre sobre el explorador una tarjeta con el contenido del elemento que tiene el foco, al estilo Quick Look.
+  - Las flechas pasan al anterior o siguiente sin cerrarla, Inicio y Fin van al primero y al último, Enter lo abre, y Espacio, Esc o un clic la cierran.
+- Texto y código (por extensión o porque el archivo no tiene bytes nulos): las primeras 400 líneas en letra monoespaciada, con número de línea. Entiende UTF-8, UTF-16 con BOM y Latin-1.
+- Fotos, videos, PDF y documentos: la miniatura grande que da Windows, así que entiende los mismos formatos que el Explorador. Nunca agranda más del doble, para que los íconos chicos no se vean borrosos.
+- Carpetas: cuántos elementos tienen.
+- La cabecera muestra el nombre, el tipo, el tamaño y la fecha, más una ayuda de teclas.
+- Escribir un nombre con espacios para saltar en la lista sigue funcionando: el espacio solo abre la vista previa si no estabas escribiendo.
+- Probado: vista previa de Cargo.toml, de un PNG, y pasar entre archivos con las flechas.
+
+
 ### Vantel Explorador — Fase 1, segunda tanda (2026-12-10)
 El módulo se dividió en `mod.rs` (estado y acciones), `dibujo.rs` (lo que se pinta), `ventana.rs` (mouse y teclado) y `arrastre.rs` (arrastrar y soltar).
 - Doble panel: dos carpetas lado a lado, cada una con su historial.
