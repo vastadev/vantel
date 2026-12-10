@@ -2,8 +2,43 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Código abierto y firma gratis con SignPath (2026-12-09)
+Motivo: Defender marcó el exe como "Trojan:Win32/Bearfoos.B!ml" y VirusTotal da 3/70 (Arctic Wolf, SecureAge, Skyhigh "ObfuscatedPoly"). Son falsos positivos por heurística: exe e instalador sin firma digital más instalador con datos comprimidos al final. La solución definitiva es firmar con Authenticode. Como no hay presupuesto para un certificado, Vantel pasa a código abierto para usar SignPath Foundation, que firma gratis proyectos open source.
+
+Hecho en el código:
+- Licencia: `LICENSE` ahora es GNU GPL v3.0 (texto oficial). `Cargo.toml` usa `license = "GPL-3.0-or-later"`. README, README.es y CONTRIBUTING actualizados. Nuevo `MARCA.md`: el nombre y los logos de Vantel no los cubre la GPL (las versiones modificadas deben usar otro nombre y logo).
+- `build.rs` genera el recurso del exe con el ícono y los datos de versión (empresa capataz.cl, producto Vantel, versión tomada de Cargo.toml, copyright). Se borró `vantel.rc`. SignPath y los antivirus revisan estos datos.
+- `.github/workflows/release.yml` ("Release firmada"): pruebas, compilación, firma del exe en SignPath, instalador Inno Setup con el exe firmado, firma del instalador y artefacto final `vantel-firmado`. Se corre a mano o con un tag `vX.Y.Z`.
+- `.signpath/artifact-configurations/exe.xml` e `instalador.xml`: configuraciones que hay que copiar en SignPath con esos mismos nombres (slugs `exe` e `instalador`).
+- Actualizador: Chocolatey ya no se actualiza con un PowerShell oculto. Ahora usa ShellExecuteEx "runas" directo. Scoop se llama como `scoop.cmd` sin `cmd /c`. Era el patrón que más se parecía a malware.
+
+Pendiente (lo hace el autor; otra IA no puede hacerlo por él):
+1. Hacer público el repositorio `vastadev/vantel` en GitHub si no lo está. SignPath exige repo público y compilación en GitHub Actions; no firma lo compilado en un PC.
+2. Postular en https://signpath.org (programa "SignPath Foundation" para OSS) con el repo. Lo revisan a mano: la licencia OSI, que el proyecto esté activo, README claro y releases publicadas. Ayuda tener mencionado en el README que la firma la da SignPath (ya está).
+3. Cuando aprueben, en SignPath: crear el proyecto `vantel`, conectar el repositorio de GitHub como origen confiable, crear las configuraciones de artefacto `exe` e `instalador` con el contenido de `.signpath/artifact-configurations/`, usar las políticas `test-signing` y `release-signing`, y crear un usuario CI con su token.
+4. En GitHub (Settings > Secrets and variables > Actions):
+   - Secretos: `SIGNPATH_API_TOKEN`, `VANTEL_GOOGLE_ID` y `VANTEL_GOOGLE_SECRETO`. Los de Google son los que hoy se ponen al compilar en el PC; sin ellos, Google no funciona en la versión compilada.
+   - Variables: `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG=vantel` y `SIGNPATH_POLICY_SLUG`. Usar `test-signing` para probar y `release-signing` para publicar.
+5. Publicar una versión: subir la versión en `Cargo.toml` y `installer/vantel.iss`, hacer el tag `vX.Y.Z` y esperar el workflow. Después bajar el artefacto `vantel-firmado`, correr `python installer\firmar-release.py X.Y.Z Vantel-Setup.exe` en el PC del autor para generar el `.sig` del actualizador (la clave privada Ed25519 nunca va a GitHub) y adjuntar `Vantel-Setup.exe` y `Vantel-Setup.exe.sig` al release.
+6. Mientras llega la aprobación, reportar el falso positivo con el instalador actual:
+   - Microsoft: portal de envío de archivos de Defender (WDSI), opción "Incorrectly detected".
+   - Arctic Wolf, SecureAge y Skyhigh (Trellix): formulario de falso positivo de cada uno.
+   
+   Hash del instalador reportado: `e7d18d7208301fafb20b47a0b5753713b5efe3b4c28cf32b0512f7f03a14f336`.
+7. Aunque la firma es nueva, SmartScreen puede seguir avisando hasta que el certificado junte reputación con descargas. Es normal y baja con el tiempo.
+
+Notas para quien siga:
+- No volver a lanzar PowerShell ni consolas ocultas desde Vantel. Para pedir administrador usar ShellExecuteEx "runas".
+- No usar UPX ni empaquetadores sobre el exe.
+- No subir la clave privada del actualizador a GitHub.
+- El workflow usa `--locked`: `Cargo.lock` debe estar al día en el commit.
+
+
 ### Actualizador de programas (nuevo)
 - Nuevo widget "Actualizar programas": revisa si tus programas tienen versión nueva con winget, Scoop y Chocolatey (las fuentes que no estén instaladas se saltan solas).
+- 2026-12-09: el actualizador ahora también revisa paquetes de Python instalados con pip (antes no aparecían, por ejemplo pypdf). Se puede apagar en Configurar › Actualizador.
+- 2026-12-09: Alt+Espacio abre al instante el buscador y lanzador de Vantel (el mismo de la tecla Windows, con tus apps más usadas arriba). Si otra app ya usa ese atajo, queda anotado en el registro.
+- 2026-12-09: para evitar falsos positivos de antivirus, Chocolatey ya no se actualiza con un PowerShell oculto: Vantel pide el permiso de administrador directo a Windows. Scoop se ejecuta sin pasar por cmd.
 - Se activa y desactiva desde Configurar > Actualizador. Apagado no revisa nada ni consume.
 - Se elige cada cuánto revisar (1 h a 1 semana, o solo cuando lo pidas), si avisar en la barra y si actualizar solo.
 - En el panel se marca qué actualizar, se ve el avance de cada programa (en cola, instalando, listo, error con su motivo) y se puede ignorar un programa. Los ignorados se pueden volver a ofrecer desde Configurar.
