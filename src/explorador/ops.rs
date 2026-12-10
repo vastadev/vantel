@@ -140,6 +140,14 @@ pub fn nueva_carpeta(dir: &Path) -> Result<PathBuf, String> {
 
 /// Abre un archivo con su programa (o un programa directamente).
 pub fn abrir(ruta: &Path) {
+    // Los PDF se abren en Vantel PDF (otro proceso) si el motor esta instalado.
+    if ruta.extension().map(|e| e.eq_ignore_ascii_case("pdf")).unwrap_or(false) && crate::pdf::pdfium::disponible() {
+        if let Ok(exe) = std::env::current_exe() {
+            if std::process::Command::new(exe).arg("--pdf").arg(ruta).spawn().is_ok() {
+                return;
+            }
+        }
+    }
     unsafe {
         ShellExecuteW(None, w!("open"), &HSTRING::from(ruta.as_os_str()), None, None, SW_SHOWNORMAL);
     }

@@ -1,0 +1,349 @@
+//! Enlace minimo con PDFium (el motor de PDF de Chrome), cargado en tiempo de ejecucion.
+//!
+//! `pdfium.dll` va junto a `vantel.exe` y se carga con su ruta completa (nunca se busca en el
+//! PATH ni en la carpeta actual, para que no se pueda colar otro DLL). Si falta, solo el visor
+//! de PDF queda sin funcionar y lo avisa; el resto de Vantel no lo nota.
+//!
+//! PDFium no es seguro entre hilos: todo lo que lo usa pasa por un candado global (`usar`).
+
+use std::ffi::c_void;
+use std::sync::{Mutex, OnceLock};
+
+use windows::core::{HSTRING, PCSTR};
+use windows::Win32::Foundation::HMODULE;
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_WITH_ALTERED_SEARCH_PATH};
+
+pub type Doc = *mut c_void;
+pub type Pagina = *mut c_void;
+pub type Mapa = *mut c_void;
+pub type TextoPag = *mut c_void;
+pub type Busqueda = *mut c_void;
+pub type Marcador = *mut c_void;
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct Tam {
+    pub w: f32,
+    pub h: f32,
+}
+
+/// Errores de FPDF_GetLastError.
+pub const ERR_CLAVE: u32 = 4;
+
+/// Banderas de dibujo.
+pub const ANOTACIONES: i32 = 0x01;
+pub const TEXTO_LCD: i32 = 0x02;
+
+#[allow(non_snake_case)]
+pub struct Lib {
+    _dll: HMODULE,
+    pub InitLibrary: unsafe extern "C" fn(),
+    pub GetLastError: unsafe extern "C" fn() -> u32,
+    pub LoadMemDocument64: unsafe extern "C" fn(*const c_void, usize, *const i8) -> Doc,
+    pub CloseDocument: unsafe extern "C" fn(Doc),
+    pub GetPageCount: unsafe extern "C" fn(Doc) -> i32,
+    pub GetPageSizeByIndexF: unsafe extern "C" fn(Doc, i32, *mut Tam) -> i32,
+    pub LoadPage: unsafe extern "C" fn(Doc, i32) -> Pagina,
+    pub ClosePage: unsafe extern "C" fn(Pagina),
+    pub BitmapCreate: unsafe extern "C" fn(i32, i32, i32) -> Mapa,
+    pub BitmapFillRect: unsafe extern "C" fn(Mapa, i32, i32, i32, i32, u32),
+    pub BitmapGetBuffer: unsafe extern "C" fn(Mapa) -> *mut u8,
+    pub BitmapGetStride: unsafe extern "C" fn(Mapa) -> i32,
+    pub BitmapDestroy: unsafe extern "C" fn(Mapa),
+    pub RenderPageBitmap: unsafe extern "C" fn(Mapa, Pagina, i32, i32, i32, i32, i32, i32),
+    pub TextLoadPage: unsafe extern "C" fn(Pagina) -> TextoPag,
+    pub TextClosePage: unsafe extern "C" fn(TextoPag),
+    pub TextFindStart: unsafe extern "C" fn(TextoPag, *const u16, u32, i32) -> Busqueda,
+    pub TextFindNext: unsafe extern "C" fn(Busqueda) -> i32,
+    pub TextGetSchResultIndex: unsafe extern "C" fn(Busqueda) -> i32,
+    pub TextGetSchCount: unsafe extern "C" fn(Busqueda) -> i32,
+    pub TextFindClose: unsafe extern "C" fn(Busqueda),
+    pub TextCountRects: unsafe extern "C" fn(TextoPag, i32, i32) -> i32,
+    pub TextGetRect: unsafe extern "C" fn(TextoPag, i32, *mut f64, *mut f64, *mut f64, *mut f64) -> i32,
+    pub BookmarkGetFirstChild: unsafe extern "C" fn(Doc, Marcador) -> Marcador,
+    pub BookmarkGetNextSibling: unsafe extern "C" fn(Doc, Marcador) -> Marcador,
+    pub BookmarkGetTitle: unsafe extern "C" fn(Marcador, *mut c_void, u32) -> u32,
+    pub BookmarkGetDest: unsafe extern "C" fn(Doc, Marcador) -> *mut c_void,
+    pub BookmarkGetAction: unsafe extern "C" fn(Marcador) -> *mut c_void,
+    pub ActionGetDest: unsafe extern "C" fn(Doc, *mut c_void) -> *mut c_void,
+    pub DestGetDestPageIndex: unsafe extern "C" fn(Doc, *mut c_void) -> i32,
+    pub GetMetaText: unsafe extern "C" fn(Doc, *const i8, *mut c_void, u32) -> u32,
+}
+
+// Los punteros de funcion y el modulo se pueden compartir: el uso real pasa por el candado.
+unsafe impl Send for Lib {}
+unsafe impl Sync for Lib {}
+
+fn cargar() -> Option<Lib> {
+    let exe = std::env::current_exe().ok()?;
+    let ruta = exe.parent()?.join("pdfium.dll");
+    if !ruta.is_file() {
+        crate::config::log(&format!("PDF: no esta {}", ruta.display()));
+        return None;
+    }
+    unsafe {
+        let dll = LoadLibraryExW(&HSTRING::from(ruta.as_os_str()), None, LOAD_WITH_ALTERED_SEARCH_PATH).ok()?;
+        macro_rules! f {
+            ($n:literal) => {{
+                let p = GetProcAddress(dll, PCSTR(concat!($n, "\0").as_ptr()));
+                match p {
+                    Some(p) => std::mem::transmute::<unsafe extern "system" fn() -> isize, _>(p),
+                    None => {
+                        crate::config::log(concat!("PDF: falta la funcion ", $n));
+                        return None;
+                    }
+                }
+            }};
+        }
+        let lib = Lib {
+            _dll: dll,
+            InitLibrary: f!("FPDF_InitLibrary"),
+            GetLastError: f!("FPDF_GetLastError"),
+            LoadMemDocument64: f!("FPDF_LoadMemDocument64"),
+            CloseDocument: f!("FPDF_CloseDocument"),
+            GetPageCount: f!("FPDF_GetPageCount"),
+            GetPageSizeByIndexF: f!("FPDF_GetPageSizeByIndexF"),
+            LoadPage: f!("FPDF_LoadPage"),
+            ClosePage: f!("FPDF_ClosePage"),
+            BitmapCreate: f!("FPDFBitmap_Create"),
+            BitmapFillRect: f!("FPDFBitmap_FillRect"),
+            BitmapGetBuffer: f!("FPDFBitmap_GetBuffer"),
+            BitmapGetStride: f!("FPDFBitmap_GetStride"),
+            BitmapDestroy: f!("FPDFBitmap_Destroy"),
+            RenderPageBitmap: f!("FPDF_RenderPageBitmap"),
+            TextLoadPage: f!("FPDFText_LoadPage"),
+            TextClosePage: f!("FPDFText_ClosePage"),
+            TextFindStart: f!("FPDFText_FindStart"),
+            TextFindNext: f!("FPDFText_FindNext"),
+            TextGetSchResultIndex: f!("FPDFText_GetSchResultIndex"),
+            TextGetSchCount: f!("FPDFText_GetSchCount"),
+            TextFindClose: f!("FPDFText_FindClose"),
+            TextCountRects: f!("FPDFText_CountRects"),
+            TextGetRect: f!("FPDFText_GetRect"),
+            BookmarkGetFirstChild: f!("FPDFBookmark_GetFirstChild"),
+            BookmarkGetNextSibling: f!("FPDFBookmark_GetNextSibling"),
+            BookmarkGetTitle: f!("FPDFBookmark_GetTitle"),
+            BookmarkGetDest: f!("FPDFBookmark_GetDest"),
+            BookmarkGetAction: f!("FPDFBookmark_GetAction"),
+            ActionGetDest: f!("FPDFAction_GetDest"),
+            DestGetDestPageIndex: f!("FPDFDest_GetDestPageIndex"),
+            GetMetaText: f!("FPDF_GetMetaText"),
+        };
+        (lib.InitLibrary)();
+        Some(lib)
+    }
+}
+
+fn lib() -> Option<&'static Lib> {
+    static L: OnceLock<Option<Lib>> = OnceLock::new();
+    L.get_or_init(cargar).as_ref()
+}
+
+/// Ejecuta `f` con PDFium, de a un hilo por vez. None si PDFium no esta.
+pub fn usar<R>(f: impl FnOnce(&Lib) -> R) -> Option<R> {
+    static CANDADO: Mutex<()> = Mutex::new(());
+    let l = lib()?;
+    let _g = CANDADO.lock().unwrap_or_else(|e| e.into_inner());
+    Some(f(l))
+}
+
+pub fn disponible() -> bool {
+    lib().is_some()
+}
+
+/// Documento abierto. Guarda los bytes del archivo: PDFium los lee mientras el documento vive.
+pub struct Documento {
+    pub doc: Doc,
+    _bytes: Vec<u8>,
+}
+
+unsafe impl Send for Documento {}
+
+#[derive(Debug, PartialEq)]
+pub enum ErrorAbrir {
+    SinMotor,
+    Archivo(String),
+    Clave,
+    Danado,
+}
+
+impl Documento {
+    pub fn abrir(ruta: &std::path::Path, clave: &str) -> Result<Self, ErrorAbrir> {
+        let bytes = std::fs::read(ruta).map_err(|e| ErrorAbrir::Archivo(e.to_string()))?;
+        let c = std::ffi::CString::new(clave).unwrap_or_default();
+        usar(|l| unsafe {
+            let doc = (l.LoadMemDocument64)(bytes.as_ptr() as *const c_void, bytes.len(), if clave.is_empty() { std::ptr::null() } else { c.as_ptr() });
+            if doc.is_null() {
+                return Err(if (l.GetLastError)() == ERR_CLAVE { ErrorAbrir::Clave } else { ErrorAbrir::Danado });
+            }
+            Ok(doc)
+        })
+        .unwrap_or(Err(ErrorAbrir::SinMotor))
+        .map(|doc| Documento { doc, _bytes: bytes })
+    }
+
+    /// Tamano de cada pagina en puntos (1/72 de pulgada).
+    pub fn tamanos(&self) -> Vec<Tam> {
+        usar(|l| unsafe {
+            let n = (l.GetPageCount)(self.doc).max(0);
+            (0..n)
+                .map(|i| {
+                    let mut t = Tam::default();
+                    if (l.GetPageSizeByIndexF)(self.doc, i, &mut t) == 0 || t.w <= 0.0 || t.h <= 0.0 {
+                        t = Tam { w: 612.0, h: 792.0 };
+                    }
+                    t
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// Dibuja una pagina a `w` x `h` pixeles (BGRA, opaco) con giro 0-3 (cuartos de vuelta).
+    pub fn dibujar(&self, pagina: i32, w: i32, h: i32, giro: i32, oscuro: bool) -> Option<Vec<u8>> {
+        if w <= 0 || h <= 0 || (w as i64) * (h as i64) > 80_000_000 {
+            return None;
+        }
+        usar(|l| unsafe {
+            let p = (l.LoadPage)(self.doc, pagina);
+            if p.is_null() {
+                return None;
+            }
+            let m = (l.BitmapCreate)(w, h, 1);
+            if m.is_null() {
+                (l.ClosePage)(p);
+                return None;
+            }
+            (l.BitmapFillRect)(m, 0, 0, w, h, 0xFFFF_FFFF);
+            (l.RenderPageBitmap)(m, p, 0, 0, w, h, giro, ANOTACIONES | TEXTO_LCD);
+            let paso = (l.BitmapGetStride)(m) as usize;
+            let buf = (l.BitmapGetBuffer)(m);
+            let mut v = vec![0u8; w as usize * h as usize * 4];
+            for y in 0..h as usize {
+                let src = std::slice::from_raw_parts(buf.add(y * paso), w as usize * 4);
+                v[y * w as usize * 4..(y + 1) * w as usize * 4].copy_from_slice(src);
+            }
+            (l.BitmapDestroy)(m);
+            (l.ClosePage)(p);
+            for px in v.chunks_exact_mut(4) {
+                if oscuro {
+                    // Modo oscuro: se invierte el brillo y se calienta un poco el negro para cansar menos la vista.
+                    px[0] = 255 - px[0];
+                    px[1] = 255 - px[1];
+                    px[2] = 255 - px[2];
+                    px[0] = (px[0] as u16 * 225 / 255 + 22) as u8;
+                    px[1] = (px[1] as u16 * 225 / 255 + 24) as u8;
+                    px[2] = (px[2] as u16 * 225 / 255 + 27) as u8;
+                }
+                px[3] = 255;
+            }
+            Some(v)
+        })
+        .flatten()
+    }
+
+    /// Busca `texto` en una pagina. Devuelve, por cada coincidencia, sus rectangulos en
+    /// coordenadas de la pagina sin girar y normalizadas (0..1, origen arriba a la izquierda).
+    pub fn buscar(&self, pagina: i32, texto: &str, tam: Tam) -> Vec<Vec<[f32; 4]>> {
+        let q: Vec<u16> = texto.encode_utf16().chain(Some(0)).collect();
+        usar(|l| unsafe {
+            let mut res = Vec::new();
+            let p = (l.LoadPage)(self.doc, pagina);
+            if p.is_null() {
+                return res;
+            }
+            let tp = (l.TextLoadPage)(p);
+            if !tp.is_null() {
+                let b = (l.TextFindStart)(tp, q.as_ptr(), 0, 0);
+                if !b.is_null() {
+                    while (l.TextFindNext)(b) != 0 && res.len() < 2000 {
+                        let i = (l.TextGetSchResultIndex)(b);
+                        let n = (l.TextGetSchCount)(b);
+                        let nr = (l.TextCountRects)(tp, i, n);
+                        let mut rs = Vec::new();
+                        for k in 0..nr.max(0) {
+                            let (mut a, mut t, mut r, mut bo) = (0.0, 0.0, 0.0, 0.0);
+                            if (l.TextGetRect)(tp, k, &mut a, &mut t, &mut r, &mut bo) != 0 {
+                                rs.push([a as f32 / tam.w, 1.0 - t as f32 / tam.h, r as f32 / tam.w, 1.0 - bo as f32 / tam.h]);
+                            }
+                        }
+                        if !rs.is_empty() {
+                            res.push(rs);
+                        }
+                    }
+                    (l.TextFindClose)(b);
+                }
+                (l.TextClosePage)(tp);
+            }
+            (l.ClosePage)(p);
+            res
+        })
+        .unwrap_or_default()
+    }
+
+    /// Indice (marcadores) aplanado: (nivel, titulo, pagina).
+    pub fn indice(&self) -> Vec<(usize, String, i32)> {
+        usar(|l| unsafe {
+            let mut v = Vec::new();
+            fn recorrer(l: &Lib, doc: Doc, padre: Marcador, nivel: usize, v: &mut Vec<(usize, String, i32)>) {
+                unsafe {
+                    let mut m = (l.BookmarkGetFirstChild)(doc, padre);
+                    let mut vistos = 0;
+                    while !m.is_null() && v.len() < 5000 && vistos < 5000 {
+                        vistos += 1;
+                        let n = (l.BookmarkGetTitle)(m, std::ptr::null_mut(), 0);
+                        let mut buf = vec![0u16; (n as usize / 2).max(1)];
+                        (l.BookmarkGetTitle)(m, buf.as_mut_ptr() as *mut c_void, n);
+                        let titulo = String::from_utf16_lossy(&buf).trim_end_matches('\0').trim().to_string();
+                        let mut dest = (l.BookmarkGetDest)(doc, m);
+                        if dest.is_null() {
+                            let a = (l.BookmarkGetAction)(m);
+                            if !a.is_null() {
+                                dest = (l.ActionGetDest)(doc, a);
+                            }
+                        }
+                        let pag = if dest.is_null() { -1 } else { (l.DestGetDestPageIndex)(doc, dest) };
+                        v.push((nivel, titulo, pag));
+                        if nivel < 12 {
+                            recorrer(l, doc, m, nivel + 1, v);
+                        }
+                        m = (l.BookmarkGetNextSibling)(doc, m);
+                    }
+                }
+            }
+            recorrer(l, self.doc, std::ptr::null_mut(), 0, &mut v);
+            v
+        })
+        .unwrap_or_default()
+    }
+
+    pub fn titulo(&self) -> String {
+        usar(|l| unsafe {
+            let k = b"Title\0";
+            let n = (l.GetMetaText)(self.doc, k.as_ptr() as *const i8, std::ptr::null_mut(), 0);
+            if n <= 2 {
+                return String::new();
+            }
+            let mut buf = vec![0u16; n as usize / 2];
+            (l.GetMetaText)(self.doc, k.as_ptr() as *const i8, buf.as_mut_ptr() as *mut c_void, n);
+            String::from_utf16_lossy(&buf).trim_end_matches('\0').trim().to_string()
+        })
+        .unwrap_or_default()
+    }
+}
+
+impl Drop for Documento {
+    fn drop(&mut self) {
+        let d = self.doc;
+        usar(|l| unsafe { (l.CloseDocument)(d) });
+    }
+}
+
+/// Primera pagina de un PDF como imagen BGRA de hasta `lado` pixeles (para la vista previa).
+pub fn primera_pagina(ruta: &std::path::Path, lado: i32) -> Option<(i32, i32, Vec<u8>)> {
+    let d = Documento::abrir(ruta, "").ok()?;
+    let t = *d.tamanos().first()?;
+    let k = lado as f32 / t.w.max(t.h);
+    let (w, h) = ((t.w * k).round() as i32, (t.h * k).round() as i32);
+    d.dibujar(0, w, h, 0, false).map(|v| (w, h, v))
+}

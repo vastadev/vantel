@@ -9,3 +9,6 @@ client_secret*.json
 vantel-claves/
 *.antes
 .env.*
+
+# PDFium: el binario lo baja el CI (version y SHA-256 fijos), no va en git.
+vendor/pdfium/*.dll

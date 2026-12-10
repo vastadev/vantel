@@ -63,6 +63,19 @@ jobs:
           wait-for-completion: true
           output-artifact-directory: firmado/exe
 
+      # PDFium (motor de Vantel PDF): version fija y SHA-256 comprobado, nunca "la ultima".
+      - name: Bajar PDFium
+        shell: pwsh
+        run: |
+          $url = "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8206/pdfium-win-x64.tgz"
+          $esperado = "6b24b1d1247e2471ef90042546ec8500bffc3d6948b03c367bc148e87dd45489"
+          New-Item -ItemType Directory -Force pdfium-bajado | Out-Null
+          Invoke-WebRequest $url -OutFile pdfium-bajado\pdfium.tgz
+          $hash = (Get-FileHash pdfium-bajado\pdfium.tgz -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $esperado) { Write-Error "SHA-256 de PDFium no coincide: $hash"; exit 1 }
+          tar -xzf pdfium-bajado\pdfium.tgz -C pdfium-bajado bin/pdfium.dll
+          Copy-Item pdfium-bajado\bin\pdfium.dll vendor\pdfium\pdfium.dll
+
       - name: Instalar Inno Setup
         run: choco install innosetup -y --no-progress
 

@@ -24,6 +24,7 @@ mod fondos;
 mod fondo_vivo;
 mod lanzador;
 mod explorador;
+mod pdf;
 mod buscador;
 mod escritorios;
 mod estante;
@@ -514,6 +515,11 @@ fn main() -> Result<()> {
     if let Some(i) = std::env::args().position(|a| a == "--explorador") {
         let ruta = std::env::args().nth(i + 1).map(std::path::PathBuf::from);
         explorador::ejecutar(ruta);
+        return Ok(());
+    }
+    if let Some(i) = std::env::args().position(|a| a == "--pdf") {
+        let ruta = std::env::args().nth(i + 1).map(std::path::PathBuf::from);
+        pdf::ejecutar(ruta);
         return Ok(());
     }
     if std::env::args().any(|a| a == "--configurar") {

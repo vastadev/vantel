@@ -509,3 +509,20 @@ pub fn pincel_hype(dc: &windows::Win32::Graphics::Direct2D::ID2D1DeviceContext, 
         rt.CreateLinearGradientBrush(&props, None, &col).ok()
     }
 }
+
+/// Imagen BGRA opaca en memoria (por ejemplo, una pagina de PDF) a mapa de bits de Direct2D.
+pub fn bitmap_bgra(dc: &ID2D1DeviceContext, w: u32, h: u32, datos: &[u8]) -> Option<ID2D1Bitmap1> {
+    if w == 0 || h == 0 || datos.len() < (w * h * 4) as usize {
+        return None;
+    }
+    unsafe {
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+            colorContext: std::mem::ManuallyDrop::new(None),
+        };
+        dc.CreateBitmap(D2D_SIZE_U { width: w, height: h }, Some(datos.as_ptr() as *const _), w * 4, &props).ok()
+    }
+}

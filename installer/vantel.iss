@@ -58,6 +58,9 @@ Name: "autoact"; Description: "{cm:TareaAutoAct}"; GroupDescription: "{cm:GrupoA
 
 [Files]
 Source: "{#ExeOrigen}"; DestDir: "{app}"; Flags: ignoreversion
+; Motor de Vantel PDF (PDFium, licencia BSD) y sus licencias. El CI lo baja con version y SHA-256 fijos.
+Source: "..\vendor\pdfium\pdfium.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\vendor\pdfium\LICENCIAS-PDFIUM.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; Si la casilla de actualizaciones automaticas viene desmarcada, la app parte con ellas apagadas.
 Source: "flags\sin-autoact.txt"; DestDir: "{app}"; DestName: "sin-actualizaciones-auto"; Flags: ignoreversion; Check: not WizardIsTaskSelected('autoact')
 

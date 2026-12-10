@@ -163,7 +163,16 @@ pub(super) fn dibujar(e: &mut Ex, dc: &ID2D1DeviceContext, tinta: D2D1_COLOR_F, 
     // Miniatura grande la primera vez.
     if matches!(p.contenido, Contenido::Imagen) && p.imagen.is_none() {
         let lado = (wf.max(hf) as i32).clamp(512, 1600);
-        p.imagen = Some(datos::miniatura(dc, &p.ruta, lado));
+        // PDF: la primera pagina de verdad con PDFium (nitida); si no, la miniatura de Windows.
+        let pdf = p.item.ext.eq_ignore_ascii_case("pdf");
+        let propia = if pdf {
+            crate::pdf::pdfium::primera_pagina(&p.ruta, (hf * 0.8) as i32).and_then(|(w, h, datos)| {
+                crate::render::bitmap_bgra(dc, w as u32, h as u32, &datos).map(|bm| (bm, rect(0.0, 0.0, w as f32, h as f32)))
+            })
+        } else {
+            None
+        };
+        p.imagen = Some(propia.or_else(|| datos::miniatura(dc, &p.ruta, lado)));
     }
     let fuente = if e.cfg.barra.fuente.trim().is_empty() { "Segoe UI Variable Text".to_string() } else { e.cfg.barra.fuente.clone() };
     let f_tit = render::text_format(&e.gpu.dwrite, &fuente, px(14.0), true).ok();

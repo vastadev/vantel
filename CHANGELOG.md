@@ -2,6 +2,38 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Fase 2, segunda parte: Vantel PDF (2026-12-10)
+Visor de PDF propio en `src/pdf/` (`mod.rs` ventana, `motor.rs` hilo del motor, `pdfium.rs` enlace con PDFium). Corre en su propio proceso: `vantel.exe --pdf [archivo]`.
+- **Motor: PDFium** (el de Chrome), binario de `bblanchon/pdfium-binaries`, versión 161.0.8206 (tag `chromium/8206`), SHA-256 del paquete `6b24b1d1247e2471ef90042546ec8500bffc3d6948b03c367bc148e87dd45489`.
+  - Se carga en tiempo de ejecución, solo con la ruta completa junto a `vantel.exe` (nunca desde el PATH). Si falta, solo el visor avisa; el resto de Vantel no lo nota.
+  - Todo el uso de PDFium pasa por un candado, porque no es seguro entre hilos.
+  - El PDF se lee a memoria, así el archivo no queda bloqueado mientras está abierto.
+- **El DLL no va en git** (`vendor/pdfium/*.dll` está en `.gitignore`). En git quedan `vendor/pdfium/VERSION` y `LICENCIAS-PDFIUM.txt` (PDFium es BSD-3; trae también licencias MIT, Apache, zlib y FreeType, todas compatibles con GPL-3.0).
+  - El workflow `release.yml` tiene un paso nuevo, "Bajar PDFium": baja esa versión exacta, comprueba el SHA-256 y lo copia a `vendor/pdfium/`.
+  - `installer/vantel.iss` instala `pdfium.dll` y `LICENCIAS-PDFIUM.txt` junto a `vantel.exe`. Vantel se actualiza con el instalador completo, así que el DLL llega también a quien actualiza.
+  - Para compilar en local: copiar `vendor/pdfium/pdfium.dll` a `target/release/`.
+  - Pendiente: firmar también `pdfium.dll` en SignPath. Hoy solo se firma el exe; hay que sumar el DLL a la configuración de artefactos.
+- Las páginas las dibuja un hilo aparte. Primero la página que se está mirando y después las vecinas; los pedidos de un zoom viejo se descartan. Mientras llega la versión nítida, se muestra la anterior escalada, y solo se guardan en memoria las páginas cercanas.
+- Lectura al estilo Sumatra:
+  - Desplazamiento continuo y suave; arrastrar con el mouse mueve la página (mano).
+  - Zoom por pasos (Ctrl+rueda, Ctrl+más y menos, Ctrl+0 tamaño real), ajustar al ancho (Ctrl+2) o a la página (Ctrl+1), y girar la vista (Ctrl+Shift+más y menos).
+  - Ir a una página con Ctrl+G o con clic en "n / N"; Inicio, Fin, Re Pág, Av Pág y Espacio.
+- Índice del documento (marcadores) en un panel lateral (Ctrl+B o F9). Marca la sección actual y lleva a la página con un clic. Se abre solo si el PDF trae índice y la ventana es ancha.
+- Búsqueda (Ctrl+F):
+  - Resalta todas las coincidencias y marca más la actual, con contador "3 / 17".
+  - Enter o F3 pasa a la siguiente y Shift+Enter a la anterior.
+  - Busca página por página entre dibujo y dibujo, así nunca traba la ventana.
+- Modo oscuro para leer de noche (Ctrl+D): invierte el brillo con un negro algo cálido.
+- Pantalla completa para presentar (F11): página entera sobre negro; las flechas pasan de página y Esc sale.
+- PDF con contraseña: la pide en la misma ventana y la muestra con puntos.
+- Abrir con Ctrl+O o arrastrando un PDF a la ventana. Menú con clic derecho, con las acciones más "Mostrar en la carpeta" y "Copiar ruta".
+- Recuerda en qué página quedó cada archivo (`pdf_posiciones.json`, últimos 300).
+- En el explorador de Vantel, los PDF se abren en Vantel PDF y la vista previa con Espacio muestra la primera página real con PDFium.
+- Probado a mano con un PDF de 8 páginas con índice: abrir, índice, búsqueda con resaltado, modo oscuro e ir a la página 8.
+- No probado a mano: la vista previa de un PDF en el explorador y abrirlo desde ahí (Chrome tapaba la ventana).
+- Pendiente para una próxima tanda: seleccionar y copiar texto, enlaces dentro del PDF, imprimir, miniaturas de páginas y las herramientas de `lopdf` (unir, separar y rotar páginas).
+
+
 ### Fase 2, primera parte: vista previa con Espacio (2026-12-10)
 Nuevo `src/explorador/vista.rs`.
 - Espacio abre sobre el explorador una tarjeta con el contenido del elemento que tiene el foco, al estilo Quick Look.
