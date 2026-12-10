@@ -2,6 +2,43 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Fase 2, tercera parte: Vantel Notas (2026-12-10)
+Editor de texto liviano en `src/editor/`: `texto.rs` es el núcleo de edición, `archivo.rs` maneja codificaciones y la sesión, y `ventana.rs` la interfaz. La carpeta se llama `editor` porque `src/notas.rs` ya existía: son las notas rápidas de la barra, que no se tocaron.
+- Proceso propio: `vantel.exe --notas [archivo]`. Hay una sola ventana: si Notas ya está abierto, el archivo se abre como pestaña nueva en esa ventana (WM_COPYDATA).
+- Pestañas:
+  - Ctrl+N nueva, Ctrl+W cierra y Ctrl+Tab pasa a la siguiente; el clic del medio cierra una pestaña.
+  - Un punto marca las pestañas con cambios sin guardar.
+  - Al cerrar una pestaña con cambios, pregunta si guardarlos.
+- Sesión al estilo del Bloc de notas de Windows 11:
+  - Al cerrar la ventana no pregunta nada: guarda las pestañas, el texto sin guardar y la posición del cursor (`notas_sesion.json`), y todo vuelve al abrir.
+  - La sesión también se guarda sola cada 20 segundos.
+- Edición:
+  - Números de línea y cursor con el color de acento.
+  - Selección con mouse y Shift; doble clic selecciona una palabra y triple clic la línea.
+  - Ctrl+flechas por palabra, Ctrl+Retroceso borra una palabra, Inicio inteligente.
+  - Enter conserva la sangría; Tab y Shift+Tab sangran varias líneas.
+  - Ctrl+D duplica la línea.
+  - Copiar o cortar sin selección toma la línea entera.
+  - Deshacer y rehacer agrupan lo que se escribe seguido.
+  - Zoom con Ctrl+rueda o Ctrl+más y menos.
+  - F5 inserta la fecha y la hora.
+  - Menú con clic derecho.
+- Buscar (Ctrl+F) y reemplazar (Ctrl+H):
+  - Las coincidencias quedan resaltadas y se puede distinguir mayúsculas.
+  - Enter y F3 pasan a la siguiente, Ctrl+Enter reemplaza todo, e "Ir a la línea" va con Ctrl+G.
+- Archivos:
+  - Detecta UTF-8, UTF-8 con BOM, UTF-16 LE/BE y ANSI, y el fin de línea (CRLF o LF), y guarda igual que venía.
+  - La codificación y el fin de línea se cambian con un clic en la barra de estado.
+  - Si el texto ya no cabe en ANSI, guarda en UTF-8 y avisa.
+  - Guarda primero en un archivo temporal y después lo cambia por el original: un corte de luz nunca deja el archivo a medias.
+  - Abre archivos de hasta 64 MB y rechaza los binarios.
+  - También se abren arrastrando archivos a la ventana.
+- En el explorador de Vantel, los `.txt` y `.log` se abren en Vantel Notas.
+- 8 pruebas nuevas: edición, deshacer, acentos, sangría, búsqueda y codificaciones.
+- Probado a mano: abrir un archivo con acentos y tabulaciones. No probado a mano el resto (otra ventana tapaba la de Notas).
+- Pendiente: ajuste de línea, resaltado de sintaxis, avisar si el archivo cambió afuera, e imprimir.
+
+
 ### Fase 2, segunda parte: Vantel PDF (2026-12-10)
 Visor de PDF propio en `src/pdf/` (`mod.rs` ventana, `motor.rs` hilo del motor, `pdfium.rs` enlace con PDFium). Corre en su propio proceso: `vantel.exe --pdf [archivo]`.
 - **Motor: PDFium** (el de Chrome), binario de `bblanchon/pdfium-binaries`, versión 161.0.8206 (tag `chromium/8206`), SHA-256 del paquete `6b24b1d1247e2471ef90042546ec8500bffc3d6948b03c367bc148e87dd45489`.

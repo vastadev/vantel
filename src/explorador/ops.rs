@@ -140,6 +140,14 @@ pub fn nueva_carpeta(dir: &Path) -> Result<PathBuf, String> {
 
 /// Abre un archivo con su programa (o un programa directamente).
 pub fn abrir(ruta: &Path) {
+    // Las notas de texto (.txt, .log) se abren en Vantel Notas.
+    if ruta.extension().map(|e| e.eq_ignore_ascii_case("txt") || e.eq_ignore_ascii_case("log")).unwrap_or(false) {
+        if let Ok(exe) = std::env::current_exe() {
+            if std::process::Command::new(exe).arg("--notas").arg(ruta).spawn().is_ok() {
+                return;
+            }
+        }
+    }
     // Los PDF se abren en Vantel PDF (otro proceso) si el motor esta instalado.
     if ruta.extension().map(|e| e.eq_ignore_ascii_case("pdf")).unwrap_or(false) && crate::pdf::pdfium::disponible() {
         if let Ok(exe) = std::env::current_exe() {

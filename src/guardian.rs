@@ -28,7 +28,7 @@ const VENTANA: Duration = Duration::from_secs(90);
 /// True si este proceso debe hacer de guardian (y por lo tanto no abrir la barra).
 pub fn corresponde() -> bool {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    !args.iter().any(|a| a == "--hijo" || a == "--configurar" || a == "--explorador" || a == "--pdf" || a == "--sin-guardian")
+    !args.iter().any(|a| a == "--hijo" || a == "--configurar" || a == "--explorador" || a == "--pdf" || a == "--notas" || a == "--sin-guardian")
 }
 
 /// Vigila la barra hasta que se cierre bien. Devuelve cuando el guardian ya no tiene nada que hacer.

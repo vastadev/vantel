@@ -37,6 +37,7 @@ mod media;
 mod notificaciones;
 mod bandeja;
 mod notas;
+mod editor;
 mod tema;
 mod anim;
 mod temperatura;
@@ -515,6 +516,11 @@ fn main() -> Result<()> {
     if let Some(i) = std::env::args().position(|a| a == "--explorador") {
         let ruta = std::env::args().nth(i + 1).map(std::path::PathBuf::from);
         explorador::ejecutar(ruta);
+        return Ok(());
+    }
+    if let Some(i) = std::env::args().position(|a| a == "--notas") {
+        let ruta = std::env::args().nth(i + 1).map(std::path::PathBuf::from);
+        editor::ejecutar(ruta);
         return Ok(());
     }
     if let Some(i) = std::env::args().position(|a| a == "--pdf") {
