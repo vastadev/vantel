@@ -17,7 +17,7 @@ Gratis y con el código a la vista.
 
 ![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-30363D?style=flat-square)
 ![Hecho en Rust](https://img.shields.io/badge/Rust-30363D?style=flat-square&logo=rust&logoColor=white)
-![Licencia: código visible](https://img.shields.io/badge/Licencia-C%C3%B3digo%20visible-30363D?style=flat-square)
+![Licencia: GPL v3](https://img.shields.io/badge/Licencia-GPL%20v3-30363D?style=flat-square)
 [![Última versión](https://img.shields.io/github/v/release/vastadev/vantel?style=flat-square&color=2EDE96&labelColor=0A110F)](https://github.com/vastadev/vantel/releases/latest)
 
 [Sitio](https://vantel.capataz.cl) &nbsp;·&nbsp; [Versiones](https://github.com/vastadev/vantel/releases) &nbsp;·&nbsp; [Apoyar el proyecto](https://vantel.capataz.cl/#apoyar) &nbsp;·&nbsp; [Discord](https://discord.gg/8QFywycv9D) &nbsp;·&nbsp; [Read in English](README.md)
@@ -87,14 +87,8 @@ Issues y pull requests son bienvenidos. Lee [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licencia
 
-**Vantel no es open source.** El código se publica para que puedas leerlo y auditarlo, bajo la [Licencia de Código Visible de Vantel](LICENSE).
+Vantel es software libre bajo la [GNU GPL v3.0 o posterior](LICENSE): puedes usarlo, estudiarlo, compartirlo y modificarlo, y cualquier versión que distribuyas también debe ser GPL con su código fuente.
 
-| | |
-|---|---|
-| ✅ | Usar gratis los instaladores oficiales, en casa o en el trabajo. |
-| ✅ | Leer y revisar el código; compilarlo localmente para verificarlo o para contribuir. |
-| ✅ | Enviar issues y pull requests. |
-| ❌ | Modificarlo para crear otras versiones, redistribuirlo o reutilizarlo en otros proyectos. |
-| ❌ | Usar el nombre o el logo de Vantel. |
+El nombre "Vantel" y sus logos no están cubiertos por la licencia: si publicas una versión modificada, usa otro nombre y logo (ver [MARCA.md](MARCA.md)). Los íconos incluidos mantienen sus propias licencias (ver `assets/iconos/licencias`).
 
-Para permisos especiales: hola@capataz.cl. Los íconos incluidos mantienen sus propias licencias (ver `assets/iconos/licencias`).
+Las versiones oficiales se compilan en GitHub Actions y las firma gratis [SignPath Foundation](https://signpath.org).

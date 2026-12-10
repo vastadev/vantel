@@ -17,7 +17,7 @@ Free, with the source code in plain sight.
 
 ![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-30363D?style=flat-square)
 ![Written in Rust](https://img.shields.io/badge/Rust-30363D?style=flat-square&logo=rust&logoColor=white)
-![License: source available](https://img.shields.io/badge/License-Source%20available-30363D?style=flat-square)
+![License: GPL v3](https://img.shields.io/badge/License-GPL%20v3-30363D?style=flat-square)
 [![Latest release](https://img.shields.io/github/v/release/vastadev/vantel?style=flat-square&color=2EDE96&labelColor=0A110F)](https://github.com/vastadev/vantel/releases/latest)
 
 [Website](https://vantel.capataz.cl) &nbsp;·&nbsp; [Releases](https://github.com/vastadev/vantel/releases) &nbsp;·&nbsp; [Support the project](https://vantel.capataz.cl/#apoyar) &nbsp;·&nbsp; [Discord](https://discord.gg/8QFywycv9D) &nbsp;·&nbsp; [Leer en español](README.es.md)
@@ -87,14 +87,8 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-**Vantel is not open source.** The code is published so you can read and audit it, under the [Vantel Source-Available License](LICENSE).
+Vantel is free software under the [GNU GPL v3.0 or later](LICENSE): you can use, study, share and modify it, and any version you distribute must also be GPL with its source code.
 
-| | |
-|---|---|
-| ✅ | Use the official installers for free, at home or at work. |
-| ✅ | Read and review the code; build it locally to verify it or to contribute. |
-| ✅ | Send issues and pull requests. |
-| ❌ | Modify it to create other versions, redistribute it or reuse it in other projects. |
-| ❌ | Use the Vantel name or logo. |
+The name "Vantel" and its logos are not covered by the license: if you publish a modified version, give it another name and logo (see [MARCA.md](MARCA.md)). The bundled icons keep their own licenses (see `assets/iconos/licencias`).
 
-For special permissions: hola@capataz.cl. The bundled icons keep their own licenses (see `assets/iconos/licencias`).
+Official releases are built on GitHub Actions and code-signed for free by [SignPath Foundation](https://signpath.org).

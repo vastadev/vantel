@@ -13,7 +13,7 @@
 4. Abre el pull request explicando qué cambia y cómo lo probaste (capturas si es visual).
 
 ## Compilar
-Solo para verificar el código o preparar una contribución (ver [LICENSE](LICENSE)). Requiere Rust estable (MSVC) en Windows.
+Requiere Rust estable (MSVC) en Windows.
 
 ```powershell
 cargo build --release
@@ -37,4 +37,4 @@ Sin esas variables, Vantel funciona igual y cada quien puede poner sus credencia
 - Widgets nuevos (`config::CATALOGO`).
 
 ## Licencia
-Al enviar un aporte confirmas que es obra tuya y le otorgas a capataz.cl una licencia perpetua e irrevocable para usarlo, modificarlo y distribuirlo como parte de Vantel (ver el punto 3 de [LICENSE](LICENSE)).
+Al enviar un aporte aceptas que se publique bajo la misma licencia del proyecto, GPL-3.0-or-later (ver [LICENSE](LICENSE)).

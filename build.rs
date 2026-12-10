@@ -1,4 +1,47 @@
 fn main() {
-    // Incrusta el icono en el exe: barra de tareas, Explorador y accesos directos.
-    embed_resource::compile("vantel.rc", embed_resource::NONE);
+    // Incrusta el icono y los datos de version en el exe (barra de tareas, Explorador, accesos
+    // directos y Propiedades > Detalles). Los antivirus y SignPath revisan estos datos: un exe sin
+    // empresa ni producto se ve sospechoso.
+    let ver = std::env::var("CARGO_PKG_VERSION").unwrap();
+    let mut n: Vec<u32> = ver.split(|c: char| !c.is_ascii_digit()).filter_map(|p| p.parse().ok()).take(3).collect();
+    n.resize(3, 0);
+    let raiz = std::env::var("CARGO_MANIFEST_DIR").unwrap().replace('\\', "\\\\");
+    let rc = format!(
+        r#"#include <winver.h>
+1 ICON DISCARDABLE "{raiz}\\assets\\logo\\vantel.ico"
+1 VERSIONINFO
+FILEVERSION {a},{b},{c},0
+PRODUCTVERSION {a},{b},{c},0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "capataz.cl"
+      VALUE "FileDescription", "Vantel"
+      VALUE "FileVersion", "{ver}"
+      VALUE "InternalName", "vantel"
+      VALUE "LegalCopyright", "Copyright (c) 2026 capataz.cl. GPL-3.0-or-later."
+      VALUE "OriginalFilename", "vantel.exe"
+      VALUE "ProductName", "Vantel"
+      VALUE "ProductVersion", "{ver}"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+"#,
+        a = n[0],
+        b = n[1],
+        c = n[2]
+    );
+    let ruta = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("vantel.rc");
+    std::fs::write(&ruta, rc).unwrap();
+    println!("cargo:rerun-if-changed=assets/logo/vantel.ico");
+    println!("cargo:rerun-if-changed=build.rs");
+    embed_resource::compile(&ruta, embed_resource::NONE);
 }

@@ -2,7 +2,7 @@
 name = "vantel"
 version = "1.0.12"
 edition = "2021"
-license-file = "LICENSE"
+license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]

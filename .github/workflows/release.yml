@@ -1,0 +1,102 @@
+# Compila Vantel, lo firma con SignPath Foundation (gratis para codigo abierto) y arma el instalador.
+#
+# Se corre a mano (Actions > Release firmada > Run workflow) o al subir un tag vX.Y.Z.
+# Pasos: compilar vantel.exe -> firmarlo en SignPath -> armar Vantel-Setup.exe con el exe firmado
+# -> firmar el instalador en SignPath -> dejar los dos como artefacto descargable.
+# La firma Ed25519 del actualizador (Vantel-Setup.exe.sig) se sigue haciendo en el PC del autor con
+# installer/firmar-release.py, para que la clave privada nunca suba a GitHub.
+#
+# Secretos del repositorio (Settings > Secrets and variables > Actions):
+#   SIGNPATH_API_TOKEN       token del usuario CI en SignPath
+#   VANTEL_GOOGLE_ID         id de cliente OAuth de Google (opcional: sin el, no hay Google)
+#   VANTEL_GOOGLE_SECRETO    secreto de cliente OAuth de Google (opcional)
+# Variables del repositorio (misma pantalla, pestana Variables):
+#   SIGNPATH_ORGANIZATION_ID id de la organizacion en SignPath
+#   SIGNPATH_PROJECT_SLUG    normalmente "vantel"
+#   SIGNPATH_POLICY_SLUG     "test-signing" mientras se prueba, "release-signing" para publicar
+
+name: Release firmada
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      VANTEL_GOOGLE_ID: ${{ secrets.VANTEL_GOOGLE_ID }}
+      VANTEL_GOOGLE_SECRETO: ${{ secrets.VANTEL_GOOGLE_SECRETO }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust estable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Pruebas
+        run: cargo test --release --locked
+
+      - name: Compilar
+        run: cargo build --release --locked
+
+      - name: Subir exe sin firmar
+        id: exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: vantel-exe-sin-firmar
+          path: target/release/vantel.exe
+
+      - name: Firmar exe en SignPath
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: exe
+          github-artifact-id: ${{ steps.exe.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: firmado/exe
+
+      - name: Instalar Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Armar instalador con el exe firmado
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $exe = (Resolve-Path firmado/exe/vantel.exe).Path
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" "/DExeOrigen=$exe" "/Osalida" installer\vantel.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Subir instalador sin firmar
+        id: setup
+        uses: actions/upload-artifact@v4
+        with:
+          name: vantel-setup-sin-firmar
+          path: installer/salida/Vantel-Setup.exe
+
+      - name: Firmar instalador en SignPath
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: instalador
+          github-artifact-id: ${{ steps.setup.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: firmado/setup
+
+      - name: Publicar resultado firmado
+        uses: actions/upload-artifact@v4
+        with:
+          name: vantel-firmado
+          path: |
+            firmado/exe/vantel.exe
+            firmado/setup/Vantel-Setup.exe
