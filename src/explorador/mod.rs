@@ -20,6 +20,9 @@ pub mod biblioteca;
 pub mod comprimir;
 pub mod indice;
 mod vistas;
+mod iconos;
+mod herramientas;
+mod detalles;
 pub mod masivo;
 pub mod ops;
 mod renombrado;
@@ -59,6 +62,10 @@ const TIMER_CURSOR: usize = 2;
 /// Medidas en puntos (antes de la escala del monitor).
 const TITULO: f32 = 42.0;
 const BARRA: f32 = 50.0;
+/// Barra de herramientas (sobre la lista).
+const HERR: f32 = 44.0;
+/// Ancho del panel de detalles.
+const DET_W: f32 = 300.0;
 const LATERAL: f32 = 236.0;
 const CABECERA: f32 = 32.0;
 const ESTADO: f32 = 30.0;
@@ -66,10 +73,6 @@ const BOTON_VENTANA: f32 = 46.0;
 const COL_FECHA: f32 = 150.0;
 const COL_TIPO: f32 = 170.0;
 const COL_TAM: f32 = 96.0;
-/// Celda de la vista de iconos.
-const CELDA_W: f32 = 112.0;
-const CELDA_H: f32 = 136.0;
-const MINIATURA: f32 = 72.0;
 /// Separacion entre los dos paneles.
 const DIVISION: f32 = 6.0;
 
@@ -83,21 +86,12 @@ mod g {
     pub const BUSCAR: char = '\u{E721}';
     pub const MAS: char = '\u{E710}';
     pub const CERRAR: char = '\u{E8BB}';
-    pub const MIN: char = '\u{E921}';
-    pub const MAX: char = '\u{E922}';
-    pub const RESTAURAR: char = '\u{E923}';
     pub const CHEVRON: char = '\u{E76C}';
-    pub const CASA: char = '\u{E80F}';
-    pub const DISCO: char = '\u{EDA2}';
-    pub const PAPELERA: char = '\u{E74D}';
     pub const FLECHA_ARRIBA: char = '\u{E70E}';
     pub const FLECHA_ABAJO: char = '\u{E70D}';
     pub const LISTA: char = '\u{E8FD}';
     pub const CUADRICULA: char = '\u{E80A}';
     pub const DOBLE: char = '\u{E89F}';
-    pub const RELOJ: char = '\u{E823}';
-    pub const ESTRELLA: char = '\u{E734}';
-    pub const FIJADO: char = '\u{E840}';
 }
 
 static GENERACION: AtomicU64 = AtomicU64::new(1);
@@ -177,6 +171,8 @@ enum Foco {
     Ruta,
     Buscar,
     Renombrar(PathBuf),
+    /// Cambiando el nombre de una etiqueta en el panel lateral.
+    Etiqueta(usize),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -191,8 +187,6 @@ enum Zona {
     Adelante,
     Arriba,
     Recargar,
-    Vista,
-    Doble,
     Segmento(PathBuf),
     Ruta,
     Buscar,
@@ -204,6 +198,12 @@ enum Zona {
     Fila(usize, usize),
     /// Espacio libre de un panel.
     Lista(usize),
+    /// Boton de la barra de herramientas o del panel de detalles (ver `herramientas::accion`).
+    Herr(u8),
+    /// Flecha de la ruta: muestra las subcarpetas de esa carpeta.
+    Chevron(PathBuf),
+    /// Titulo de una seccion del panel lateral (se pliega).
+    Seccion(u8),
 }
 
 pub(crate) struct Ex {
@@ -249,6 +249,16 @@ pub(crate) struct Ex {
     etiquetas: HashMap<String, Vec<u8>>,
     /// Nombres de las 7 etiquetas.
     nombres_etiquetas: Vec<String>,
+    /// Iconos y miniaturas pedidos a los hilos que todavia no llegan.
+    pedidos: HashSet<String>,
+    /// Secciones del panel lateral plegadas.
+    plegadas: HashSet<u8>,
+    /// Desplazamiento del panel lateral.
+    lat_scroll: f32,
+    /// Informacion del panel de detalles.
+    det: Option<detalles::Info>,
+    /// Hash del archivo: (ruta, None mientras se calcula).
+    hashes: Option<(PathBuf, Option<Vec<(String, String)>>)>,
 }
 
 impl Ex {
@@ -369,7 +379,8 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
             WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW,
             CLASE,
             crate::i18n::w("Explorador de Vantel"),
-            WS_OVERLAPPEDWINDOW,
+            // Sin WS_SYSMENU: si no, Windows dibuja sus propios botones debajo de los nuestros.
+            WS_OVERLAPPED | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CAPTION,
             m.left + (mw - w) / 2 + corrido,
             m.top + (mh - h) / 2 + corrido,
             w,
@@ -427,6 +438,11 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
                 fijados: Vec::new(),
                 etiquetas: HashMap::new(),
                 nombres_etiquetas: Vec::new(),
+                pedidos: HashSet::new(),
+                plegadas: HashSet::new(),
+                lat_scroll: 0.0,
+                det: None,
+                hashes: None,
             })
         });
         // Fuerza el recalculo del marco (sin barra de titulo del sistema).
@@ -477,7 +493,15 @@ fn cargar(id: u64, conservar: bool) {
         }
         p.gen = GENERACION.fetch_add(1, Ordering::Relaxed);
         p.cargando = true;
-        Some((hwnd.0 as isize, p.gen, p.ruta().to_path_buf()))
+        let r = (hwnd.0 as isize, p.gen, p.ruta().to_path_buf());
+        // Lo pedido para la carpeta anterior ya no se ve.
+        if !conservar {
+            for k in iconos::vaciar() {
+                e.pedidos.remove(&k);
+            }
+        }
+        e.det = None;
+        Some(r)
     })
     .flatten();
     let Some((h, gen, ruta)) = datos else { return };
@@ -719,24 +743,25 @@ fn reordenar() {
     pintar();
 }
 
-/// Guarda en la configuracion la vista y el doble panel (sin pisar otros cambios hechos en Configurar).
+/// Guarda en la configuracion la vista, el doble panel y lo que se elige en los menus de la barra
+/// (sin pisar otros cambios hechos en Configurar).
 fn guardar_preferencias() {
-    let (iconos, doble) = con(|e| (e.cfg.explorador.iconos, e.derecha.is_some())).unwrap_or((false, false));
+    let Some((x, doble)) = con(|e| (e.cfg.explorador.clone(), e.derecha.is_some())) else { return };
     let mut c = crate::config::cargar();
-    c.explorador.iconos = iconos;
+    c.explorador.iconos = x.iconos;
+    c.explorador.tam_icono = x.tam_icono;
+    c.explorador.detalles = x.detalles;
+    c.explorador.ocultos = x.ocultos;
+    c.explorador.extensiones = x.extensiones;
+    c.explorador.densidad = x.densidad;
+    c.explorador.carpetas_primero = x.carpetas_primero;
     c.explorador.doble = doble;
     crate::config::guardar(&c);
 }
 
 fn alternar_vista() {
-    con(|e| {
-        e.cfg.explorador.iconos = !e.cfg.explorador.iconos;
-        for lado in 0..2 {
-            asegurar_visible(e, lado);
-        }
-    });
-    guardar_preferencias();
-    pintar();
+    let iconos_ = con(|e| e.iconos_grandes()).unwrap_or(false);
+    herramientas::poner_vista(!iconos_, None);
 }
 
 fn alternar_doble() {
@@ -969,6 +994,9 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
             item(1, tr("Abrir"), true);
             if es_dir {
                 item(2, tr("Abrir en una pestaña nueva"), true);
+            } else if !varios {
+                let ext = con(|e| e.pest_ref().seleccionados().first().and_then(|r| r.extension()).map(|x| x.to_string_lossy().to_lowercase())).flatten().unwrap_or_default();
+                herramientas::submenu_abrir_con(m, &ext);
             }
             sep();
             item(3, tr("Cortar\tCtrl+X"), true);
@@ -1012,8 +1040,30 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
             item(11, tr("Mover a la papelera\tSupr"), true);
             item(12, tr("Eliminar permanentemente\tShift+Supr"), true);
             sep();
-            item(13, tr("Propiedades"), !varios);
+            item(13, tr("Propiedades\tAlt+Enter"), !varios);
+            item(24, tr("Mostrar más opciones"), !en_virtual || !varios);
         } else {
+            if let Ok(sub) = CreatePopupMenu() {
+                let marcar = |id: usize, t: &str, si: bool| {
+                    let _ = AppendMenuW(sub, if si { MF_STRING | MF_CHECKED } else { MF_STRING }, id, &HSTRING::from(t));
+                };
+                let (iconos_, col) = con(|e| (e.iconos_grandes(), e.col)).unwrap_or((false, Columna::Nombre));
+                marcar(30, tr("Detalles"), !iconos_);
+                marcar(31, tr("Íconos"), iconos_);
+                let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &HSTRING::from(tr("Ver")));
+                if let Ok(s2) = CreatePopupMenu() {
+                    for (k, (c, n)) in [(Columna::Nombre, tr("Nombre")), (Columna::Fecha, tr("Fecha de modificación")), (Columna::Tipo, tr("Tipo")), (Columna::Tam, tr("Tamaño"))].iter().enumerate() {
+                        let _ = AppendMenuW(s2, if col == *c { MF_STRING | MF_CHECKED } else { MF_STRING }, 32 + k, &HSTRING::from(*n));
+                    }
+                    let _ = AppendMenuW(m, MF_POPUP, s2.0 as usize, &HSTRING::from(tr("Ordenar por")));
+                }
+                if let Ok(s3) = CreatePopupMenu() {
+                    let _ = AppendMenuW(s3, MF_STRING, 36, &HSTRING::from(tr("Carpeta")));
+                    let _ = AppendMenuW(s3, MF_STRING, 37, &HSTRING::from(tr("Documento de texto")));
+                    let _ = AppendMenuW(m, MF_POPUP, s3.0 as usize, &HSTRING::from(tr("Nuevo")));
+                }
+                sep();
+            }
             item(5, tr("Pegar\tCtrl+V"), hay_pegar);
             item(14, tr("Nueva carpeta\tCtrl+Shift+N"), true);
             sep();
@@ -1021,6 +1071,7 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
             item(15, tr("Abrir en el Explorador de Windows"), true);
             item(16, tr("Actualizar\tF5"), true);
             item(23, tr("Rearmar el índice de búsqueda"), !indice::armando());
+            item(25, tr("Abrir una terminal aquí"), !en_virtual);
             sep();
             item(13, tr("Propiedades"), true);
         }
@@ -1058,6 +1109,21 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
             16 => cargar_actual(true),
             17 => al_otro_panel(false),
             18 => al_otro_panel(true),
+            24 => herramientas::menu_windows(x, y, if sobre_item { sel } else { vec![dir] }),
+            25 => herramientas::accion(21),
+            30 => herramientas::poner_vista(false, None),
+            31 => herramientas::poner_vista(true, None),
+            32..=35 => {
+                con(|e| e.col = [Columna::Nombre, Columna::Fecha, Columna::Tipo, Columna::Tam][r.0 as usize - 32]);
+                reordenar();
+            }
+            36 => crear_carpeta(),
+            37 => herramientas::accion(0),
+            100..=199 => {
+                if let Some(p) = sel.first() {
+                    herramientas::abrir_con(r.0 as usize, p);
+                }
+            }
             23 => {
                 indice::rearmar_ya();
                 avisar(crate::i18n::tr("Rearmando el índice en segundo plano…"), false);
@@ -1137,7 +1203,8 @@ fn alto_fila(e: &Ex) -> f32 {
 fn area_panel(e: &Ex, lado: usize) -> D2D_RECT_F {
     let (w, h) = tam(e.hwnd);
     let d = e.dpi;
-    let (x0, y0, y1) = (LATERAL * d, (TITULO + BARRA) * d, h - ESTADO * d);
+    let (x0, y0, y1) = (LATERAL * d, (TITULO + BARRA + HERR) * d, h - ESTADO * d);
+    let w = w - ancho_detalles(e);
     if e.derecha.is_none() {
         return rect(x0, y0, w, y1);
     }
@@ -1152,7 +1219,34 @@ fn area_panel(e: &Ex, lado: usize) -> D2D_RECT_F {
 /// Zona de los elementos (sin la cabecera).
 fn area_lista(e: &Ex, lado: usize) -> D2D_RECT_F {
     let a = area_panel(e, lado);
-    rect(a.left, a.top + CABECERA * e.dpi, a.right, a.bottom)
+    // La vista de iconos no lleva cabecera de columnas (se ordena desde la barra).
+    let cab = if e.iconos_grandes() { 4.0 } else { CABECERA };
+    rect(a.left, a.top + cab * e.dpi, a.right, a.bottom)
+}
+
+/// Ancho del panel de detalles (0 si esta apagado o la ventana es angosta).
+fn ancho_detalles(e: &Ex) -> f32 {
+    if !e.cfg.explorador.detalles {
+        return 0.0;
+    }
+    let (w, _) = tam(e.hwnd);
+    let d = e.dpi;
+    if w - LATERAL * d - DET_W * d < 460.0 * d {
+        0.0
+    } else {
+        DET_W * d
+    }
+}
+
+/// Lado de los iconos de la vista de iconos (en puntos).
+fn tam_icono(e: &Ex) -> f32 {
+    e.cfg.explorador.tam_icono.clamp(40.0, 256.0)
+}
+
+/// Ancho y alto de una celda de la vista de iconos (en pixeles).
+fn celda_wh(e: &Ex) -> (f32, f32) {
+    let t = tam_icono(e);
+    ((t + 44.0) * e.dpi, (t + 62.0) * e.dpi)
 }
 
 /// Columnas de la vista de iconos que caben en el panel.
@@ -1161,13 +1255,13 @@ fn columnas(e: &Ex, lado: usize) -> usize {
         return 1;
     }
     let a = area_lista(e, lado);
-    (((a.right - a.left) - 16.0 * e.dpi) / (CELDA_W * e.dpi)).floor().max(1.0) as usize
+    (((a.right - a.left) - 16.0 * e.dpi) / celda_wh(e).0).floor().max(1.0) as usize
 }
 
 /// Alto de una "linea" (fila de la lista o fila de la cuadricula).
 fn alto_linea(e: &Ex) -> f32 {
     if e.iconos_grandes() {
-        CELDA_H * e.dpi
+        celda_wh(e).1
     } else {
         alto_fila(e)
     }
@@ -1183,8 +1277,9 @@ fn celda(e: &Ex, lado: usize, k: usize) -> D2D_RECT_F {
         let ancho = (a.right - a.left - 16.0 * d) / cols as f32;
         let (c, f) = (k % cols, k / cols);
         let x = a.left + 8.0 * d + c as f32 * ancho;
-        let y = a.top + 6.0 * d + f as f32 * CELDA_H * d - p.scroll;
-        rect(x + 3.0 * d, y, x + ancho - 3.0 * d, y + CELDA_H * d - 6.0 * d)
+        let ch = celda_wh(e).1;
+        let y = a.top + 6.0 * d + f as f32 * ch - p.scroll;
+        rect(x + 3.0 * d, y, x + ancho - 3.0 * d, y + ch - 6.0 * d)
     } else {
         let h = alto_fila(e);
         let y = a.top + k as f32 * h - p.scroll;
@@ -1195,7 +1290,7 @@ fn celda(e: &Ex, lado: usize, k: usize) -> D2D_RECT_F {
 fn alto_contenido(e: &Ex, lado: usize) -> f32 {
     let n = e.panel(lado).vista.len();
     if e.iconos_grandes() {
-        n.div_ceil(columnas(e, lado)) as f32 * CELDA_H * e.dpi + 12.0 * e.dpi
+        n.div_ceil(columnas(e, lado)) as f32 * celda_wh(e).1 + 12.0 * e.dpi
     } else {
         n as f32 * alto_fila(e)
     }

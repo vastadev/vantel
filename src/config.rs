@@ -643,11 +643,15 @@ pub struct Explorador {
     pub doble: bool,
     /// Carpetas que se suman al indice de busqueda (ademas de las del usuario y los favoritos).
     pub indice_extra: Vec<String>,
+    /// Lado de los iconos en la vista de iconos (puntos). Ctrl + rueda lo cambia.
+    pub tam_icono: f32,
+    /// Panel de detalles a la derecha (vista previa, datos y hash).
+    pub detalles: bool,
 }
 
 impl Default for Explorador {
     fn default() -> Self {
-        Self { predeterminado: false, densidad: "normal".into(), ocultos: false, extensiones: true, carpetas_primero: true, iconos: false, doble: false, indice_extra: Vec::new() }
+        Self { predeterminado: false, densidad: "normal".into(), ocultos: false, extensiones: true, carpetas_primero: true, iconos: false, doble: false, indice_extra: Vec::new(), tam_icono: 96.0, detalles: true }
     }
 }
 

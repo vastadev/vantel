@@ -11,7 +11,6 @@ use windows::Win32::Graphics::Direct2D::{ID2D1Bitmap1, ID2D1DeviceContext};
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
 
 /// Un archivo o carpeta de la lista.
 #[derive(Clone, Debug)]
@@ -186,48 +185,12 @@ fn tipo_de(ext: &str) -> String {
 
 /// Clave de cache del icono: por extension para archivos comunes y por ruta para los que tienen
 /// icono propio (programas, accesos directos, iconos), las carpetas y las unidades.
-pub fn clave_icono(it: &Item) -> String {
-    if it.dir {
-        if it.ruta.parent().is_none() {
-            return it.ruta.to_string_lossy().to_string();
-        }
-        return "<carpeta>".into();
-    }
-    match it.ext.as_str() {
-        "exe" | "lnk" | "ico" | "url" | "appref-ms" | "msc" | "cpl" => it.ruta.to_string_lossy().to_string(),
-        e => format!(".{e}"),
-    }
-}
-
-/// Icono del sistema (pequeno o grande) como bitmap de Direct2D.
-pub fn icono(dc: &ID2D1DeviceContext, clave: &str, ruta: &Path, grande: bool) -> Option<ID2D1Bitmap1> {
-    let (nombre, flags) = if clave == "<carpeta>" {
-        (HSTRING::from("x"), SHGFI_USEFILEATTRIBUTES)
-    } else if let Some(e) = clave.strip_prefix('.') {
-        (HSTRING::from(format!("x.{e}")), SHGFI_USEFILEATTRIBUTES)
-    } else {
-        (HSTRING::from(ruta.as_os_str()), SHGFI_FLAGS(0))
-    };
-    let atr = if clave == "<carpeta>" { FILE_ATTRIBUTE_DIRECTORY } else { FILE_ATTRIBUTE_NORMAL };
-    let mut info = SHFILEINFOW::default();
-    let tam = if grande { SHGFI_LARGEICON } else { SHGFI_SMALLICON };
-    unsafe {
-        let r = SHGetFileInfoW(PCWSTR(nombre.as_ptr()), atr, Some(&mut info), std::mem::size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | tam | flags);
-        if r == 0 || info.hIcon.is_invalid() {
-            return None;
-        }
-        let bm = crate::render::bitmap_icono(dc, info.hIcon);
-        let _ = DestroyIcon(info.hIcon);
-        bm
-    }
-}
-
 /// Un lugar del panel lateral.
 #[derive(Clone, Debug)]
 pub struct Lugar {
     pub nombre: String,
     pub ruta: PathBuf,
-    /// Texto bajo el nombre (espacio libre en unidades).
+    /// Clase del lugar para elegir su icono ("Descargas", "sistema", "red", "nube"...).
     pub detalle: String,
     /// 0..1 de espacio usado (solo unidades).
     pub uso: Option<f32>,
@@ -250,7 +213,7 @@ pub fn carpetas_usuario() -> Vec<Lugar> {
                 let s = p.to_string().unwrap_or_default();
                 CoTaskMemFree(Some(p.0 as *const _));
                 if !s.is_empty() {
-                    v.push(Lugar { nombre: crate::i18n::tr(n).into(), ruta: PathBuf::from(s), detalle: String::new(), uso: None });
+                    v.push(Lugar { nombre: crate::i18n::tr(n).into(), ruta: PathBuf::from(s), detalle: n.to_string(), uso: None });
                 }
             }
         }
@@ -284,11 +247,22 @@ pub fn unidades() -> Vec<Lugar> {
         }
         let (mut libre, mut total) = (0u64, 0u64);
         let ok = unsafe { GetDiskFreeSpaceExW(PCWSTR(h.as_ptr()), None, Some(&mut total), Some(&mut libre)).is_ok() };
-        let (detalle, uso) = if ok && total > 0 {
-            (crate::i18n::fmt("{} libres de {}", &[&tamano(libre), &tamano(total)]), Some(1.0 - libre as f32 / total as f32))
+        let uso = if ok && total > 0 { Some(1.0 - libre as f32 / total as f32) } else { None };
+        // Clase de unidad (elige el icono del panel lateral).
+        let windows_aqui = std::env::var("SystemDrive").map(|s| s.eq_ignore_ascii_case(&format!("{letra}:"))).unwrap_or(letra == 'C');
+        let nl = nombre.to_lowercase();
+        let detalle = if nl.contains("drive") || nl.contains("onedrive") || nl.contains("dropbox") || nl.contains("icloud") || nl.contains("mega") {
+            "nube"
         } else {
-            (String::new(), None)
-        };
+            match tipo {
+                2 => "quitable",
+                4 => "red",
+                5 => "cd",
+                _ if windows_aqui => "sistema",
+                _ => "disco",
+            }
+        }
+        .to_string();
         v.push(Lugar { nombre: format!("{nombre} ({letra}:)"), ruta: PathBuf::from(raiz), detalle, uso });
     }
     v

@@ -36,6 +36,7 @@ fn clic(z: Zona, ctrl: bool, shift: bool, doble: bool) {
     let foco = con(|e| e.foco.clone()).unwrap_or(Foco::Lista);
     match (&foco, &z) {
         (Foco::Renombrar(_), _) => terminar_renombrar(true),
+        (Foco::Etiqueta(_), _) => terminar_etiqueta(true),
         (Foco::Ruta, Zona::Ruta) | (Foco::Buscar, Zona::Buscar) => {}
         (Foco::Ruta, _) | (Foco::Buscar, _) => {
             con(|e| e.foco = Foco::Lista);
@@ -82,8 +83,6 @@ fn clic(z: Zona, ctrl: bool, shift: bool, doble: bool) {
         Zona::Adelante => historial(1),
         Zona::Arriba => subir(),
         Zona::Recargar => cargar_actual(true),
-        Zona::Vista => alternar_vista(),
-        Zona::Doble => alternar_doble(),
         Zona::Segmento(r) => ir(r),
         Zona::Ruta => editar_ruta(),
         Zona::Buscar => {
@@ -92,6 +91,16 @@ fn clic(z: Zona, ctrl: bool, shift: bool, doble: bool) {
             }
         }
         Zona::Lugar(r) => ir(r),
+        Zona::Herr(id) => herramientas::accion(id),
+        Zona::Chevron(r) => herramientas::menu_subcarpetas(r),
+        Zona::Seccion(n) => {
+            con(|e| {
+                if !e.plegadas.remove(&n) {
+                    e.plegadas.insert(n);
+                }
+            });
+            pintar();
+        }
         Zona::Papelera => crate::abrir("explorer.exe", "shell:RecycleBinFolder"),
         Zona::Columna(_, col) => {
             con(|e| {
@@ -262,6 +271,37 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
         }
         WM_LISTA => {
             recibir_listas();
+            LRESULT(0)
+        }
+        iconos::WM_ICONOS => {
+            // Pixeles que dejaron los hilos: se crean los bitmaps y se pinta una vez (no por cada uno).
+            let listos = iconos::recoger();
+            con(|e| {
+                let dc = e.surface.as_ref().map(|s| s.dc.clone());
+                for (k, w, h, px, util) in listos {
+                    e.pedidos.remove(&k);
+                    let bm = if w > 0 { dc.as_ref().and_then(|dc| crate::render::bitmap_bgra(dc, w, h, &px)) } else { None };
+                    if bm.is_some() {
+                        e.recortes.insert(k.clone(), util);
+                    }
+                    e.iconos.insert(k, bm);
+                }
+                animar_con(e.hwnd);
+            });
+            LRESULT(0)
+        }
+        detalles::WM_HASH => {
+            if let Some((r, v)) = detalles::recoger() {
+                con(|e| e.hashes = Some((r, Some(v))));
+                pintar();
+            }
+            LRESULT(0)
+        }
+        // Submenus del menu de Windows que se dibujan solos ("Enviar a", "Abrir con"...).
+        WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM if herramientas::MENU_SHELL.with(|c| c.borrow().is_some()) => {
+            if let Some(cm) = herramientas::MENU_SHELL.with(|c| c.borrow().clone()) {
+                let _ = cm.HandleMenuMsg(msg, wp, lp);
+            }
             LRESULT(0)
         }
         WM_TAM => {
@@ -481,6 +521,13 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                     pintar();
                     true
                 }
+                Some(Zona::Lugar(r)) if r.to_string_lossy().starts_with("vantel:etiqueta:") => {
+                    let i: usize = r.to_string_lossy()["vantel:etiqueta:".len()..].parse().unwrap_or(0);
+                    let mut pt = POINT { x: x as i32, y: y as i32 };
+                    let _ = ClientToScreen(hwnd, &mut pt);
+                    menu_etiqueta(hwnd, pt, i);
+                    return LRESULT(0);
+                }
                 Some(Zona::Lugar(r)) if biblioteca::es_favorito(&r) => {
                     let mut pt = POINT { x: x as i32, y: y as i32 };
                     let _ = ClientToScreen(hwnd, &mut pt);
@@ -506,9 +553,26 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
         }
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32 / 120.0;
+            // Ctrl + rueda: tamano de los iconos.
+            if wp.0 & 0x0008 != 0 || tecla_abajo(VK_CONTROL) {
+                herramientas::zoom(delta);
+                return LRESULT(0);
+            }
             // La rueda mueve el panel que esta bajo el mouse.
             let mut pt = POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
             let _ = ScreenToClient(hwnd, &mut pt);
+            // Sobre el panel lateral, lo desplaza a el.
+            let d = con(|e| e.dpi).unwrap_or(1.0);
+            if (pt.x as f32) < LATERAL * d && (pt.y as f32) > (TITULO + BARRA) * d {
+                con(|e| {
+                    let (_, h) = tam(e.hwnd);
+                    let visible = h - (TITULO + BARRA) * e.dpi;
+                    let max = (dibujo::LAT_ALTO.with(|a| a.get()) - visible).max(0.0);
+                    e.lat_scroll = (e.lat_scroll - delta * 60.0 * e.dpi).clamp(0.0, max);
+                });
+                pintar();
+                return LRESULT(0);
+            }
             let lado = match zona_en(pt.x as f32, pt.y as f32).as_ref().and_then(lado_de) {
                 Some(l) => l,
                 None => con(|e| e.lado).unwrap_or(0),
@@ -563,6 +627,11 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                 VK_RIGHT => historial(1),
                 VK_UP => subir(),
                 VK_D => editar_ruta(),
+                VK_P => herramientas::alternar_detalles(),
+                VK_RETURN => {
+                    let (h, dir, sel) = seleccion_actual();
+                    ops::propiedades(h, sel.first().unwrap_or(&dir));
+                }
                 _ => return DefWindowProcW(hwnd, msg, wp, lp),
             }
             LRESULT(0)
@@ -660,6 +729,8 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                             pintar();
                         } else if matches!(foco, Foco::Renombrar(_)) {
                             terminar_renombrar(false);
+                        } else if matches!(foco, Foco::Etiqueta(_)) {
+                            terminar_etiqueta(false);
                         } else {
                             con(|e| e.foco = Foco::Lista);
                             pintar();
@@ -679,6 +750,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                             ir(vistas::busqueda(&t));
                         }
                         Foco::Renombrar(_) => terminar_renombrar(true),
+                        Foco::Etiqueta(_) => terminar_etiqueta(true),
                         _ => {
                             con(|e| e.foco = Foco::Lista);
                             pintar();
@@ -805,5 +877,47 @@ fn menu_fijado(hwnd: HWND, pt: POINT, ruta: PathBuf) {
         }
     }
     refrescar_biblioteca();
+    pintar();
+}
+
+/// Menu de una etiqueta del panel lateral.
+fn menu_etiqueta(hwnd: HWND, pt: POINT, i: usize) {
+    let tr = crate::i18n::tr;
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return };
+        let _ = AppendMenuW(m, MF_STRING, 1, &HSTRING::from(tr("Abrir")));
+        let _ = AppendMenuW(m, MF_STRING, 2, &HSTRING::from(tr("Cambiar nombre")));
+        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, None);
+        let _ = DestroyMenu(m);
+        match r.0 {
+            1 => ir(vistas::etiqueta(i)),
+            2 => {
+                con(|e| {
+                    let n = e.nombres_etiquetas.get(i).cloned().unwrap_or_default();
+                    e.campo = Campo::con(&n);
+                    e.foco = Foco::Etiqueta(i);
+                    e.cursor_vis = true;
+                });
+                pintar();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Termina el cambio de nombre de una etiqueta (lo guarda si se acepta).
+fn terminar_etiqueta(aceptar: bool) {
+    let Some((i, t)) = con(|e| {
+        let Foco::Etiqueta(i) = e.foco else { return None };
+        e.foco = Foco::Lista;
+        Some((i, e.campo.texto.trim().to_string()))
+    })
+    .flatten() else {
+        return;
+    };
+    if aceptar && !t.is_empty() {
+        biblioteca::renombrar_etiqueta(i, &t);
+        refrescar_biblioteca();
+    }
     pintar();
 }

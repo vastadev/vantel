@@ -2,6 +2,25 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Explorador renovado (2026-12-10)
+- **Velocidad:** los íconos y las miniaturas ahora se piden a Windows en dos hilos aparte (`src/explorador/iconos.rs`); la lista ya no espera al dibujar ni al cambiar de vista.
+- **Íconos propios:** carpetas, documentos por tipo y el panel lateral se dibujan con vectores de color. Solo .exe, .lnk, .url y .ico usan el ícono de Windows.
+- **Botones de la ventana:** dibujados con líneas; se quitó `WS_SYSMENU`, que hacía que Windows dibujara sus botones debajo de los propios.
+- **Barra de herramientas:**
+  - Nuevo ▾ (carpeta, documento de texto y los tipos de ShellNew), cortar, copiar, pegar, cambiar nombre, compartir, eliminar, propiedades y Más ▾ (selección, duplicar, ZIP, terminal, ajustes);
+  - a la derecha: Ordenar ▾, Vista ▾ (detalles e íconos en 4 tamaños, densidad, ocultos, extensiones), doble panel y panel de detalles;
+  - texto de ayuda al pasar el mouse.
+- **Zoom:** Ctrl + rueda cambia el tamaño de los íconos y vuelve a detalles por debajo del mínimo.
+- **Clic derecho:**
+  - en un archivo: «Abrir con ▾» (aplicaciones de Windows y «Elegir otra aplicación…») y «Mostrar más opciones» (el menú completo de Windows);
+  - en el espacio libre: Ver, Ordenar por, Nuevo y abrir una terminal.
+- **Panel de detalles** (`detalles.rs`): vista previa (miniatura, texto o ícono), tipo, tamaño, fechas, ubicación y «Calcular hash» (MD5, SHA-1 y SHA-256 con BCrypt; clic para copiar). Alt+P lo muestra u oculta; Alt+Enter abre Propiedades.
+- **Ruta:** cada flecha despliega las subcarpetas; nuevos botones para copiar la ruta y abrir una terminal.
+- **Panel lateral:** secciones plegables (Inicio, Anclados, Accesos, Dispositivos y unidades, Etiquetas), se desplaza con la rueda y muestra las 7 etiquetas con su color. Clic derecho en una etiqueta → Cambiar nombre.
+- **Etiquetas en la lista:** píldoras de color con el nombre en lugar de puntos.
+- **Pendiente:** traducir los textos nuevos.
+
+
 ### Fase 5: asociaciones con Windows y ajustes completos (2026-12-10)
 
 **Asociaciones** (`src/asociaciones.rs`). Todo va en HKEY_CURRENT_USER, sin pedir administrador.
