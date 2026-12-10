@@ -621,6 +621,7 @@ fn main() -> Result<()> {
         // Menu Inicio propio: gancho de la tecla Windows e indice del buscador en segundo plano.
         menu_inicio::instalar_gancho();
         menu_inicio::sincronizar();
+        menu_inicio::precarga::iniciar();
         marca("inicio");
         // Fondo de pantalla de Vantel (si esta activo).
         if let Some(f) = con_app(|a| a.cfg.fondos.clone()) {

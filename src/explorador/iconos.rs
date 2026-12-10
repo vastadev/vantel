@@ -173,6 +173,29 @@ fn icono_sistema(f: &IWICImagingFactory, ruta: &Path) -> Option<(u32, u32, Vec<u
     }
 }
 
+/// Icono de una app o archivo (solo el icono, sin miniatura) en pixeles BGRA. Bloquea: llamarla
+/// desde un hilo aparte con COM iniciado. La usa la precarga del menu Inicio.
+pub fn icono_app(ruta: &str, tam: i32) -> Option<(u32, u32, Vec<u8>)> {
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::Graphics::Gdi::{DeleteObject, HPALETTE};
+    use windows::Win32::System::Com::IBindCtx;
+    use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY};
+    thread_local! {
+        static F: Option<IWICImagingFactory> = wic();
+    }
+    unsafe {
+        let fac: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(ruta), None::<&IBindCtx>).ok()?;
+        let hbm = fac.GetImage(SIZE { cx: tam, cy: tam }, SIIGBF(SIIGBF_ICONONLY.0 | SIIGBF_BIGGERSIZEOK.0)).ok()?;
+        let r = F.with(|f| {
+            let f = f.as_ref()?;
+            let b = f.CreateBitmapFromHBITMAP(hbm, HPALETTE::default(), WICBitmapUsePremultipliedAlpha).ok()?;
+            pixeles(f, &b.cast().ok()?)
+        });
+        let _ = DeleteObject(hbm);
+        r.map(|(w, h, px, _)| (w, h, px))
+    }
+}
+
 fn miniatura(f: &IWICImagingFactory, ruta: &Path, tam: i32) -> Option<(u32, u32, Vec<u8>, D2D_RECT_F)> {
     use windows::Win32::Foundation::SIZE;
     use windows::Win32::Graphics::Gdi::{DeleteObject, HPALETTE};

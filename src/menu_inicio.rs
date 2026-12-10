@@ -796,22 +796,30 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
         let primero = ((m.scroll / px(FILA_H)) as usize).saturating_sub(4);
         pedir.extend(m.apps.iter().skip(primero).take(18).map(|e| e.ruta.clone()));
     }
-    // Durante la animacion de apertura no se cargan iconos (frenaba todo Vantel, tambien el giro
-    // del logo del dock); despues, de a dos por cuadro con un temporizador rapido.
-    let abriendo = m.abierto_en.elapsed().as_secs_f32() < APERTURA_S;
-    let mut cargados = 0;
+    // Los iconos se piden a Windows en un hilo aparte (y se precargan al arrancar Vantel): aqui
+    // solo se convierten los pixeles ya listos en bitmaps, que es inmediato. Asi el menu nunca
+    // espera, ni siquiera durante la animacion de apertura.
+    let _ = tam_icono;
     let mut faltan = false;
+    let mut pendientes = Vec::new();
     for r in pedir {
         if !m.iconos.contains_key(&r) {
-            if abriendo || cargados >= 2 {
-                faltan = true;
-                continue;
+            match precarga::tomar(&r) {
+                Some(Some((w, h, px))) => {
+                    let bm = render::bitmap_bgra(&dc, w, h, &px);
+                    m.iconos.insert(r, bm);
+                }
+                Some(None) => {
+                    m.iconos.insert(r, None);
+                }
+                None => {
+                    pendientes.push(r);
+                    faltan = true;
+                }
             }
-            let bm = crate::dock::icono_shell(&dc, &r, tam_icono);
-            m.iconos.insert(r, bm);
-            cargados += 1;
         }
     }
+    precarga::pedir(pendientes, true);
     if faltan {
         unsafe {
             SetTimer(m.hwnd, TIMER_CARGA, 16, None);
@@ -1272,7 +1280,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_TIMER if wp.0 == TIMER_CARGA => {
             let _ = KillTimer(hwnd, TIMER_CARGA);
-            pintar();
+            // Se vuelve a pintar solo si llego algo nuevo.
+            if precarga::hay_nuevos() {
+                pintar();
+            } else {
+                SetTimer(hwnd, TIMER_CARGA, 30, None);
+            }
             LRESULT(0)
         }
         WM_TIMER if wp.0 == TIMER_CURSOR => {
@@ -1433,5 +1446,104 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_NCHITTEST => LRESULT(HTCLIENT as isize),
         WM_DESTROY => LRESULT(0),
         _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+/// Iconos del menu Inicio cargados en segundo plano.
+///
+/// Un hilo le pide a Windows el icono de cada app (con COM, fuera del hilo de la ventana) y
+/// guarda los pixeles. Al arrancar Vantel se precargan las ancladas, los recientes y todas
+/// las apps, asi al apretar la tecla Windows ya estan listos.
+pub mod precarga {
+    use std::collections::{HashMap, VecDeque};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Condvar, Mutex, OnceLock};
+
+    type Px = Option<(u32, u32, Vec<u8>)>;
+    /// Lado en pixeles de los iconos (alcanza para 48 puntos al 200 %).
+    const TAM: i32 = 96;
+
+    struct Estado {
+        listos: HashMap<String, Px>,
+        cola: VecDeque<String>,
+    }
+
+    fn estado() -> &'static (Mutex<Estado>, Condvar) {
+        static E: OnceLock<(Mutex<Estado>, Condvar)> = OnceLock::new();
+        E.get_or_init(|| {
+            std::thread::spawn(trabajar);
+            (Mutex::new(Estado { listos: HashMap::new(), cola: VecDeque::new() }), Condvar::new())
+        })
+    }
+
+    static NUEVOS: AtomicBool = AtomicBool::new(false);
+
+    /// ¿Llego algun icono desde la ultima vez que se pregunto?
+    pub fn hay_nuevos() -> bool {
+        NUEVOS.swap(false, Ordering::Relaxed)
+    }
+
+    /// Pixeles de un icono si ya esta (Some(None) = no tiene icono).
+    pub fn tomar(ruta: &str) -> Option<Px> {
+        estado().0.lock().ok()?.listos.get(ruta).cloned()
+    }
+
+    /// Pide iconos. `primero`: van adelante de la cola (es lo que se esta viendo).
+    pub fn pedir(rutas: Vec<String>, primero: bool) {
+        if rutas.is_empty() {
+            return;
+        }
+        let (m, cv) = estado();
+        if let Ok(mut e) = m.lock() {
+            for r in rutas {
+                if e.listos.contains_key(&r) {
+                    continue;
+                }
+                if primero {
+                    e.cola.retain(|x| x != &r);
+                    e.cola.push_front(r);
+                } else if !e.cola.contains(&r) {
+                    e.cola.push_back(r);
+                }
+            }
+            cv.notify_one();
+        }
+    }
+
+    /// Precarga al arrancar: espera a que el indice tenga las apps y pide todas.
+    pub fn iniciar() {
+        std::thread::spawn(|| {
+            for _ in 0..40 {
+                let apps = crate::indice::apps();
+                if !apps.is_empty() {
+                    let mut v: Vec<String> = crate::con_app(|a| a.cfg.inicio.ancladas.iter().map(|x| x.ruta.clone()).collect()).unwrap_or_default();
+                    v.extend(apps.into_iter().map(|e| e.ruta));
+                    pedir(v, false);
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        });
+    }
+
+    fn trabajar() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        }
+        loop {
+            let r = {
+                let (m, cv) = estado();
+                let mut e = m.lock().unwrap();
+                while e.cola.is_empty() {
+                    e = cv.wait(e).unwrap();
+                }
+                e.cola.pop_front().unwrap()
+            };
+            let px = crate::explorador::iconos::icono_app(&r, TAM);
+            if let Ok(mut e) = estado().0.lock() {
+                e.listos.insert(r, px);
+            }
+            NUEVOS.store(true, Ordering::Relaxed);
+        }
     }
 }

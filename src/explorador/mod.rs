@@ -20,7 +20,7 @@ pub mod biblioteca;
 pub mod comprimir;
 pub mod indice;
 mod vistas;
-mod iconos;
+pub mod iconos;
 mod herramientas;
 mod detalles;
 pub mod masivo;
