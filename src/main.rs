@@ -173,6 +173,8 @@ fn animar(hwnd: HWND) {
 const HOTKEY_SALIR: i32 = 1;
 /// Ctrl+Alt+B: con la barra "solo en el escritorio", la trae al frente (o la devuelve al fondo).
 const HOTKEY_FRENTE: i32 = 2;
+/// Alt+Espacio: abre el buscador y lanzador (el menu Inicio de Vantel) al instante.
+const HOTKEY_BUSCAR: i32 = 3;
 
 /// La barra "solo en el escritorio" esta traida al frente con el atajo.
 static AL_FRENTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -622,6 +624,9 @@ fn main() -> Result<()> {
         if RegisterHotKey(None, HOTKEY_FRENTE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'B' as u32).is_err() {
             config::log("No se pudo registrar Ctrl+Alt+B (otra app ya lo usa).");
         }
+        if RegisterHotKey(None, HOTKEY_BUSCAR, MOD_ALT | MOD_NOREPEAT, VK_SPACE.0 as u32).is_err() {
+            config::log("No se pudo registrar Alt+Espacio (otra app ya lo usa, por ejemplo PowerToys Run).");
+        }
 
         // Bucle principal. Con el dock animandose se atiende primero TODO lo pendiente (mouse,
         // teclado, barra, temporizadores) y recien despues se dibuja un cuadro, como en un juego.
@@ -671,6 +676,10 @@ unsafe fn procesar(msg: &MSG) -> bool {
     }
     if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_FRENTE {
         alternar_frente();
+        return true;
+    }
+    if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_BUSCAR {
+        menu_inicio::alternar(None);
         return true;
     }
     if msg.message == menu_inicio::WM_ABRIR_INICIO {

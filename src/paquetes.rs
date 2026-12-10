@@ -26,16 +26,18 @@ pub enum Fuente {
     Winget,
     Scoop,
     Choco,
+    Pip,
 }
 
 impl Fuente {
-    pub const TODAS: [Fuente; 3] = [Fuente::Winget, Fuente::Scoop, Fuente::Choco];
+    pub const TODAS: [Fuente; 4] = [Fuente::Winget, Fuente::Scoop, Fuente::Choco, Fuente::Pip];
 
     pub fn clave(self) -> &'static str {
         match self {
             Fuente::Winget => "winget",
             Fuente::Scoop => "scoop",
             Fuente::Choco => "choco",
+            Fuente::Pip => "pip",
         }
     }
 
@@ -44,6 +46,7 @@ impl Fuente {
             Fuente::Winget => "winget",
             Fuente::Scoop => "Scoop",
             Fuente::Choco => "Chocolatey",
+            Fuente::Pip => "pip (Python)",
         }
     }
 
@@ -52,6 +55,7 @@ impl Fuente {
             Fuente::Winget => c.winget,
             Fuente::Scoop => c.scoop,
             Fuente::Choco => c.choco,
+            Fuente::Pip => c.pip,
         }
     }
 }
@@ -320,6 +324,7 @@ fn existe(f: Fuente) -> bool {
                     Fuente::Winget => "winget",
                     Fuente::Scoop => "scoop",
                     Fuente::Choco => "choco",
+                    Fuente::Pip => "pip",
                 };
                 Command::new("where.exe").arg(exe).creation_flags(SIN_VENTANA).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
             });
@@ -339,12 +344,16 @@ fn buscar(f: Fuente, c: &Cfg) -> Result<Vec<Paquete>, String> {
             Ok(leer_winget(&salida))
         }
         Fuente::Scoop => {
-            let (_, salida) = correr("cmd", &["/c", "scoop", "status"], LIMITE_REVISAR)?;
+            let (_, salida) = correr("scoop.cmd", &["status"], LIMITE_REVISAR)?;
             Ok(leer_scoop(&salida))
         }
         Fuente::Choco => {
             let (_, salida) = correr("choco", &["outdated", "-r", "--ignore-pinned", "--no-color"], LIMITE_REVISAR)?;
             Ok(leer_choco(&salida))
+        }
+        Fuente::Pip => {
+            let (_, salida) = correr("pip", &["list", "--outdated", "--format=json", "--disable-pip-version-check", "--no-input"], LIMITE_REVISAR)?;
+            Ok(leer_pip(&salida))
         }
     }
 }
@@ -359,15 +368,11 @@ fn instalar(p: &Paquete) -> Result<(), String> {
             &["upgrade", "--id", &p.id, "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"],
             LIMITE_INSTALAR,
         )?,
-        Fuente::Scoop => correr("cmd", &["/c", "scoop", "update", &p.id], LIMITE_INSTALAR)?,
-        // Chocolatey necesita administrador: se pide permiso (UAC) solo para este paquete.
-        Fuente::Choco => {
-            let script = format!(
-                "$p = Start-Process choco -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList 'upgrade','{}','-y','--no-progress'; exit $p.ExitCode",
-                p.id
-            );
-            correr("powershell", &["-NoProfile", "-NonInteractive", "-Command", &script], LIMITE_INSTALAR)?
-        }
+        Fuente::Scoop => correr("scoop.cmd", &["update", &p.id], LIMITE_INSTALAR)?,
+        // Chocolatey necesita administrador: se pide permiso (UAC) solo para este paquete, directo a
+        // Windows (ShellExecuteEx "runas"), sin PowerShell ni consolas ocultas de por medio.
+        Fuente::Choco => elevado("choco", &format!("upgrade {} -y --no-progress", p.id), LIMITE_INSTALAR)?,
+        Fuente::Pip => correr("pip", &["install", "--upgrade", &p.id, "--disable-pip-version-check", "--no-input"], LIMITE_INSTALAR)?,
     };
     if ok {
         Ok(())
@@ -383,6 +388,36 @@ fn id_valido(s: &str) -> bool {
 }
 
 /// Corre un programa sin ventana y junta su salida. Devuelve (termino bien, salida).
+/// Ejecuta un programa como administrador (pide UAC) y espera a que termine.
+fn elevado(prog: &str, args: &str, limite: Duration) -> Result<(bool, String), String> {
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SEE_MASK_NO_CONSOLE, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+    let (exe, par) = (HSTRING::from(prog), HSTRING::from(args));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NO_CONSOLE,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(exe.as_ptr()),
+        lpParameters: PCWSTR(par.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    unsafe {
+        ShellExecuteExW(&mut info).map_err(|_| crate::i18n::tr("Se canceló el permiso de administrador").to_string())?;
+        if info.hProcess.is_invalid() {
+            return Err(crate::i18n::tr("Terminó con error").into());
+        }
+        let ok = WaitForSingleObject(info.hProcess, limite.as_millis().min(u32::MAX as u128) as u32) == WAIT_OBJECT_0;
+        let mut codigo = 1u32;
+        let _ = GetExitCodeProcess(info.hProcess, &mut codigo);
+        let _ = CloseHandle(info.hProcess);
+        Ok((ok && codigo == 0, String::new()))
+    }
+}
+
 fn correr(prog: &str, args: &[&str], limite: Duration) -> Result<(bool, String), String> {
     let mut hijo = Command::new(prog)
         .args(args)
@@ -508,6 +543,18 @@ fn leer_scoop(s: &str) -> Vec<Paquete> {
     v
 }
 
+/// Salida JSON de `pip list --outdated --format=json`.
+fn leer_pip(s: &str) -> Vec<Paquete> {
+    let ini = s.find('[').unwrap_or(0);
+    let v: Vec<serde_json::Value> = serde_json::from_str(s[ini..].trim()).unwrap_or_default();
+    v.iter()
+        .filter_map(|e| {
+            let id = e.get("name")?.as_str()?.to_string();
+            Some(Paquete { fuente: Fuente::Pip, nombre: id.clone(), id, actual: e.get("version")?.as_str()?.into(), nueva: e.get("latest_version")?.as_str()?.into() })
+        })
+        .collect()
+}
+
 fn leer_choco(s: &str) -> Vec<Paquete> {
     s.lines()
         .filter_map(|l| {
@@ -547,6 +594,13 @@ mod pruebas {
         assert_eq!(v.len(), 2);
         assert_eq!(v[0].actual, "2.44.0");
         assert_eq!(v[1].nueva, "22.2.0");
+    }
+
+    #[test]
+    fn pip() {
+        let v = leer_pip(r#"[{"name": "pypdf", "version": "7.3.0", "latest_version": "7.3.1", "latest_filetype": "wheel"}]"#);
+        assert_eq!(v.len(), 1);
+        assert_eq!((v[0].id.as_str(), v[0].nueva.as_str()), ("pypdf", "7.3.1"));
     }
 
     #[test]

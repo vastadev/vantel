@@ -201,7 +201,7 @@ pub const CATALOGO: [Def; 38] = [
     def("lanzador", "Lanzador de apps (pantalla completa)", "cuadricula", "izquierda", true, false, false),
     def("selector", "Selector de ventanas", "ventana", "izquierda", true, false, false),
     def("actualizaciones", "Actualizaciones de Windows", "reiniciar", "derecha", true, true, false),
-    def("paquetes", "Actualizar programas (winget, Scoop, Chocolatey)", "subida", "derecha", true, true, false),
+    def("paquetes", "Actualizar programas (winget, Scoop, Chocolatey, pip)", "subida", "derecha", true, true, false),
     def("fondos", "Fondo de pantalla (cambiar)", "imagen", "derecha", true, false, false),
     def("estante", "Estante de arrastre", "carpeta", "derecha", true, true, false),
 ];
@@ -313,7 +313,7 @@ pub fn descripcion_widget(id: &str) -> &'static str {
         "procesos" => crate::i18n::tr("Qué programas usan más procesador y memoria."),
         "activo" => crate::i18n::tr("Un clic y el equipo no se suspende ni apaga la pantalla. Otro clic y vuelve a lo normal."),
         "estante" => crate::i18n::tr("Suelta ahí archivos, textos o enlaces mientras arrastras y después sácalos hacia otra ventana."),
-        "paquetes" => crate::i18n::tr("Revisa si tus programas tienen versión nueva (winget, Scoop y Chocolatey) y elige cuáles actualizar."),
+        "paquetes" => crate::i18n::tr("Revisa si tus programas tienen versión nueva (winget, Scoop, Chocolatey y pip) y elige cuáles actualizar."),
         _ => "",
     }
 }
@@ -596,6 +596,7 @@ pub struct Paquetes {
     pub winget: bool,
     pub scoop: bool,
     pub choco: bool,
+    pub pip: bool,
     /// winget: incluir programas cuya version instalada no se conoce.
     pub desconocidos: bool,
     /// Avisar en la barra cuando hay actualizaciones nuevas.
@@ -608,7 +609,7 @@ pub struct Paquetes {
 
 impl Default for Paquetes {
     fn default() -> Self {
-        Self { cada_horas: 6, winget: true, scoop: true, choco: true, desconocidos: false, avisar: true, auto: false, ignorados: Vec::new() }
+        Self { cada_horas: 6, winget: true, scoop: true, choco: true, pip: true, desconocidos: false, avisar: true, auto: false, ignorados: Vec::new() }
     }
 }
 

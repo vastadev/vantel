@@ -2473,7 +2473,7 @@ impl Ajustes {
 
     fn paquetes(&mut self, ui: &mut egui::Ui) -> bool {
         let mut c = false;
-        titulo_seccion(ui, crate::i18n::tr("Actualizar programas"), crate::i18n::tr("Revisa si tus programas tienen versión nueva con winget, Scoop y Chocolatey. Tú eliges qué actualizar desde el panel de la barra; las fuentes que no tengas instaladas se saltan solas."));
+        titulo_seccion(ui, crate::i18n::tr("Actualizar programas"), crate::i18n::tr("Revisa si tus programas tienen versión nueva con winget, Scoop, Chocolatey y pip (Python). Tú eliges qué actualizar desde el panel de la barra; las fuentes que no tengas instaladas se saltan solas."));
         ui.add_space(4.0);
         if let Some(w) = self.cfg.widgets.iter_mut().find(|w| w.id == "paquetes") {
             c |= fila(ui, crate::i18n::tr("Activado"), crate::i18n::tr("Muestra el widget en la barra y revisa en segundo plano. Apagado, no revisa nada."), |ui| interruptor(ui, &mut w.activo));
@@ -2497,6 +2497,7 @@ impl Ajustes {
         c |= fila(ui, crate::i18n::tr("winget: versiones desconocidas"), crate::i18n::tr("Incluye programas cuya versión instalada winget no sabe leer. Puede ofrecer actualizaciones que ya tienes."), |ui| interruptor(ui, &mut p.desconocidos));
         c |= fila(ui, "Scoop", crate::i18n::tr("Gestor de paquetes de línea de comandos, sin administrador."), |ui| interruptor(ui, &mut p.scoop));
         c |= fila(ui, "Chocolatey", crate::i18n::tr("Pide permiso de administrador (UAC) por cada programa que actualiza."), |ui| interruptor(ui, &mut p.choco));
+        c |= fila(ui, "pip (Python)", crate::i18n::tr("Paquetes de Python instalados con pip."), |ui| interruptor(ui, &mut p.pip));
 
         subtitulo(ui, crate::i18n::tr("IGNORADOS"));
         if p.ignorados.is_empty() {
