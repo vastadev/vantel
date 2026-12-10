@@ -7,6 +7,7 @@ Motivo: Defender marcó el exe como "Trojan:Win32/Bearfoos.B!ml" y VirusTotal da
 
 Hecho en el código:
 - Licencia: `LICENSE` ahora es GNU GPL v3.0 (texto oficial). `Cargo.toml` usa `license = "GPL-3.0-or-later"`. README, README.es y CONTRIBUTING actualizados. Nuevo `MARCA.md`: el nombre y los logos de Vantel no los cubre la GPL (las versiones modificadas deben usar otro nombre y logo).
+- 2026-12-09: Alt+Espacio ahora abre un buscador flotante al centro de la pantalla, al estilo Spotlight (src/buscador.rs). Sin texto muestra tus apps más usadas; al escribir busca al instante en apps, ajustes, archivos, cuentas y la web. Flechas o Tab para elegir, Enter abre, Ctrl+Enter abre la carpeta, Esc borra o cierra. Sigue el tema claro u oscuro y usa el acento del tema.
 - `build.rs` genera el recurso del exe con el ícono y los datos de versión (empresa capataz.cl, producto Vantel, versión tomada de Cargo.toml, copyright). Se borró `vantel.rc`. SignPath y los antivirus revisan estos datos.
 - `.github/workflows/release.yml` ("Release firmada"): pruebas, compilación, firma del exe en SignPath, instalador Inno Setup con el exe firmado, firma del instalador y artefacto final `vantel-firmado`. Se corre a mano o con un tag `vX.Y.Z`.
 - `.signpath/artifact-configurations/exe.xml` e `instalador.xml`: configuraciones que hay que copiar en SignPath con esos mismos nombres (slugs `exe` e `instalador`).

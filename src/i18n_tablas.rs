@@ -1,6 +1,13 @@
 //! Tablas de traduccion de Vantel 1.0.0 (generadas desde i18n-app\tr\*.tsv). Cada par es
 //! (frase en espanol del codigo, traduccion). Lo que falta cae al espanol.
 pub static EN: &[(&str, &str)] = &[
+    ("Buscar en Vantel", "Search in Vantel"),
+    ("Buscar apps, archivos y ajustes", "Search apps, files and settings"),
+    ("Más usadas", "Most used"),
+    ("Archivo", "File"),
+    ("Web", "Web"),
+    ("Enter copia el resultado", "Enter copies the result"),
+    ("App", "App"),
     ("Se canceló el permiso de administrador", "Administrator permission was cancelled"),
     ("Paquetes de Python instalados con pip.", "Python packages installed with pip."),
     ("Cancelar", "Cancel"),
@@ -1096,6 +1103,13 @@ pub static EN: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "If you turn this off, what you left on the shelf is still there next time."),
 ];
 pub static PT: &[(&str, &str)] = &[
+    ("Buscar en Vantel", "Pesquisar no Vantel"),
+    ("Buscar apps, archivos y ajustes", "Pesquisar apps, arquivos e configurações"),
+    ("Más usadas", "Mais usados"),
+    ("Archivo", "Arquivo"),
+    ("Web", "Web"),
+    ("Enter copia el resultado", "Enter copia o resultado"),
+    ("App", "App"),
     ("Se canceló el permiso de administrador", "A permissão de administrador foi cancelada"),
     ("Paquetes de Python instalados con pip.", "Pacotes Python instalados com pip."),
     ("Cancelar", "Cancelar"),
@@ -2191,6 +2205,13 @@ pub static PT: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Se desativar, o que você deixou na prateleira continua lá na próxima vez."),
 ];
 pub static ZH: &[(&str, &str)] = &[
+    ("Buscar en Vantel", "在 Vantel 中搜索"),
+    ("Buscar apps, archivos y ajustes", "搜索应用、文件和设置"),
+    ("Más usadas", "最常用"),
+    ("Archivo", "文件"),
+    ("Web", "网页"),
+    ("Enter copia el resultado", "按 Enter 复制结果"),
+    ("App", "应用"),
     ("Se canceló el permiso de administrador", "已取消管理员权限"),
     ("Paquetes de Python instalados con pip.", "使用 pip 安装的 Python 包。"),
     ("Cancelar", "取消"),
@@ -3286,6 +3307,13 @@ pub static ZH: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "关闭此项后，下次打开时拖放架里的东西仍在。"),
 ];
 pub static RU: &[(&str, &str)] = &[
+    ("Buscar en Vantel", "Поиск в Vantel"),
+    ("Buscar apps, archivos y ajustes", "Поиск приложений, файлов и настроек"),
+    ("Más usadas", "Часто используемые"),
+    ("Archivo", "Файл"),
+    ("Web", "Интернет"),
+    ("Enter copia el resultado", "Enter копирует результат"),
+    ("App", "Приложение"),
     ("Se canceló el permiso de administrador", "Разрешение администратора отменено"),
     ("Paquetes de Python instalados con pip.", "Пакеты Python, установленные через pip."),
     ("Cancelar", "Отмена"),
@@ -4381,6 +4409,13 @@ pub static RU: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Если выключить, оставленное на полке сохранится до следующего раза."),
 ];
 pub static DE: &[(&str, &str)] = &[
+    ("Buscar en Vantel", "In Vantel suchen"),
+    ("Buscar apps, archivos y ajustes", "Apps, Dateien und Einstellungen suchen"),
+    ("Más usadas", "Meistverwendet"),
+    ("Archivo", "Datei"),
+    ("Web", "Web"),
+    ("Enter copia el resultado", "Enter kopiert das Ergebnis"),
+    ("App", "App"),
     ("Se canceló el permiso de administrador", "Administratorberechtigung wurde abgebrochen"),
     ("Paquetes de Python instalados con pip.", "Mit pip installierte Python-Pakete."),
     ("Cancelar", "Abbrechen"),
@@ -5476,6 +5511,13 @@ pub static DE: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Wenn du das ausschaltest, bleibt der Inhalt der Ablage bis zum nächsten Mal erhalten."),
 ];
 pub static FR: &[(&str, &str)] = &[
+    ("Buscar en Vantel", "Rechercher dans Vantel"),
+    ("Buscar apps, archivos y ajustes", "Rechercher des apps, fichiers et paramètres"),
+    ("Más usadas", "Les plus utilisées"),
+    ("Archivo", "Fichier"),
+    ("Web", "Web"),
+    ("Enter copia el resultado", "Entrée copie le résultat"),
+    ("App", "App"),
     ("Se canceló el permiso de administrador", "L’autorisation administrateur a été annulée"),
     ("Paquetes de Python instalados con pip.", "Paquets Python installés avec pip."),
     ("Cancelar", "Annuler"),
@@ -6571,6 +6613,13 @@ pub static FR: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Si vous le désactivez, ce que vous avez laissé sur l’étagère y sera encore la prochaine fois."),
 ];
 pub static JA: &[(&str, &str)] = &[
+    ("Buscar en Vantel", "Vantel で検索"),
+    ("Buscar apps, archivos y ajustes", "アプリ、ファイル、設定を検索"),
+    ("Más usadas", "よく使うもの"),
+    ("Archivo", "ファイル"),
+    ("Web", "ウェブ"),
+    ("Enter copia el resultado", "Enter で結果をコピー"),
+    ("App", "アプリ"),
     ("Se canceló el permiso de administrador", "管理者権限がキャンセルされました"),
     ("Paquetes de Python instalados con pip.", "pip でインストールした Python パッケージ。"),
     ("Cancelar", "キャンセル"),

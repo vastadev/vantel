@@ -189,11 +189,11 @@ fn ruta_usos() -> std::path::PathBuf {
 }
 
 /// Cuantas veces se abrio cada cosa desde el menu Inicio.
-fn usos() -> HashMap<String, u32> {
+pub(crate) fn usos() -> HashMap<String, u32> {
     std::fs::read_to_string(ruta_usos()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
-fn registrar_uso(ruta: &str) {
+pub(crate) fn registrar_uso(ruta: &str) {
     let mut u = usos();
     *u.entry(ruta.to_lowercase()).or_insert(0) += 1;
     if let Ok(t) = serde_json::to_string(&u) {

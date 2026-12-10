@@ -23,6 +23,7 @@ mod paquetes;
 mod fondos;
 mod fondo_vivo;
 mod lanzador;
+mod buscador;
 mod escritorios;
 mod estante;
 mod dock;
@@ -173,7 +174,7 @@ fn animar(hwnd: HWND) {
 const HOTKEY_SALIR: i32 = 1;
 /// Ctrl+Alt+B: con la barra "solo en el escritorio", la trae al frente (o la devuelve al fondo).
 const HOTKEY_FRENTE: i32 = 2;
-/// Alt+Espacio: abre el buscador y lanzador (el menu Inicio de Vantel) al instante.
+/// Alt+Espacio: abre el buscador flotante al centro de la pantalla (estilo Spotlight).
 const HOTKEY_BUSCAR: i32 = 3;
 
 /// La barra "solo en el escritorio" esta traida al frente con el atajo.
@@ -679,7 +680,7 @@ unsafe fn procesar(msg: &MSG) -> bool {
         return true;
     }
     if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_BUSCAR {
-        menu_inicio::alternar(None);
+        buscador::alternar();
         return true;
     }
     if msg.message == menu_inicio::WM_ABRIR_INICIO {
