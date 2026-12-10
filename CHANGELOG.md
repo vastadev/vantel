@@ -2,6 +2,42 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Vantel Explorador — Fase 1, segunda tanda (2026-12-10)
+El módulo se dividió en `mod.rs` (estado y acciones), `dibujo.rs` (lo que se pinta), `ventana.rs` (mouse y teclado) y `arrastre.rs` (arrastrar y soltar).
+- Doble panel: dos carpetas lado a lado, cada una con su historial.
+  - Botón en la barra, o Ctrl+Shift+U.
+  - Tab cambia de panel. El panel con el foco lleva una línea de acento.
+  - Shift+F5 copia y Shift+F6 mueve lo marcado al otro panel (también en el menú contextual).
+  - La rueda del mouse mueve el panel que está bajo el puntero.
+  - En paneles angostos se esconden las columnas que no caben.
+- Vista de íconos: cuadrícula con miniaturas reales del sistema (fotos y videos se ven en pequeño) y nombres en dos líneas.
+  - Botón en la barra, o Ctrl+Shift+6 (íconos) y Ctrl+Shift+2 (detalles), como en Windows.
+  - Las flechas se mueven en las cuatro direcciones.
+  - La vista y el doble panel se recuerdan.
+- Arrastrar y soltar, en los dos sentidos y con cualquier programa:
+  - Se pueden arrastrar archivos hacia otro panel, otra pestaña, otra ventana, el escritorio, un correo o el navegador.
+  - Se puede soltar sobre una carpeta de la lista, el espacio libre de un panel, una pestaña, un segmento de la ruta, un lugar del panel lateral o la Papelera.
+  - Como en Windows: en la misma unidad mueve y entre unidades copia; Ctrl fuerza copiar y Shift fuerza mover. El destino se resalta y se ve la imagen del arrastre.
+  - Lo hace IFileOperation, así que tiene progreso y se puede deshacer.
+  - No deja soltar algo dentro de sí mismo ni moverlo a la carpeta donde ya está.
+- Sacar una pestaña: al arrastrarla fuera de la franja de arriba se abre en una ventana nueva del explorador (otro proceso).
+- Página "Explorador" en Configurar:
+  - Botón para abrir el explorador.
+  - Opciones: abrir carpetas con Vantel, densidad, archivos ocultos, extensiones, carpetas primero y vista de íconos.
+  - En Windows 10 avisa que no está disponible.
+- Configuración nueva: `[explorador] iconos` y `doble`.
+- Textos nuevos en los 8 idiomas.
+
+Probado a mano en la ventana:
+- Vista de íconos con miniaturas.
+- Doble panel.
+- Navegar escribiendo la ruta, con el aviso si no existe.
+- Arrastrar un archivo al otro panel: lo movió, resaltó el destino y recargó los dos paneles.
+- Sacar una pestaña a otra ventana.
+
+Pendiente: abrir las carpetas de todo Windows con Vantel (Win+E, carpetas desde otros programas). Toca el registro, así que va en la Fase 5, con vuelta atrás segura.
+
+
 ### Vantel Explorador — Fase 1, primera tanda (2026-12-09)
 Nuevo explorador propio en `src/explorador/` (mod.rs, datos.rs, ops.rs, campo.rs). Corre en su propio proceso (`vantel.exe --explorador [ruta]`) y se dibuja con el motor de Vantel (Direct2D + DirectComposition) sobre Mica de Windows 11, sin barra de título del sistema.
 - Solo Windows 11: con un build menor a 22000 avisa y sale (`explorador::disponible()`).
@@ -32,14 +68,6 @@ Nuevo explorador propio en `src/explorador/` (mod.rs, datos.rs, ops.rs, campo.rs
 - Al volver a la ventana recarga la carpeta y conserva la selección.
 - Configuración nueva `[explorador]`: `predeterminado`, `densidad` (compacta, normal o comoda), `ocultos`, `extensiones` y `carpetas_primero`. Con `predeterminado = true`, las carpetas que abre Vantel se abren en este explorador.
 - Textos en los 8 idiomas.
-
-Pendiente de la Fase 1:
-- Doble panel.
-- Arrastrar y soltar.
-- Sacar una pestaña a otra ventana.
-- Vistas de íconos.
-- Página en Configurar.
-- Abrir las carpetas de todo Windows con Vantel.
 
 
 ### Código abierto y firma gratis con SignPath (2026-12-09)

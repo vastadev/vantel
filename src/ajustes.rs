@@ -60,12 +60,13 @@ fn texto() -> Color32 {
 }
 
 /// Pestanas de arriba: (icono, nombre, primera seccion que abre).
-const PESTANAS: [(&str, &str, Seccion); 6] = [
+const PESTANAS: [(&str, &str, Seccion); 7] = [
     ("ajustes", "General", Seccion::Bienvenida),
     ("monitor", "Barra superior", Seccion::Widgets),
     ("imagen", "Escritorio", Seccion::Fondos),
     ("ventana", "Dock", Seccion::Tareas),
     ("subida", "Actualizador", Seccion::Paquetes),
+    ("carpeta", "Explorador", Seccion::Explorador),
     ("corazon", "Otros", Seccion::Apoyar),
 ];
 
@@ -77,7 +78,8 @@ fn pestana_de(s: Seccion) -> usize {
         Seccion::Fondos => 2,
         Seccion::Tareas => 3,
         Seccion::Paquetes => 4,
-        Seccion::Apoyar | Seccion::Datos | Seccion::Acerca => 5,
+        Seccion::Explorador => 5,
+        Seccion::Apoyar | Seccion::Datos | Seccion::Acerca => 6,
     }
 }
 
@@ -99,6 +101,7 @@ enum Seccion {
     Alarmas,
     Portapapeles,
     Paquetes,
+    Explorador,
     Notificaciones,
     Fondos,
     Datos,
@@ -2471,6 +2474,43 @@ impl Ajustes {
         c
     }
 
+    fn explorador(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut c = false;
+        titulo_seccion(ui, crate::i18n::tr("Explorador de archivos"), crate::i18n::tr("El explorador propio de Vantel: pestañas, búsqueda al instante y el estilo de tu tema. Solo en Windows 11."));
+        ui.add_space(4.0);
+        if !crate::explorador::disponible() {
+            ui.label(RichText::new(crate::i18n::tr("Requiere Windows 11: en este equipo no está disponible.")).color(tenue()));
+            return false;
+        }
+        if ui.button(crate::i18n::tr("Abrir el explorador")).clicked() {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new(exe).arg("--explorador").spawn();
+            }
+        }
+        ui.add_space(6.0);
+        let x = &mut self.cfg.explorador;
+        c |= fila(ui, crate::i18n::tr("Abrir carpetas con Vantel"), crate::i18n::tr("Las carpetas que abres desde la barra, el dock, el menú Inicio y el buscador se abren en el explorador de Vantel."), |ui| interruptor(ui, &mut x.predeterminado));
+        c |= fila(ui, crate::i18n::tr("Densidad"), crate::i18n::tr("Alto de cada fila de la lista."), |ui| {
+            let mut ch = false;
+            let nombre = |d: &str| match d {
+                "compacta" => crate::i18n::tr("Compacta"),
+                "comoda" => crate::i18n::tr("Cómoda"),
+                _ => crate::i18n::tr("Normal"),
+            };
+            egui::ComboBox::from_id_salt("explorador_densidad").selected_text(nombre(&x.densidad)).width(160.0).show_ui(ui, |ui| {
+                for d in ["compacta", "normal", "comoda"] {
+                    ch |= ui.selectable_value(&mut x.densidad, d.to_string(), nombre(d)).changed();
+                }
+            });
+            ch
+        });
+        c |= fila(ui, crate::i18n::tr("Mostrar archivos ocultos"), crate::i18n::tr("Incluye los archivos ocultos y de sistema (se ven más tenues)."), |ui| interruptor(ui, &mut x.ocultos));
+        c |= fila(ui, crate::i18n::tr("Mostrar extensiones"), crate::i18n::tr("Muestra el final del nombre que indica el tipo (.pdf, .jpg…)."), |ui| interruptor(ui, &mut x.extensiones));
+        c |= fila(ui, crate::i18n::tr("Carpetas primero"), crate::i18n::tr("Las carpetas van arriba de los archivos al ordenar."), |ui| interruptor(ui, &mut x.carpetas_primero));
+        c |= fila(ui, crate::i18n::tr("Vista de íconos"), crate::i18n::tr("Muestra los archivos en cuadrícula con íconos grandes en vez de lista (también con Ctrl+Shift+6 y Ctrl+Shift+2 en el explorador)."), |ui| interruptor(ui, &mut x.iconos));
+        c
+    }
+
     fn paquetes(&mut self, ui: &mut egui::Ui) -> bool {
         let mut c = false;
         titulo_seccion(ui, crate::i18n::tr("Actualizar programas"), crate::i18n::tr("Revisa si tus programas tienen versión nueva con winget, Scoop, Chocolatey y pip (Python). Tú eliges qué actualizar desde el panel de la barra; las fuentes que no tengas instaladas se saltan solas."));
@@ -2675,7 +2715,7 @@ impl eframe::App for Ajustes {
             });
             ui.add_space(16.0);
             // Menu agrupado: lo comun a las dos barras, lo de cada barra y las opciones de cada widget.
-            let grupos: [(usize, &str, &str, &str, &[(Seccion, &str)]); 8] = [
+            let grupos: [(usize, &str, &str, &str, &[(Seccion, &str)]); 9] = [
                 (0, "", "", "", &[(Seccion::Bienvenida, crate::i18n::tr("Empezar aquí"))]),
                 (0, "General", crate::i18n::tr("Para las dos barras"), "ajustes", &[(Seccion::Estilo, "Tema"), (Seccion::Apariencia, crate::i18n::tr("Letra y efectos"))]),
                 (1, crate::i18n::tr("Barra superior"), crate::i18n::tr("Arriba de la pantalla"), "monitor", &[(Seccion::Widgets, "Widgets"), (Seccion::Iconos, "Íconos"), (Seccion::Tamano, crate::i18n::tr("Tamaño y forma")), (Seccion::Comportamiento, "Comportamiento")]),
@@ -2698,7 +2738,8 @@ impl eframe::App for Ajustes {
                     ],
                 ),
                 (4, crate::i18n::tr("Actualizador"), crate::i18n::tr("Tus programas al día"), "subida", &[(Seccion::Paquetes, crate::i18n::tr("Actualizar programas"))]),
-                (5, "Otros", "", "corazon", &[(Seccion::Apoyar, crate::i18n::tr("Apoyar Vantel")), (Seccion::Datos, crate::i18n::tr("Tus datos")), (Seccion::Acerca, crate::i18n::tr("Acerca de"))]),
+                (5, crate::i18n::tr("Explorador"), crate::i18n::tr("Tus archivos, al estilo Vantel"), "carpeta", &[(Seccion::Explorador, crate::i18n::tr("Explorador de archivos"))]),
+                (6, "Otros", "", "corazon", &[(Seccion::Apoyar, crate::i18n::tr("Apoyar Vantel")), (Seccion::Datos, crate::i18n::tr("Tus datos")), (Seccion::Acerca, crate::i18n::tr("Acerca de"))]),
             ];
             let alto_reset = if self.confirmar_reset { 96.0 } else { 44.0 };
             egui::ScrollArea::vertical().max_height((ui.available_height() - alto_reset).max(100.0)).auto_shrink([false, false]).show(ui, |ui| {
@@ -2790,6 +2831,7 @@ impl eframe::App for Ajustes {
                     Seccion::Alarmas => self.alarmas(ui),
                     Seccion::Portapapeles => self.portapapeles(ui),
                     Seccion::Paquetes => self.paquetes(ui),
+                    Seccion::Explorador => self.explorador(ui),
                     Seccion::Notificaciones => self.notificaciones(ui),
                     Seccion::Datos => self.datos(ui),
                     Seccion::Apoyar => {

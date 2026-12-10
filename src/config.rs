@@ -599,11 +599,15 @@ pub struct Explorador {
     pub ocultos: bool,
     pub extensiones: bool,
     pub carpetas_primero: bool,
+    /// Vista de iconos grandes en cuadricula (en vez de detalles).
+    pub iconos: bool,
+    /// Doble panel (dos carpetas lado a lado).
+    pub doble: bool,
 }
 
 impl Default for Explorador {
     fn default() -> Self {
-        Self { predeterminado: false, densidad: "normal".into(), ocultos: false, extensiones: true, carpetas_primero: true }
+        Self { predeterminado: false, densidad: "normal".into(), ocultos: false, extensiones: true, carpetas_primero: true, iconos: false, doble: false }
     }
 }
 

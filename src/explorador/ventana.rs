@@ -1,0 +1,710 @@
+//! Mensajes de la ventana del explorador: marco propio, mouse, rueda, teclado y avisos de los
+//! hilos (carpeta leida, tamano calculado, operacion terminada).
+
+use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+use super::*;
+
+/// No viene en el crate windows con estas features.
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+pub(super) fn zona_en(x: f32, y: f32) -> Option<Zona> {
+    con(|e| {
+        // Las zonas mas especificas (cerrar pestana, segmentos, filas) se agregaron antes que su
+        // contenedor; el espacio libre de un panel se busca al final.
+        let dentro = |r: &D2D_RECT_F| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+        e.zonas
+            .iter()
+            .find(|(z, r)| !matches!(z, Zona::Lista(_)) && dentro(r))
+            .or_else(|| e.zonas.iter().find(|(z, r)| matches!(z, Zona::Lista(_)) && dentro(r)))
+            .map(|(z, _)| z.clone())
+    })
+    .flatten()
+}
+
+/// Panel de una zona (para darle el foco al tocarlo).
+fn lado_de(z: &Zona) -> Option<usize> {
+    match z {
+        Zona::Fila(l, _) | Zona::Lista(l) | Zona::Columna(l, _) => Some(*l),
+        _ => None,
+    }
+}
+
+fn clic(z: Zona, ctrl: bool, shift: bool, doble: bool) {
+    // Un clic fuera del campo que se edita lo termina (renombrar acepta; ruta y busqueda se cierran).
+    let foco = con(|e| e.foco.clone()).unwrap_or(Foco::Lista);
+    match (&foco, &z) {
+        (Foco::Renombrar(_), _) => terminar_renombrar(true),
+        (Foco::Ruta, Zona::Ruta) | (Foco::Buscar, Zona::Buscar) => {}
+        (Foco::Ruta, _) | (Foco::Buscar, _) => {
+            con(|e| e.foco = Foco::Lista);
+        }
+        _ => {}
+    }
+    if let Some(l) = lado_de(&z) {
+        con(|e| {
+            if e.derecha.is_some() {
+                e.lado = l;
+            }
+        });
+    }
+    match z {
+        Zona::Tab(i) => {
+            con(|e| {
+                e.activa = i;
+                e.lado = 0;
+                e.foco = Foco::Lista;
+            });
+            pintar();
+        }
+        Zona::TabCerrar(i) => cerrar_pestana(i),
+        Zona::TabNueva => {
+            let r = con(|e| e.pestanas[e.activa].ruta().to_path_buf()).unwrap_or_else(datos::inicio);
+            nueva_pestana(r, true);
+        }
+        Zona::Min => unsafe {
+            if let Some(h) = con(|e| e.hwnd) {
+                let _ = ShowWindow(h, SW_MINIMIZE);
+            }
+        },
+        Zona::Max => unsafe {
+            if let Some(h) = con(|e| e.hwnd) {
+                let _ = ShowWindow(h, if IsZoomed(h).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
+            }
+        },
+        Zona::Cerrar => unsafe {
+            if let Some(h) = con(|e| e.hwnd) {
+                let _ = DestroyWindow(h);
+            }
+        },
+        Zona::Atras => historial(-1),
+        Zona::Adelante => historial(1),
+        Zona::Arriba => subir(),
+        Zona::Recargar => cargar_actual(true),
+        Zona::Vista => alternar_vista(),
+        Zona::Doble => alternar_doble(),
+        Zona::Segmento(r) => ir(r),
+        Zona::Ruta => editar_ruta(),
+        Zona::Buscar => {
+            if foco != Foco::Buscar {
+                editar_busqueda();
+            }
+        }
+        Zona::Lugar(r) => ir(r),
+        Zona::Papelera => crate::abrir("explorer.exe", "shell:RecycleBinFolder"),
+        Zona::Columna(_, col) => {
+            con(|e| {
+                if e.col == col {
+                    e.asc = !e.asc;
+                } else {
+                    e.col = col;
+                    e.asc = true;
+                }
+            });
+            reordenar();
+        }
+        Zona::Fila(_, k) => {
+            if doble {
+                abrir_seleccion(false);
+                return;
+            }
+            con(|e| {
+                let p = e.pest();
+                let Some(&i) = p.vista.get(k) else { return };
+                if shift {
+                    let a = p.ancla.unwrap_or(k);
+                    let rango: HashSet<usize> = (a.min(k)..=a.max(k)).map(|x| p.vista[x]).collect();
+                    if ctrl {
+                        p.sel.extend(rango);
+                    } else {
+                        p.sel = rango;
+                    }
+                } else if ctrl {
+                    if !p.sel.remove(&i) {
+                        p.sel.insert(i);
+                    }
+                    p.ancla = Some(k);
+                } else if !p.sel.contains(&i) {
+                    // Si ya estaba marcado se deja la seleccion (puede ser el inicio de un arrastre).
+                    p.sel = [i].into_iter().collect();
+                    p.ancla = Some(k);
+                }
+                p.foco = Some(k);
+                e.foco = Foco::Lista;
+            });
+            pintar();
+        }
+        Zona::Lista(_) => {
+            if !ctrl && !shift {
+                con(|e| {
+                    e.pest().sel.clear();
+                    e.foco = Foco::Lista;
+                });
+            }
+            pintar();
+        }
+    }
+}
+
+fn punto(lp: LPARAM) -> (f32, f32) {
+    ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32)
+}
+
+fn tecla_abajo(vk: VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(vk.0 as i32) < 0 }
+}
+
+/// Acciones que se hacen al presionar (las demas, al soltar como los botones de Windows).
+fn al_presionar(z: &Zona) -> bool {
+    matches!(z, Zona::Fila(..) | Zona::Lista(_) | Zona::Tab(_) | Zona::Ruta | Zona::Buscar)
+}
+
+pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        // Sin barra de titulo del sistema: todo el rectangulo es nuestro (dejando el borde al maximizar).
+        WM_NCCALCSIZE if wp.0 != 0 => {
+            if IsZoomed(hwnd).as_bool() {
+                let p = &mut *(lp.0 as *mut NCCALCSIZE_PARAMS);
+                let dpi = GetDpiForWindow(hwnd);
+                let borde = GetSystemMetricsForDpi(SM_CXFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                p.rgrc[0].left += borde;
+                p.rgrc[0].right -= borde;
+                p.rgrc[0].top += borde;
+                p.rgrc[0].bottom -= borde;
+            }
+            LRESULT(0)
+        }
+        WM_NCHITTEST => {
+            let mut pt = POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
+            let _ = ScreenToClient(hwnd, &mut pt);
+            let (w, h) = tam(hwnd);
+            let d = con(|e| e.dpi).unwrap_or(1.0);
+            let (x, y) = (pt.x as f32, pt.y as f32);
+            if !IsZoomed(hwnd).as_bool() {
+                let b = 6.0 * d;
+                let (l, r, t, bo) = (x < b, x >= w - b, y < b, y >= h - b);
+                let ht = match (l, r, t, bo) {
+                    (true, _, true, _) => HTTOPLEFT,
+                    (_, true, true, _) => HTTOPRIGHT,
+                    (true, _, _, true) => HTBOTTOMLEFT,
+                    (_, true, _, true) => HTBOTTOMRIGHT,
+                    (true, _, _, _) => HTLEFT,
+                    (_, true, _, _) => HTRIGHT,
+                    (_, _, true, _) => HTTOP,
+                    (_, _, _, true) => HTBOTTOM,
+                    _ => HTNOWHERE,
+                };
+                if ht != HTNOWHERE {
+                    return LRESULT(ht as isize);
+                }
+            }
+            // Mientras se arrastra una pestana, todo es cliente (para seguir el mouse).
+            if y < TITULO * d && con(|e| e.arrastre.is_none()).unwrap_or(true) {
+                return match zona_en(x, y) {
+                    // El boton maximizar como HTMAXBUTTON muestra los disenos de ajuste de Windows 11.
+                    Some(Zona::Max) => LRESULT(HTMAXBUTTON as isize),
+                    Some(_) => LRESULT(HTCLIENT as isize),
+                    None => LRESULT(HTCAPTION as isize),
+                };
+            }
+            LRESULT(HTCLIENT as isize)
+        }
+        WM_NCMOUSEMOVE => {
+            let nuevo = if wp.0 as u32 == HTMAXBUTTON { Some(Zona::Max) } else { None };
+            if con(|e| std::mem::replace(&mut e.hover, nuevo.clone()) != nuevo).unwrap_or(false) {
+                pintar();
+            }
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        WM_NCLBUTTONDOWN if wp.0 as u32 == HTMAXBUTTON => LRESULT(0),
+        WM_NCLBUTTONUP if wp.0 as u32 == HTMAXBUTTON => {
+            let _ = ShowWindow(hwnd, if IsZoomed(hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
+            LRESULT(0)
+        }
+        WM_NCMOUSELEAVE | WM_MOUSELEAVE => {
+            if con(|e| e.hover.take().is_some()).unwrap_or(false) {
+                pintar();
+            }
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        WM_SIZE => {
+            con(|e| {
+                for lado in 0..2 {
+                    if lado == 0 || e.derecha.is_some() {
+                        limitar_scroll(e, lado);
+                    }
+                }
+            });
+            pintar();
+            LRESULT(0)
+        }
+        WM_DPICHANGED => {
+            con(|e| e.dpi = (wp.0 & 0xFFFF) as f32 / 96.0);
+            let r = &*(lp.0 as *const RECT);
+            let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            LRESULT(0)
+        }
+        WM_GETMINMAXINFO => {
+            let m = &mut *(lp.0 as *mut MINMAXINFO);
+            m.ptMinTrackSize = POINT { x: 640, y: 420 };
+            LRESULT(0)
+        }
+        WM_ACTIVATE => {
+            // Al volver a la ventana se recargan las carpetas por si cambiaron por fuera.
+            if (wp.0 & 0xFFFF) as u32 != WA_INACTIVE {
+                let libre = con(|e| !e.pestanas[e.activa].cargando).unwrap_or(false);
+                if libre {
+                    cargar_visibles(true);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_LISTA => {
+            recibir_listas();
+            LRESULT(0)
+        }
+        WM_TAM => {
+            let v: Vec<(PathBuf, u64)> = tamanos().lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default();
+            con(|e| {
+                for (p, t) in v {
+                    e.calculando.remove(&p);
+                    e.tam_carpetas.insert(p, t);
+                }
+            });
+            pintar();
+            LRESULT(0)
+        }
+        ops::WM_OP_LISTA => {
+            if wp.0 != 0 {
+                avisar(crate::i18n::tr("La operación se canceló o no se pudo completar del todo."), true);
+            }
+            cargar_visibles(true);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_ANIM => {
+            let _ = KillTimer(hwnd, TIMER_ANIM);
+            pintar();
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_CURSOR => {
+            let editando = con(|e| {
+                e.cursor_vis = !e.cursor_vis;
+                e.foco != Foco::Lista || e.aviso.as_ref().map(|a| a.1.elapsed().as_secs() < 7).unwrap_or(false)
+            })
+            .unwrap_or(false);
+            if editando {
+                pintar();
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = punto(lp);
+            let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+            let _ = TrackMouseEvent(&mut tme);
+            // Arrastrar una pestana la reordena; si sale de la franja de arriba, se saca a otra ventana.
+            if let Some(i) = con(|e| e.arrastre).flatten() {
+                let d = con(|e| e.dpi).unwrap_or(1.0);
+                if y > (TITULO + BARRA + 30.0) * d || y < -40.0 * d {
+                    con(|e| e.arrastre = None);
+                    let _ = ReleaseCapture();
+                    sacar_pestana(i);
+                    return LRESULT(0);
+                }
+                if let Some(Zona::Tab(j)) | Some(Zona::TabCerrar(j)) = zona_en(x, y) {
+                    if j != i {
+                        con(|e| {
+                            let p = e.pestanas.remove(i);
+                            e.pestanas.insert(j, p);
+                            e.activa = j;
+                            e.arrastre = Some(j);
+                        });
+                        pintar();
+                    }
+                }
+                return LRESULT(0);
+            }
+            // Fila apretada que se movio unos pixeles: empieza el arrastre de archivos.
+            if let Some((lado, _, x0, y0)) = con(|e| e.toma).flatten() {
+                if wp.0 & 0x0001 != 0 && ((x as i32 - x0).abs() > 6 || (y as i32 - y0).abs() > 6) {
+                    con(|e| e.toma = None);
+                    let _ = ReleaseCapture();
+                    let sel = con(|e| e.panel(lado).seleccionados()).unwrap_or_default();
+                    if !sel.is_empty() {
+                        let ef = arrastre::arrastrar(hwnd, &sel);
+                        // Si se movio a otro lado, la carpeta cambio.
+                        if ef != windows::Win32::System::Ole::DROPEFFECT_NONE {
+                            cargar_visibles(true);
+                        }
+                    }
+                    return LRESULT(0);
+                }
+            }
+            let z = match zona_en(x, y) {
+                Some(Zona::Lista(_)) => None,
+                otra => otra,
+            };
+            if con(|e| std::mem::replace(&mut e.hover, z.clone()) != z).unwrap_or(false) {
+                pintar();
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            let (x, y) = punto(lp);
+            let _ = SetFocus(hwnd);
+            let Some(z) = zona_en(x, y) else { return LRESULT(0) };
+            let ctrl = wp.0 & 0x0008 != 0;
+            let shift = wp.0 & 0x0004 != 0;
+            let doble = msg == WM_LBUTTONDBLCLK;
+            if doble && matches!(z, Zona::Tab(_) | Zona::TabNueva) {
+                return LRESULT(0);
+            }
+            match &z {
+                Zona::Tab(i) => {
+                    con(|e| e.arrastre = Some(*i));
+                    let _ = SetCapture(hwnd);
+                }
+                Zona::Fila(lado, k) if !doble && !ctrl && !shift => {
+                    con(|e| e.toma = Some((*lado, *k, x as i32, y as i32)));
+                    let _ = SetCapture(hwnd);
+                }
+                _ => {}
+            }
+            if al_presionar(&z) {
+                clic(z, ctrl, shift, doble);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let (x, y) = punto(lp);
+            let toma = con(|e| e.toma.take()).flatten();
+            let tenia = con(|e| e.arrastre.take().is_some()).unwrap_or(false);
+            if toma.is_some() || tenia {
+                let _ = ReleaseCapture();
+            }
+            // Clic simple (sin arrastre) sobre algo ya marcado entre varios: queda solo ese.
+            if let Some((lado, k, _, _)) = toma {
+                con(|e| {
+                    let p = e.panel_mut(lado);
+                    if let Some(&i) = p.vista.get(k) {
+                        p.sel = [i].into_iter().collect();
+                        p.ancla = Some(k);
+                    }
+                });
+                pintar();
+            }
+            if let Some(z) = zona_en(x, y) {
+                if !al_presionar(&z) {
+                    clic(z, false, false, false);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_MBUTTONUP => {
+            // Clic del medio: cierra una pestana o abre una carpeta en una pestana nueva.
+            let (x, y) = punto(lp);
+            match zona_en(x, y) {
+                Some(Zona::Tab(i)) | Some(Zona::TabCerrar(i)) => cerrar_pestana(i),
+                Some(Zona::Fila(lado, k)) => {
+                    let r = con(|e| {
+                        let p = e.panel(lado);
+                        p.vista.get(k).and_then(|i| p.items.get(*i)).filter(|x| x.dir).map(|x| x.ruta.clone())
+                    })
+                    .flatten();
+                    if let Some(r) = r {
+                        nueva_pestana(r, false);
+                    }
+                }
+                Some(Zona::Lugar(r)) | Some(Zona::Segmento(r)) => nueva_pestana(r, false),
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            let (x, y) = punto(lp);
+            let z = zona_en(x, y);
+            if let Some(l) = z.as_ref().and_then(lado_de) {
+                con(|e| {
+                    if e.derecha.is_some() {
+                        e.lado = l;
+                    }
+                });
+            }
+            let sobre = match z {
+                Some(Zona::Fila(_, k)) => {
+                    // Clic derecho sobre algo no marcado lo marca solo a el.
+                    con(|e| {
+                        let p = e.pest();
+                        let Some(&i) = p.vista.get(k) else { return };
+                        if !p.sel.contains(&i) {
+                            p.sel = [i].into_iter().collect();
+                            p.ancla = Some(k);
+                        }
+                        p.foco = Some(k);
+                    });
+                    pintar();
+                    true
+                }
+                Some(Zona::Lista(_)) => {
+                    con(|e| e.pest().sel.clear());
+                    pintar();
+                    false
+                }
+                _ => return LRESULT(0),
+            };
+            let mut pt = POINT { x: x as i32, y: y as i32 };
+            let _ = ClientToScreen(hwnd, &mut pt);
+            menu_contextual(pt.x, pt.y, sobre);
+            LRESULT(0)
+        }
+        WM_XBUTTONUP => {
+            // Botones laterales del mouse: atras y adelante.
+            historial(if (wp.0 >> 16) & 0xFFFF == 1 { -1 } else { 1 });
+            LRESULT(1)
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32 / 120.0;
+            // La rueda mueve el panel que esta bajo el mouse.
+            let mut pt = POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
+            let _ = ScreenToClient(hwnd, &mut pt);
+            let lado = match zona_en(pt.x as f32, pt.y as f32).as_ref().and_then(lado_de) {
+                Some(l) => l,
+                None => con(|e| e.lado).unwrap_or(0),
+            };
+            con(|e| {
+                let paso = if e.iconos_grandes() { alto_linea(e) } else { alto_fila(e) * 3.0 };
+                let p = e.panel_mut(lado);
+                p.scroll_obj -= delta * paso;
+                limitar_scroll(e, lado);
+                animar_con(e.hwnd);
+            });
+            LRESULT(0)
+        }
+        WM_CHAR => {
+            let c = wp.0 as u32;
+            let foco = con(|e| e.foco.clone()).unwrap_or(Foco::Lista);
+            match foco {
+                Foco::Lista => {
+                    if let Some(ch) = char::from_u32(c).filter(|ch| !ch.is_control()) {
+                        saltar(ch);
+                    }
+                }
+                Foco::Buscar => {
+                    if c >= 32 || c == 8 || c == 127 {
+                        con(|e| {
+                            e.campo.caracter(c);
+                            e.cursor_vis = true;
+                        });
+                        aplicar_busqueda();
+                    }
+                }
+                _ => {
+                    if c >= 32 || c == 8 || c == 127 {
+                        con(|e| {
+                            e.campo.caracter(c);
+                            e.cursor_vis = true;
+                        });
+                        pintar();
+                    }
+                }
+            }
+            LRESULT(0)
+        }
+        WM_SYSKEYDOWN => {
+            match VIRTUAL_KEY(wp.0 as u16) {
+                VK_LEFT => historial(-1),
+                VK_RIGHT => historial(1),
+                VK_UP => subir(),
+                VK_D => editar_ruta(),
+                _ => return DefWindowProcW(hwnd, msg, wp, lp),
+            }
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            let vk = VIRTUAL_KEY(wp.0 as u16);
+            let ctrl = tecla_abajo(VK_CONTROL);
+            let shift = tecla_abajo(VK_SHIFT);
+            let foco = con(|e| e.foco.clone()).unwrap_or(Foco::Lista);
+            // Atajos que valen siempre.
+            match vk {
+                VK_T if ctrl => {
+                    let r = con(|e| e.pest_ref().ruta().to_path_buf()).unwrap_or_else(datos::inicio);
+                    nueva_pestana(r, true);
+                    return LRESULT(0);
+                }
+                VK_W if ctrl => {
+                    let a = con(|e| e.activa).unwrap_or(0);
+                    cerrar_pestana(a);
+                    return LRESULT(0);
+                }
+                VK_TAB if ctrl => {
+                    con(|e| {
+                        let n = e.pestanas.len() as i32;
+                        e.activa = ((e.activa as i32 + if shift { -1 } else { 1 }).rem_euclid(n)) as usize;
+                        e.lado = 0;
+                        e.foco = Foco::Lista;
+                    });
+                    pintar();
+                    return LRESULT(0);
+                }
+                // Tab (sin Ctrl) en la lista pasa al otro panel.
+                VK_TAB if foco == Foco::Lista => {
+                    con(|e| {
+                        if e.derecha.is_some() {
+                            e.lado = 1 - e.lado;
+                        }
+                    });
+                    pintar();
+                    return LRESULT(0);
+                }
+                VK_L if ctrl => {
+                    editar_ruta();
+                    return LRESULT(0);
+                }
+                VK_F if ctrl => {
+                    editar_busqueda();
+                    return LRESULT(0);
+                }
+                VK_F3 => {
+                    editar_busqueda();
+                    return LRESULT(0);
+                }
+                VK_F5 if shift && foco == Foco::Lista => {
+                    al_otro_panel(false);
+                    return LRESULT(0);
+                }
+                VK_F6 if shift && foco == Foco::Lista => {
+                    al_otro_panel(true);
+                    return LRESULT(0);
+                }
+                VK_F5 => {
+                    cargar_actual(true);
+                    return LRESULT(0);
+                }
+                // Ctrl+Shift+2 detalles, Ctrl+Shift+6 iconos (como en el Explorador de Windows).
+                VK_2 | VK_6 if ctrl && shift => {
+                    let quiere = vk == VK_6;
+                    if con(|e| e.iconos_grandes() != quiere).unwrap_or(false) {
+                        alternar_vista();
+                    }
+                    return LRESULT(0);
+                }
+                VK_U if ctrl && shift => {
+                    alternar_doble();
+                    return LRESULT(0);
+                }
+                _ => {}
+            }
+            // Campos de texto.
+            if foco != Foco::Lista {
+                match vk {
+                    VK_ESCAPE => {
+                        if foco == Foco::Buscar {
+                            con(|e| e.campo = Campo::default());
+                            aplicar_busqueda();
+                            con(|e| e.foco = Foco::Lista);
+                            pintar();
+                        } else if matches!(foco, Foco::Renombrar(_)) {
+                            terminar_renombrar(false);
+                        } else {
+                            con(|e| e.foco = Foco::Lista);
+                            pintar();
+                        }
+                    }
+                    VK_RETURN => match foco {
+                        Foco::Ruta => aceptar_ruta(),
+                        Foco::Renombrar(_) => terminar_renombrar(true),
+                        _ => {
+                            con(|e| e.foco = Foco::Lista);
+                            pintar();
+                        }
+                    },
+                    VK_DOWN if foco == Foco::Buscar => {
+                        con(|e| e.foco = Foco::Lista);
+                        mover_foco(0, false, false);
+                    }
+                    _ => {
+                        let (atendida, cambio) = con(|e| {
+                            e.cursor_vis = true;
+                            e.campo.tecla(vk, ctrl, shift, hwnd)
+                        })
+                        .unwrap_or((false, false));
+                        if cambio && foco == Foco::Buscar {
+                            aplicar_busqueda();
+                        } else if atendida {
+                            pintar();
+                        }
+                    }
+                }
+                return LRESULT(0);
+            }
+            // Lista.
+            match vk {
+                VK_UP => flecha(true, false, shift, ctrl),
+                VK_DOWN => flecha(true, true, shift, ctrl),
+                VK_LEFT => flecha(false, false, shift, ctrl),
+                VK_RIGHT => flecha(false, true, shift, ctrl),
+                VK_PRIOR => mover_foco(-100, shift, ctrl),
+                VK_NEXT => mover_foco(100, shift, ctrl),
+                VK_HOME => mover_foco(i32::MIN, shift, ctrl),
+                VK_END => mover_foco(i32::MAX, shift, ctrl),
+                VK_SPACE if ctrl => {
+                    con(|e| {
+                        let p = e.pest();
+                        if let Some(i) = p.foco.and_then(|f| p.vista.get(f).copied()) {
+                            if !p.sel.remove(&i) {
+                                p.sel.insert(i);
+                            }
+                        }
+                    });
+                    pintar();
+                }
+                VK_RETURN => abrir_seleccion(ctrl),
+                VK_BACK => historial(-1),
+                VK_F2 => empezar_renombrar(),
+                VK_DELETE => borrar(shift),
+                VK_A if ctrl => seleccionar_todo(),
+                VK_C if ctrl && shift => {
+                    let (_, _, sel) = seleccion_actual();
+                    ops::texto_poner(&sel.iter().map(|p| format!("\"{}\"", p.display())).collect::<Vec<_>>().join("\r\n"));
+                    avisar(crate::i18n::tr("Ruta copiada"), false);
+                }
+                VK_C if ctrl => copiar(false),
+                VK_X if ctrl => copiar(true),
+                VK_V if ctrl => pegar(),
+                VK_D if ctrl => {
+                    let (h, _, sel) = seleccion_actual();
+                    ops::lanzar(h, Tipo::Duplicar, sel, None);
+                }
+                VK_N if ctrl && shift => crear_carpeta(),
+                VK_ESCAPE => {
+                    con(|e| e.pest().sel.clear());
+                    pintar();
+                }
+                VK_APPS => {
+                    let r = con(|e| {
+                        let lado = e.lado;
+                        let p = e.pest_ref();
+                        p.foco.map(|f| {
+                            let c = celda(e, lado, f);
+                            (c.left + 40.0, c.bottom, !p.sel.is_empty())
+                        })
+                    })
+                    .flatten();
+                    if let Some((x, y, sobre)) = r {
+                        let mut pt = POINT { x: x as i32, y: y as i32 };
+                        let _ = ClientToScreen(hwnd, &mut pt);
+                        menu_contextual(pt.x, pt.y, sobre);
+                    }
+                }
+                _ => return DefWindowProcW(hwnd, msg, wp, lp),
+            }
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}

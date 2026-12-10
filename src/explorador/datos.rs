@@ -354,3 +354,17 @@ mod pruebas {
         assert_eq!(s[2].0, "x");
     }
 }
+
+/// Miniatura del shell (fotos y videos se ven en pequeno; lo demas, su icono grande), recortada
+/// a su dibujo. Devuelve el mapa y el recuadro util dentro de el.
+pub fn miniatura(dc: &ID2D1DeviceContext, ruta: &Path, tam: i32) -> Option<(ID2D1Bitmap1, windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F)> {
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::System::Com::IBindCtx;
+    unsafe {
+        let f: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(ruta.as_os_str()), None::<&IBindCtx>).ok()?;
+        let hbm = f.GetImage(SIZE { cx: tam, cy: tam }, SIIGBF(SIIGBF_RESIZETOFIT.0 | SIIGBF_BIGGERSIZEOK.0)).ok()?;
+        let r = crate::render::bitmap_hbitmap_ajustado(dc, hbm);
+        let _ = windows::Win32::Graphics::Gdi::DeleteObject(hbm);
+        r
+    }
+}
