@@ -385,6 +385,14 @@ pub fn elemento(dc: &ID2D1DeviceContext, dw: &IDWriteFactory, it: &Item, r: D2D_
 
 /// Simbolo y color de un lugar del panel lateral.
 pub fn de_lugar(clase: &str) -> (char, u32) {
+    // Anclado con icono o color propios: "fijado|icono|color".
+    if let Some(resto) = clase.strip_prefix("fijado|") {
+        let mut it = resto.split('|').map(|x| x.parse::<u32>().unwrap_or(0));
+        let (i, c) = (it.next().unwrap_or(0), it.next().unwrap_or(0));
+        let (ch0, c0) = de_lugar("fijado");
+        let ch = if i == 0 { ch0 } else { char::from_u32(i).unwrap_or(ch0) };
+        return (ch, if c == 0 { c0 } else { c });
+    }
     match clase {
         "Escritorio" => ('\u{E7F4}', 0x3B82F6),
         "Descargas" => ('\u{E896}', 0x22C55E),

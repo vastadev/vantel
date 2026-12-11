@@ -38,9 +38,12 @@ fn clic(z: Zona, ctrl: bool, shift: bool, doble: bool) {
         (Foco::Renombrar(_), _) => terminar_renombrar(true),
         (Foco::Etiqueta(_), _) => terminar_etiqueta(true),
         (Foco::Unidad(_), _) => terminar_unidad(true),
-        (Foco::Ruta, Zona::Ruta) | (Foco::Buscar, Zona::Buscar) => {}
+        (Foco::Ruta, Zona::Ruta) | (Foco::Buscar, Zona::Buscar) | (Foco::Buscar, Zona::Sug(_)) => {}
         (Foco::Ruta, _) | (Foco::Buscar, _) => {
-            con(|e| e.foco = Foco::Lista);
+            con(|e| {
+                e.foco = Foco::Lista;
+                e.sug.clear();
+            });
         }
         _ => {}
     }
@@ -86,6 +89,7 @@ fn clic(z: Zona, ctrl: bool, shift: bool, doble: bool) {
         Zona::Recargar => cargar_actual(true),
         Zona::Segmento(r) => ir(r),
         Zona::Ruta => editar_ruta(),
+        Zona::Sug(i) => abrir_sugerencia(i, ctrl),
         Zona::Buscar => {
             if foco != Foco::Buscar {
                 editar_busqueda();
@@ -764,6 +768,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                     }
                     VK_RETURN => match foco {
                         Foco::Ruta => aceptar_ruta(),
+                        Foco::Buscar if con(|e| e.sug_sel.is_some()).unwrap_or(false) => {
+                            let i = con(|e| e.sug_sel).flatten().unwrap_or(0);
+                            abrir_sugerencia(i, ctrl);
+                        }
                         // Enter en el buscador: buscar en todas partes (con el indice).
                         Foco::Buscar if con(|e| !e.campo.texto.trim().is_empty()).unwrap_or(false) => {
                             let t = con(|e| {
@@ -783,6 +791,18 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                             pintar();
                         }
                     },
+                    VK_DOWN | VK_UP if foco == Foco::Buscar && con(|e| !e.sug.is_empty()).unwrap_or(false) => {
+                        con(|e| {
+                            let n = e.sug.len();
+                            e.sug_sel = Some(match (e.sug_sel, vk == VK_DOWN) {
+                                (None, true) => 0,
+                                (None, false) => n - 1,
+                                (Some(i), true) => (i + 1) % n,
+                                (Some(i), false) => (i + n - 1) % n,
+                            });
+                        });
+                        pintar();
+                    }
                     VK_DOWN if foco == Foco::Buscar => {
                         con(|e| e.foco = Foco::Lista);
                         mover_foco(0, false, false);
@@ -889,10 +909,41 @@ fn menu_fijado(hwnd: HWND, pt: POINT, ruta: PathBuf) {
         let _ = AppendMenuW(m, MF_STRING, 1, &HSTRING::from(tr("Subir")));
         let _ = AppendMenuW(m, MF_STRING, 2, &HSTRING::from(tr("Bajar")));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        // Icono (100..) y color (200..) propios.
+        if let Ok(mi) = CreatePopupMenu() {
+            let _ = AppendMenuW(mi, MF_STRING, 100, &HSTRING::from(tr("Predeterminado")));
+            let _ = AppendMenuW(mi, MF_SEPARATOR, 0, PCWSTR::null());
+            for (k, (n, _)) in biblioteca::ICONOS_ANCLADO.iter().enumerate() {
+                let _ = AppendMenuW(mi, MF_STRING, 101 + k, &HSTRING::from(tr(n)));
+            }
+            let _ = AppendMenuW(m, MF_POPUP, mi.0 as usize, &HSTRING::from(tr("Cambiar icono")));
+        }
+        if let Ok(mc) = CreatePopupMenu() {
+            let _ = AppendMenuW(mc, MF_STRING, 200, &HSTRING::from(tr("Predeterminado")));
+            let _ = AppendMenuW(mc, MF_SEPARATOR, 0, PCWSTR::null());
+            for (k, (n, _)) in biblioteca::COLORES.iter().enumerate() {
+                let _ = AppendMenuW(mc, MF_STRING, 201 + k, &HSTRING::from(format!("●  {}", tr(n))));
+            }
+            let _ = AppendMenuW(m, MF_POPUP, mc.0 as usize, &HSTRING::from(tr("Cambiar color")));
+        }
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(m, MF_STRING, 3, &HSTRING::from(tr("Quitar de favoritos")));
         let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, None);
         let _ = DestroyMenu(m);
         match r.0 {
+            100 => biblioteca::poner_estilo(&ruta, Some(0), None),
+            k @ 101..=199 => {
+                if let Some((_, ch)) = biblioteca::ICONOS_ANCLADO.get(k as usize - 101) {
+                    biblioteca::poner_estilo(&ruta, Some(*ch as u32), None);
+                }
+            }
+            200 => biblioteca::poner_estilo(&ruta, None, Some(0)),
+            k @ 201..=299 => {
+                if let Some((_, c)) = biblioteca::COLORES.get(k as usize - 201) {
+                    biblioteca::poner_estilo(&ruta, None, Some(*c));
+                }
+            }
             1 => biblioteca::mover_favorito(&ruta, true),
             2 => biblioteca::mover_favorito(&ruta, false),
             3 => {

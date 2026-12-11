@@ -41,6 +41,40 @@ pub struct Datos {
     /// Ruta (en minusculas) -> (ruta original, uso).
     #[serde(default)]
     pub usos: HashMap<String, (String, Uso)>,
+    /// Anclado (ruta en minusculas) -> (icono, color RGB). 0 = el de siempre.
+    #[serde(default)]
+    pub estilos: HashMap<String, (u32, u32)>,
+}
+
+/// Iconos que se pueden elegir para un anclado: (nombre, glifo de Segoe Fluent).
+pub const ICONOS_ANCLADO: [(&str, char); 14] = [
+    ("Chincheta", '\u{E840}'), ("Carpeta", '\u{E8B7}'), ("Estrella", '\u{E734}'), ("Corazón", '\u{EB51}'), ("Casa", '\u{E80F}'), ("Trabajo", '\u{E821}'),
+    ("Juegos", '\u{E7FC}'), ("Música", '\u{EC4F}'), ("Imágenes", '\u{EB9F}'), ("Videos", '\u{E714}'), ("Documentos", '\u{E8A5}'), ("Descargas", '\u{E896}'),
+    ("Código", '\u{E943}'), ("Nube", '\u{E753}'),
+];
+
+/// Icono y color propios de un anclado (0 = el de siempre).
+pub fn poner_estilo(p: &Path, icono: Option<u32>, color: Option<u32>) {
+    cambiar(|d| {
+        let e = d.estilos.entry(clave(p)).or_insert((0, 0));
+        if let Some(i) = icono {
+            e.0 = i;
+        }
+        if let Some(c) = color {
+            e.1 = c;
+        }
+        if *e == (0, 0) {
+            d.estilos.remove(&clave(p));
+        }
+    });
+}
+
+/// "fijado" o "fijado|icono|color" para guardar en `Lugar::detalle`.
+pub fn clase_anclado(d: &Datos, p: &Path) -> String {
+    match d.estilos.get(&clave(p)) {
+        Some((i, c)) => format!("fijado|{i}|{c}"),
+        None => "fijado".into(),
+    }
 }
 
 fn archivo() -> PathBuf {

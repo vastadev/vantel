@@ -2,6 +2,16 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Explorador: buscador con sugerencias y anclados personalizables; íconos del lanzador al instante (2026-12-10)
+- **Buscador del explorador:** sigue filtrando la carpeta mientras escribes y ahora además despliega sugerencias como Alt+Espacio.
+  - Muestra la cuenta o conversión, apps, ajustes de Windows, archivos y carpetas de todo el índice, y buscar en la web.
+  - Se recorren con ↑↓. Intro abre, Ctrl+Intro muestra en la carpeta, un clic abre y Esc cierra.
+  - Si no hay ninguna sugerencia marcada, Intro sigue buscando en todas partes.
+- **Anclados:** el clic derecho permite cambiar el ícono (14 a elegir) y el color (los 7 de las etiquetas), o volver al predeterminado. Se guardan en `explorador_datos.json` (`estilos`).
+- **Lanzador y Alt+Espacio:**
+  - **El problema:** los íconos se pedían a Windows mientras se dibujaba, de a unos pocos por cuadro.
+  - **El cambio:** ahora se toman de la precarga del menú Inicio, que los tiene listos desde que arranca Vantel. Lo que falta pasa al frente de la cola.
+
 ### Calculadora del buscador, menús según el tema y unidades (2026-12-10)
 - **Calculadora (Alt+Espacio y Menú Inicio):**
   - Antes «2x2=» no daba resultado porque el «=» final la invalidaba. Ahora se acepta un «=» al principio o al final.

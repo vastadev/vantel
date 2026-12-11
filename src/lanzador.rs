@@ -371,24 +371,32 @@ fn dibujar(app: &mut crate::App, l: &mut Lanzador) {
     let f_buscar = render::text_format(&app.gpu.dwrite, &fuente, px(15.0), false).ok();
     let f_letra = render::text_format(&app.gpu.dwrite, &fuente, px(26.0), true).ok();
 
-    // Iconos de la pagina visible y sus vecinas, unos pocos por cuadro.
-    let mut cargados = 0;
+    // Iconos de la pagina visible y sus vecinas: los piden a Windows los hilos de la precarga del
+    // menu Inicio (que ya tienen casi todas las apps desde que arranco Vantel); aqui solo se
+    // convierten los pixeles listos en bitmaps, que es inmediato.
     let desde = (l.pagina.saturating_sub(1)) * por_pagina;
     let hasta = ((l.pagina + 2) * por_pagina).min(l.visibles.len());
+    let mut faltan = Vec::new();
     ICONOS.with(|c| {
         let mut c = c.borrow_mut();
         for &i in &l.visibles[desde.min(hasta)..hasta] {
-            if cargados >= ICONOS_POR_CUADRO {
-                break;
-            }
             let r = &l.apps[i].ruta;
-            if !c.contains_key(r) {
-                c.insert(r.clone(), crate::dock::icono_shell(&dc, r, px(ICONO) as i32));
-                cargados += 1;
+            if c.contains_key(r) {
+                continue;
+            }
+            match crate::menu_inicio::precarga::tomar(r) {
+                Some(Some((w, h, px))) => {
+                    c.insert(r.clone(), render::bitmap_bgra(&dc, w, h, &px));
+                }
+                Some(None) => {
+                    c.insert(r.clone(), None);
+                }
+                None => faltan.push(r.clone()),
             }
         }
     });
-    if cargados > 0 {
+    if !faltan.is_empty() {
+        crate::menu_inicio::precarga::pedir(faltan, true);
         animar();
     }
 

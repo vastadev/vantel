@@ -207,6 +207,8 @@ enum Zona {
     Chevron(PathBuf),
     /// Titulo de una seccion del panel lateral (se pliega).
     Seccion(u8),
+    /// Sugerencia del buscador (como en Alt+Espacio).
+    Sug(usize),
 }
 
 pub(crate) struct Ex {
@@ -234,6 +236,9 @@ pub(crate) struct Ex {
     recortes: HashMap<String, D2D_RECT_F>,
     cfg: crate::config::Config,
     aviso: Option<(String, Instant, bool)>,
+    /// Sugerencias del buscador mientras se escribe, y la marcada con las flechas.
+    sug: Vec<crate::indice::Entrada>,
+    sug_sel: Option<usize>,
     /// Pestana que se arrastra para reordenar o sacar a otra ventana.
     arrastre: Option<usize>,
     /// Fila apretada que puede empezar un arrastre: (panel, indice, x, y).
@@ -433,6 +438,8 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
                 recortes: HashMap::new(),
                 cfg,
                 aviso: None,
+                sug: Vec::new(),
+                sug_sel: None,
                 arrastre: None,
                 toma: None,
                 soltar_en: None,
@@ -474,7 +481,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
 /// Vuelve a leer favoritos fijados y etiquetas (cambian desde el menu o desde otra ventana).
 fn refrescar_biblioteca() {
     let d = biblioteca::cargar();
-    let fijados: Vec<Lugar> = d.favoritos.iter().map(PathBuf::from).filter(|p| p.exists()).map(|p| Lugar { nombre: datos::nombre_de(&p), ruta: p, detalle: String::new(), uso: None }).collect();
+    let fijados: Vec<Lugar> = d.favoritos.iter().map(PathBuf::from).filter(|p| p.exists()).map(|p| Lugar { nombre: datos::nombre_de(&p), detalle: biblioteca::clase_anclado(&d, &p), ruta: p, uso: None }).collect();
     let nombres: Vec<String> = (0..biblioteca::COLORES.len()).map(|i| biblioteca::nombre_etiqueta(&d, i)).collect();
     let mapa: HashMap<String, Vec<u8>> = d.marcas.into_iter().map(|(k, (_, v))| (k, v)).collect();
     con(|e| {
@@ -1459,6 +1466,27 @@ fn editar_busqueda() {
 }
 
 fn aplicar_busqueda() {
+    // Sugerencias como en Alt+Espacio: cuenta o conversion, apps, ajustes y archivos de todo el
+    // equipo (indice del explorador), y buscar en la web.
+    crate::indice::iniciar_apps();
+    let (t, buscando) = con(|e| (e.campo.texto.trim().to_string(), e.foco == Foco::Buscar)).unwrap_or_default();
+    let mut sug: Vec<crate::indice::Entrada> = Vec::new();
+    if buscando && !t.is_empty() {
+        use crate::indice::Clase;
+        let globales = crate::indice::buscar(&t, 12);
+        sug.extend(globales.iter().filter(|x| matches!(x.clase, Clase::Calculo | Clase::App | Clase::Ajuste)).take(5).cloned());
+        for (r, dir) in indice::buscar(&t, 6) {
+            let detalle = r.parent().map(|p| p.display().to_string()).unwrap_or_default();
+            sug.push(crate::indice::Entrada { nombre: datos::nombre_de(&r), ruta: r.to_string_lossy().to_string(), detalle, clase: if dir { Clase::Carpeta } else { Clase::Archivo } });
+        }
+        if let Some(w) = globales.into_iter().find(|x| x.clase == Clase::Web) {
+            sug.push(w);
+        }
+    }
+    con(|e| {
+        e.sug = sug;
+        e.sug_sel = None;
+    });
     con(|e| {
         let ocultos = e.cfg.explorador.ocultos;
         let t = e.campo.texto.clone();
@@ -1469,6 +1497,41 @@ fn aplicar_busqueda() {
         p.scroll_obj = 0.0;
     });
     pintar();
+}
+
+/// Abre una sugerencia del buscador. `ubicacion` (Ctrl+Enter) muestra la carpeta que la contiene.
+pub(crate) fn abrir_sugerencia(i: usize, ubicacion: bool) {
+    use crate::indice::Clase;
+    let Some(x) = con(|e| e.sug.get(i).cloned()).flatten() else { return };
+    con(|e| {
+        e.sug.clear();
+        e.sug_sel = None;
+        e.campo = Campo::default();
+        e.foco = Foco::Lista;
+    });
+    aplicar_busqueda();
+    match x.clase {
+        Clase::Calculo => {
+            if let Some(n) = x.ruta.strip_prefix("vantel:calc:") {
+                ops::texto_poner(n);
+                avisar(crate::i18n::fmt("{} copiado", &[&n]), false);
+            }
+        }
+        Clase::Carpeta if !ubicacion => ir(PathBuf::from(&x.ruta)),
+        Clase::Carpeta | Clase::Archivo => {
+            let r = PathBuf::from(&x.ruta);
+            if ubicacion || x.clase == Clase::Carpeta {
+                if let Some(p) = r.parent() {
+                    let nombre = datos::nombre_de(&r);
+                    ir(p.to_path_buf());
+                    con(|e| e.pest().reseleccionar = vec![nombre]);
+                }
+            } else {
+                ops::abrir(&r);
+            }
+        }
+        _ => crate::inicio::abrir(&x.ruta, ""),
+    }
 }
 
 /// Expande variables como %USERPROFILE% en lo escrito en la ruta.

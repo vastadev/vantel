@@ -262,22 +262,28 @@ fn dibujar(app: &mut crate::App, b: &mut Buscador) {
     let f_detalle = render::text_format(&app.gpu.dwrite, &fuente, px(11.5), false).ok();
     let f_letra = render::text_format(&app.gpu.dwrite, &fuente, px(14.0), true).ok();
 
-    // Iconos de las filas visibles (unos pocos por cuadro para no trabar).
+    // Iconos de las filas visibles: los trae la precarga del menu Inicio en segundo plano.
     let hasta = (b.desde + MAX_FILAS).min(b.lista.len());
-    let mut cargados = 0;
+    let mut faltan = Vec::new();
     ICONOS.with(|c| {
         let mut c = c.borrow_mut();
         for e in &b.lista[b.desde.min(hasta)..hasta] {
-            if cargados >= 4 || matches!(e.clase, Clase::Calculo | Clase::Web) || e.ruta.starts_with("ms-settings:") {
+            if matches!(e.clase, Clase::Calculo | Clase::Web) || e.ruta.starts_with("ms-settings:") || c.contains_key(&e.ruta) {
                 continue;
             }
-            if !c.contains_key(&e.ruta) {
-                c.insert(e.ruta.clone(), crate::dock::icono_shell(&dc, &e.ruta, px(ICONO) as i32));
-                cargados += 1;
+            match crate::menu_inicio::precarga::tomar(&e.ruta) {
+                Some(Some((w, h, px))) => {
+                    c.insert(e.ruta.clone(), render::bitmap_bgra(&dc, w, h, &px));
+                }
+                Some(None) => {
+                    c.insert(e.ruta.clone(), None);
+                }
+                None => faltan.push(e.ruta.clone()),
             }
         }
     });
-    if cargados > 0 {
+    if !faltan.is_empty() {
+        crate::menu_inicio::precarga::pedir(faltan, true);
         animar();
     }
 

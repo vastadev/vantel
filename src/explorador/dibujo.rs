@@ -211,6 +211,9 @@ pub(super) fn dibujar(e: &mut Ex) {
             caja(&dc, rect(a.right + px(DIVISION) / 2.0 - px(0.5), a.top + px(8.0), a.right + px(DIVISION) / 2.0 + px(0.5), a.bottom - px(8.0)), 0.0, con_a(c.tinta, 0.10));
         }
         panel_detalles(e, &dc, &fs, &c, &mut zonas, wf, hf);
+        let mut zs = Vec::new();
+        sugerencias(e, &dc, &fs, &c, &mut zs, wf);
+        zonas.splice(0..0, zs);
         estado(e, &dc, &fs, &c, wf, hf);
         ayuda(e, &dc, &fs, &c, &zonas, wf);
     }
@@ -425,6 +428,66 @@ unsafe fn navegacion(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores,
     caja(dc, rect(0.0, yb + px(BARRA) - px(1.0), wf, yb + px(BARRA)), 0.0, t(0.08));
 }
 
+/// Desplegable de sugerencias bajo el buscador (como Alt+Espacio).
+unsafe fn sugerencias(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zonas: &mut Vec<(Zona, D2D_RECT_F)>, wf: f32) {
+    use crate::indice::Clase;
+    if e.foco != Foco::Buscar || e.sug.is_empty() {
+        return;
+    }
+    let px = |v: f32| v * e.dpi;
+    let t = |a: f32| con_a(c.tinta, a);
+    let ancho = px(420.0).min(wf - px(24.0));
+    let x1 = wf - px(12.0);
+    let x0 = x1 - ancho;
+    let y0 = px(TITULO + BARRA) - px(4.0);
+    let fila = px(46.0);
+    let pie = px(30.0);
+    let alto = fila * e.sug.len() as f32 + px(12.0) + pie;
+    let r = rect(x0, y0, x1, y0 + alto);
+    // Sombra suave y fondo del tema.
+    for k in 1..=4 {
+        let d = px(k as f32 * 2.0);
+        caja(dc, rect(r.left - d, r.top - d + px(4.0), r.right + d, r.bottom + d + px(4.0)), px(10.0) + d, rgba(0.0, 0.0, 0.0, 0.06));
+    }
+    caja(dc, r, px(10.0), c.superficie);
+    caja(dc, r, px(10.0), t(0.04));
+    borde(dc, r, px(10.0), t(0.12), px(1.0));
+    let mut y = y0 + px(6.0);
+    for (i, s) in e.sug.iter().enumerate() {
+        let rf = rect(x0 + px(6.0), y, x1 - px(6.0), y + fila);
+        let z = Zona::Sug(i);
+        let marcada = e.sug_sel == Some(i) || (e.sug_sel.is_none() && e.hover.as_ref() == Some(&z));
+        if marcada {
+            caja(dc, rf, px(6.0), t(0.08));
+            caja(dc, rect(rf.left, rf.top + px(12.0), rf.left + px(3.0), rf.bottom - px(12.0)), px(1.5), c.acento);
+        }
+        let ch = match s.clase {
+            Clase::Calculo => '\u{E8EF}',
+            Clase::App => '\u{ECAA}',
+            Clase::Ajuste => '\u{E713}',
+            Clase::Carpeta => '\u{E8B7}',
+            Clase::Archivo => '\u{E8A5}',
+            Clase::Web => '\u{E774}',
+        };
+        let iq = rect(rf.left + px(12.0), rf.top + px(12.0), rf.left + px(34.0), rf.top + px(34.0));
+        iconos::glifo(dc, &e.gpu.dwrite, ch, iq, px(16.0), if s.clase == Clase::Calculo { c.acento } else { t(0.75) });
+        if let Some(f) = fs.txt.as_ref() {
+            render::draw_text(dc, f, &s.nombre, rect(rf.left + px(46.0), rf.top + px(4.0), rf.right - px(10.0), rf.top + px(26.0)), t(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+        if let Some(f) = fs.peq.as_ref() {
+            render::draw_text(dc, f, &s.detalle, rect(rf.left + px(46.0), rf.top + px(24.0), rf.right - px(10.0), rf.bottom - px(4.0)), t(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+        zonas.push((z, rf));
+        y += fila;
+    }
+    caja(dc, rect(x0, y + px(4.0), x1, y + px(5.0)), 0.0, t(0.08));
+    if let Some(f) = fs.peq.as_ref() {
+        let ayuda = crate::i18n::tr("↑↓: elegir   Intro: abrir   Ctrl+Intro: mostrar en la carpeta   Esc: cerrar");
+        render::draw_text(dc, f, ayuda, rect(x0 + px(14.0), y + px(6.0), x1 - px(10.0), y + pie), t(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+    }
+    zonas.push((Zona::Sug(usize::MAX), r));
+}
+
 /// Barra de herramientas: Nuevo, acciones sobre la seleccion, mas opciones, y a la derecha
 /// ordenar, vista, doble panel y panel de detalles.
 unsafe fn herramientas(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zonas: &mut Vec<(Zona, D2D_RECT_F)>, wf: f32) {
@@ -615,7 +678,7 @@ unsafe fn lateral(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zo
         ly += a;
         if abierta {
             for l in &e.fijados {
-                let (ch, col) = iconos::de_lugar("fijado");
+                let (ch, col) = iconos::de_lugar(&l.detalle);
                 ly += fila(zonas, l, ly, ch, col);
             }
         }

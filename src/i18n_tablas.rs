@@ -1,6 +1,14 @@
 //! Tablas de traduccion de Vantel 1.0.0 (generadas desde i18n-app\tr\*.tsv). Cada par es
 //! (frase en espanol del codigo, traduccion). Lo que falta cae al espanol.
 pub static EN: &[(&str, &str)] = &[
+    ("↑↓: elegir   Intro: abrir   Ctrl+Intro: mostrar en la carpeta   Esc: cerrar", "↑↓: choose   Enter: open   Ctrl+Enter: show in folder   Esc: close"),
+    ("Predeterminado", "Default"),
+    ("Cambiar icono", "Change icon"),
+    ("Cambiar color", "Change color"),
+    ("Chincheta", "Pin"),
+    ("Casa", "Home"),
+    ("Juegos", "Games"),
+    ("Código", "Code"),
     ("Cambiar etiqueta", "Change label"),
     ("La etiqueta no puede pasar de 32 caracteres ni tener \\ / : * ? \" < > |", "The label can't be over 32 characters or contain \\ / : * ? \" < > |"),
     ("Windows no dejó quitar la etiqueta de esta unidad.", "Windows didn't allow removing this drive's label."),
@@ -1408,6 +1416,14 @@ pub static EN: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "If you turn this off, what you left on the shelf is still there next time."),
 ];
 pub static PT: &[(&str, &str)] = &[
+    ("↑↓: elegir   Intro: abrir   Ctrl+Intro: mostrar en la carpeta   Esc: cerrar", "↑↓: escolher   Enter: abrir   Ctrl+Enter: mostrar na pasta   Esc: fechar"),
+    ("Predeterminado", "Padrão"),
+    ("Cambiar icono", "Alterar ícone"),
+    ("Cambiar color", "Alterar cor"),
+    ("Chincheta", "Alfinete"),
+    ("Casa", "Casa"),
+    ("Juegos", "Jogos"),
+    ("Código", "Código"),
     ("Cambiar etiqueta", "Alterar rótulo"),
     ("La etiqueta no puede pasar de 32 caracteres ni tener \\ / : * ? \" < > |", "O rótulo não pode passar de 32 caracteres nem ter \\ / : * ? \" < > |"),
     ("Windows no dejó quitar la etiqueta de esta unidad.", "O Windows não permitiu remover o rótulo desta unidade."),
@@ -2815,6 +2831,14 @@ pub static PT: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Se desativar, o que você deixou na prateleira continua lá na próxima vez."),
 ];
 pub static ZH: &[(&str, &str)] = &[
+    ("↑↓: elegir   Intro: abrir   Ctrl+Intro: mostrar en la carpeta   Esc: cerrar", "↑↓：选择   Enter：打开   Ctrl+Enter：在文件夹中显示   Esc：关闭"),
+    ("Predeterminado", "默认"),
+    ("Cambiar icono", "更改图标"),
+    ("Cambiar color", "更改颜色"),
+    ("Chincheta", "图钉"),
+    ("Casa", "主页"),
+    ("Juegos", "游戏"),
+    ("Código", "代码"),
     ("Cambiar etiqueta", "更改卷标"),
     ("La etiqueta no puede pasar de 32 caracteres ni tener \\ / : * ? \" < > |", "卷标不能超过 32 个字符，也不能包含 \\ / : * ? \" < > |"),
     ("Windows no dejó quitar la etiqueta de esta unidad.", "Windows 不允许删除此驱动器的卷标。"),
@@ -4222,6 +4246,14 @@ pub static ZH: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "关闭此项后，下次打开时拖放架里的东西仍在。"),
 ];
 pub static RU: &[(&str, &str)] = &[
+    ("↑↓: elegir   Intro: abrir   Ctrl+Intro: mostrar en la carpeta   Esc: cerrar", "↑↓: выбрать   Enter: открыть   Ctrl+Enter: показать в папке   Esc: закрыть"),
+    ("Predeterminado", "По умолчанию"),
+    ("Cambiar icono", "Сменить значок"),
+    ("Cambiar color", "Сменить цвет"),
+    ("Chincheta", "Булавка"),
+    ("Casa", "Дом"),
+    ("Juegos", "Игры"),
+    ("Código", "Код"),
     ("Cambiar etiqueta", "Изменить метку"),
     ("La etiqueta no puede pasar de 32 caracteres ni tener \\ / : * ? \" < > |", "Метка не может быть длиннее 32 символов и содержать \\ / : * ? \" < > |"),
     ("Windows no dejó quitar la etiqueta de esta unidad.", "Windows не разрешил удалить метку этого диска."),
@@ -5629,6 +5661,14 @@ pub static RU: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Если выключить, оставленное на полке сохранится до следующего раза."),
 ];
 pub static DE: &[(&str, &str)] = &[
+    ("↑↓: elegir   Intro: abrir   Ctrl+Intro: mostrar en la carpeta   Esc: cerrar", "↑↓: wählen   Enter: öffnen   Strg+Enter: im Ordner zeigen   Esc: schließen"),
+    ("Predeterminado", "Standard"),
+    ("Cambiar icono", "Symbol ändern"),
+    ("Cambiar color", "Farbe ändern"),
+    ("Chincheta", "Pinadel"),
+    ("Casa", "Haus"),
+    ("Juegos", "Spiele"),
+    ("Código", "Code"),
     ("Cambiar etiqueta", "Bezeichnung ändern"),
     ("La etiqueta no puede pasar de 32 caracteres ni tener \\ / : * ? \" < > |", "Die Bezeichnung darf höchstens 32 Zeichen haben und kein \\ / : * ? \" < > | enthalten"),
     ("Windows no dejó quitar la etiqueta de esta unidad.", "Windows hat das Entfernen der Bezeichnung nicht erlaubt."),
@@ -7036,6 +7076,14 @@ pub static DE: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Wenn du das ausschaltest, bleibt der Inhalt der Ablage bis zum nächsten Mal erhalten."),
 ];
 pub static FR: &[(&str, &str)] = &[
+    ("↑↓: elegir   Intro: abrir   Ctrl+Intro: mostrar en la carpeta   Esc: cerrar", "↑↓ : choisir   Entrée : ouvrir   Ctrl+Entrée : afficher dans le dossier   Échap : fermer"),
+    ("Predeterminado", "Par défaut"),
+    ("Cambiar icono", "Changer l’icône"),
+    ("Cambiar color", "Changer la couleur"),
+    ("Chincheta", "Punaise"),
+    ("Casa", "Maison"),
+    ("Juegos", "Jeux"),
+    ("Código", "Code"),
     ("Cambiar etiqueta", "Modifier le nom du volume"),
     ("La etiqueta no puede pasar de 32 caracteres ni tener \\ / : * ? \" < > |", "Le nom ne peut pas dépasser 32 caractères ni contenir \\ / : * ? \" < > |"),
     ("Windows no dejó quitar la etiqueta de esta unidad.", "Windows n’a pas permis de retirer le nom de ce lecteur."),
@@ -8443,6 +8491,14 @@ pub static FR: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Si vous le désactivez, ce que vous avez laissé sur l’étagère y sera encore la prochaine fois."),
 ];
 pub static JA: &[(&str, &str)] = &[
+    ("↑↓: elegir   Intro: abrir   Ctrl+Intro: mostrar en la carpeta   Esc: cerrar", "↑↓: 選択   Enter: 開く   Ctrl+Enter: フォルダーに表示   Esc: 閉じる"),
+    ("Predeterminado", "既定"),
+    ("Cambiar icono", "アイコンの変更"),
+    ("Cambiar color", "色の変更"),
+    ("Chincheta", "ピン"),
+    ("Casa", "ホーム"),
+    ("Juegos", "ゲーム"),
+    ("Código", "コード"),
     ("Cambiar etiqueta", "ラベルの変更"),
     ("La etiqueta no puede pasar de 32 caracteres ni tener \\ / : * ? \" < > |", "ラベルは 32 文字以内で、\\ / : * ? \" < > | は使えません"),
     ("Windows no dejó quitar la etiqueta de esta unidad.", "Windows でこのドライブのラベルを削除できませんでした。"),
