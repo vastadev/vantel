@@ -2,6 +2,24 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Configuración: pestañas Notas y PDF; «Abrir con» arreglado (2026-12-10)
+- **El problema:** Vantel no aparecía en «Abrir con» ni se podía hacer predeterminado.
+  - Windows agrupa «Abrir con» por ejecutable, y Notas y PDF eran el mismo `vantel.exe`.
+  - Además, `Applications\vantel.exe` siempre abría Notas, incluso con los PDF.
+- **El cambio:**
+  - Al registrarse se crean `VantelNotas.exe` y `VantelPDF.exe` junto a `vantel.exe`. Son enlaces duros, así que no ocupan espacio, y `main` reconoce por el nombre qué debe abrir.
+  - Cada uno tiene su ProgID con `Application\ApplicationName`, su `Applications\<exe>` con `SupportedTypes` y su ficha en `RegisteredApplications`, así que en Windows salen como «Vantel Notas» y «Vantel PDF».
+  - Al arrancar, la barra revisa el registro (`asociaciones::revisar_al_iniciar`) y rehace los lanzadores si Vantel se actualizó o se movió.
+  - Desinstalar o apagar la opción borra los lanzadores.
+- **Pestañas nuevas en Configuración, Notas y PDF:**
+  - Tienen los ajustes de cada app, el interruptor «Ofrecer Vantel en “Abrir con”» y, por tipo de archivo, cuál lo abre hoy, con «Hacer predeterminada…».
+  - «Hacer predeterminada…» abre el diálogo oficial de Windows. Windows no deja que un programa cambie la predeterminada por su cuenta.
+  - También tienen un acceso directo a la ficha de cada app en Aplicaciones predeterminadas.
+  - La pestaña Explorador conserva solo lo de las carpetas.
+- **«Abrir con» del explorador:**
+  - Ofrece siempre Vantel Notas en los archivos de texto y Vantel PDF en los PDF, aunque no estén registrados en Windows.
+  - Para cualquier otro archivo se agregó «Vantel Notas (como texto)».
+
 ### Explorador: buscador con sugerencias y anclados personalizables; íconos del lanzador al instante (2026-12-10)
 - **Buscador del explorador:** sigue filtrando la carpeta mientras escribes y ahora además despliega sugerencias como Alt+Espacio.
   - Muestra la cuenta o conversión, apps, ajustes de Windows, archivos y carpetas de todo el índice, y buscar en la web.

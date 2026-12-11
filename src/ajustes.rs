@@ -60,13 +60,15 @@ fn texto() -> Color32 {
 }
 
 /// Pestanas de arriba: (icono, nombre, primera seccion que abre).
-const PESTANAS: [(&str, &str, Seccion); 7] = [
+const PESTANAS: [(&str, &str, Seccion); 9] = [
     ("ajustes", "General", Seccion::Bienvenida),
     ("monitor", "Barra superior", Seccion::Widgets),
     ("imagen", "Escritorio", Seccion::Fondos),
     ("ventana", "Dock", Seccion::Tareas),
     ("subida", "Actualizador", Seccion::Paquetes),
     ("carpeta", "Explorador", Seccion::Explorador),
+    ("nota", "Notas", Seccion::Notas),
+    ("hoja", "PDF", Seccion::Pdf),
     ("corazon", "Otros", Seccion::Apoyar),
 ];
 
@@ -79,7 +81,9 @@ fn pestana_de(s: Seccion) -> usize {
         Seccion::Tareas => 3,
         Seccion::Paquetes => 4,
         Seccion::Explorador => 5,
-        Seccion::Apoyar | Seccion::Datos | Seccion::Acerca => 6,
+        Seccion::Notas => 6,
+        Seccion::Pdf => 7,
+        Seccion::Apoyar | Seccion::Datos | Seccion::Acerca => 8,
     }
 }
 
@@ -102,6 +106,8 @@ enum Seccion {
     Portapapeles,
     Paquetes,
     Explorador,
+    Notas,
+    Pdf,
     Notificaciones,
     Fondos,
     Datos,
@@ -2474,6 +2480,76 @@ impl Ajustes {
         c
     }
 
+    /// Bloque comun de Notas y PDF: ofrecer Vantel en «Abrir con» y elegir la predeterminada.
+    fn predeterminada(&mut self, ui: &mut egui::Ui, app: &str, tipos: &[(&str, &'static str)]) {
+        subtitulo(ui, crate::i18n::tr("APLICACIÓN PREDETERMINADA"));
+        ui.label(RichText::new(crate::i18n::tr("Windows protege la aplicación predeterminada: ningún programa puede cambiarla por su cuenta. Vantel se ofrece en «Abrir con» y te abre el diálogo oficial, donde eliges Vantel y marcas «Usar siempre».")).color(tenue()));
+        ui.add_space(4.0);
+        let mut reg = crate::asociaciones::registrado();
+        if fila(ui, crate::i18n::tr("Ofrecer Vantel en «Abrir con»"), crate::i18n::tr("Vantel Notas para archivos de texto (.txt, .md, .log, .json…) y Vantel PDF para .pdf aparecen al elegir con qué abrir un archivo."), |ui| interruptor(ui, &mut reg)) {
+            if reg {
+                if !crate::asociaciones::registrar() {
+                    crate::config::log("Ajustes: no se pudo registrar Vantel en Abrir con");
+                }
+            } else {
+                crate::asociaciones::quitar_tipos();
+            }
+        }
+        for (ext, nombre) in tipos {
+            let actual = crate::asociaciones::quien_abre(ext);
+            let es = actual == "Vantel" || actual == app;
+            let detalle = if es { crate::i18n::tr("Ya se abren con Vantel.").to_string() } else { crate::i18n::fmt("Hoy se abren con: {}", &[&actual]) };
+            fila(ui, crate::i18n::tr(nombre), &detalle, |ui| {
+                if es {
+                    ui.label(RichText::new("✔").color(verde()));
+                } else if ui.button(crate::i18n::tr("Hacer predeterminada…")).clicked() {
+                    crate::asociaciones::elegir_predeterminada(ext);
+                }
+                false
+            });
+        }
+        if ui.button(crate::i18n::fmt("Abrir {} en Aplicaciones predeterminadas de Windows", &[&app])).clicked() {
+            crate::asociaciones::abrir_pagina_windows(app);
+        }
+    }
+
+    fn notas(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut c = false;
+        titulo_seccion(ui, "Vantel Notas", crate::i18n::tr("Un bloc de notas rápido, con pestañas y el estilo de tu tema."));
+        ui.add_space(4.0);
+        if ui.button(crate::i18n::tr("Abrir Vantel Notas")).clicked() {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new(exe).arg("--notas").spawn();
+            }
+        }
+        subtitulo(ui, crate::i18n::tr("TEXTO"));
+        let n = &mut self.cfg.notas;
+        c |= fila(ui, crate::i18n::tr("Letra"), crate::i18n::tr("Nombre de la fuente del texto. Vacío usa Cascadia Mono."), |ui| ui.add(egui::TextEdit::singleline(&mut n.fuente).hint_text("Cascadia Mono").desired_width(200.0)).changed());
+        c |= fila(ui, crate::i18n::tr("Tamaño de la letra"), crate::i18n::tr("En puntos, con el zoom al 100 %."), |ui| ui.add(egui::Slider::new(&mut n.tam, 9.0..=28.0).step_by(1.0)).changed());
+        c |= fila(ui, crate::i18n::tr("Ancho de la tabulación"), crate::i18n::tr("Cuántos espacios ocupa una tabulación."), |ui| ui.add(egui::Slider::new(&mut n.tab, 2..=8)).changed());
+        c |= fila(ui, crate::i18n::tr("Tab escribe espacios"), crate::i18n::tr("La tecla Tab pone espacios en vez de una tabulación."), |ui| interruptor(ui, &mut n.espacios));
+        self.predeterminada(ui, "Vantel Notas", &[("txt", "Archivos de texto (.txt)"), ("md", "Markdown (.md)"), ("log", "Registros (.log)"), ("json", "JSON (.json)"), ("ini", "Configuración (.ini)"), ("csv", "Tablas (.csv)")]);
+        c
+    }
+
+    fn pdf(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut c = false;
+        titulo_seccion(ui, "Vantel PDF", crate::i18n::tr("Un visor de PDF liviano, con modo oscuro e índice."));
+        ui.add_space(4.0);
+        if ui.button(crate::i18n::tr("Abrir Vantel PDF")).clicked() {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new(exe).arg("--pdf").spawn();
+            }
+        }
+        subtitulo(ui, crate::i18n::tr("LECTURA"));
+        let p = &mut self.cfg.pdf;
+        c |= fila(ui, crate::i18n::tr("Abrir en modo oscuro"), crate::i18n::tr("Los documentos se abren con colores invertidos para leer de noche (Ctrl+D lo cambia)."), |ui| interruptor(ui, &mut p.oscuro));
+        c |= fila(ui, crate::i18n::tr("Recordar la página"), crate::i18n::tr("Cada documento vuelve a la página en que lo dejaste."), |ui| interruptor(ui, &mut p.recordar));
+        c |= fila(ui, crate::i18n::tr("Mostrar el índice al abrir"), crate::i18n::tr("Si el documento trae índice y la ventana es ancha, se abre el panel lateral."), |ui| interruptor(ui, &mut p.indice));
+        self.predeterminada(ui, "Vantel PDF", &[("pdf", "Documentos PDF (.pdf)")]);
+        c
+    }
+
     fn explorador(&mut self, ui: &mut egui::Ui) -> bool {
         let mut c = false;
         titulo_seccion(ui, crate::i18n::tr("Explorador de archivos"), crate::i18n::tr("El explorador propio de Vantel: pestañas, búsqueda al instante y el estilo de tu tema. Solo en Windows 11."));
@@ -2566,29 +2642,8 @@ impl Ajustes {
 
         // ---- Asociaciones con Windows ----
         subtitulo(ui, crate::i18n::tr("ABRIR ARCHIVOS Y CARPETAS CON VANTEL"));
-        ui.label(RichText::new(crate::i18n::tr("Windows deja que la aplicación predeterminada la elijas tú en su propio diálogo; Vantel solo se ofrece como opción.")).color(tenue()));
+        ui.label(RichText::new(crate::i18n::tr("Para abrir archivos de texto o PDF con Vantel, mira las pestañas Notas y PDF.")).color(tenue()));
         ui.add_space(4.0);
-        let mut reg = crate::asociaciones::registrado();
-        if fila(ui, crate::i18n::tr("Ofrecer Vantel en «Abrir con»"), crate::i18n::tr("Vantel Notas para archivos de texto (.txt, .md, .log, .json…) y Vantel PDF para .pdf aparecen al elegir con qué abrir un archivo."), |ui| interruptor(ui, &mut reg)) {
-            if reg {
-                crate::asociaciones::registrar();
-            } else {
-                crate::asociaciones::quitar_tipos();
-            }
-        }
-        for (ext, nombre) in [("txt", "Archivos de texto (.txt)"), ("md", "Markdown (.md)"), ("log", "Registros (.log)"), ("json", "JSON (.json)"), ("pdf", "Documentos PDF (.pdf)")] {
-            let actual = crate::asociaciones::quien_abre(ext);
-            fila(ui, crate::i18n::tr(nombre), &crate::i18n::fmt("Hoy se abren con: {}", &[&actual]), |ui| {
-                if ui.button(crate::i18n::tr("Elegir…")).clicked() {
-                    crate::asociaciones::elegir_predeterminada(ext);
-                }
-                false
-            });
-        }
-        if ui.button(crate::i18n::tr("Abrir Vantel en Aplicaciones predeterminadas de Windows")).clicked() {
-            crate::asociaciones::abrir_pagina_windows();
-        }
-        ui.add_space(6.0);
         let mut menu = crate::asociaciones::menu_carpetas();
         if fila(ui, crate::i18n::tr("«Abrir con el explorador de Vantel» en las carpetas"), crate::i18n::tr("Agrega la opción al clic derecho de carpetas, unidades y el fondo de cada carpeta en el Explorador de Windows."), |ui| interruptor(ui, &mut menu)) {
             crate::asociaciones::fijar_menu_carpetas(menu);
@@ -2598,25 +2653,6 @@ impl Ajustes {
             crate::asociaciones::fijar_carpetas_predeterminadas(pred);
         }
 
-        // ---- Vantel Notas ----
-        subtitulo(ui, crate::i18n::tr("VANTEL NOTAS"));
-        if ui.button(crate::i18n::tr("Abrir Vantel Notas")).clicked() {
-            if let Ok(exe) = std::env::current_exe() {
-                let _ = std::process::Command::new(exe).arg("--notas").spawn();
-            }
-        }
-        let n = &mut self.cfg.notas;
-        c |= fila(ui, crate::i18n::tr("Letra"), crate::i18n::tr("Nombre de la fuente del texto. Vacío usa Cascadia Mono."), |ui| ui.add(egui::TextEdit::singleline(&mut n.fuente).hint_text("Cascadia Mono").desired_width(200.0)).changed());
-        c |= fila(ui, crate::i18n::tr("Tamaño de la letra"), crate::i18n::tr("En puntos, con el zoom al 100 %."), |ui| ui.add(egui::Slider::new(&mut n.tam, 9.0..=28.0).step_by(1.0)).changed());
-        c |= fila(ui, crate::i18n::tr("Ancho de la tabulación"), crate::i18n::tr("Cuántos espacios ocupa una tabulación."), |ui| ui.add(egui::Slider::new(&mut n.tab, 2..=8)).changed());
-        c |= fila(ui, crate::i18n::tr("Tab escribe espacios"), crate::i18n::tr("La tecla Tab pone espacios en vez de una tabulación."), |ui| interruptor(ui, &mut n.espacios));
-
-        // ---- Vantel PDF ----
-        subtitulo(ui, crate::i18n::tr("VANTEL PDF"));
-        let p = &mut self.cfg.pdf;
-        c |= fila(ui, crate::i18n::tr("Abrir en modo oscuro"), crate::i18n::tr("Los documentos se abren con colores invertidos para leer de noche (Ctrl+D lo cambia)."), |ui| interruptor(ui, &mut p.oscuro));
-        c |= fila(ui, crate::i18n::tr("Recordar la página"), crate::i18n::tr("Cada documento vuelve a la página en que lo dejaste."), |ui| interruptor(ui, &mut p.recordar));
-        c |= fila(ui, crate::i18n::tr("Mostrar el índice al abrir"), crate::i18n::tr("Si el documento trae índice y la ventana es ancha, se abre el panel lateral."), |ui| interruptor(ui, &mut p.indice));
         c
     }
 
@@ -2824,7 +2860,7 @@ impl eframe::App for Ajustes {
             });
             ui.add_space(16.0);
             // Menu agrupado: lo comun a las dos barras, lo de cada barra y las opciones de cada widget.
-            let grupos: [(usize, &str, &str, &str, &[(Seccion, &str)]); 9] = [
+            let grupos: [(usize, &str, &str, &str, &[(Seccion, &str)]); 11] = [
                 (0, "", "", "", &[(Seccion::Bienvenida, crate::i18n::tr("Empezar aquí"))]),
                 (0, "General", crate::i18n::tr("Para las dos barras"), "ajustes", &[(Seccion::Estilo, "Tema"), (Seccion::Apariencia, crate::i18n::tr("Letra y efectos"))]),
                 (1, crate::i18n::tr("Barra superior"), crate::i18n::tr("Arriba de la pantalla"), "monitor", &[(Seccion::Widgets, "Widgets"), (Seccion::Iconos, "Íconos"), (Seccion::Tamano, crate::i18n::tr("Tamaño y forma")), (Seccion::Comportamiento, "Comportamiento")]),
@@ -2848,7 +2884,9 @@ impl eframe::App for Ajustes {
                 ),
                 (4, crate::i18n::tr("Actualizador"), crate::i18n::tr("Tus programas al día"), "subida", &[(Seccion::Paquetes, crate::i18n::tr("Actualizar programas"))]),
                 (5, crate::i18n::tr("Explorador"), crate::i18n::tr("Tus archivos, al estilo Vantel"), "carpeta", &[(Seccion::Explorador, crate::i18n::tr("Explorador de archivos"))]),
-                (6, "Otros", "", "corazon", &[(Seccion::Apoyar, crate::i18n::tr("Apoyar Vantel")), (Seccion::Datos, crate::i18n::tr("Tus datos")), (Seccion::Acerca, crate::i18n::tr("Acerca de"))]),
+                (6, "Vantel Notas", crate::i18n::tr("Tu bloc de notas"), "nota", &[(Seccion::Notas, crate::i18n::tr("Notas"))]),
+                (7, "Vantel PDF", crate::i18n::tr("Tu visor de PDF"), "hoja", &[(Seccion::Pdf, "PDF")]),
+                (8, "Otros", "", "corazon", &[(Seccion::Apoyar, crate::i18n::tr("Apoyar Vantel")), (Seccion::Datos, crate::i18n::tr("Tus datos")), (Seccion::Acerca, crate::i18n::tr("Acerca de"))]),
             ];
             let alto_reset = if self.confirmar_reset { 96.0 } else { 44.0 };
             egui::ScrollArea::vertical().max_height((ui.available_height() - alto_reset).max(100.0)).auto_shrink([false, false]).show(ui, |ui| {
@@ -2941,6 +2979,8 @@ impl eframe::App for Ajustes {
                     Seccion::Portapapeles => self.portapapeles(ui),
                     Seccion::Paquetes => self.paquetes(ui),
                     Seccion::Explorador => self.explorador(ui),
+                    Seccion::Notas => self.notas(ui),
+                    Seccion::Pdf => self.pdf(ui),
                     Seccion::Notificaciones => self.notificaciones(ui),
                     Seccion::Datos => self.datos(ui),
                     Seccion::Apoyar => {

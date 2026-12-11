@@ -29,6 +29,56 @@ fn exe() -> String {
     std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default()
 }
 
+/// Nombre de los lanzadores. Windows agrupa «Abrir con» por ejecutable: si Notas y PDF fueran
+/// el mismo `vantel.exe`, saldria una sola entrada (o ninguna). Cada uno es un enlace duro a
+/// `vantel.exe` (no ocupa espacio) y `main` sabe por el nombre que debe abrir.
+pub const EXE_NOTAS: &str = "VantelNotas.exe";
+pub const EXE_PDF: &str = "VantelPDF.exe";
+
+/// Ruta de un lanzador (junto a vantel.exe).
+fn lanzador(nombre: &str) -> Option<std::path::PathBuf> {
+    std::env::current_exe().ok()?.parent().map(|d| d.join(nombre))
+}
+
+/// Crea o rehace los lanzadores si faltan o quedaron de una version anterior.
+pub fn asegurar_lanzadores() -> bool {
+    let Ok(origen) = std::env::current_exe() else { return false };
+    let Ok(m0) = std::fs::metadata(&origen) else { return false };
+    let mut ok = true;
+    for n in [EXE_NOTAS, EXE_PDF] {
+        let Some(dest) = lanzador(n) else { return false };
+        if dest == origen {
+            continue;
+        }
+        let igual = std::fs::metadata(&dest).map(|m| m.len() == m0.len() && m.modified().ok() == m0.modified().ok()).unwrap_or(false);
+        if igual {
+            continue;
+        }
+        // Si esta en uso no se puede borrar: se aparta y se crea el nuevo.
+        if std::fs::remove_file(&dest).is_err() && dest.exists() {
+            let _ = std::fs::rename(&dest, dest.with_extension(format!("{}.viejo", std::process::id())));
+        }
+        if std::fs::hard_link(&origen, &dest).is_err() && std::fs::copy(&origen, &dest).is_err() {
+            crate::config::log(&format!("Asociaciones: no se pudo crear {n}"));
+            ok = false;
+        }
+    }
+    ok
+}
+
+/// Que hace un exe segun su nombre: Some("--notas") o Some("--pdf") si es un lanzador.
+pub fn modo_por_nombre() -> Option<&'static str> {
+    let e = std::env::current_exe().ok()?;
+    let n = e.file_name()?.to_string_lossy().to_lowercase();
+    if n == EXE_NOTAS.to_lowercase() {
+        Some("--notas")
+    } else if n == EXE_PDF.to_lowercase() {
+        Some("--pdf")
+    } else {
+        None
+    }
+}
+
 /// Escribe un valor de texto (nombre vacio = el valor "(predeterminado)").
 fn poner(sub: &str, nombre: &str, valor: &str) -> bool {
     unsafe {
@@ -85,37 +135,58 @@ fn avisar_a_windows() {
 
 /// ¿Esta registrado Vantel con sus tipos (aparece en "Abrir con")?
 pub fn registrado() -> bool {
-    leer("Software\\RegisteredApplications", "Vantel").is_some() && leer(&format!("Software\\Classes\\{PROGID_TEXTO}\\shell\\open\\command"), "").map(|c| c.contains(&exe())).unwrap_or(false)
+    let Some(l) = lanzador(EXE_NOTAS) else { return false };
+    leer("Software\\RegisteredApplications", "Vantel").is_some() && leer(&format!("Software\\Classes\\{PROGID_TEXTO}\\shell\\open\\command"), "").map(|c| c.contains(&l.display().to_string())).unwrap_or(false)
 }
 
 /// Registra Vantel Notas y Vantel PDF para sus extensiones (no cambia la predeterminada).
 pub fn registrar() -> bool {
     let e = exe();
-    if e.is_empty() {
+    if e.is_empty() || !asegurar_lanzadores() {
         return false;
     }
     let mut ok = true;
-    for (progid, nombre, arg, icono, lista) in [(PROGID_TEXTO, "Documento de texto (Vantel Notas)", "--notas", 0, TEXTO), (PROGID_PDF, "Documento PDF (Vantel PDF)", "--pdf", 0, PDF)] {
+    // Registro viejo (un solo exe para todo): se quita.
+    borrar_arbol("Software\\Classes\\Applications\\vantel.exe");
+    for (progid, nombre, app, lanz, lista) in [(PROGID_TEXTO, "Documento de texto (Vantel Notas)", "Vantel Notas", EXE_NOTAS, TEXTO), (PROGID_PDF, "Documento PDF (Vantel PDF)", "Vantel PDF", EXE_PDF, PDF)] {
+        let l = lanzador(lanz).map(|p| p.display().to_string()).unwrap_or_default();
         let base = format!("Software\\Classes\\{progid}");
         ok &= poner(&base, "", crate::i18n::tr(nombre));
-        ok &= poner(&format!("{base}\\DefaultIcon"), "", &format!("\"{e}\",{icono}"));
-        ok &= poner(&format!("{base}\\shell\\open\\command"), "", &format!("\"{e}\" {arg} \"%1\""));
+        ok &= poner(&format!("{base}\\DefaultIcon"), "", &format!("\"{l}\",0"));
+        ok &= poner(&format!("{base}\\Application"), "ApplicationName", app);
+        ok &= poner(&format!("{base}\\Application"), "ApplicationCompany", "Vantel");
+        ok &= poner(&format!("{base}\\shell\\open"), "FriendlyAppName", app);
+        ok &= poner(&format!("{base}\\shell\\open\\command"), "", &format!("\"{l}\" \"%1\""));
+        // "Abrir con" > Vantel Notas / Vantel PDF (por nombre de exe) y la ficha de la aplicacion.
+        let ap = format!("Software\\Classes\\Applications\\{lanz}");
+        ok &= poner(&ap, "FriendlyAppName", app);
+        ok &= poner(&format!("{ap}\\DefaultIcon"), "", &format!("\"{l}\",0"));
+        ok &= poner(&format!("{ap}\\shell\\open\\command"), "", &format!("\"{l}\" \"%1\""));
+        let cap = format!("Software\\Vantel\\{}\\Capabilities", lanz.trim_end_matches(".exe"));
+        ok &= poner(&cap, "ApplicationName", app);
+        ok &= poner(&cap, "ApplicationDescription", crate::i18n::tr(nombre));
         for x in lista {
             ok &= poner(&format!("Software\\Classes\\.{x}\\OpenWithProgids"), progid, "");
+            ok &= poner(&format!("{ap}\\SupportedTypes"), &format!(".{x}"), "");
+            ok &= poner(&format!("{cap}\\FileAssociations"), &format!(".{x}"), progid);
             ok &= poner(&format!("{APP}\\FileAssociations"), &format!(".{x}"), progid);
         }
-    }
-    // "Abrir con" > Vantel (por nombre de exe) y la ficha de la aplicacion.
-    ok &= poner("Software\\Classes\\Applications\\vantel.exe", "FriendlyAppName", "Vantel");
-    ok &= poner("Software\\Classes\\Applications\\vantel.exe\\shell\\open\\command", "", &format!("\"{e}\" --notas \"%1\""));
-    for x in TEXTO.iter().chain(PDF) {
-        ok &= poner("Software\\Classes\\Applications\\vantel.exe\\SupportedTypes", &format!(".{x}"), "");
+        ok &= poner("Software\\RegisteredApplications", app, &cap);
     }
     ok &= poner(APP, "ApplicationName", "Vantel");
     ok &= poner(APP, "ApplicationDescription", crate::i18n::tr("Barra, explorador de archivos, notas y visor de PDF."));
     ok &= poner("Software\\RegisteredApplications", "Vantel", APP);
     avisar_a_windows();
     ok
+}
+
+/// Si ya estaba registrado, rehace lanzadores y rutas (por si Vantel se actualizo o se movio).
+pub fn revisar_al_iniciar() {
+    if leer("Software\\RegisteredApplications", "Vantel").is_some() && !registrado() {
+        registrar();
+    } else if registrado() {
+        asegurar_lanzadores();
+    }
 }
 
 /// Quita el registro de tipos (Windows vuelve a ofrecer la aplicacion anterior).
@@ -127,6 +198,14 @@ pub fn quitar_tipos() {
         }
     }
     borrar_arbol("Software\\Classes\\Applications\\vantel.exe");
+    for (lanz, app) in [(EXE_NOTAS, "Vantel Notas"), (EXE_PDF, "Vantel PDF")] {
+        borrar_arbol(&format!("Software\\Classes\\Applications\\{lanz}"));
+        borrar_arbol(&format!("Software\\Vantel\\{}", lanz.trim_end_matches(".exe")));
+        borrar_valor("Software\\RegisteredApplications", app);
+        if let Some(l) = lanzador(lanz) {
+            let _ = std::fs::remove_file(l);
+        }
+    }
     borrar_arbol("Software\\Vantel\\Capabilities");
     borrar_valor("Software\\RegisteredApplications", "Vantel");
     avisar_a_windows();
@@ -167,12 +246,16 @@ pub fn elegir_predeterminada(ext: &str) {
     }
 }
 
+fn urlencode(s: &str) -> String {
+    s.replace(' ', "%20")
+}
+
 /// Abre la pagina de Vantel en Configuracion > Aplicaciones > Aplicaciones predeterminadas.
-pub fn abrir_pagina_windows() {
+pub fn abrir_pagina_windows(app: &str) {
     if !registrado() {
         registrar();
     }
-    crate::abrir("explorer.exe", "ms-settings:defaultapps?registeredAppUser=Vantel");
+    crate::abrir("explorer.exe", &format!("ms-settings:defaultapps?registeredAppUser={}", urlencode(app)));
 }
 
 // ---------------------------------------------------------------------------------------------

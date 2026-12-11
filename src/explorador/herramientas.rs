@@ -524,6 +524,18 @@ pub(super) fn submenu_abrir_con(m: HMENU, ext: &str) {
     let mut lista = Vec::new();
     unsafe {
         let Ok(sub) = CreatePopupMenu() else { return };
+        // Vantel primero: no depende de que este registrado en Windows.
+        let e = ext.to_lowercase();
+        let propia = if crate::asociaciones::PDF.contains(&e.as_str()) {
+            Some((191, "Vantel PDF"))
+        } else if crate::asociaciones::TEXTO.contains(&e.as_str()) {
+            Some((190, "Vantel Notas"))
+        } else {
+            None
+        };
+        if let Some((id, n)) = propia {
+            item(sub, id, n, true, false);
+        }
         if let Ok(en) = SHAssocEnumHandlers(&HSTRING::from(format!(".{ext}")), ASSOC_FILTER_RECOMMENDED) {
             loop {
                 let mut h: [Option<IAssocHandler>; 1] = [None];
@@ -535,14 +547,18 @@ pub(super) fn submenu_abrir_con(m: HMENU, ext: &str) {
                 if let Ok(nombre) = h.GetUIName() {
                     let s = nombre.to_string().unwrap_or_default();
                     windows::Win32::System::Com::CoTaskMemFree(Some(nombre.0 as _));
-                    if !s.is_empty() && lista.len() < 40 {
+                    if !s.is_empty() && lista.len() < 40 && !s.starts_with("Vantel") {
                         item(sub, 100 + lista.len(), &s.replace('&', "&&"), true, false);
                         lista.push(h);
                     }
                 }
             }
         }
-        if !lista.is_empty() {
+        if !lista.is_empty() || propia.is_some() {
+            sep(sub);
+        }
+        if propia.map(|p| p.0) != Some(190) {
+            item(sub, 198, tr("Vantel Notas (como texto)"), true, false);
             sep(sub);
         }
         item(sub, 199, tr("Elegir otra aplicación…"), true, false);
@@ -554,6 +570,17 @@ pub(super) fn submenu_abrir_con(m: HMENU, ext: &str) {
 /// Atiende un id del submenu "Abrir con".
 pub(super) fn abrir_con(id: usize, ruta: &Path) {
     let hwnd = con(|e| e.hwnd).unwrap_or_default();
+    if (190..=198).contains(&id) {
+        let modo = if id == 191 { "--pdf" } else { "--notas" };
+        if let Ok(exe) = std::env::current_exe() {
+            if std::process::Command::new(exe).arg(modo).arg(ruta).spawn().is_ok() {
+                super::biblioteca::registrar(ruta);
+                return;
+            }
+        }
+        avisar(crate::i18n::tr("No se pudo abrir con esa aplicación."), true);
+        return;
+    }
     if id == 199 {
         let r = HSTRING::from(ruta.as_os_str());
         let info = OPENASINFO { pcszFile: PCWSTR(r.as_ptr()), pcszClass: PCWSTR::null(), oaifInFlags: OAIF_EXEC | OAIF_ALLOW_REGISTRATION };

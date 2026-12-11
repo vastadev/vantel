@@ -520,6 +520,16 @@ fn main() -> Result<()> {
         explorador::ejecutar(ruta);
         return Ok(());
     }
+    // VantelNotas.exe / VantelPDF.exe (lanzadores para «Abrir con»): el archivo es el primer argumento.
+    if let Some(modo) = asociaciones::modo_por_nombre() {
+        let ruta = std::env::args().nth(1).filter(|a| !a.starts_with("--")).map(std::path::PathBuf::from);
+        if modo == "--pdf" {
+            pdf::ejecutar(ruta);
+        } else {
+            editor::ejecutar(ruta);
+        }
+        return Ok(());
+    }
     if let Some(i) = std::env::args().position(|a| a == "--notas") {
         let ruta = std::env::args().nth(i + 1).map(std::path::PathBuf::from);
         editor::ejecutar(ruta);
@@ -552,6 +562,7 @@ fn main() -> Result<()> {
         }
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         menus_oscuros();
+        std::thread::spawn(asociaciones::revisar_al_iniciar);
 
         let hinst = GetModuleHandleW(None)?;
         let wc = WNDCLASSEXW {
