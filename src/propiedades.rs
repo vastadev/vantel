@@ -86,6 +86,8 @@ struct App {
     hash: Option<Arc<Hash>>,
     comparar: String,
     aviso: Option<(String, bool)>,
+    icono: Option<Option<egui::TextureHandle>>,
+    alto: f32,
 }
 
 pub fn ejecutar() {
@@ -218,6 +220,8 @@ impl App {
             hash: None,
             comparar: String::new(),
             aviso: None,
+            icono: None,
+            alto: 0.0,
             pest: if compacto { Pest::Hash } else if raiz { Pest::Unidad } else { Pest::General },
             compacto,
             ruta,
@@ -483,9 +487,17 @@ impl eframe::App for App {
                     } else {
                         self.ruta.extension().map(|x| x.to_string_lossy().to_uppercase()).unwrap_or_else(|| "?".into())
                     };
+                    if self.icono.is_none() {
+                        self.icono = Some(crate::ajustes::textura_icono(&ctx, &self.ruta, 96));
+                    }
                     let (r, _) = ui.allocate_exact_size(egui::vec2(60.0, 60.0), egui::Sense::hover());
-                    ui.painter().rect(r, CornerRadius::same(14), mezcla(tarjeta(), verde(), 0.18), Stroke::new(1.0, mezcla(tarjeta(), verde(), 0.45)), egui::StrokeKind::Inside);
-                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, insignia.chars().take(5).collect::<String>(), egui::FontId::proportional(if self.unidad.is_some() { 22.0 } else { 15.0 }), verde());
+                    if let Some(Some(t)) = &self.icono {
+                        // Icono real de Windows (el mismo que se ve en el explorador).
+                        ui.painter().image(t.id(), r.shrink(2.0), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                    } else {
+                        ui.painter().rect(r, CornerRadius::same(14), mezcla(tarjeta(), verde(), 0.18), Stroke::new(1.0, mezcla(tarjeta(), verde(), 0.45)), egui::StrokeKind::Inside);
+                        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, insignia.chars().take(5).collect::<String>(), egui::FontId::proportional(if self.unidad.is_some() { 22.0 } else { 15.0 }), verde());
+                    }
                     ui.add_space(6.0);
                     ui.vertical(|ui| {
                         if self.unidad.is_some() {
@@ -531,11 +543,15 @@ impl eframe::App for App {
                 ui.separator();
             }
             let alto_pie = if self.compacto { 0.0 } else { 52.0 };
-            egui::ScrollArea::vertical().max_height((ui.available_height() - alto_pie).max(80.0)).auto_shrink([false, false]).show(ui, |ui| match self.pest {
+            let arriba = ui.min_rect().height();
+            let sa = egui::ScrollArea::vertical().max_height((ui.available_height() - alto_pie).max(80.0)).auto_shrink([false, false]).show(ui, |ui| match self.pest {
                 Pest::General => self.general(ui, &ctx),
                 Pest::Unidad => self.pagina_unidad(ui),
                 Pest::Hash => self.pagina_hash(ui, &ctx),
             });
+            // La ventana toma el alto de lo que muestra (cabecera + contenido + pie + margenes).
+            let natural = arriba + sa.content_size.y + alto_pie + 40.0;
+            crate::ajustes::ajustar_alto(&ctx, natural, &mut self.alto);
             if !self.compacto {
                 ui.separator();
                 ui.horizontal(|ui| {

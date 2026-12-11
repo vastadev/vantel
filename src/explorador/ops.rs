@@ -19,6 +19,82 @@ use windows::Win32::System::Ole::CF_HDROP;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// Avance de la copia o movimiento en curso: (fraccion, texto). La barra de estado lo dibuja.
+static AVANCE: std::sync::Mutex<Option<(f32, String)>> = std::sync::Mutex::new(None);
+/// Mensaje que avisa que cambio el avance (solo para volver a pintar).
+pub const WM_OP_AVANCE: u32 = WM_APP + 42;
+
+pub fn avance() -> Option<(f32, String)> {
+    AVANCE.lock().ok()?.clone()
+}
+
+/// Recibe de Windows el avance de IFileOperation.
+#[windows::core::implement(IFileOperationProgressSink)]
+struct Avance {
+    hwnd: isize,
+    texto: String,
+}
+
+#[allow(non_snake_case)]
+impl IFileOperationProgressSink_Impl for Avance_Impl {
+    fn StartOperations(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn FinishOperations(&self, _: windows::core::HRESULT) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PreRenameItem(&self, _: u32, _: Option<&IShellItem>, _: &PCWSTR) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PostRenameItem(&self, _: u32, _: Option<&IShellItem>, _: &PCWSTR, _: windows::core::HRESULT, _: Option<&IShellItem>) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PreMoveItem(&self, _: u32, _: Option<&IShellItem>, _: Option<&IShellItem>, _: &PCWSTR) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PostMoveItem(&self, _: u32, _: Option<&IShellItem>, _: Option<&IShellItem>, _: &PCWSTR, _: windows::core::HRESULT, _: Option<&IShellItem>) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PreCopyItem(&self, _: u32, _: Option<&IShellItem>, _: Option<&IShellItem>, _: &PCWSTR) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PostCopyItem(&self, _: u32, _: Option<&IShellItem>, _: Option<&IShellItem>, _: &PCWSTR, _: windows::core::HRESULT, _: Option<&IShellItem>) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PreDeleteItem(&self, _: u32, _: Option<&IShellItem>) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PostDeleteItem(&self, _: u32, _: Option<&IShellItem>, _: windows::core::HRESULT, _: Option<&IShellItem>) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PreNewItem(&self, _: u32, _: Option<&IShellItem>, _: &PCWSTR) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PostNewItem(&self, _: u32, _: Option<&IShellItem>, _: &PCWSTR, _: &PCWSTR, _: u32, _: windows::core::HRESULT, _: Option<&IShellItem>) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn UpdateProgress(&self, total: u32, hecho: u32) -> windows::core::Result<()> {
+        if total > 0 {
+            if let Ok(mut a) = AVANCE.lock() {
+                *a = Some((hecho as f32 / total as f32, self.texto.clone()));
+            }
+            unsafe {
+                let _ = PostMessageW(HWND(self.hwnd as *mut _), WM_OP_AVANCE, WPARAM(0), LPARAM(0));
+            }
+        }
+        Ok(())
+    }
+    fn ResetTimer(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PauseTimer(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn ResumeTimer(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+}
+
 /// Mensaje que recibe la ventana cuando termina una operacion (wparam = 1 si se cancelo o fallo algo).
 pub const WM_OP_LISTA: u32 = WM_APP + 41;
 
@@ -117,6 +193,19 @@ unsafe fn realizar(hwnd: HWND, tipo: Tipo, origen: &[PathBuf], destino: Option<&
         _ => {}
     }
     op.SetOperationFlags(FILEOPERATION_FLAGS(flags))?;
+    // Copiar y mover informan su avance a la barra de estado del explorador.
+    let texto = match tipo {
+        Tipo::Copiar | Tipo::Duplicar => Some(crate::i18n::tr("Copiando…")),
+        Tipo::Mover => Some(crate::i18n::tr("Moviendo…")),
+        _ => None,
+    };
+    let aviso = match texto {
+        Some(t) => {
+            let sink: IFileOperationProgressSink = Avance { hwnd: hwnd.0 as isize, texto: t.to_string() }.into();
+            op.Advise(&sink).ok()
+        }
+        None => None,
+    };
     let dest = match destino {
         Some(d) => Some(item(d)?),
         None => None,
@@ -139,7 +228,14 @@ unsafe fn realizar(hwnd: HWND, tipo: Tipo, origen: &[PathBuf], destino: Option<&
             Tipo::Papelera | Tipo::Borrar => op.DeleteItem(&it, None)?,
         }
     }
-    op.PerformOperations()?;
+    let r = op.PerformOperations();
+    if let Some(c) = aviso {
+        let _ = op.Unadvise(c);
+    }
+    if let Ok(mut a) = AVANCE.lock() {
+        *a = None;
+    }
+    r?;
     if op.GetAnyOperationsAborted()?.as_bool() {
         return Err(windows::core::Error::from(E_ABORT));
     }

@@ -216,6 +216,40 @@ pub fn ejecutar() {
     );
 }
 
+/// Ajusta el alto de la ventana a su contenido (hasta el 90 % de la pantalla). `natural` es el
+/// alto que ocuparia todo sin barras de desplazamiento; `ultimo` recuerda el ultimo pedido para
+/// no repetirlo en cada cuadro (y dejar que la persona la agrande a mano).
+pub(crate) fn ajustar_alto(ctx: &egui::Context, natural: f32, ultimo: &mut f32) {
+    let alto = natural.ceil();
+    if (alto - *ultimo).abs() < 4.0 {
+        return;
+    }
+    *ultimo = alto;
+    let (ancho, max) = ctx.input(|i| {
+        let v = i.viewport();
+        (v.inner_rect.map(|r| r.width()).unwrap_or(560.0), v.monitor_size.map(|m| m.y * 0.9).unwrap_or(900.0))
+    });
+    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(ancho, alto.clamp(240.0, max))));
+}
+
+/// Icono de Windows de un archivo, carpeta o unidad como textura de egui (o nada si no hay).
+pub(crate) fn textura_icono(ctx: &egui::Context, ruta: &std::path::Path, tam: i32) -> Option<egui::TextureHandle> {
+    let r = ruta.to_string_lossy().to_string();
+    let (w, h, px) = std::thread::spawn(move || unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        crate::explorador::iconos::icono_app(&r, tam)
+    })
+    .join()
+    .ok()??;
+    // BGRA premultiplicado -> RGBA premultiplicado.
+    let mut rgba = px;
+    for c in rgba.chunks_exact_mut(4) {
+        c.swap(0, 2);
+    }
+    let img = egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], &rgba);
+    Some(ctx.load_texture("icono", img, egui::TextureOptions::LINEAR))
+}
+
 pub(crate) fn estilo(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     for (nombre, ruta) in [("segoe", "C:\\Windows\\Fonts\\SegUIVar.ttf"), ("segoe", "C:\\Windows\\Fonts\\segoeui.ttf")] {

@@ -925,7 +925,7 @@ unsafe fn panel(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zona
         } else if p.foco == Some(k) && e.foco == Foco::Lista && activo {
             borde(dc, r, px(5.0), con_a(c.acento, 0.7), px(1.0));
         }
-        let a = if it.oculto || it.sistema { 0.55 } else { 1.0 };
+        let a = if e.cortados.contains(&it.ruta) { 0.4 } else if it.oculto || it.sistema { 0.55 } else { 1.0 };
         let nombre = if !it.dir && !e.cfg.explorador.extensiones && !it.ext.is_empty() { it.nombre[..it.nombre.len() - it.ext.len() - 1].to_string() } else { it.nombre.clone() };
         let clave_bm = bitmap_de(it, grande, cub).map(|x| x.0);
         let bm = clave_bm.as_ref().and_then(|k| e.iconos.get(k).cloned().flatten());
@@ -1169,6 +1169,16 @@ unsafe fn estado(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, wf:
         }
     }
     render::draw_text(dc, f, &s, rect(lx + px(16.0), ye, wf * 0.55, hf), t(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
+    // Copia o movimiento en curso: barra de avance a la derecha de la barra de estado.
+    if let Some((frac, texto)) = super::ops::avance() {
+        let ancho = px(180.0);
+        let xb = wf - px(16.0) - ancho;
+        let yb = ye + (hf - ye) / 2.0 - px(3.0);
+        caja(dc, rect(xb, yb, xb + ancho, yb + px(6.0)), px(3.0), t(0.12));
+        caja(dc, rect(xb, yb, xb + ancho * frac.clamp(0.0, 1.0), yb + px(6.0)), px(3.0), c.acento);
+        render::draw_text(dc, f, &format!("{texto}  {:.0} %", frac * 100.0), rect(wf * 0.4, ye, xb - px(10.0), hf), t(0.8), DWRITE_TEXT_ALIGNMENT_TRAILING);
+        return;
+    }
     if let Some((m, cuando, error)) = &e.aviso {
         if cuando.elapsed().as_secs() < 6 {
             render::draw_text(dc, f, m, rect(wf * 0.45, ye, wf - px(16.0), hf), if *error { c.peligro } else { c.acento }, DWRITE_TEXT_ALIGNMENT_TRAILING);

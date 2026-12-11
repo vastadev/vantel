@@ -2,6 +2,14 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Ventanas a la medida, ícono real, cortados tenues y avance al pegar (2026-12-11)
+- **Comprimir:** el botón «Comprimir» siempre se ve. El contenido se desplaza y el pie queda fijo.
+- **Propiedades y Comprimir** toman el alto de su contenido, hasta el 90 % de la pantalla (`ajustes::ajustar_alto`).
+- **Propiedades** muestra el ícono real de Windows del archivo, carpeta o unidad, en lugar del texto con la extensión (`ajustes::textura_icono`).
+- **Explorador:**
+  - Lo cortado se ve más tenue hasta pegarlo o copiar otra cosa.
+  - Al copiar o mover, la barra de estado muestra «Copiando… / Moviendo…» con el porcentaje y una barra de avance. Usa `IFileOperationProgressSink` de Windows.
+
 ### Propiedades más ordenadas y menú de las carpetas del panel (2026-12-11)
 - **Propiedades:**
   - Sale en el idioma elegido; antes podía salir en el de Windows. Lo mismo para Comprimir y el Administrador de tareas.

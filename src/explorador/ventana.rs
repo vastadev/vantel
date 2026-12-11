@@ -337,6 +337,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
             pintar();
             LRESULT(0)
         }
+        ops::WM_OP_AVANCE => {
+            pintar();
+            LRESULT(0)
+        }
         ops::WM_OP_LISTA => {
             if wp.0 != 0 {
                 avisar(crate::i18n::tr("La operación se canceló o no se pudo completar del todo."), true);

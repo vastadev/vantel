@@ -23,6 +23,7 @@ enum Estado {
 }
 
 struct App {
+    alto: f32,
     dir: PathBuf,
     rutas: Vec<PathBuf>,
     tam: u64,
@@ -75,7 +76,7 @@ pub fn ejecutar() {
                     ctx.request_repaint();
                 }
             });
-            Ok(Box::new(App { dir, rutas, tam, nombre: base, formato: Formato::Zip, nivel: 6, con_clave: false, clave: String::new(), clave2: String::new(), ver_clave: false, estado: Arc::new(Mutex::new(Estado::Editando)) }))
+            Ok(Box::new(App { dir, rutas, tam, nombre: base, formato: Formato::Zip, nivel: 6, con_clave: false, clave: String::new(), clave2: String::new(), ver_clave: false, estado: Arc::new(Mutex::new(Estado::Editando)), alto: 0.0 }))
         }),
     );
 }
@@ -261,53 +262,58 @@ impl eframe::App for App {
                 return;
             }
 
-            tarjeta_ui(ui, |ui| {
-                subtitulo(ui, tr("NOMBRE"));
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.nombre).desired_width(ui.available_width() - 70.0));
-                    ui.label(RichText::new(format!(".{}", self.formato.ext())).color(tenue()));
+            let arriba = ui.min_rect().height();
+            let sa = egui::ScrollArea::vertical().max_height((ui.available_height() - 50.0).max(80.0)).auto_shrink([false, true]).show(ui, |ui| {
+                tarjeta_ui(ui, |ui| {
+                    subtitulo(ui, tr("NOMBRE"));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut self.nombre).desired_width(ui.available_width() - 70.0));
+                        ui.label(RichText::new(format!(".{}", self.formato.ext())).color(tenue()));
+                    });
+                    ui.label(RichText::new(crate::i18n::fmt("Se guarda en {}", &[&self.dir.display()])).small().color(tenue()));
                 });
-                ui.label(RichText::new(crate::i18n::fmt("Se guarda en {}", &[&self.dir.display()])).small().color(tenue()));
-            });
-            tarjeta_ui(ui, |ui| {
-                subtitulo(ui, tr("FORMATO"));
-                ui.horizontal_wrapped(|ui| {
-                    for f in Formato::TODOS {
-                        let sel = self.formato == f;
-                        let b = egui::Button::new(RichText::new(nombre_formato(f)).color(if sel { egui::Color32::BLACK } else { texto() })).fill(if sel { verde() } else { mezcla(tarjeta(), texto(), 0.06) }).min_size(egui::vec2(64.0, 28.0));
-                        if ui.add(b).clicked() {
-                            self.formato = f;
+                tarjeta_ui(ui, |ui| {
+                    subtitulo(ui, tr("FORMATO"));
+                    ui.horizontal_wrapped(|ui| {
+                        for f in Formato::TODOS {
+                            let sel = self.formato == f;
+                            let b = egui::Button::new(RichText::new(nombre_formato(f)).color(if sel { egui::Color32::BLACK } else { texto() })).fill(if sel { verde() } else { mezcla(tarjeta(), texto(), 0.06) }).min_size(egui::vec2(64.0, 28.0));
+                            if ui.add(b).clicked() {
+                                self.formato = f;
+                            }
                         }
+                    });
+                    ui.label(RichText::new(tr(ayuda_formato(self.formato))).color(tenue()));
+                });
+                if self.formato.admite_nivel() {
+                    tarjeta_ui(ui, |ui| {
+                        subtitulo(ui, tr("NIVEL DE COMPRESIÓN"));
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Slider::new(&mut self.nivel, 0..=9).show_value(false));
+                            ui.label(RichText::new(tr(nombre_nivel(self.nivel))).color(texto()));
+                        });
+                        ui.label(RichText::new(tr("Más alto: archivo más chico, pero tarda más.")).small().color(tenue()));
+                    });
+                }
+                tarjeta_ui(ui, |ui| {
+                    subtitulo(ui, tr("CONTRASEÑA"));
+                    if !self.formato.admite_clave() {
+                        ui.label(RichText::new(tr("Solo el formato ZIP se puede proteger con contraseña.")).color(tenue()));
+                        return;
+                    }
+                    ui.checkbox(&mut self.con_clave, tr("Proteger con contraseña (AES-256)"));
+                    if self.con_clave {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut self.clave).password(!self.ver_clave).hint_text(tr("Contraseña")).desired_width(200.0));
+                            ui.add(egui::TextEdit::singleline(&mut self.clave2).password(!self.ver_clave).hint_text(tr("Repetir")).desired_width(200.0));
+                        });
+                        ui.checkbox(&mut self.ver_clave, tr("Mostrar"));
+                        ui.label(RichText::new(tr("Los nombres de los archivos se siguen viendo; el contenido queda cifrado. Si olvidas la contraseña no hay forma de recuperarlo.")).small().color(tenue()));
                     }
                 });
-                ui.label(RichText::new(tr(ayuda_formato(self.formato))).color(tenue()));
             });
-            if self.formato.admite_nivel() {
-                tarjeta_ui(ui, |ui| {
-                    subtitulo(ui, tr("NIVEL DE COMPRESIÓN"));
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut self.nivel, 0..=9).show_value(false));
-                        ui.label(RichText::new(tr(nombre_nivel(self.nivel))).color(texto()));
-                    });
-                    ui.label(RichText::new(tr("Más alto: archivo más chico, pero tarda más.")).small().color(tenue()));
-                });
-            }
-            tarjeta_ui(ui, |ui| {
-                subtitulo(ui, tr("CONTRASEÑA"));
-                if !self.formato.admite_clave() {
-                    ui.label(RichText::new(tr("Solo el formato ZIP se puede proteger con contraseña.")).color(tenue()));
-                    return;
-                }
-                ui.checkbox(&mut self.con_clave, tr("Proteger con contraseña (AES-256)"));
-                if self.con_clave {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.clave).password(!self.ver_clave).hint_text(tr("Contraseña")).desired_width(200.0));
-                        ui.add(egui::TextEdit::singleline(&mut self.clave2).password(!self.ver_clave).hint_text(tr("Repetir")).desired_width(200.0));
-                    });
-                    ui.checkbox(&mut self.ver_clave, tr("Mostrar"));
-                    ui.label(RichText::new(tr("Los nombres de los archivos se siguen viendo; el contenido queda cifrado. Si olvidas la contraseña no hay forma de recuperarlo.")).small().color(tenue()));
-                }
-            });
+            // Alto de la ventana segun el contenido: el boton Comprimir siempre se ve.
+            crate::ajustes::ajustar_alto(&ctx, arriba + sa.content_size.y + 50.0 + 34.0, &mut self.alto);
             ui.add_space(4.0);
             let problema = self.problema();
             ui.horizontal(|ui| {

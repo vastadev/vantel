@@ -1,6 +1,8 @@
 //! Tablas de traduccion de Vantel 1.0.0 (generadas desde i18n-app\tr\*.tsv). Cada par es
 //! (frase en espanol del codigo, traduccion). Lo que falta cae al espanol.
 pub static EN: &[(&str, &str)] = &[
+    ("Copiando…", "Copying…"),
+    ("Moviendo…", "Moving…"),
     ("usado", "used"),
     ("Sin etiqueta", "No label"),
     ("Borra temporales y archivos que sobran", "Deletes temporary and leftover files"),
@@ -1567,6 +1569,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "If you turn this off, what you left on the shelf is still there next time."),
 ];
 pub static PT: &[(&str, &str)] = &[
+    ("Copiando…", "Copiando…"),
+    ("Moviendo…", "Movendo…"),
     ("usado", "usado"),
     ("Sin etiqueta", "Sem rótulo"),
     ("Borra temporales y archivos que sobran", "Apaga temporários e arquivos que sobram"),
@@ -3133,6 +3137,8 @@ pub static PT: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Se desativar, o que você deixou na prateleira continua lá na próxima vez."),
 ];
 pub static ZH: &[(&str, &str)] = &[
+    ("Copiando…", "正在复制…"),
+    ("Moviendo…", "正在移动…"),
     ("usado", "已用"),
     ("Sin etiqueta", "无标签"),
     ("Borra temporales y archivos que sobran", "删除临时文件和多余文件"),
@@ -4699,6 +4705,8 @@ pub static ZH: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "关闭此项后，下次打开时拖放架里的东西仍在。"),
 ];
 pub static RU: &[(&str, &str)] = &[
+    ("Copiando…", "Копирование…"),
+    ("Moviendo…", "Перемещение…"),
     ("usado", "занято"),
     ("Sin etiqueta", "Без метки"),
     ("Borra temporales y archivos que sobran", "Удаляет временные и лишние файлы"),
@@ -6265,6 +6273,8 @@ pub static RU: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Если выключить, оставленное на полке сохранится до следующего раза."),
 ];
 pub static DE: &[(&str, &str)] = &[
+    ("Copiando…", "Wird kopiert…"),
+    ("Moviendo…", "Wird verschoben…"),
     ("usado", "belegt"),
     ("Sin etiqueta", "Ohne Bezeichnung"),
     ("Borra temporales y archivos que sobran", "Löscht temporäre und überflüssige Dateien"),
@@ -7831,6 +7841,8 @@ pub static DE: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Wenn du das ausschaltest, bleibt der Inhalt der Ablage bis zum nächsten Mal erhalten."),
 ];
 pub static FR: &[(&str, &str)] = &[
+    ("Copiando…", "Copie…"),
+    ("Moviendo…", "Déplacement…"),
     ("usado", "utilisé"),
     ("Sin etiqueta", "Sans nom"),
     ("Borra temporales y archivos que sobran", "Supprime les fichiers temporaires et inutiles"),
@@ -9397,6 +9409,8 @@ pub static FR: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Si vous le désactivez, ce que vous avez laissé sur l’étagère y sera encore la prochaine fois."),
 ];
 pub static JA: &[(&str, &str)] = &[
+    ("Copiando…", "コピー中…"),
+    ("Moviendo…", "移動中…"),
     ("usado", "使用済み"),
     ("Sin etiqueta", "ラベルなし"),
     ("Borra temporales y archivos que sobran", "一時ファイルや不要なファイルを削除"),

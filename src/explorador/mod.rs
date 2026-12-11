@@ -236,6 +236,8 @@ pub(crate) struct Ex {
     recortes: HashMap<String, D2D_RECT_F>,
     cfg: crate::config::Config,
     aviso: Option<(String, Instant, bool)>,
+    /// Lo cortado al portapapeles desde aqui: se dibuja mas tenue hasta pegarlo o copiar otra cosa.
+    cortados: std::collections::HashSet<PathBuf>,
     /// Sugerencias del buscador mientras se escribe, y la marcada con las flechas.
     sug: Vec<crate::indice::Entrada>,
     sug_sel: Option<usize>,
@@ -439,6 +441,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
                 recortes: HashMap::new(),
                 cfg,
                 aviso: None,
+                cortados: Default::default(),
                 sug: Vec::new(),
                 sug_sel: None,
                 arrastre: None,
@@ -881,6 +884,9 @@ fn copiar(cortar: bool) {
     let (hwnd, _, sel) = seleccion_actual();
     if ops::portapapeles_poner(hwnd, &sel, cortar) {
         let n = sel.len();
+        let marcados: std::collections::HashSet<PathBuf> = if cortar { sel.iter().cloned().collect() } else { Default::default() };
+        con(|e| e.cortados = marcados);
+        pintar();
         avisar(if cortar { crate::i18n::fmt("{} cortado(s): pégalos donde quieras moverlos", &[&n]) } else { crate::i18n::fmt("{} copiado(s)", &[&n]) }, false);
     }
 }
@@ -896,7 +902,12 @@ fn pegar() {
         return;
     };
     let nombres: Vec<String> = lista.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_string())).collect();
-    con(|e| e.pest().reseleccionar = nombres);
+    con(|e| {
+        e.pest().reseleccionar = nombres;
+        if cortar {
+            e.cortados.clear();
+        }
+    });
     ops::lanzar(hwnd, if cortar { Tipo::Mover } else { Tipo::Copiar }, lista, Some(dir));
 }
 
