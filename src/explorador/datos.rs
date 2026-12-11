@@ -162,7 +162,7 @@ pub fn fecha(t: Option<SystemTime>) -> String {
     format!("{:02}-{:02}-{} {:02}:{:02}", loc.wDay, loc.wMonth, loc.wYear, loc.wHour, loc.wMinute)
 }
 
-fn tipo_de(ext: &str) -> String {
+pub fn tipo_de(ext: &str) -> String {
     thread_local! {
         static T: std::cell::RefCell<HashMap<String, String>> = std::cell::RefCell::new(HashMap::new());
     }

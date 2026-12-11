@@ -1080,6 +1080,9 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
             item(11, tr("Mover a la papelera\tSupr"), true);
             item(12, tr("Eliminar permanentemente\tShift+Supr"), true);
             sep();
+            if !es_dir && !varios {
+                item(47, tr("Calcular hash…"), true);
+            }
             item(13, tr("Propiedades\tAlt+Enter"), !varios);
             item(24, tr("Mostrar más opciones"), !en_virtual || !varios);
         } else {
@@ -1144,6 +1147,11 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
             11 => borrar(false),
             12 => borrar(true),
             13 => ops::propiedades(hwnd, sel.first().unwrap_or(&dir)),
+            47 => {
+                if let Some(p) = sel.first() {
+                    ops::ventana_hash(p);
+                }
+            }
             14 => crear_carpeta(),
             15 => crate::abrir("explorer.exe", &format!("\"{}\"", dir.display())),
             16 => cargar_actual(true),

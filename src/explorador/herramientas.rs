@@ -80,8 +80,10 @@ pub(super) fn accion(id: u8) {
         30 => {
             let r = con(|e| e.det.as_ref().and_then(|d| d.item.as_ref()).filter(|it| !it.dir).map(|it| it.ruta.clone())).flatten();
             if let Some(r) = r {
+                // Se calcula en el panel y ademas se abre la ventanita con los valores copiables.
                 con(|e| e.hashes = Some((r.clone(), None)));
-                super::detalles::calcular(hwnd, r);
+                super::detalles::calcular(hwnd, r.clone());
+                ops::ventana_hash(&r);
                 pintar();
             }
         }

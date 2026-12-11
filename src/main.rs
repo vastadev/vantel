@@ -52,6 +52,7 @@ mod red;
 mod render;
 mod sistema;
 mod soporte;
+mod propiedades;
 
 use std::cell::RefCell;
 use std::time::SystemTime;
@@ -538,6 +539,10 @@ fn main() -> Result<()> {
     if let Some(i) = std::env::args().position(|a| a == "--pdf") {
         let ruta = std::env::args().nth(i + 1).map(std::path::PathBuf::from);
         pdf::ejecutar(ruta);
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "--propiedades") {
+        propiedades::ejecutar();
         return Ok(());
     }
     if std::env::args().any(|a| a == "--configurar") {

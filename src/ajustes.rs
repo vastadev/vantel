@@ -25,37 +25,37 @@ fn boton_discord(ui: &mut egui::Ui, texto: &str) {
 use eframe::egui;
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Margin, RichText, Stroke};
 
-fn c32(c: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F) -> Color32 {
+pub(crate) fn c32(c: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F) -> Color32 {
     let f = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     Color32::from_rgba_unmultiplied(f(c.r), f(c.g), f(c.b), f(c.a))
 }
-fn mezcla(a: Color32, b: Color32, t: f32) -> Color32 {
+pub(crate) fn mezcla(a: Color32, b: Color32, t: f32) -> Color32 {
     let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
 }
-fn opaco(c: Color32) -> Color32 {
+pub(crate) fn opaco(c: Color32) -> Color32 {
     Color32::from_rgb(c.r(), c.g(), c.b())
 }
 /// Acento del tema.
-fn verde() -> Color32 {
+pub(crate) fn verde() -> Color32 {
     c32(crate::tema::acento())
 }
 /// Fondo de la ventana.
-fn fondo() -> Color32 {
+pub(crate) fn fondo() -> Color32 {
     opaco(c32(crate::tema::t().panel_abajo))
 }
 /// Fondo de las tarjetas.
-fn tarjeta() -> Color32 {
+pub(crate) fn tarjeta() -> Color32 {
     let t = crate::tema::t();
     if t.clasico { Color32::from_rgb(192, 192, 192) } else { mezcla(opaco(c32(t.panel_arriba)), opaco(c32(t.texto)), 0.05) }
 }
-fn borde() -> Color32 {
+pub(crate) fn borde() -> Color32 {
     mezcla(fondo(), opaco(c32(crate::tema::t().texto)), 0.14)
 }
-fn tenue() -> Color32 {
+pub(crate) fn tenue() -> Color32 {
     mezcla(fondo(), opaco(c32(crate::tema::t().texto)), 0.6)
 }
-fn texto() -> Color32 {
+pub(crate) fn texto() -> Color32 {
     opaco(c32(crate::tema::t().texto))
 }
 
@@ -339,7 +339,7 @@ fn titulo_seccion(ui: &mut egui::Ui, titulo: &str, desc: &str) {
 }
 
 /// Subtitulo en mayusculas para separar grupos de opciones.
-fn subtitulo(ui: &mut egui::Ui, t: &str) {
+pub(crate) fn subtitulo(ui: &mut egui::Ui, t: &str) {
     ui.add_space(4.0);
     ui.label(RichText::new(t).small().strong().color(tenue()));
 }
@@ -356,7 +356,7 @@ fn deslizador(ui: &mut egui::Ui, v: &mut u32, rango: std::ops::RangeInclusive<u3
     ui.add(egui::Slider::new(v, rango).suffix(sufijo)).changed()
 }
 
-fn interruptor(ui: &mut egui::Ui, on: &mut bool) -> bool {
+pub(crate) fn interruptor(ui: &mut egui::Ui, on: &mut bool) -> bool {
     let tam = egui::vec2(44.0, 24.0);
     let (rect, mut resp) = ui.allocate_exact_size(tam, egui::Sense::click());
     if resp.clicked() {

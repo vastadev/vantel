@@ -209,7 +209,30 @@ pub fn abrir(ruta: &Path) {
 }
 
 /// Ventana de Propiedades de Windows del archivo o carpeta.
+/// Propiedades de Vantel (ventana propia). Si no se puede lanzar, la hoja de Windows.
 pub fn propiedades(hwnd: HWND, ruta: &Path) {
+    if !lanzar_propiedades(ruta, false) {
+        propiedades_windows(hwnd, ruta);
+    }
+}
+
+/// Ventanita del hash de un archivo (copiable).
+pub fn ventana_hash(ruta: &Path) {
+    lanzar_propiedades(ruta, true);
+}
+
+fn lanzar_propiedades(ruta: &Path, hash: bool) -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let mut c = std::process::Command::new(exe);
+    c.arg("--propiedades").arg(ruta);
+    if hash {
+        c.arg("--hash");
+    }
+    c.spawn().is_ok()
+}
+
+/// La hoja de propiedades de Windows (permisos, versiones anteriores...).
+pub fn propiedades_windows(hwnd: HWND, ruta: &Path) {
     unsafe {
         let _ = SHObjectProperties(hwnd, SHOP_FILEPATH, &HSTRING::from(ruta.as_os_str()), None);
     }

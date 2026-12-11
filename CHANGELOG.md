@@ -2,6 +2,22 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Propiedades propias y ventana de hash (2026-12-11)
+- **Proceso nuevo `vantel.exe --propiedades <ruta> [--hash]`** (`src/propiedades.rs`, en egui, con el estilo y el tema de Configuración). Reemplaza la hoja de Windows al elegir Propiedades en el explorador, con Alt+Enter, en la barra de herramientas o en las unidades.
+- **Archivos y carpetas:**
+  - Nombre editable, tipo, con qué se abre (con «Cambiar…»), ubicación con «Copiar ruta».
+  - Tamaño y tamaño en disco con bytes exactos. En carpetas se suman en segundo plano y se ve el conteo de archivos y carpetas mientras avanza.
+  - Fechas y atributos editables (solo lectura, oculto, listo para archivar); de sistema, comprimido y cifrado se muestran como información.
+  - Si el archivo vino de internet (`Zone.Identifier`), un aviso con «Desbloquear».
+- **Unidades:**
+  - Etiqueta editable; si hacen falta permisos se usa `label.exe` elevado.
+  - Tipo, sistema de archivos, número de serie y tamaño de asignación.
+  - Barra de espacio con usado, libre y capacidad.
+  - Atajos a Liberar espacio, Optimizar unidad, Comprobar errores (`chkdsk /scan` elevado) y Abrir en el explorador.
+- **Hash:** MD5, SHA-1, SHA-256 y SHA-512 con barra de progreso. Un clic copia cada valor, «Copiar todo» copia los cuatro y se puede pegar un hash para compararlo.
+- **«Calcular hash…»:** opción nueva en el clic derecho de los archivos. Junto con el botón del panel de detalles, abre la ventana en modo compacto.
+- **«Propiedades de Windows»:** sigue a un clic para lo que no se cubre (permisos, versiones anteriores).
+
 ### Explorador: página «Este equipo» (2026-12-11)
 - **Vista nueva `vantel:equipo`:**
   - Muestra tarjetas con la carpeta personal y las carpetas conocidas.
