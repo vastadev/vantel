@@ -401,6 +401,7 @@ pub fn de_lugar(clase: &str) -> (char, u32) {
         "Música" => ('\u{EC4F}', 0xF472B6),
         "Videos" => ('\u{E714}', 0xA78BFA),
         "casa" => ('\u{E80F}', 0xF59E0B),
+        "equipo" => ('\u{E977}', 0x38BDF8),
         "sistema" => ('\u{E7F8}', 0x38BDF8),
         "disco" => ('\u{EDA2}', 0x94A3B8),
         "quitable" => ('\u{E88E}', 0xF59E0B),

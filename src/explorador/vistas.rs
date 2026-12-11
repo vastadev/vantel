@@ -24,6 +24,13 @@ pub fn frecuentes() -> PathBuf {
 pub fn etiqueta(i: usize) -> PathBuf {
     PathBuf::from(format!("{VIRTUAL}etiqueta:{i}"))
 }
+/// «Este equipo»: carpetas del usuario y unidades (la pagina de inicio del explorador).
+pub fn equipo() -> PathBuf {
+    PathBuf::from(format!("{VIRTUAL}equipo"))
+}
+pub fn es_equipo(p: &Path) -> bool {
+    matches!(que(p), Some(Que::Equipo))
+}
 pub fn busqueda(texto: &str) -> PathBuf {
     PathBuf::from(format!("{VIRTUAL}buscar:{texto}"))
 }
@@ -33,6 +40,7 @@ enum Que {
     Frecuentes,
     Etiqueta(usize),
     Buscar(String),
+    Equipo,
 }
 
 fn que(p: &Path) -> Option<Que> {
@@ -41,6 +49,7 @@ fn que(p: &Path) -> Option<Que> {
     Some(match r {
         "recientes" => Que::Recientes,
         "frecuentes" => Que::Frecuentes,
+        "equipo" => Que::Equipo,
         _ if r.starts_with("etiqueta:") => Que::Etiqueta(r["etiqueta:".len()..].parse().ok()?),
         _ if r.starts_with("buscar:") => Que::Buscar(r["buscar:".len()..].to_string()),
         _ => return None,
@@ -61,6 +70,7 @@ pub fn nombre(p: &Path) -> Option<String> {
             }
         }
         Que::Buscar(t) => crate::i18n::fmt("Buscar «{}»", &[&t]),
+        Que::Equipo => crate::i18n::tr("Este equipo").into(),
     })
 }
 
@@ -72,6 +82,8 @@ pub fn ordena(p: &Path) -> bool {
 /// Lee los elementos de una vista (corre en el hilo de carga).
 pub fn leer(p: &Path) -> Result<Vec<Item>, String> {
     let rutas: Vec<PathBuf> = match que(p) {
+        // Se dibuja aparte (tarjetas de unidades); la lista queda vacia.
+        Some(Que::Equipo) => return Ok(Vec::new()),
         Some(Que::Recientes) => biblioteca::recientes(200),
         Some(Que::Frecuentes) => biblioteca::frecuentes(100),
         Some(Que::Etiqueta(i)) => biblioteca::con_etiqueta(i as u8),

@@ -2566,6 +2566,7 @@ impl Ajustes {
         ui.add_space(6.0);
         let x = &mut self.cfg.explorador;
         c |= fila(ui, crate::i18n::tr("Abrir carpetas con Vantel"), crate::i18n::tr("Las carpetas que abres desde la barra, el dock, el menú Inicio y el buscador se abren en el explorador de Vantel."), |ui| interruptor(ui, &mut x.predeterminado));
+        c |= fila(ui, crate::i18n::tr("Empezar en «Este equipo»"), crate::i18n::tr("Al abrir el explorador sin una carpeta se muestran tus carpetas y todas las unidades con su espacio libre. Apagado, empieza en tu carpeta personal."), |ui| interruptor(ui, &mut x.inicio_equipo));
         c |= fila(ui, crate::i18n::tr("Densidad"), crate::i18n::tr("Alto de cada fila de la lista."), |ui| {
             let mut ch = false;
             let nombre = |d: &str| match d {

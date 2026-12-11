@@ -194,6 +194,8 @@ pub struct Lugar {
     pub detalle: String,
     /// 0..1 de espacio usado (solo unidades).
     pub uso: Option<f32>,
+    /// (libres, total) en bytes (solo unidades).
+    pub bytes: Option<(u64, u64)>,
 }
 
 /// Carpetas conocidas del usuario (Escritorio, Descargas, Documentos, Imagenes, Musica, Videos).
@@ -213,7 +215,7 @@ pub fn carpetas_usuario() -> Vec<Lugar> {
                 let s = p.to_string().unwrap_or_default();
                 CoTaskMemFree(Some(p.0 as *const _));
                 if !s.is_empty() {
-                    v.push(Lugar { nombre: crate::i18n::tr(n).into(), ruta: PathBuf::from(s), detalle: n.to_string(), uso: None });
+                    v.push(Lugar { nombre: crate::i18n::tr(n).into(), ruta: PathBuf::from(s), detalle: n.to_string(), uso: None, bytes: None });
                 }
             }
         }
@@ -263,7 +265,7 @@ pub fn unidades() -> Vec<Lugar> {
             }
         }
         .to_string();
-        v.push(Lugar { nombre: format!("{nombre} ({letra}:)"), ruta: PathBuf::from(raiz), detalle, uso });
+        v.push(Lugar { nombre: format!("{nombre} ({letra}:)"), ruta: PathBuf::from(raiz), detalle, uso, bytes: ok.then_some((libre, total)) });
     }
     v
 }

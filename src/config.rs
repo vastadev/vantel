@@ -647,11 +647,13 @@ pub struct Explorador {
     pub tam_icono: f32,
     /// Panel de detalles a la derecha (vista previa, datos y hash).
     pub detalles: bool,
+    /// Sin carpeta pedida, abrir «Este equipo» (si no, la carpeta personal).
+    pub inicio_equipo: bool,
 }
 
 impl Default for Explorador {
     fn default() -> Self {
-        Self { predeterminado: false, densidad: "normal".into(), ocultos: false, extensiones: true, carpetas_primero: true, iconos: false, doble: false, indice_extra: Vec::new(), tam_icono: 96.0, detalles: true }
+        Self { predeterminado: false, densidad: "normal".into(), ocultos: false, extensiones: true, carpetas_primero: true, iconos: false, doble: false, indice_extra: Vec::new(), tam_icono: 96.0, detalles: true, inicio_equipo: true }
     }
 }
 

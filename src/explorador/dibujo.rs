@@ -336,7 +336,7 @@ unsafe fn navegacion(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores,
     caja(dc, rect(0.0, yb, wf, hf), 0.0, c.superficie);
     let p = e.pest_ref();
     let virtual_ = vistas::es_virtual(p.ruta());
-    let botones = [(Zona::Atras, g::ATRAS, p.pos > 0), (Zona::Adelante, g::ADELANTE, p.pos + 1 < p.historia.len()), (Zona::Arriba, g::ARRIBA, !virtual_ && p.ruta().parent().is_some()), (Zona::Recargar, g::RECARGAR, true)];
+    let botones = [(Zona::Atras, g::ATRAS, p.pos > 0), (Zona::Adelante, g::ADELANTE, p.pos + 1 < p.historia.len()), (Zona::Arriba, g::ARRIBA, !virtual_), (Zona::Recargar, g::RECARGAR, true)];
     let mut bx = px(10.0);
     for (z, ch, activo) in botones.iter() {
         let r = rect(bx, yb + px(8.0), bx + px(36.0), yb + px(BARRA) - px(8.0));
@@ -664,7 +664,10 @@ unsafe fn lateral(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zo
     let (a, abierta) = seccion(zonas, 0, crate::i18n::tr("Inicio"), ly);
     ly += a;
     if abierta {
-        let casa = Lugar { nombre: crate::i18n::tr("Carpeta personal").into(), ruta: datos::inicio(), detalle: "casa".into(), uso: None };
+        let eq = Lugar { nombre: crate::i18n::tr("Este equipo").into(), ruta: super::vistas::equipo(), detalle: "equipo".into(), uso: None, bytes: None };
+        let (ch, col) = iconos::de_lugar("equipo");
+        ly += fila(zonas, &eq, ly, ch, col);
+        let casa = Lugar { nombre: crate::i18n::tr("Carpeta personal").into(), ruta: datos::inicio(), detalle: "casa".into(), uso: None, bytes: None };
         let (ch, col) = iconos::de_lugar("casa");
         ly += fila(zonas, &casa, ly, ch, col);
         for l in &e.favoritos {
@@ -688,7 +691,7 @@ unsafe fn lateral(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zo
     ly += a;
     if abierta {
         for (r, clase) in [(super::vistas::recientes(), "recientes"), (super::vistas::frecuentes(), "frecuentes")] {
-            let l = Lugar { nombre: datos::nombre_de(&r), ruta: r, detalle: String::new(), uso: None };
+            let l = Lugar { nombre: datos::nombre_de(&r), ruta: r, detalle: String::new(), uso: None, bytes: None };
             let (ch, col) = iconos::de_lugar(clase);
             ly += fila(zonas, &l, ly, ch, col);
         }
@@ -722,7 +725,7 @@ unsafe fn lateral(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zo
     if abierta {
         for i in 0..super::biblioteca::COLORES.len() {
             let nombre = e.nombres_etiquetas.get(i).cloned().unwrap_or_default();
-            let l = Lugar { nombre, ruta: super::vistas::etiqueta(i), detalle: String::new(), uso: None };
+            let l = Lugar { nombre, ruta: super::vistas::etiqueta(i), detalle: String::new(), uso: None, bytes: None };
             ly += fila(zonas, &l, ly, '\u{E8EC}', super::biblioteca::COLORES[i].1);
         }
     }
@@ -758,6 +761,83 @@ unsafe fn pildoras(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, marcas: &[u8],
 }
 
 /// Un panel de archivos: cabecera de columnas y la lista o la cuadricula.
+/// «Este equipo»: tarjetas de las carpetas del usuario y de cada unidad con su espacio.
+unsafe fn pagina_equipo(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zonas: &mut Vec<(Zona, D2D_RECT_F)>, ap: D2D_RECT_F, scroll: f32) {
+    let px = |v: f32| v * e.dpi;
+    let t = |a: f32| con_a(c.tinta, a);
+    let dw = &e.gpu.dwrite;
+    let x0 = ap.left + px(20.0);
+    let x1 = ap.right - px(20.0);
+    let mut y = ap.top + px(14.0) - scroll;
+    let titulo = |y: f32, s: &str| {
+        if let Some(f) = fs.negrita.as_ref() {
+            render::draw_text(dc, f, s, rect(x0, y, x1, y + px(26.0)), t(0.8), DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+    };
+    let rejilla = |ancho_min: f32| {
+        let disp = x1 - x0;
+        let n = ((disp + px(10.0)) / (ancho_min + px(10.0))).floor().max(1.0);
+        (n as usize, (disp - px(10.0) * (n - 1.0)) / n)
+    };
+
+    // Carpetas
+    titulo(y, crate::i18n::tr("Carpetas"));
+    y += px(34.0);
+    let mut carpetas = vec![Lugar { nombre: crate::i18n::tr("Carpeta personal").into(), ruta: datos::inicio(), detalle: "casa".into(), uso: None, bytes: None }];
+    carpetas.extend(e.favoritos.iter().cloned());
+    let (n, ancho) = rejilla(px(190.0));
+    let alto = px(58.0);
+    for (k, l) in carpetas.iter().enumerate() {
+        let (col, fil) = (k % n, k / n);
+        let r = rect(x0 + col as f32 * (ancho + px(10.0)), y + fil as f32 * (alto + px(10.0)), x0 + col as f32 * (ancho + px(10.0)) + ancho, y + fil as f32 * (alto + px(10.0)) + alto);
+        let z = Zona::Lugar(l.ruta.clone());
+        caja(dc, r, px(10.0), t(if e.hover.as_ref() == Some(&z) { 0.09 } else { 0.045 }));
+        let (ch, rgb) = iconos::de_lugar(&l.detalle);
+        let fondo = rect(r.left + px(10.0), r.top + px(11.0), r.left + px(46.0), r.top + px(47.0));
+        caja(dc, fondo, px(8.0), iconos::color(rgb, 0.16));
+        iconos::glifo(dc, dw, ch, fondo, px(18.0), iconos::color(rgb, 1.0));
+        if let Some(f) = fs.txt.as_ref() {
+            render::draw_text(dc, f, &l.nombre, rect(r.left + px(58.0), r.top, r.right - px(8.0), r.bottom), t(0.92), DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+        zonas.push((z, r));
+    }
+    y += ((carpetas.len() + n - 1) / n) as f32 * (alto + px(10.0)) + px(18.0);
+
+    // Unidades
+    titulo(y, crate::i18n::tr("Dispositivos y unidades"));
+    y += px(34.0);
+    let (n, ancho) = rejilla(px(280.0));
+    let alto = px(92.0);
+    for (k, l) in e.unidades.iter().enumerate() {
+        let (col, fil) = (k % n, k / n);
+        let rx = x0 + col as f32 * (ancho + px(10.0));
+        let ry = y + fil as f32 * (alto + px(10.0));
+        let r = rect(rx, ry, rx + ancho, ry + alto);
+        let z = Zona::Lugar(l.ruta.clone());
+        caja(dc, r, px(12.0), t(if e.hover.as_ref() == Some(&z) { 0.09 } else { 0.045 }));
+        borde(dc, r, px(12.0), t(0.06), px(1.0));
+        let (ch, rgb) = iconos::de_lugar(&l.detalle);
+        let fondo = rect(r.left + px(14.0), r.top + px(16.0), r.left + px(58.0), r.top + px(60.0));
+        caja(dc, fondo, px(10.0), iconos::color(rgb, 0.16));
+        iconos::glifo(dc, dw, ch, fondo, px(22.0), iconos::color(rgb, 1.0));
+        let tx = r.left + px(72.0);
+        if let Some(f) = fs.txt.as_ref() {
+            render::draw_text(dc, f, &l.nombre, rect(tx, r.top + px(12.0), r.right - px(14.0), r.top + px(36.0)), t(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+        if let Some(u) = l.uso {
+            let bar = rect(tx, r.top + px(44.0), r.right - px(16.0), r.top + px(50.0));
+            caja(dc, bar, px(3.0), t(0.12));
+            let colb = if u > 0.9 { c.peligro } else { c.acento };
+            caja(dc, rect(bar.left, bar.top, bar.left + (bar.right - bar.left) * u.clamp(0.0, 1.0), bar.bottom), px(3.0), colb);
+        }
+        if let (Some((libre, total)), Some(f)) = (l.bytes, fs.peq.as_ref()) {
+            let s = crate::i18n::fmt("{} libres de {}", &[&datos::tamano(libre), &datos::tamano(total)]);
+            render::draw_text(dc, f, &s, rect(tx, r.top + px(56.0), r.right - px(14.0), r.top + px(78.0)), t(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+        zonas.push((z, r));
+    }
+}
+
 unsafe fn panel(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zonas: &mut Vec<(Zona, D2D_RECT_F)>, lado: usize) {
     let px = |v: f32| v * e.dpi;
     let t = |a: f32| con_a(c.tinta, a);
@@ -779,6 +859,11 @@ unsafe fn panel(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zona
             let nombre = datos::nombre_de(p.ruta());
             render::draw_text(dc, f, &nombre, rect(ap.left + px(14.0), ap.top, ap.right - px(14.0), ap.top + px(CABECERA)), t(if activo { 0.85 } else { 0.5 }), DWRITE_TEXT_ALIGNMENT_TRAILING);
         }
+    }
+
+    if super::vistas::es_equipo(p.ruta()) {
+        pagina_equipo(e, dc, fs, c, zonas, ap, p.scroll);
+        return;
     }
 
     // ---- Cabecera de columnas (se esconden las que no caben) ----

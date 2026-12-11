@@ -1,6 +1,9 @@
 //! Tablas de traduccion de Vantel 1.0.0 (generadas desde i18n-app\tr\*.tsv). Cada par es
 //! (frase en espanol del codigo, traduccion). Lo que falta cae al espanol.
 pub static EN: &[(&str, &str)] = &[
+    ("Empezar en «Este equipo»", "Start in “This PC”"),
+    ("Al abrir el explorador sin una carpeta se muestran tus carpetas y todas las unidades con su espacio libre. Apagado, empieza en tu carpeta personal.", "When the explorer opens without a folder, it shows your folders and every drive with its free space. Off, it starts in your home folder."),
+    ("Carpetas", "Folders"),
     ("APLICACIÓN PREDETERMINADA", "DEFAULT APP"),
     ("Windows protege la aplicación predeterminada: ningún programa puede cambiarla por su cuenta. Vantel se ofrece en «Abrir con» y te abre el diálogo oficial, donde eliges Vantel y marcas «Usar siempre».", "Windows protects the default app: no program can change it on its own. Vantel offers itself in “Open with” and opens the official dialog, where you pick Vantel and check “Always use”."),
     ("Ya se abren con Vantel.", "Already open with Vantel."),
@@ -1432,6 +1435,9 @@ pub static EN: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "If you turn this off, what you left on the shelf is still there next time."),
 ];
 pub static PT: &[(&str, &str)] = &[
+    ("Empezar en «Este equipo»", "Começar em “Este computador”"),
+    ("Al abrir el explorador sin una carpeta se muestran tus carpetas y todas las unidades con su espacio libre. Apagado, empieza en tu carpeta personal.", "Ao abrir o explorador sem uma pasta, mostra suas pastas e todas as unidades com o espaço livre. Desligado, começa na sua pasta pessoal."),
+    ("Carpetas", "Pastas"),
     ("APLICACIÓN PREDETERMINADA", "APLICATIVO PADRÃO"),
     ("Windows protege la aplicación predeterminada: ningún programa puede cambiarla por su cuenta. Vantel se ofrece en «Abrir con» y te abre el diálogo oficial, donde eliges Vantel y marcas «Usar siempre».", "O Windows protege o aplicativo padrão: nenhum programa pode alterá-lo sozinho. O Vantel se oferece em “Abrir com” e abre a janela oficial, onde você escolhe o Vantel e marca “Sempre usar”."),
     ("Ya se abren con Vantel.", "Já abrem com o Vantel."),
@@ -2863,6 +2869,9 @@ pub static PT: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Se desativar, o que você deixou na prateleira continua lá na próxima vez."),
 ];
 pub static ZH: &[(&str, &str)] = &[
+    ("Empezar en «Este equipo»", "从“此电脑”开始"),
+    ("Al abrir el explorador sin una carpeta se muestran tus carpetas y todas las unidades con su espacio libre. Apagado, empieza en tu carpeta personal.", "在未指定文件夹时打开资源管理器，会显示你的文件夹和所有驱动器及其可用空间。关闭后从个人文件夹开始。"),
+    ("Carpetas", "文件夹"),
     ("APLICACIÓN PREDETERMINADA", "默认应用"),
     ("Windows protege la aplicación predeterminada: ningún programa puede cambiarla por su cuenta. Vantel se ofrece en «Abrir con» y te abre el diálogo oficial, donde eliges Vantel y marcas «Usar siempre».", "Windows 会保护默认应用：任何程序都无法自行更改。Vantel 会出现在“打开方式”中，并为你打开官方对话框，在其中选择 Vantel 并勾选“始终使用”。"),
     ("Ya se abren con Vantel.", "已用 Vantel 打开。"),
@@ -4294,6 +4303,9 @@ pub static ZH: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "关闭此项后，下次打开时拖放架里的东西仍在。"),
 ];
 pub static RU: &[(&str, &str)] = &[
+    ("Empezar en «Este equipo»", "Начинать с «Этот компьютер»"),
+    ("Al abrir el explorador sin una carpeta se muestran tus carpetas y todas las unidades con su espacio libre. Apagado, empieza en tu carpeta personal.", "Если проводник открыт без папки, он показывает ваши папки и все диски со свободным местом. Если выключено, начинает с личной папки."),
+    ("Carpetas", "Папки"),
     ("APLICACIÓN PREDETERMINADA", "ПРИЛОЖЕНИЕ ПО УМОЛЧАНИЮ"),
     ("Windows protege la aplicación predeterminada: ningún programa puede cambiarla por su cuenta. Vantel se ofrece en «Abrir con» y te abre el diálogo oficial, donde eliges Vantel y marcas «Usar siempre».", "Windows защищает приложение по умолчанию: ни одна программа не может сменить его сама. Vantel предлагается в «Открыть с помощью» и открывает официальное окно, где вы выбираете Vantel и отмечаете «Всегда использовать»."),
     ("Ya se abren con Vantel.", "Уже открываются в Vantel."),
@@ -5725,6 +5737,9 @@ pub static RU: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Если выключить, оставленное на полке сохранится до следующего раза."),
 ];
 pub static DE: &[(&str, &str)] = &[
+    ("Empezar en «Este equipo»", "In „Dieser PC“ starten"),
+    ("Al abrir el explorador sin una carpeta se muestran tus carpetas y todas las unidades con su espacio libre. Apagado, empieza en tu carpeta personal.", "Öffnet sich der Explorer ohne Ordner, zeigt er deine Ordner und alle Laufwerke mit freiem Speicher. Aus: Start im persönlichen Ordner."),
+    ("Carpetas", "Ordner"),
     ("APLICACIÓN PREDETERMINADA", "STANDARD-APP"),
     ("Windows protege la aplicación predeterminada: ningún programa puede cambiarla por su cuenta. Vantel se ofrece en «Abrir con» y te abre el diálogo oficial, donde eliges Vantel y marcas «Usar siempre».", "Windows schützt die Standard-App: Kein Programm kann sie selbst ändern. Vantel bietet sich unter „Öffnen mit“ an und öffnet den offiziellen Dialog, in dem du Vantel wählst und „Immer verwenden“ anklickst."),
     ("Ya se abren con Vantel.", "Werden bereits mit Vantel geöffnet."),
@@ -7156,6 +7171,9 @@ pub static DE: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Wenn du das ausschaltest, bleibt der Inhalt der Ablage bis zum nächsten Mal erhalten."),
 ];
 pub static FR: &[(&str, &str)] = &[
+    ("Empezar en «Este equipo»", "Commencer dans « Ce PC »"),
+    ("Al abrir el explorador sin una carpeta se muestran tus carpetas y todas las unidades con su espacio libre. Apagado, empieza en tu carpeta personal.", "À l’ouverture sans dossier, l’explorateur affiche vos dossiers et tous les lecteurs avec leur espace libre. Désactivé, il démarre dans votre dossier personnel."),
+    ("Carpetas", "Dossiers"),
     ("APLICACIÓN PREDETERMINADA", "APPLICATION PAR DÉFAUT"),
     ("Windows protege la aplicación predeterminada: ningún programa puede cambiarla por su cuenta. Vantel se ofrece en «Abrir con» y te abre el diálogo oficial, donde eliges Vantel y marcas «Usar siempre».", "Windows protège l’application par défaut : aucun programme ne peut la changer seul. Vantel se propose dans « Ouvrir avec » et ouvre la fenêtre officielle, où vous choisissez Vantel et cochez « Toujours utiliser »."),
     ("Ya se abren con Vantel.", "S’ouvrent déjà avec Vantel."),
@@ -8587,6 +8605,9 @@ pub static FR: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Si vous le désactivez, ce que vous avez laissé sur l’étagère y sera encore la prochaine fois."),
 ];
 pub static JA: &[(&str, &str)] = &[
+    ("Empezar en «Este equipo»", "「PC」から始める"),
+    ("Al abrir el explorador sin una carpeta se muestran tus carpetas y todas las unidades con su espacio libre. Apagado, empieza en tu carpeta personal.", "フォルダーを指定せずにエクスプローラーを開くと、フォルダーと全ドライブの空き容量を表示します。オフにすると個人用フォルダーから始まります。"),
+    ("Carpetas", "フォルダー"),
     ("APLICACIÓN PREDETERMINADA", "既定のアプリ"),
     ("Windows protege la aplicación predeterminada: ningún programa puede cambiarla por su cuenta. Vantel se ofrece en «Abrir con» y te abre el diálogo oficial, donde eliges Vantel y marcas «Usar siempre».", "Windows は既定のアプリを保護しているため、プログラムが勝手に変更することはできません。Vantel は「プログラムから開く」に表示され、公式ダイアログを開きます。そこで Vantel を選び「常に使う」をオンにしてください。"),
     ("Ya se abren con Vantel.", "すでに Vantel で開きます。"),

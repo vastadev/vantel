@@ -2,6 +2,15 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Explorador: página «Este equipo» (2026-12-11)
+- **Vista nueva `vantel:equipo`:**
+  - Muestra tarjetas con la carpeta personal y las carpetas conocidas.
+  - Muestra cada unidad con su ícono, una barra de uso (roja sobre el 90 %) y «X libres de Y». El espacio se actualiza al entrar.
+  - El clic derecho en una unidad da el mismo menú que en el panel lateral.
+- **Inicio:** el explorador abierto sin carpeta empieza aquí. Hay un interruptor nuevo en Configuración → Explorador, «Empezar en “Este equipo”», encendido por defecto.
+- **Panel lateral:** «Este equipo» aparece primero en la sección Inicio.
+- **Botón «Subir»:** desde la raíz de una unidad lleva a «Este equipo».
+
 ### Configuración: pestañas Notas y PDF; «Abrir con» arreglado (2026-12-10)
 - **El problema:** Vantel no aparecía en «Abrir con» ni se podía hacer predeterminado.
   - Windows agrupa «Abrir con» por ejecutable, y Notas y PDF eran el mismo `vantel.exe`.

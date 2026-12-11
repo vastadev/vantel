@@ -359,7 +359,8 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         crate::config::log("Explorador: no se pudo iniciar la GPU.");
         return;
     };
-    let inicio = ruta.filter(|p| p.is_dir()).unwrap_or_else(datos::inicio);
+    // Sin carpeta pedida se abre «Este equipo» (o la carpeta personal, si asi se eligio).
+    let inicio = ruta.filter(|p| p.is_dir()).unwrap_or_else(|| if cfg.explorador.inicio_equipo { vistas::equipo() } else { datos::inicio() });
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let wc = WNDCLASSEXW {
@@ -481,7 +482,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
 /// Vuelve a leer favoritos fijados y etiquetas (cambian desde el menu o desde otra ventana).
 fn refrescar_biblioteca() {
     let d = biblioteca::cargar();
-    let fijados: Vec<Lugar> = d.favoritos.iter().map(PathBuf::from).filter(|p| p.exists()).map(|p| Lugar { nombre: datos::nombre_de(&p), detalle: biblioteca::clase_anclado(&d, &p), ruta: p, uso: None }).collect();
+    let fijados: Vec<Lugar> = d.favoritos.iter().map(PathBuf::from).filter(|p| p.exists()).map(|p| Lugar { nombre: datos::nombre_de(&p), detalle: biblioteca::clase_anclado(&d, &p), ruta: p, uso: None, bytes: None }).collect();
     let nombres: Vec<String> = (0..biblioteca::COLORES.len()).map(|i| biblioteca::nombre_etiqueta(&d, i)).collect();
     let mapa: HashMap<String, Vec<u8>> = d.marcas.into_iter().map(|(k, (_, v))| (k, v)).collect();
     con(|e| {
@@ -621,6 +622,7 @@ fn filtrar(p: &mut Pestana, ocultos: bool) {
 
 /// Va a una carpeta en el panel con el foco (agrega al historial).
 fn ir(ruta: PathBuf) {
+    let es_equipo = vistas::es_equipo(&ruta);
     let id = con(|e| {
         let buscando = e.foco == Foco::Buscar;
         let p = e.pest();
@@ -642,6 +644,10 @@ fn ir(ruta: PathBuf) {
         }
         id
     });
+    if es_equipo {
+        // Espacio libre al dia cada vez que se entra.
+        con(|e| e.unidades = datos::unidades());
+    }
     if let Some(id) = id {
         cargar(id, false);
     }
@@ -675,9 +681,13 @@ fn subir() {
         p.ruta().parent().map(|x| (x.to_path_buf(), p.ruta().to_path_buf()))
     })
     .flatten();
-    if let Some((padre, antes)) = r {
-        ir(padre);
-        con(|e| e.pest().venia_de = Some(antes));
+    match r {
+        Some((padre, antes)) => {
+            ir(padre);
+            con(|e| e.pest().venia_de = Some(antes));
+        }
+        // Raiz de una unidad: se sube a «Este equipo».
+        None => ir(vistas::equipo()),
     }
 }
 
