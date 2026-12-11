@@ -543,15 +543,23 @@ impl eframe::App for App {
                 ui.separator();
             }
             let alto_pie = if self.compacto { 0.0 } else { 52.0 };
-            let arriba = ui.min_rect().height();
-            let sa = egui::ScrollArea::vertical().max_height((ui.available_height() - alto_pie).max(80.0)).auto_shrink([false, false]).show(ui, |ui| match self.pest {
+            // Alto ya usado por la cabecera (lo que hay entre el borde del panel y el cursor).
+            let arriba = ui.cursor().top() - ui.max_rect().top();
+            // auto_shrink vertical: content_size es el alto real del contenido, no el del area
+            // (si no, la ventana se media a si misma y crecia en cada cuadro).
+            let sa = egui::ScrollArea::vertical().max_height((ui.available_height() - alto_pie).max(80.0)).auto_shrink([false, true]).show(ui, |ui| match self.pest {
                 Pest::General => self.general(ui, &ctx),
                 Pest::Unidad => self.pagina_unidad(ui),
                 Pest::Hash => self.pagina_hash(ui, &ctx),
             });
             // La ventana toma el alto de lo que muestra (cabecera + contenido + pie + margenes).
-            let natural = arriba + sa.content_size.y + alto_pie + 40.0;
+            let natural = arriba + sa.content_size.y + alto_pie + 24.0;
             crate::ajustes::ajustar_alto(&ctx, natural, &mut self.alto);
+            // El pie queda siempre abajo aunque la ventana sea mas alta que el contenido.
+            let resto = ui.available_height() - alto_pie;
+            if resto > 0.0 {
+                ui.add_space(resto);
+            }
             if !self.compacto {
                 ui.separator();
                 ui.horizontal(|ui| {

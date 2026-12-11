@@ -262,7 +262,7 @@ impl eframe::App for App {
                 return;
             }
 
-            let arriba = ui.min_rect().height();
+            let arriba = ui.cursor().top() - ui.max_rect().top();
             let sa = egui::ScrollArea::vertical().max_height((ui.available_height() - 50.0).max(80.0)).auto_shrink([false, true]).show(ui, |ui| {
                 tarjeta_ui(ui, |ui| {
                     subtitulo(ui, tr("NOMBRE"));
