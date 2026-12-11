@@ -369,7 +369,6 @@ unsafe fn navegacion(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores,
     if e.foco == Foco::Ruta {
         campo(dc, e, &fs.ruta, rr, c.tinta, c.acento);
     } else if let Some(f) = fs.ruta.as_ref() {
-        zonas.push((Zona::Ruta, rr));
         let segs = datos::segmentos(p.ruta());
         let medidas: Vec<f32> = segs.iter().map(|(s, _)| render::medir(&e.gpu.dwrite, f, s) + px(16.0)).collect();
         let flecha = px(20.0);
@@ -414,6 +413,9 @@ unsafe fn navegacion(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores,
                 sx += flecha;
             }
         }
+        // Despues de los segmentos: la primera zona que coincide gana, y el espacio libre que
+        // queda a la derecha es el que abre la edicion.
+        zonas.push((Zona::Ruta, rr));
     }
     caja(dc, rb, px(6.0), t(if e.foco == Foco::Buscar { 0.10 } else { 0.06 }));
     simbolo(dc, &fs.sim, g::BUSCAR, rect(rb.left + px(6.0), rb.top, rb.left + px(30.0), rb.bottom), t(0.55));

@@ -2,6 +2,10 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Arreglos: Propiedades, ventanas sueltas y ruta del explorador (2026-12-11)
+- **Propiedades, Hash, Comprimir y el Administrador de tareas no abrían si Vantel ya estaba corriendo.** El guardián no reconocía `--propiedades`, `--comprimir` ni `--tareas`, ni los lanzadores VantelNotas.exe/VantelPDF.exe: los tomaba como un segundo inicio de la barra y salía. Ahora los deja pasar.
+- **Ruta del explorador:** clic en un segmento (Users, basti…) abría la edición en vez de ir a esa carpeta. La zona del campo completo se registraba antes que los segmentos y ganaba. Ahora va después: los segmentos navegan, y el espacio libre a la derecha abre la edición para copiar o escribir.
+
 ### Explorador: quitar una unidad de favoritos (2026-12-11)
 - El menú de una unidad decía siempre «Agregar a favoritos», aunque ya estuviera agregada (y al elegirlo la quitaba). Ahora dice «Quitar de favoritos» cuando corresponde.
 

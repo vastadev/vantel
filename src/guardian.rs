@@ -28,7 +28,12 @@ const VENTANA: Duration = Duration::from_secs(90);
 /// True si este proceso debe hacer de guardian (y por lo tanto no abrir la barra).
 pub fn corresponde() -> bool {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    !args.iter().any(|a| a == "--hijo" || a == "--configurar" || a == "--explorador" || a == "--pdf" || a == "--notas" || a == "--sin-guardian")
+    // Los procesos de ventanas sueltas (explorador, editores, dialogos, tareas) no son la barra.
+    const PROPIOS: &[&str] = &["--hijo", "--configurar", "--explorador", "--pdf", "--notas", "--sin-guardian", "--propiedades", "--comprimir", "--tareas"];
+    if crate::asociaciones::modo_por_nombre().is_some() {
+        return false;
+    }
+    !args.iter().any(|a| PROPIOS.contains(&a.as_str()))
 }
 
 /// Vigila la barra hasta que se cierre bien. Devuelve cuando el guardian ya no tiene nada que hacer.
