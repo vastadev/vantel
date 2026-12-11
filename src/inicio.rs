@@ -94,6 +94,11 @@ fn shell(archivo: &str, args: &str) {
 /// Abre una carpeta con el explorador que el usuario tenga como predeterminado (o el elegido),
 /// y cualquier otra cosa (programa, archivo, enlace) con su programa asociado.
 pub fn abrir(ruta: &str, explorador: &str) {
+    // El Administrador de tareas de la busqueda abre el de Vantel.
+    if ruta.eq_ignore_ascii_case("taskmgr") || ruta.eq_ignore_ascii_case("taskmgr.exe") {
+        crate::abrir_tareas();
+        return;
+    }
     let r = resolver(ruta);
     if std::path::Path::new(&r).is_dir() {
         // Explorador de Vantel como predeterminado (solo Windows 11).

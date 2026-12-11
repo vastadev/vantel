@@ -2,6 +2,20 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Administrador de tareas propio (2026-12-11)
+- **Nuevo proceso `vantel.exe --tareas` (`src/tareas.rs`).** Vantel lo abre en lugar del de Windows desde el panel de procesos, el menú del sistema y la búsqueda («Administrador de tareas»). Si no puede abrirlo, usa el de Windows.
+- **Procesos:**
+  - Cada proceso con PID, CPU, memoria privada, disco (lectura + escritura por segundo), hilos y prioridad.
+  - Tres vistas: por programa (agrupado), todos y árbol (quién abrió a quién).
+  - Búsqueda por nombre o PID, orden por cualquier columna y un mapa de calor suave en CPU y memoria.
+  - Clic derecho: finalizar tarea, finalizar el árbol de procesos, prioridad, abrir la ubicación, Propiedades de Vantel, copiar la ruta y buscar en la web. Finalizar siempre pide confirmación.
+- **Rendimiento:** gráficos del último minuto de CPU, memoria, disco y red (bajada + subida), más procesos, hilos, núcleos lógicos y tiempo encendido.
+- **Registro:**
+  - Graba a CSV con BOM, para que Excel lea bien los acentos, en `Documentos\Vantel\Registros\tareas-<fecha>.csv`.
+  - Cada muestra guarda el uso del sistema, los procesos que pasan el umbral de CPU (o 1 MB/s de disco) y los procesos que se abren o se cierran.
+  - Intervalo de 0,5 a 10 s. Lista en vivo de aperturas y cierres.
+- **Implementación:** el muestreo corre en otro hilo y la ventana (egui) solo dibuja la última muestra.
+
 ### Menú propio del clic derecho en el escritorio (2026-12-11)
 - **Opción nueva en Configuración → Escritorio:** «Menú de Vantel al hacer clic derecho en el escritorio». Viene apagada (`fondos.menu_propio`).
 - **Cómo funciona (`src/escritorio_menu.rs`):**

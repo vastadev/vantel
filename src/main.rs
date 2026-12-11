@@ -55,6 +55,7 @@ mod soporte;
 mod propiedades;
 mod dialogo_comprimir;
 mod escritorio_menu;
+mod tareas;
 
 use std::cell::RefCell;
 use std::time::SystemTime;
@@ -541,6 +542,10 @@ fn main() -> Result<()> {
     if let Some(i) = std::env::args().position(|a| a == "--pdf") {
         let ruta = std::env::args().nth(i + 1).map(std::path::PathBuf::from);
         pdf::ejecutar(ruta);
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "--tareas") {
+        tareas::ejecutar();
         return Ok(());
     }
     if std::env::args().any(|a| a == "--comprimir") {
@@ -3682,6 +3687,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 }
 
 /// Menus nativos en modo oscuro (Windows 10 1903 o superior).
+/// Abre el administrador de tareas de Vantel (o el de Windows si no se puede).
+pub(crate) fn abrir_tareas() {
+    let ok = std::env::current_exe().ok().map(|e| std::process::Command::new(e).arg("--tareas").spawn().is_ok()).unwrap_or(false);
+    if !ok {
+        abrir("taskmgr.exe", "");
+    }
+}
+
 fn menus_oscuros() {
     menus_segun_tema(true);
 }

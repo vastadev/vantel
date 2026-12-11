@@ -1,0 +1,830 @@
+//! Administrador de tareas de Vantel (`vantel.exe --tareas`).
+//!
+//! - **Procesos**: cada proceso con PID, CPU, memoria privada, disco (lectura + escritura por
+//!   segundo), hilos y prioridad. Se puede buscar, ordenar por cualquier columna, agrupar por
+//!   programa o ver el arbol (quien abrio a quien). Clic derecho: finalizar, finalizar el arbol,
+//!   prioridad, abrir la ubicacion, propiedades, copiar la ruta y buscar en la web.
+//! - **Rendimiento**: CPU, memoria, disco y red del equipo con graficos del ultimo minuto,
+//!   mas procesos, hilos y tiempo encendido.
+//! - **Registro**: graba a CSV (en Documentos\Vantel\Registros) cada muestra del sistema y de
+//!   los procesos que pasan un umbral, y anota en vivo los procesos que se abren y se cierran.
+//!
+//! El muestreo corre en otro hilo, una vez por segundo (o la velocidad elegida), y la ventana
+//! solo dibuja la ultima muestra.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use eframe::egui;
+use egui::{Color32, CornerRadius, Margin, RichText, Sense, Stroke};
+use windows::core::PWSTR;
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Diagnostics::ToolHelp::*;
+use windows::Win32::System::ProcessStatus::*;
+use windows::Win32::System::Threading::*;
+
+use crate::ajustes::{borde, mezcla, tarjeta, tenue, texto, verde};
+use crate::explorador::datos::tamano;
+
+const HISTORIA: usize = 60;
+
+#[derive(Clone, Default)]
+struct Proc {
+    pid: u32,
+    padre: u32,
+    exe: String,
+    ruta: String,
+    cpu: f32,
+    ram: u64,
+    disco: f64,
+    hilos: u32,
+    prioridad: u32,
+}
+
+#[derive(Clone, Default)]
+struct Muestra {
+    procs: Vec<Proc>,
+    cpu: f32,
+    ram_usada: u64,
+    ram_total: u64,
+    disco: f64,
+    red_bajada: f64,
+    red_subida: f64,
+    hilos: u32,
+    encendido: u64,
+    /// Eventos nuevos desde la muestra anterior: (hora, texto).
+    eventos: Vec<(String, String)>,
+}
+
+/// Lo que comparte el hilo de muestreo con la ventana.
+struct Compartido {
+    ultima: Mutex<Muestra>,
+    hist: Mutex<[VecDeque<f32>; 4]>,
+    intervalo_ms: AtomicU64,
+    registro: Mutex<Option<Registro>>,
+}
+
+struct Registro {
+    archivo: std::io::BufWriter<std::fs::File>,
+    ruta: PathBuf,
+    umbral: f32,
+    filas: u64,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Pest {
+    Procesos,
+    Rendimiento,
+    Registro,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Col {
+    Nombre,
+    Pid,
+    Cpu,
+    Ram,
+    Disco,
+    Hilos,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Modo {
+    Lista,
+    Grupos,
+    Arbol,
+}
+
+struct App {
+    c: Arc<Compartido>,
+    pest: Pest,
+    filtro: String,
+    col: Col,
+    desc: bool,
+    modo: Modo,
+    sel: Option<u32>,
+    confirmar: Option<(Vec<u32>, String)>,
+    eventos: VecDeque<(String, String)>,
+    umbral: f32,
+    aviso: Option<String>,
+}
+
+pub fn ejecutar() {
+    let c = Arc::new(Compartido { ultima: Mutex::new(Muestra::default()), hist: Mutex::new(Default::default()), intervalo_ms: AtomicU64::new(1000), registro: Mutex::new(None) });
+    {
+        let c = c.clone();
+        std::thread::spawn(move || muestrear(c));
+    }
+    let opts = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(crate::i18n::tr("Administrador de tareas de Vantel"))
+            .with_icon(egui::IconData { rgba: include_bytes!("../assets/logo/logo_96.rgba").to_vec(), width: 96, height: 96 })
+            .with_inner_size([980.0, 680.0])
+            .with_min_inner_size([720.0, 460.0]),
+        ..Default::default()
+    };
+    let _ = eframe::run_native(
+        "Vantel",
+        opts,
+        Box::new(move |cc| {
+            crate::ajustes::estilo(&cc.egui_ctx);
+            Ok(Box::new(App { c, pest: Pest::Procesos, filtro: String::new(), col: Col::Cpu, desc: true, modo: Modo::Grupos, sel: None, confirmar: None, eventos: VecDeque::new(), umbral: 1.0, aviso: None }))
+        }),
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Muestreo
+// ---------------------------------------------------------------------------------------------
+
+fn tiempo(f: FILETIME) -> u64 {
+    ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64
+}
+
+fn hora() -> String {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!("{:02}:{:02}:{:02}", t.wHour, t.wMinute, t.wSecond)
+}
+
+fn fecha_archivo() -> String {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!("{:04}{:02}{:02}-{:02}{:02}{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}
+
+fn red_total() -> (u64, u64) {
+    use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
+    use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    unsafe {
+        let mut t: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+        if GetIfTable2(&mut t).is_err() || t.is_null() {
+            return (0, 0);
+        }
+        let filas = std::slice::from_raw_parts((*t).Table.as_ptr(), (*t).NumEntries as usize);
+        let (mut e, mut s) = (0, 0);
+        for f in filas {
+            if f.InterfaceAndOperStatusFlags._bitfield & 1 != 0 && f.OperStatus == IfOperStatusUp && f.Type != 24 {
+                e += f.InOctets;
+                s += f.OutOctets;
+            }
+        }
+        FreeMibTable(t as *const _);
+        (e, s)
+    }
+}
+
+fn muestrear(c: Arc<Compartido>) {
+    let ncpu = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f64;
+    let mut previo: HashMap<u32, (u64, u64)> = HashMap::new();
+    let mut rutas: HashMap<u32, String> = HashMap::new();
+    let mut vivos: HashMap<u32, String> = HashMap::new();
+    let mut sis_prev: Option<(u64, u64)> = None;
+    let mut red_prev: Option<(u64, u64)> = None;
+    let mut t_prev = Instant::now();
+    let mut primera = true;
+    loop {
+        let dt = t_prev.elapsed().as_secs_f64().max(0.05);
+        t_prev = Instant::now();
+        let mut m = Muestra::default();
+        let mut nuevo_prev = HashMap::new();
+        unsafe {
+            if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+                let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+                let mut ok = Process32FirstW(snap, &mut e).is_ok();
+                while ok {
+                    let pid = e.th32ProcessID;
+                    if pid != 0 {
+                        let largo = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+                        let mut p = Proc { pid, padre: e.th32ParentProcessID, exe: String::from_utf16_lossy(&e.szExeFile[..largo]), hilos: e.cntThreads, ..Default::default() };
+                        m.hilos += e.cntThreads;
+                        if let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                            let (mut a, mut b, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+                            let cpu_t = if GetProcessTimes(h, &mut a, &mut b, &mut k, &mut u).is_ok() { tiempo(k) + tiempo(u) } else { 0 };
+                            let mut io = IO_COUNTERS::default();
+                            let io_t = if GetProcessIoCounters(h, &mut io).is_ok() { io.ReadTransferCount + io.WriteTransferCount } else { 0 };
+                            if let Some((pc, pio)) = previo.get(&pid) {
+                                p.cpu = (cpu_t.saturating_sub(*pc) as f64 / 1e7 / dt / ncpu * 100.0) as f32;
+                                p.disco = io_t.saturating_sub(*pio) as f64 / dt;
+                            }
+                            nuevo_prev.insert(pid, (cpu_t, io_t));
+                            let mut mc = PROCESS_MEMORY_COUNTERS_EX { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
+                            if GetProcessMemoryInfo(h, &mut mc as *mut _ as *mut PROCESS_MEMORY_COUNTERS, mc.cb).is_ok() {
+                                p.ram = mc.PrivateUsage as u64;
+                            }
+                            p.prioridad = GetPriorityClass(h);
+                            if !rutas.contains_key(&pid) {
+                                let mut buf = [0u16; 520];
+                                let mut n = buf.len() as u32;
+                                let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut n);
+                                rutas.insert(pid, if r.is_ok() { String::from_utf16_lossy(&buf[..n as usize]) } else { String::new() });
+                            }
+                            let _ = CloseHandle(h);
+                        }
+                        p.ruta = rutas.get(&pid).cloned().unwrap_or_default();
+                        m.disco += p.disco;
+                        m.procs.push(p);
+                    }
+                    ok = Process32NextW(snap, &mut e).is_ok();
+                }
+                let _ = CloseHandle(snap);
+            }
+            // CPU del equipo: tiempos del sistema (inactivo frente a total).
+            let (mut i, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
+            if GetSystemTimes(Some(&mut i), Some(&mut k), Some(&mut u)).is_ok() {
+                let (inac, total) = (tiempo(i), tiempo(k) + tiempo(u));
+                if let Some((pi, pt)) = sis_prev {
+                    let dt_total = total.saturating_sub(pt).max(1);
+                    m.cpu = (100.0 - inac.saturating_sub(pi) as f64 * 100.0 / dt_total as f64).clamp(0.0, 100.0) as f32;
+                }
+                sis_prev = Some((inac, total));
+            }
+            let mut mem = windows::Win32::System::SystemInformation::MEMORYSTATUSEX { dwLength: std::mem::size_of::<windows::Win32::System::SystemInformation::MEMORYSTATUSEX>() as u32, ..Default::default() };
+            if windows::Win32::System::SystemInformation::GlobalMemoryStatusEx(&mut mem).is_ok() {
+                m.ram_total = mem.ullTotalPhys;
+                m.ram_usada = mem.ullTotalPhys - mem.ullAvailPhys;
+            }
+            m.encendido = windows::Win32::System::SystemInformation::GetTickCount64() / 1000;
+        }
+        let (re, rs) = red_total();
+        if let Some((pe, ps)) = red_prev {
+            m.red_bajada = re.saturating_sub(pe) as f64 / dt;
+            m.red_subida = rs.saturating_sub(ps) as f64 / dt;
+        }
+        red_prev = Some((re, rs));
+        previo = nuevo_prev;
+        rutas.retain(|pid, _| previo.contains_key(pid));
+        // Procesos que se abrieron o cerraron.
+        let ahora: HashMap<u32, String> = m.procs.iter().map(|p| (p.pid, p.exe.clone())).collect();
+        if !primera {
+            let h = hora();
+            for (pid, n) in &ahora {
+                if !vivos.contains_key(pid) {
+                    m.eventos.push((h.clone(), crate::i18n::fmt("Se abrió {} (PID {})", &[n, pid])));
+                }
+            }
+            for (pid, n) in &vivos {
+                if !ahora.contains_key(pid) {
+                    m.eventos.push((h.clone(), crate::i18n::fmt("Se cerró {} (PID {})", &[n, pid])));
+                }
+            }
+        }
+        vivos = ahora;
+        primera = false;
+        if let Ok(mut hs) = c.hist.lock() {
+            let ram = if m.ram_total > 0 { m.ram_usada as f32 * 100.0 / m.ram_total as f32 } else { 0.0 };
+            for (k, v) in [m.cpu, ram, m.disco as f32, (m.red_bajada + m.red_subida) as f32].into_iter().enumerate() {
+                hs[k].push_back(v);
+                while hs[k].len() > HISTORIA {
+                    hs[k].pop_front();
+                }
+            }
+        }
+        if let Ok(mut r) = c.registro.lock() {
+            if let Some(reg) = r.as_mut() {
+                escribir_registro(reg, &m);
+            }
+        }
+        // Los eventos se acumulan hasta que la ventana los lee.
+        if let Ok(mut u) = c.ultima.lock() {
+            let mut ev = std::mem::take(&mut u.eventos);
+            ev.extend(m.eventos.drain(..));
+            m.eventos = ev;
+            *u = m;
+        }
+        std::thread::sleep(Duration::from_millis(c.intervalo_ms.load(Ordering::Relaxed)));
+    }
+}
+
+fn csv(s: &str) -> String {
+    if s.contains([',', '"', '\n']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() }
+}
+
+fn escribir_registro(r: &mut Registro, m: &Muestra) {
+    let h = hora();
+    let _ = writeln!(r.archivo, "{h},sistema,,,{:.1},{},{:.0},{:.0},{:.0}", m.cpu, m.ram_usada, m.disco, m.red_bajada, m.red_subida);
+    for p in m.procs.iter().filter(|p| p.cpu >= r.umbral || p.disco > 1_048_576.0) {
+        let _ = writeln!(r.archivo, "{h},proceso,{},{},{:.1},{},{:.0},,", p.pid, csv(&p.exe), p.cpu, p.ram, p.disco);
+        r.filas += 1;
+    }
+    for (hh, e) in &m.eventos {
+        let _ = writeln!(r.archivo, "{hh},evento,,{},,,,,", csv(e));
+    }
+    r.filas += 1;
+    let _ = r.archivo.flush();
+}
+
+fn carpeta_registros() -> PathBuf {
+    let docs = unsafe {
+        use windows::Win32::UI::Shell::{FOLDERID_Documents, SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
+        SHGetKnownFolderPath(&FOLDERID_Documents, KNOWN_FOLDER_FLAG(0), None).ok().map(|p| {
+            let s = p.to_string().unwrap_or_default();
+            windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
+            PathBuf::from(s)
+        })
+    };
+    docs.unwrap_or_else(crate::explorador::datos::inicio).join("Vantel").join("Registros")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Acciones
+// ---------------------------------------------------------------------------------------------
+
+fn finalizar(pids: &[u32]) -> usize {
+    let mut n = 0;
+    for pid in pids {
+        unsafe {
+            if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, *pid) {
+                if TerminateProcess(h, 1).is_ok() {
+                    n += 1;
+                }
+                let _ = CloseHandle(h);
+            }
+        }
+    }
+    n
+}
+
+fn poner_prioridad(pid: u32, clase: PROCESS_CREATION_FLAGS) -> bool {
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_SET_INFORMATION, false, pid) else { return false };
+        let ok = SetPriorityClass(h, clase).is_ok();
+        let _ = CloseHandle(h);
+        ok
+    }
+}
+
+fn descendientes(procs: &[Proc], raiz: u32) -> Vec<u32> {
+    let mut out = vec![raiz];
+    let mut i = 0;
+    while i < out.len() {
+        let p = out[i];
+        for q in procs {
+            if q.padre == p && q.pid != p && !out.contains(&q.pid) {
+                out.push(q.pid);
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+fn nombre_prioridad(p: u32) -> &'static str {
+    match p {
+        0x100 => "Tiempo real",
+        0x80 => "Alta",
+        0x8000 => "Superior a la normal",
+        0x4000 => "Inferior a la normal",
+        0x40 => "Baja",
+        0 => "",
+        _ => "Normal",
+    }
+}
+
+fn velocidad(b: f64) -> String {
+    if b < 1.0 { "0".into() } else { format!("{}/s", tamano(b as u64)) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Interfaz
+// ---------------------------------------------------------------------------------------------
+
+fn tarjeta_ui(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new().fill(tarjeta()).stroke(Stroke::new(1.0, borde())).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+        f(ui);
+    });
+}
+
+/// Grafico de linea con relleno (valores de 0 a `max`).
+fn grafico(ui: &mut egui::Ui, datos: &VecDeque<f32>, max: f32, color: Color32, alto: f32) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), alto), Sense::hover());
+    let p = ui.painter_at(r);
+    p.rect_filled(r, CornerRadius::same(8), mezcla(tarjeta(), texto(), 0.04));
+    for k in 1..4 {
+        let y = r.top() + r.height() * k as f32 / 4.0;
+        p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(1.0, mezcla(tarjeta(), texto(), 0.07)));
+    }
+    if datos.len() < 2 {
+        return;
+    }
+    let max = max.max(1e-3);
+    let paso = r.width() / (HISTORIA - 1) as f32;
+    let x0 = r.right() - paso * (datos.len() - 1) as f32;
+    let puntos: Vec<egui::Pos2> = datos.iter().enumerate().map(|(i, v)| egui::pos2(x0 + paso * i as f32, r.bottom() - (v / max).clamp(0.0, 1.0) * (r.height() - 4.0))).collect();
+    let mut relleno = puntos.clone();
+    relleno.push(egui::pos2(puntos.last().unwrap().x, r.bottom()));
+    relleno.push(egui::pos2(puntos[0].x, r.bottom()));
+    // Relleno por franjas verticales (convexo por tramos, sin artefactos).
+    for w in puntos.windows(2) {
+        let quad = vec![w[0], w[1], egui::pos2(w[1].x, r.bottom()), egui::pos2(w[0].x, r.bottom())];
+        p.add(egui::Shape::convex_polygon(quad, color.gamma_multiply(0.18), Stroke::NONE));
+    }
+    p.add(egui::Shape::line(puntos, Stroke::new(2.0, color)));
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        ctx.request_repaint_after(Duration::from_millis(500));
+        let m = {
+            let mut u = self.c.ultima.lock().unwrap();
+            let ev = std::mem::take(&mut u.eventos);
+            for e in ev {
+                self.eventos.push_front(e);
+            }
+            u.clone()
+        };
+        self.eventos.truncate(500);
+        egui::CentralPanel::default().show_inside(ui, |ui| {
+            let tr = crate::i18n::tr;
+            ui.horizontal(|ui| {
+                for (p, n) in [(Pest::Procesos, tr("Procesos")), (Pest::Rendimiento, tr("Rendimiento")), (Pest::Registro, tr("Registro"))] {
+                    let sel = self.pest == p;
+                    let b = egui::Button::new(RichText::new(n).color(if sel { Color32::BLACK } else { texto() })).fill(if sel { verde() } else { mezcla(tarjeta(), texto(), 0.05) }).corner_radius(CornerRadius::same(8)).min_size(egui::vec2(110.0, 30.0));
+                    if ui.add(b).clicked() {
+                        self.pest = p;
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let ram = if m.ram_total > 0 { m.ram_usada as f32 * 100.0 / m.ram_total as f32 } else { 0.0 };
+                    ui.label(RichText::new(format!("CPU {:.0} %   ·   {} {:.0} %   ·   {} {}", m.cpu, tr("Memoria"), ram, tr("Procesos"), m.procs.len())).color(tenue()));
+                    if self.c.registro.lock().map(|r| r.is_some()).unwrap_or(false) {
+                        ui.label(RichText::new(format!("● {}", tr("Grabando"))).color(Color32::from_rgb(229, 72, 77)));
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            match self.pest {
+                Pest::Procesos => self.procesos(ui, &m),
+                Pest::Rendimiento => self.rendimiento(ui, &m),
+                Pest::Registro => self.registro(ui),
+            }
+        });
+        // Confirmacion de finalizar.
+        if let Some((pids, nombre)) = self.confirmar.clone() {
+            let tr = crate::i18n::tr;
+            egui::Window::new(tr("Finalizar")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(&ctx, |ui| {
+                ui.label(crate::i18n::fmt("¿Finalizar {}? Lo que no esté guardado se pierde.", &[&nombre]));
+                ui.horizontal(|ui| {
+                    if ui.add(egui::Button::new(RichText::new(tr("Finalizar")).color(Color32::WHITE)).fill(Color32::from_rgb(196, 43, 28))).clicked() {
+                        let n = finalizar(&pids);
+                        self.aviso = Some(if n == pids.len() { crate::i18n::fmt("{} finalizado.", &[&nombre]) } else { crate::i18n::fmt("Se finalizaron {} de {}. Los demás necesitan permisos de administrador.", &[&n, &pids.len()]) });
+                        self.confirmar = None;
+                    }
+                    if ui.button(tr("Cancelar")).clicked() {
+                        self.confirmar = None;
+                    }
+                });
+            });
+        }
+    }
+}
+
+impl App {
+    fn procesos(&mut self, ui: &mut egui::Ui, m: &Muestra) {
+        let tr = crate::i18n::tr;
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.filtro).hint_text(tr("Buscar proceso o PID…")).desired_width(240.0));
+            ui.separator();
+            for (md, n) in [(Modo::Grupos, tr("Por programa")), (Modo::Lista, tr("Todos")), (Modo::Arbol, tr("Árbol"))] {
+                if ui.selectable_label(self.modo == md, n).clicked() {
+                    self.modo = md;
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let sel = self.sel.and_then(|s| m.procs.iter().find(|p| p.pid == s));
+                if ui.add_enabled(sel.is_some(), egui::Button::new(tr("Finalizar tarea"))).clicked() {
+                    if let Some(p) = sel {
+                        self.confirmar = Some((self.pids_de(m, p), p.exe.clone()));
+                    }
+                }
+                if let Some(a) = &self.aviso {
+                    ui.label(RichText::new(a).color(tenue()));
+                }
+            });
+        });
+        ui.add_space(4.0);
+
+        // Filas a mostrar: (nivel de sangria, proceso con valores sumados si es grupo, cantidad).
+        let f = self.filtro.trim().to_lowercase();
+        let coincide = |p: &Proc| f.is_empty() || p.exe.to_lowercase().contains(&f) || p.pid.to_string() == f;
+        let mut filas: Vec<(usize, Proc, usize)> = match self.modo {
+            Modo::Lista => m.procs.iter().filter(|p| coincide(p)).map(|p| (0, p.clone(), 1)).collect(),
+            Modo::Grupos => {
+                let mut g: HashMap<String, (Proc, usize)> = HashMap::new();
+                for p in m.procs.iter().filter(|p| coincide(p)) {
+                    let e = g.entry(p.exe.to_lowercase()).or_insert_with(|| (Proc { ram: 0, cpu: 0.0, disco: 0.0, hilos: 0, ..p.clone() }, 0));
+                    e.0.cpu += p.cpu;
+                    e.0.ram += p.ram;
+                    e.0.disco += p.disco;
+                    e.0.hilos += p.hilos;
+                    e.1 += 1;
+                }
+                g.into_values().map(|(p, n)| (0, p, n)).collect()
+            }
+            Modo::Arbol => Vec::new(),
+        };
+        if self.modo != Modo::Arbol {
+            let (col, desc) = (self.col, self.desc);
+            filas.sort_by(|a, b| {
+                let o = match col {
+                    Col::Nombre => a.1.exe.to_lowercase().cmp(&b.1.exe.to_lowercase()),
+                    Col::Pid => a.1.pid.cmp(&b.1.pid),
+                    Col::Cpu => a.1.cpu.partial_cmp(&b.1.cpu).unwrap_or(std::cmp::Ordering::Equal),
+                    Col::Ram => a.1.ram.cmp(&b.1.ram),
+                    Col::Disco => a.1.disco.partial_cmp(&b.1.disco).unwrap_or(std::cmp::Ordering::Equal),
+                    Col::Hilos => a.1.hilos.cmp(&b.1.hilos),
+                };
+                if desc { o.reverse() } else { o }
+            });
+        } else {
+            // Arbol: raices (padre inexistente) y sus hijos en profundidad.
+            let pids: HashSet<u32> = m.procs.iter().map(|p| p.pid).collect();
+            let mut hijos: HashMap<u32, Vec<&Proc>> = HashMap::new();
+            let mut raices = Vec::new();
+            for p in &m.procs {
+                if p.padre != p.pid && pids.contains(&p.padre) {
+                    hijos.entry(p.padre).or_default().push(p);
+                } else {
+                    raices.push(p);
+                }
+            }
+            raices.sort_by_key(|p| p.exe.to_lowercase());
+            fn rec<'a>(p: &'a Proc, n: usize, hijos: &HashMap<u32, Vec<&'a Proc>>, out: &mut Vec<(usize, Proc, usize)>, vistos: &mut HashSet<u32>) {
+                if !vistos.insert(p.pid) || n > 40 {
+                    return;
+                }
+                out.push((n, p.clone(), 1));
+                if let Some(hs) = hijos.get(&p.pid) {
+                    for h in hs {
+                        rec(h, n + 1, hijos, out, vistos);
+                    }
+                }
+            }
+            let mut vistos = HashSet::new();
+            for r in raices {
+                rec(r, 0, &hijos, &mut filas, &mut vistos);
+            }
+            if !f.is_empty() {
+                filas.retain(|x| coincide(&x.1));
+            }
+        }
+
+        // Cabecera
+        let anchos = [0.0, 70.0, 70.0, 100.0, 100.0, 60.0, 150.0];
+        let total_fijo: f32 = anchos[1..].iter().sum();
+        let ancho_nombre = (ui.available_width() - total_fijo - 20.0).max(160.0);
+        let cab = [(Col::Nombre, tr("Nombre")), (Col::Pid, "PID"), (Col::Cpu, "CPU"), (Col::Ram, tr("Memoria")), (Col::Disco, tr("Disco")), (Col::Hilos, tr("Hilos"))];
+        ui.horizontal(|ui| {
+            for (k, (c, n)) in cab.iter().enumerate() {
+                let w = if k == 0 { ancho_nombre } else { anchos[k] };
+                let flecha = if self.col == *c { if self.desc { " ▾" } else { " ▴" } } else { "" };
+                let r = ui.add_sized([w, 22.0], egui::Button::new(RichText::new(format!("{n}{flecha}")).strong().color(tenue())).frame(false));
+                if r.clicked() {
+                    if self.col == *c {
+                        self.desc = !self.desc;
+                    } else {
+                        self.col = *c;
+                        self.desc = *c != Col::Nombre && *c != Col::Pid;
+                    }
+                }
+            }
+            ui.add_sized([anchos[6], 22.0], egui::Label::new(RichText::new(tr("Prioridad")).strong().color(tenue())));
+        });
+        ui.separator();
+        let alto_fila = 26.0;
+        let todos = m.procs.clone();
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, alto_fila, filas.len(), |ui, rango| {
+            for (nivel, p, n) in &filas[rango] {
+                let elegido = self.sel == Some(p.pid);
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), alto_fila), Sense::click());
+                if elegido {
+                    ui.painter().rect_filled(r, CornerRadius::same(6), mezcla(tarjeta(), verde(), 0.22));
+                } else if resp.hovered() {
+                    ui.painter().rect_filled(r, CornerRadius::same(6), mezcla(tarjeta(), texto(), 0.05));
+                }
+                // Mapa de calor suave en CPU y memoria, como el de Windows.
+                let calor = |v: f32| mezcla(tarjeta(), Color32::from_rgb(245, 194, 17), (v / 100.0).clamp(0.0, 0.45));
+                let mut x = r.left() + 6.0;
+                let y = r.center().y;
+                let pinta = |ui: &egui::Ui, x: f32, w: f32, t: &str, fondo: Option<Color32>, der: bool| {
+                    if let Some(f) = fondo {
+                        ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(x - 4.0, r.top() + 2.0), egui::vec2(w - 4.0, r.height() - 4.0)), CornerRadius::same(4), f);
+                    }
+                    let (pos, al) = if der { (egui::pos2(x + w - 14.0, y), egui::Align2::RIGHT_CENTER) } else { (egui::pos2(x, y), egui::Align2::LEFT_CENTER) };
+                    ui.painter().text(pos, al, t, egui::FontId::proportional(13.5), texto());
+                };
+                let sangria = *nivel as f32 * 16.0;
+                let nombre = if *n > 1 { format!("{} ({n})", p.exe) } else { p.exe.clone() };
+                let corto: String = nombre.chars().take(((ancho_nombre - sangria) / 7.5) as usize).collect();
+                pinta(ui, x + sangria, ancho_nombre - sangria, &corto, None, false);
+                x += ancho_nombre;
+                pinta(ui, x, anchos[1], &if *n > 1 { String::new() } else { p.pid.to_string() }, None, true);
+                x += anchos[1];
+                pinta(ui, x, anchos[2], &format!("{:.1} %", p.cpu), Some(calor(p.cpu * 4.0)), true);
+                x += anchos[2];
+                pinta(ui, x, anchos[3], &crate::procesos::memoria(p.ram), Some(calor((p.ram as f32 / m.ram_total.max(1) as f32) * 400.0)), true);
+                x += anchos[3];
+                pinta(ui, x, anchos[4], &velocidad(p.disco), None, true);
+                x += anchos[4];
+                pinta(ui, x, anchos[5], &p.hilos.to_string(), None, true);
+                x += anchos[5];
+                pinta(ui, x, anchos[6], tr(nombre_prioridad(p.prioridad)), None, false);
+                if resp.clicked() || resp.secondary_clicked() {
+                    self.sel = Some(p.pid);
+                }
+                let (pids, exe, ruta, pid) = (self.pids_de(m, p), p.exe.clone(), p.ruta.clone(), p.pid);
+                resp.context_menu(|ui| {
+                    if ui.button(tr("Finalizar tarea")).clicked() {
+                        self.confirmar = Some((pids.clone(), exe.clone()));
+                        ui.close();
+                    }
+                    if ui.button(tr("Finalizar el árbol de procesos")).clicked() {
+                        let mut t = Vec::new();
+                        for q in &pids {
+                            t.extend(descendientes(&todos, *q));
+                        }
+                        self.confirmar = Some((t, exe.clone()));
+                        ui.close();
+                    }
+                    ui.menu_button(tr("Prioridad"), |ui| {
+                        for (n, c) in [("Alta", HIGH_PRIORITY_CLASS), ("Superior a la normal", ABOVE_NORMAL_PRIORITY_CLASS), ("Normal", NORMAL_PRIORITY_CLASS), ("Inferior a la normal", BELOW_NORMAL_PRIORITY_CLASS), ("Baja", IDLE_PRIORITY_CLASS)] {
+                            if ui.button(tr(n)).clicked() {
+                                let ok = pids.iter().all(|p| poner_prioridad(*p, c));
+                                self.aviso = Some(if ok { crate::i18n::fmt("Prioridad de {}: {}", &[&exe, &tr(n)]) } else { tr("No se pudo cambiar la prioridad (puede necesitar permisos de administrador).").into() });
+                                ui.close();
+                            }
+                        }
+                    });
+                    ui.separator();
+                    let hay_ruta = !ruta.is_empty();
+                    if ui.add_enabled(hay_ruta, egui::Button::new(tr("Abrir la ubicación"))).clicked() {
+                        crate::abrir("explorer.exe", &format!("/select,\"{ruta}\""));
+                        ui.close();
+                    }
+                    if ui.add_enabled(hay_ruta, egui::Button::new(tr("Propiedades"))).clicked() {
+                        if let Ok(e) = std::env::current_exe() {
+                            let _ = std::process::Command::new(e).arg("--propiedades").arg(&ruta).spawn();
+                        }
+                        ui.close();
+                    }
+                    if ui.add_enabled(hay_ruta, egui::Button::new(tr("Copiar ruta"))).clicked() {
+                        ui.ctx().copy_text(ruta.clone());
+                        ui.close();
+                    }
+                    if ui.button(tr("Buscar en la web")).clicked() {
+                        crate::abrir("explorer.exe", &format!("https://www.google.com/search?q={}", exe.replace(' ', "+")));
+                        ui.close();
+                    }
+                    ui.separator();
+                    ui.label(RichText::new(format!("PID {pid}")).color(tenue()));
+                });
+            }
+        });
+    }
+
+    /// PIDs que representa una fila (en "Por programa", todos los de ese ejecutable).
+    fn pids_de(&self, m: &Muestra, p: &Proc) -> Vec<u32> {
+        if self.modo == Modo::Grupos {
+            m.procs.iter().filter(|q| q.exe.eq_ignore_ascii_case(&p.exe)).map(|q| q.pid).collect()
+        } else {
+            vec![p.pid]
+        }
+    }
+
+    fn rendimiento(&mut self, ui: &mut egui::Ui, m: &Muestra) {
+        let tr = crate::i18n::tr;
+        let hist = self.c.hist.lock().map(|h| h.clone()).unwrap_or_default();
+        let max_disco = hist[2].iter().cloned().fold(1_048_576.0f32, f32::max);
+        let max_red = hist[3].iter().cloned().fold(131_072.0f32, f32::max);
+        let ram_pct = if m.ram_total > 0 { m.ram_usada as f32 * 100.0 / m.ram_total as f32 } else { 0.0 };
+        let bloques: [(&str, String, &VecDeque<f32>, f32, Color32); 4] = [
+            ("CPU", format!("{:.0} %", m.cpu), &hist[0], 100.0, Color32::from_rgb(56, 189, 248)),
+            (tr("Memoria"), format!("{} / {} ({:.0} %)", tamano(m.ram_usada), tamano(m.ram_total), ram_pct), &hist[1], 100.0, Color32::from_rgb(167, 139, 250)),
+            (tr("Disco"), velocidad(m.disco), &hist[2], max_disco, Color32::from_rgb(74, 222, 128)),
+            (tr("Red"), format!("↓ {}   ↑ {}", velocidad(m.red_bajada), velocidad(m.red_subida)), &hist[3], max_red, Color32::from_rgb(251, 146, 60)),
+        ];
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            let ancho = (ui.available_width() - 12.0) / 2.0;
+            egui::Grid::new("graficos").num_columns(2).spacing([12.0, 12.0]).show(ui, |ui| {
+                for (k, (n, v, h, max, col)) in bloques.iter().enumerate() {
+                    ui.allocate_ui(egui::vec2(ancho, 190.0), |ui| {
+                        ui.set_width(ancho);
+                        tarjeta_ui(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(*n).strong().size(16.0).color(texto()));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.label(RichText::new(v).color(*col));
+                                });
+                            });
+                            grafico(ui, h, *max, *col, 130.0);
+                        });
+                    });
+                    if k % 2 == 1 {
+                        ui.end_row();
+                    }
+                }
+            });
+            ui.add_space(10.0);
+            tarjeta_ui(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let s = m.encendido;
+                egui::Grid::new("datos").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
+                    for (a, b) in [
+                        (tr("Procesos"), m.procs.len().to_string()),
+                        (tr("Hilos"), m.hilos.to_string()),
+                        (tr("Núcleos lógicos"), std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).to_string()),
+                        (tr("Encendido hace"), format!("{}d {:02}:{:02}:{:02}", s / 86400, s / 3600 % 24, s / 60 % 60, s % 60)),
+                    ] {
+                        ui.label(RichText::new(a).color(tenue()));
+                        ui.label(RichText::new(b).color(texto()));
+                        ui.end_row();
+                    }
+                });
+            });
+        });
+    }
+
+    fn registro(&mut self, ui: &mut egui::Ui) {
+        let tr = crate::i18n::tr;
+        let grabando = self.c.registro.lock().map(|r| r.as_ref().map(|x| (x.ruta.clone(), x.filas))).unwrap_or(None);
+        tarjeta_ui(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(tr("Graba a un archivo CSV (se abre en Excel) el uso del equipo y de los procesos que pasan el umbral, más cada proceso que se abre o se cierra.")).color(tenue()));
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(tr("Umbral de CPU por proceso:"));
+                ui.add_enabled(grabando.is_none(), egui::Slider::new(&mut self.umbral, 0.0..=20.0).suffix(" %"));
+                ui.separator();
+                ui.label(tr("Cada:"));
+                let mut ms = self.c.intervalo_ms.load(Ordering::Relaxed);
+                egui::ComboBox::from_id_salt("intervalo").selected_text(format!("{} s", ms as f32 / 1000.0)).show_ui(ui, |ui| {
+                    for v in [500u64, 1000, 2000, 5000, 10000] {
+                        ui.selectable_value(&mut ms, v, format!("{} s", v as f32 / 1000.0));
+                    }
+                });
+                self.c.intervalo_ms.store(ms, Ordering::Relaxed);
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                match &grabando {
+                    None => {
+                        let b = egui::Button::new(RichText::new(format!("● {}", tr("Empezar a grabar"))).color(Color32::WHITE)).fill(Color32::from_rgb(196, 43, 28));
+                        if ui.add(b).clicked() {
+                            let dir = carpeta_registros();
+                            let _ = std::fs::create_dir_all(&dir);
+                            let ruta = dir.join(format!("tareas-{}.csv", fecha_archivo()));
+                            match std::fs::File::create(&ruta) {
+                                Ok(f) => {
+                                    let mut w = std::io::BufWriter::new(f);
+                                    // BOM para que Excel lea bien los acentos.
+                                    let _ = w.write_all(b"\xEF\xBB\xBF");
+                                    let _ = writeln!(w, "hora,tipo,pid,nombre,cpu_%,memoria_bytes,disco_bytes_s,red_bajada_bytes_s,red_subida_bytes_s");
+                                    *self.c.registro.lock().unwrap() = Some(Registro { archivo: w, ruta, umbral: self.umbral, filas: 0 });
+                                }
+                                Err(e) => self.aviso = Some(crate::explorador::datos::error_claro(&e)),
+                            }
+                        }
+                    }
+                    Some((ruta, filas)) => {
+                        if ui.button(format!("■ {}", tr("Detener"))).clicked() {
+                            *self.c.registro.lock().unwrap() = None;
+                            self.aviso = Some(crate::i18n::fmt("Registro guardado en {}", &[&ruta.display()]));
+                        }
+                        ui.label(RichText::new(crate::i18n::fmt("{} filas en {}", &[filas, &ruta.display()])).color(tenue()));
+                    }
+                }
+                if ui.button(tr("Abrir la carpeta de registros")).clicked() {
+                    let d = carpeta_registros();
+                    let _ = std::fs::create_dir_all(&d);
+                    if let Ok(e) = std::env::current_exe() {
+                        let _ = std::process::Command::new(e).arg("--explorador").arg(&d).spawn();
+                    }
+                }
+            });
+            if let Some(a) = &self.aviso {
+                ui.label(RichText::new(a).color(tenue()));
+            }
+        });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(tr("Procesos que se abren y se cierran")).strong().color(texto()));
+            if ui.small_button(tr("Limpiar")).clicked() {
+                self.eventos.clear();
+            }
+        });
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            for (h, e) in &self.eventos {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(h).monospace().color(tenue()));
+                    ui.label(RichText::new(e).color(texto()));
+                });
+            }
+            if self.eventos.is_empty() {
+                ui.label(RichText::new(tr("Todavía no hubo cambios.")).color(tenue()));
+            }
+        });
+    }
+}

@@ -3740,7 +3740,7 @@ pub fn clic(app: &mut App, zona: &str, frac: f32) -> (bool, bool) {
         return (true, false);
     }
     if zona == "pr:taskmgr" {
-        crate::abrir("taskmgr.exe", "");
+        crate::abrir_tareas();
         return (false, true);
     }
     if let Some(n) = zona.strip_prefix("pr:fin:") {
@@ -3862,7 +3862,7 @@ pub fn clic(app: &mut App, zona: &str, frac: f32) -> (bool, bool) {
             return (false, true);
         }
         "sis:tareas" => {
-            crate::abrir("taskmgr.exe", "");
+            crate::abrir_tareas();
             return (false, true);
         }
         "sis:vas7ab" => {
