@@ -562,6 +562,14 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                     menu_fijado(hwnd, pt, r);
                     return LRESULT(0);
                 }
+                // Carpetas del panel y de «Este equipo» (Escritorio, Descargas...): mismo menu que
+                // una unidad, sin cambiar etiqueta.
+                Some(Zona::Lugar(r)) if r.is_dir() => {
+                    let mut pt = POINT { x: x as i32, y: y as i32 };
+                    let _ = ClientToScreen(hwnd, &mut pt);
+                    menu_unidad(hwnd, pt, r);
+                    return LRESULT(0);
+                }
                 Some(Zona::Lista(_)) => {
                     con(|e| e.pest().sel.clear());
                     pintar();
@@ -975,7 +983,7 @@ fn etiqueta_unidad(r: &Path) -> String {
     String::new()
 }
 
-/// Menu de una unidad del panel lateral.
+/// Menu de una unidad o de una carpeta del panel lateral y de «Este equipo».
 fn menu_unidad(hwnd: HWND, pt: POINT, ruta: PathBuf) {
     let tr = crate::i18n::tr;
     unsafe {
@@ -983,7 +991,9 @@ fn menu_unidad(hwnd: HWND, pt: POINT, ruta: PathBuf) {
         let _ = AppendMenuW(m, MF_STRING, 1, &HSTRING::from(tr("Abrir")));
         let _ = AppendMenuW(m, MF_STRING, 2, &HSTRING::from(tr("Abrir en una pestaña nueva")));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(m, MF_STRING, 3, &HSTRING::from(tr("Cambiar etiqueta")));
+        if es_unidad(&ruta) {
+            let _ = AppendMenuW(m, MF_STRING, 3, &HSTRING::from(tr("Cambiar etiqueta")));
+        }
         let _ = AppendMenuW(m, MF_STRING, 4, &HSTRING::from(tr("Copiar ruta")));
         let fav = biblioteca::es_favorito(&ruta);
         let _ = AppendMenuW(m, MF_STRING, 5, &HSTRING::from(tr(if fav { "Quitar de favoritos" } else { "Agregar a favoritos" })));

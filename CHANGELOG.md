@@ -2,6 +2,15 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Propiedades más ordenadas y menú de las carpetas del panel (2026-12-11)
+- **Propiedades:**
+  - Sale en el idioma elegido; antes podía salir en el de Windows. Lo mismo para Comprimir y el Administrador de tareas.
+  - Títulos alineados a la izquierda en columna y cabecera más grande, con tipo, sistema de archivos y espacio libre.
+  - La pestaña única ya no se muestra.
+  - El espacio de la unidad se ve como un anillo con el porcentaje usado y una leyenda.
+  - Las herramientas son tarjetas con una línea de ayuda.
+- **Explorador:** Escritorio, Descargas, Carpeta personal y las carpetas de «Este equipo» ahora tienen menú con clic derecho: abrir, abrir en pestaña nueva, copiar ruta, favoritos, más opciones y Propiedades.
+
 ### Arreglos: Propiedades, ventanas sueltas y ruta del explorador (2026-12-11)
 - **Propiedades, Hash, Comprimir y el Administrador de tareas no abrían si Vantel ya estaba corriendo.** El guardián no reconocía `--propiedades`, `--comprimir` ni `--tareas`, ni los lanzadores VantelNotas.exe/VantelPDF.exe: los tomaba como un segundo inicio de la barra y salía. Ahora los deja pasar.
 - **Ruta del explorador:** clic en un segmento (Users, basti…) abría la edición en vez de ir a esa carpeta. La zona del campo completo se registraba antes que los segmentos y ganaba. Ahora va después: los segmentos navegan, y el espacio libre a la derecha abre la edición para copiar o escribir.

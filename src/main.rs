@@ -544,6 +544,10 @@ fn main() -> Result<()> {
         pdf::ejecutar(ruta);
         return Ok(());
     }
+    // Las ventanas sueltas (dialogos y tareas) leen la config para usar el idioma elegido.
+    if std::env::args().any(|a| a == "--tareas" || a == "--comprimir" || a == "--propiedades") {
+        let _ = config::cargar();
+    }
     if std::env::args().any(|a| a == "--tareas") {
         tareas::ejecutar();
         return Ok(());

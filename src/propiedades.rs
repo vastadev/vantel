@@ -387,9 +387,64 @@ fn dato(ui: &mut egui::Ui, t: &str, v: &str) {
         return;
     }
     ui.horizontal(|ui| {
-        ui.add_sized([150.0, 20.0], egui::Label::new(RichText::new(t).color(tenue())));
+        etiqueta(ui, t);
         ui.add(egui::Label::new(RichText::new(v).color(texto())).selectable(true).wrap());
     });
+    ui.add_space(2.0);
+}
+
+/// Titulo de una fila, a la izquierda y con ancho fijo (asi los valores quedan en columna).
+fn etiqueta(ui: &mut egui::Ui, t: &str) {
+    ui.allocate_ui_with_layout(egui::vec2(150.0, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_width(150.0);
+        ui.label(RichText::new(t).color(tenue()));
+    });
+}
+
+/// Anillo de uso (de 0 a 1) con el porcentaje en el centro.
+fn anillo(ui: &mut egui::Ui, frac: f32, color: egui::Color32, diametro: f32) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(diametro, diametro), egui::Sense::hover());
+    let p = ui.painter();
+    let c = r.center();
+    let radio = diametro / 2.0 - 8.0;
+    p.circle_stroke(c, radio, Stroke::new(12.0, mezcla(tarjeta(), texto(), 0.10)));
+    let n = 96;
+    let fin = (n as f32 * frac.clamp(0.0, 1.0)) as usize;
+    if fin > 0 {
+        let pts: Vec<egui::Pos2> = (0..=fin)
+            .map(|i| {
+                let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * i as f32 / n as f32;
+                c + egui::vec2(a.cos(), a.sin()) * radio
+            })
+            .collect();
+        p.add(egui::Shape::line(pts, Stroke::new(12.0, color)));
+    }
+    p.text(c - egui::vec2(0.0, 6.0), egui::Align2::CENTER_CENTER, format!("{:.0} %", frac * 100.0), egui::FontId::proportional(22.0), texto());
+    p.text(c + egui::vec2(0.0, 16.0), egui::Align2::CENTER_CENTER, crate::i18n::tr("usado"), egui::FontId::proportional(12.0), tenue());
+}
+
+/// Punto de color + titulo + valor grande + detalle en bytes.
+fn leyenda(ui: &mut egui::Ui, color: egui::Color32, t: &str, grande: &str, detalle: &str) {
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+        ui.painter().circle_filled(r.center(), 5.0, color);
+        ui.vertical(|ui| {
+            ui.label(RichText::new(t).size(12.0).color(tenue()));
+            ui.label(RichText::new(grande).size(17.0).strong().color(texto()));
+            ui.label(RichText::new(detalle).size(11.0).color(tenue()));
+        });
+    });
+    ui.add_space(4.0);
+}
+
+/// Boton de herramienta: titulo y una linea de ayuda.
+fn herramienta(ui: &mut egui::Ui, ancho: f32, t: &str, ayuda: &str) -> bool {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(ancho, 58.0), egui::Sense::click());
+    let fondo = if resp.hovered() { mezcla(tarjeta(), verde(), 0.16) } else { mezcla(tarjeta(), texto(), 0.05) };
+    ui.painter().rect(r, CornerRadius::same(10), fondo, Stroke::new(1.0, if resp.hovered() { verde() } else { borde() }), egui::StrokeKind::Inside);
+    ui.painter().text(r.left_top() + egui::vec2(12.0, 10.0), egui::Align2::LEFT_TOP, t, egui::FontId::proportional(14.0), texto());
+    ui.painter().text(r.left_top() + egui::vec2(12.0, 32.0), egui::Align2::LEFT_TOP, ayuda, egui::FontId::proportional(11.5), tenue());
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 fn tarjeta_ui(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui)) {
@@ -428,20 +483,26 @@ impl eframe::App for App {
                     } else {
                         self.ruta.extension().map(|x| x.to_string_lossy().to_uppercase()).unwrap_or_else(|| "?".into())
                     };
-                    let (r, _) = ui.allocate_exact_size(egui::vec2(52.0, 52.0), egui::Sense::hover());
-                    ui.painter().rect_filled(r, CornerRadius::same(12), mezcla(tarjeta(), verde(), 0.25));
-                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, insignia.chars().take(5).collect::<String>(), egui::FontId::proportional(15.0), verde());
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(60.0, 60.0), egui::Sense::hover());
+                    ui.painter().rect(r, CornerRadius::same(14), mezcla(tarjeta(), verde(), 0.18), Stroke::new(1.0, mezcla(tarjeta(), verde(), 0.45)), egui::StrokeKind::Inside);
+                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, insignia.chars().take(5).collect::<String>(), egui::FontId::proportional(if self.unidad.is_some() { 22.0 } else { 15.0 }), verde());
+                    ui.add_space(6.0);
                     ui.vertical(|ui| {
                         if self.unidad.is_some() {
-                            ui.label(RichText::new(&self.etiqueta_nueva).size(18.0).strong().color(texto()));
+                            let n = if self.etiqueta_nueva.is_empty() { crate::i18n::tr("Sin etiqueta").to_string() } else { self.etiqueta_nueva.clone() };
+                            ui.label(RichText::new(n).size(22.0).strong().color(texto()));
                         } else {
                             ui.add(egui::TextEdit::singleline(&mut self.nombre).font(egui::FontId::proportional(17.0)).desired_width(f32::INFINITY));
                         }
-                        let sub = self.unidad.as_ref().map(|u| crate::i18n::tr(u.tipo).to_string()).unwrap_or_else(|| self.tipo.clone());
+                        let sub = self
+                            .unidad
+                            .as_ref()
+                            .map(|u| format!("{} · {} · {}", crate::i18n::tr(u.tipo), u.sistema, crate::i18n::fmt("{} libres de {}", &[&datos::tamano(u.libre), &datos::tamano(u.total)])))
+                            .unwrap_or_else(|| self.tipo.clone());
                         ui.label(RichText::new(sub).color(tenue()));
                     });
                 });
-                ui.add_space(8.0);
+                ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     let mut tabs = vec![];
                     if self.unidad.is_some() {
@@ -452,8 +513,14 @@ impl eframe::App for App {
                     if !self.dir {
                         tabs.push((Pest::Hash, crate::i18n::tr("Hash")));
                     }
+                    let solo = tabs.len() < 2;
                     for (p, n) in tabs {
-                        if ui.selectable_label(self.pest == p, n).clicked() {
+                        if solo {
+                            break;
+                        }
+                        let sel = self.pest == p;
+                        let b = egui::Button::new(RichText::new(n).color(if sel { egui::Color32::BLACK } else { texto() })).fill(if sel { verde() } else { mezcla(tarjeta(), texto(), 0.05) }).corner_radius(CornerRadius::same(8)).min_size(egui::vec2(96.0, 28.0));
+                        if ui.add(b).clicked() {
                             self.pest = p;
                             if p == Pest::Hash {
                                 self.empezar_hash(&ctx);
@@ -472,17 +539,17 @@ impl eframe::App for App {
             if !self.compacto {
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if ui.button(crate::i18n::tr("Propiedades de Windows")).clicked() {
+                    if ui.add(egui::Button::new(RichText::new(crate::i18n::tr("Propiedades de Windows")).color(tenue())).frame(false)).clicked() {
                         crate::explorador::ops::propiedades(windows::Win32::Foundation::HWND::default(), &self.ruta);
                     }
                     if let Some((t, error)) = &self.aviso {
                         ui.label(RichText::new(t).color(if *error { egui::Color32::from_rgb(229, 72, 77) } else { tenue() }));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(crate::i18n::tr("Cerrar")).clicked() {
+                        if ui.add(egui::Button::new(crate::i18n::tr("Cerrar")).min_size(egui::vec2(90.0, 30.0))).clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
-                        if ui.add(egui::Button::new(RichText::new(crate::i18n::tr("Aplicar")).color(egui::Color32::BLACK)).fill(verde())).clicked() {
+                        if ui.add(egui::Button::new(RichText::new(crate::i18n::tr("Aplicar")).color(egui::Color32::BLACK)).fill(verde()).min_size(egui::vec2(90.0, 30.0))).clicked() {
                             self.aplicar();
                         }
                     });
@@ -499,7 +566,7 @@ impl App {
             dato(ui, tr("Tipo"), &self.tipo);
             if !self.abre_con.is_empty() {
                 ui.horizontal(|ui| {
-                    ui.add_sized([150.0, 20.0], egui::Label::new(RichText::new(tr("Se abre con")).color(tenue())));
+                    etiqueta(ui, tr("Se abre con"));
                     ui.label(RichText::new(&self.abre_con).color(texto()));
                     if ui.small_button(tr("Cambiar…")).clicked() {
                         if let Some(x) = self.ruta.extension() {
@@ -510,7 +577,7 @@ impl App {
                 });
             }
             ui.horizontal(|ui| {
-                ui.add_sized([150.0, 20.0], egui::Label::new(RichText::new(tr("Ubicación")).color(tenue())));
+                etiqueta(ui, tr("Ubicación"));
                 let u = self.ruta.parent().map(|p| p.display().to_string()).unwrap_or_default();
                 ui.add(egui::Label::new(RichText::new(&u).color(texto())).selectable(true).wrap());
                 if ui.small_button(tr("Copiar ruta")).clicked() {
@@ -582,7 +649,7 @@ impl App {
         let raiz = u.raiz.clone();
         tarjeta_ui(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.add_sized([150.0, 20.0], egui::Label::new(RichText::new(tr("Etiqueta")).color(tenue())));
+                etiqueta(ui, tr("Etiqueta"));
                 ui.add(egui::TextEdit::singleline(&mut self.etiqueta_nueva).char_limit(32).desired_width(220.0));
             });
             dato(ui, tr("Tipo"), tr(u.tipo));
@@ -594,34 +661,45 @@ impl App {
         });
         tarjeta_ui(ui, |ui| {
             subtitulo(ui, tr("ESPACIO"));
-            barra(ui, frac, frac > 0.9);
-            ui.add_space(6.0);
-            dato(ui, tr("Usado"), &format!("{} ({} bytes)", datos::tamano(usado), miles(usado)));
-            dato(ui, tr("Libre"), &format!("{} ({} bytes)", datos::tamano(libre), miles(libre)));
-            dato(ui, tr("Capacidad"), &format!("{} ({} bytes)", datos::tamano(total), miles(total)));
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let col = if frac > 0.9 { egui::Color32::from_rgb(229, 72, 77) } else { verde() };
+                anillo(ui, frac, col, 150.0);
+                ui.add_space(18.0);
+                ui.vertical(|ui| {
+                    ui.add_space(6.0);
+                    leyenda(ui, col, tr("Usado"), &datos::tamano(usado), &format!("{} bytes", miles(usado)));
+                    leyenda(ui, mezcla(tarjeta(), texto(), 0.25), tr("Libre"), &datos::tamano(libre), &format!("{} bytes", miles(libre)));
+                    leyenda(ui, tenue(), tr("Capacidad"), &datos::tamano(total), &format!("{} bytes", miles(total)));
+                });
+            });
         });
         tarjeta_ui(ui, |ui| {
             subtitulo(ui, tr("HERRAMIENTAS"));
+            ui.add_space(4.0);
             let letra: String = raiz.to_string_lossy().chars().take(2).collect();
-            ui.horizontal_wrapped(|ui| {
-                if ui.button(tr("Liberar espacio")).clicked() {
+            let ancho = ((ui.available_width() - 8.0) / 2.0).floor();
+            egui::Grid::new("herramientas").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
+                if herramienta(ui, ancho, tr("Liberar espacio"), tr("Borra temporales y archivos que sobran")) {
                     crate::abrir("cleanmgr.exe", &format!("/d {}", &letra[..1]));
                 }
-                if ui.button(tr("Optimizar unidad")).clicked() {
+                if herramienta(ui, ancho, tr("Optimizar unidad"), tr("Desfragmenta o recorta (TRIM) el disco")) {
                     crate::abrir("dfrgui.exe", "");
                 }
-                if ui.button(tr("Comprobar errores")).clicked() {
+                ui.end_row();
+                if herramienta(ui, ancho, tr("Comprobar errores"), tr("Revisa el disco sin cambiar nada")) {
                     // chkdsk en modo de solo lectura, elevado, en una consola que queda abierta.
                     let args = w(&format!("/k chkdsk {letra} /scan"));
                     unsafe {
                         windows::Win32::UI::Shell::ShellExecuteW(None, windows::core::w!("runas"), windows::core::w!("cmd.exe"), &args, None, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL);
                     }
                 }
-                if ui.button(tr("Abrir en el explorador")).clicked() {
+                if herramienta(ui, ancho, tr("Abrir en el explorador"), tr("Ver el contenido de la unidad")) {
                     if let Ok(exe) = std::env::current_exe() {
                         let _ = std::process::Command::new(exe).arg("--explorador").arg(&raiz).spawn();
                     }
                 }
+                ui.end_row();
             });
         });
     }

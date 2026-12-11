@@ -1,6 +1,12 @@
 //! Tablas de traduccion de Vantel 1.0.0 (generadas desde i18n-app\tr\*.tsv). Cada par es
 //! (frase en espanol del codigo, traduccion). Lo que falta cae al espanol.
 pub static EN: &[(&str, &str)] = &[
+    ("usado", "used"),
+    ("Sin etiqueta", "No label"),
+    ("Borra temporales y archivos que sobran", "Deletes temporary and leftover files"),
+    ("Desfragmenta o recorta (TRIM) el disco", "Defragments or trims (TRIM) the drive"),
+    ("Revisa el disco sin cambiar nada", "Checks the drive without changing anything"),
+    ("Ver el contenido de la unidad", "View the drive's contents"),
     ("Administrador de tareas de Vantel", "Vantel Task Manager"),
     ("Se abrió {} (PID {})", "Started {} (PID {})"),
     ("Se cerró {} (PID {})", "Exited {} (PID {})"),
@@ -1561,6 +1567,12 @@ pub static EN: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "If you turn this off, what you left on the shelf is still there next time."),
 ];
 pub static PT: &[(&str, &str)] = &[
+    ("usado", "usado"),
+    ("Sin etiqueta", "Sem rótulo"),
+    ("Borra temporales y archivos que sobran", "Apaga temporários e arquivos que sobram"),
+    ("Desfragmenta o recorta (TRIM) el disco", "Desfragmenta ou executa TRIM no disco"),
+    ("Revisa el disco sin cambiar nada", "Verifica o disco sem alterar nada"),
+    ("Ver el contenido de la unidad", "Ver o conteúdo da unidade"),
     ("Administrador de tareas de Vantel", "Gerenciador de tarefas do Vantel"),
     ("Se abrió {} (PID {})", "Abriu {} (PID {})"),
     ("Se cerró {} (PID {})", "Fechou {} (PID {})"),
@@ -3121,6 +3133,12 @@ pub static PT: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Se desativar, o que você deixou na prateleira continua lá na próxima vez."),
 ];
 pub static ZH: &[(&str, &str)] = &[
+    ("usado", "已用"),
+    ("Sin etiqueta", "无标签"),
+    ("Borra temporales y archivos que sobran", "删除临时文件和多余文件"),
+    ("Desfragmenta o recorta (TRIM) el disco", "对磁盘进行碎片整理或 TRIM"),
+    ("Revisa el disco sin cambiar nada", "检查磁盘但不做任何更改"),
+    ("Ver el contenido de la unidad", "查看驱动器内容"),
     ("Administrador de tareas de Vantel", "Vantel 任务管理器"),
     ("Se abrió {} (PID {})", "已启动 {} (PID {})"),
     ("Se cerró {} (PID {})", "已退出 {} (PID {})"),
@@ -4681,6 +4699,12 @@ pub static ZH: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "关闭此项后，下次打开时拖放架里的东西仍在。"),
 ];
 pub static RU: &[(&str, &str)] = &[
+    ("usado", "занято"),
+    ("Sin etiqueta", "Без метки"),
+    ("Borra temporales y archivos que sobran", "Удаляет временные и лишние файлы"),
+    ("Desfragmenta o recorta (TRIM) el disco", "Дефрагментация или TRIM диска"),
+    ("Revisa el disco sin cambiar nada", "Проверяет диск, ничего не меняя"),
+    ("Ver el contenido de la unidad", "Посмотреть содержимое диска"),
     ("Administrador de tareas de Vantel", "Диспетчер задач Vantel"),
     ("Se abrió {} (PID {})", "Запущен {} (PID {})"),
     ("Se cerró {} (PID {})", "Завершён {} (PID {})"),
@@ -6241,6 +6265,12 @@ pub static RU: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Если выключить, оставленное на полке сохранится до следующего раза."),
 ];
 pub static DE: &[(&str, &str)] = &[
+    ("usado", "belegt"),
+    ("Sin etiqueta", "Ohne Bezeichnung"),
+    ("Borra temporales y archivos que sobran", "Löscht temporäre und überflüssige Dateien"),
+    ("Desfragmenta o recorta (TRIM) el disco", "Defragmentiert oder trimmt (TRIM) das Laufwerk"),
+    ("Revisa el disco sin cambiar nada", "Prüft das Laufwerk, ohne etwas zu ändern"),
+    ("Ver el contenido de la unidad", "Inhalt des Laufwerks anzeigen"),
     ("Administrador de tareas de Vantel", "Vantel-Task-Manager"),
     ("Se abrió {} (PID {})", "Gestartet: {} (PID {})"),
     ("Se cerró {} (PID {})", "Beendet: {} (PID {})"),
@@ -7801,6 +7831,12 @@ pub static DE: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Wenn du das ausschaltest, bleibt der Inhalt der Ablage bis zum nächsten Mal erhalten."),
 ];
 pub static FR: &[(&str, &str)] = &[
+    ("usado", "utilisé"),
+    ("Sin etiqueta", "Sans nom"),
+    ("Borra temporales y archivos que sobran", "Supprime les fichiers temporaires et inutiles"),
+    ("Desfragmenta o recorta (TRIM) el disco", "Défragmente ou optimise (TRIM) le disque"),
+    ("Revisa el disco sin cambiar nada", "Vérifie le disque sans rien modifier"),
+    ("Ver el contenido de la unidad", "Voir le contenu du lecteur"),
     ("Administrador de tareas de Vantel", "Gestionnaire des tâches Vantel"),
     ("Se abrió {} (PID {})", "Démarré : {} (PID {})"),
     ("Se cerró {} (PID {})", "Terminé : {} (PID {})"),
@@ -9361,6 +9397,12 @@ pub static FR: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Si vous le désactivez, ce que vous avez laissé sur l’étagère y sera encore la prochaine fois."),
 ];
 pub static JA: &[(&str, &str)] = &[
+    ("usado", "使用済み"),
+    ("Sin etiqueta", "ラベルなし"),
+    ("Borra temporales y archivos que sobran", "一時ファイルや不要なファイルを削除"),
+    ("Desfragmenta o recorta (TRIM) el disco", "デフラグまたは TRIM を実行"),
+    ("Revisa el disco sin cambiar nada", "何も変更せずにドライブを検査"),
+    ("Ver el contenido de la unidad", "ドライブの内容を表示"),
     ("Administrador de tareas de Vantel", "Vantel タスク マネージャー"),
     ("Se abrió {} (PID {})", "{} が起動 (PID {})"),
     ("Se cerró {} (PID {})", "{} が終了 (PID {})"),
