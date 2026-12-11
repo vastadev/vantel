@@ -39,8 +39,6 @@ pub(super) struct Panel {
 
 thread_local! {
     static P: RefCell<Option<Panel>> = const { RefCell::new(None) };
-    /// Ultimo renombrado hecho (para Ctrl+Z).
-    static DESHACER: RefCell<Option<Vec<(PathBuf, PathBuf)>>> = const { RefCell::new(None) };
 }
 
 fn con_p<R>(f: impl FnOnce(&mut Panel) -> R) -> Option<R> {
@@ -112,7 +110,9 @@ fn aplicar() {
     let (hechos, error) = masivo::aplicar(&filas);
     let nombres: Vec<String> = hechos.iter().filter_map(|(_, n)| n.file_name().map(|x| x.to_string_lossy().to_string())).collect();
     let n = hechos.len();
-    DESHACER.with(|d| *d.borrow_mut() = if hechos.is_empty() { None } else { Some(hechos) });
+    if !hechos.is_empty() {
+        super::historial::anotar(super::historial::Accion::Renombrar(hechos));
+    }
     P.with(|m| *m.borrow_mut() = None);
     con(|e| e.pest().reseleccionar = nombres);
     cargar_actual(true);
@@ -120,20 +120,6 @@ fn aplicar() {
         Some(err) => avisar(crate::i18n::fmt("Se renombraron {} y uno falló: {}", &[&n, &err]), true),
         None => avisar(crate::i18n::fmt("{} renombrados · Ctrl+Z para deshacer", &[&n]), false),
     }
-}
-
-/// Deshace el ultimo renombrado masivo (Ctrl+Z en la lista). Devuelve false si no habia.
-pub(super) fn deshacer() -> bool {
-    let Some(hechos) = DESHACER.with(|d| d.borrow_mut().take()) else { return false };
-    let nombres: Vec<String> = hechos.iter().filter_map(|(o, _)| o.file_name().map(|x| x.to_string_lossy().to_string())).collect();
-    let err = masivo::deshacer(&hechos);
-    con(|e| e.pest().reseleccionar = nombres);
-    cargar_actual(true);
-    match err {
-        Some(e) => avisar(crate::i18n::fmt("No se pudo deshacer todo: {}", &[&e]), true),
-        None => avisar(crate::i18n::fmt("Renombrado deshecho ({})", &[&hechos.len()]), false),
-    }
-    true
 }
 
 pub(super) fn tecla(vk: VIRTUAL_KEY, ctrl: bool, shift: bool, hwnd: HWND) {

@@ -26,6 +26,7 @@ mod detalles;
 pub mod masivo;
 pub mod ops;
 mod renombrado;
+pub mod historial;
 mod ventana;
 mod vista;
 
@@ -906,12 +907,29 @@ fn terminar_renombrar(aceptar: bool) {
     }
     match ops::renombrar(&ruta, &nuevo) {
         Ok(nueva) => {
+            if nueva != ruta {
+                historial::anotar(historial::Accion::Renombrar(vec![(ruta.clone(), nueva.clone())]));
+            }
             biblioteca::seguir(&ruta, &nueva);
             refrescar_biblioteca();
             con(|e| e.pest().reseleccionar = vec![nuevo.trim().to_string()]);
             cargar_visibles(false);
         }
         Err(err) => avisar(err, true),
+    }
+}
+
+/// Deshace (true) o rehace (false) la ultima operacion del explorador.
+pub(crate) fn deshacer_rehacer(deshacer: bool) {
+    use crate::i18n::tr;
+    match historial::paso(deshacer) {
+        None => avisar(tr(if deshacer { "Nada que deshacer." } else { "Nada que rehacer." }), false),
+        Some(Err(e)) => avisar(crate::i18n::fmt("No se pudo: {}", &[&e]), true),
+        Some(Ok(())) => {
+            refrescar_biblioteca();
+            cargar_actual(true);
+            avisar(tr(if deshacer { "Deshecho" } else { "Rehecho" }), false);
+        }
     }
 }
 
@@ -923,6 +941,7 @@ fn crear_carpeta() {
     }
     match ops::nueva_carpeta(&dir) {
         Ok(p) => {
+            historial::anotar(historial::Accion::CrearCarpeta(p.clone()));
             let nombre = datos::nombre_de(&p);
             con(|e| e.pest().reseleccionar = vec![nombre.clone()]);
             cargar_actual(false);

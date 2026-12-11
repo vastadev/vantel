@@ -284,6 +284,14 @@ unsafe fn pestanas(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, z
         } else if sobre || e.soltar_en == Some(Zona::Tab(i)) {
             caja(dc, rect(r.left, r.top + px(2.0), r.right, r.bottom - px(4.0)), px(8.0), t(0.07));
         }
+        // Separador entre pestanas inactivas (como en Windows 11), salvo junto a la activa o al hover.
+        let sig_resaltada = i + 1 == e.activa || *hover == Some(Zona::Tab(i + 1)) || *hover == Some(Zona::TabCerrar(i + 1));
+        if !es && !sobre && !sig_resaltada && i + 1 < e.pestanas.len() {
+            caja(dc, rect(r.right + px(0.5), r.top + px(9.0), r.right + px(1.5), r.bottom - px(9.0)), 0.0, t(0.18));
+        }
+        if es {
+            borde(dc, rect(r.left + px(0.5), r.top + px(0.5), r.right - px(0.5), r.bottom + px(10.0)), px(8.0), t(0.10), px(1.0));
+        }
         if e.soltar_en == Some(Zona::Tab(i)) {
             borde(dc, rect(r.left + px(1.0), r.top + px(3.0), r.right - px(1.0), r.bottom - px(4.0)), px(8.0), c.acento, px(1.5));
         }
@@ -457,8 +465,18 @@ unsafe fn herramientas(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colore
     x += boton(zonas, x, 0, '\u{E710}', Some(crate::i18n::tr("Nuevo")), true, !virtual_, false) + px(6.0);
     sep(x);
     x += px(7.0);
-    for (id, ch, act) in [(1u8, '\u{E8C6}', hay_sel), (2, '\u{E8C8}', hay_sel), (3, '\u{E77F}', !virtual_), (4, '\u{E8AC}', hay_sel), (5, '\u{E72D}', hay_sel), (6, '\u{E74D}', hay_sel), (7, '\u{E946}', true)] {
-        x += boton(zonas, x, id, ch, None, false, act, false) + px(2.0);
+    for (id, ch, act) in [(1u8, '\u{E8C6}', hay_sel), (2, '\u{E8C8}', hay_sel), (3, '\u{E77F}', !virtual_), (4, '\u{E8AC}', hay_sel), (5, '\u{E72D}', hay_sel), (6, '\u{E74D}', hay_sel), (7, ' ', true)] {
+        let ancho = boton(zonas, x, id, ch, None, false, act, false);
+        if id == 7 {
+            // Info dibujado a mano: aro fino con la «i» en el color del tema (el glifo de Segoe se ve tosco).
+            let cx = x + ancho / 2.0;
+            let cy = (zonas.last().map(|(_, r)| (r.top + r.bottom) / 2.0)).unwrap_or(0.0);
+            let rad = px(8.5);
+            borde(dc, rect(cx - rad, cy - rad, cx + rad, cy + rad), rad, con_a(c.tinta, 0.8), px(1.4));
+            caja(dc, rect(cx - px(1.0), cy - px(5.2), cx + px(1.0), cy - px(3.2)), px(1.0), c.acento);
+            caja(dc, rect(cx - px(0.8), cy - px(1.6), cx + px(0.8), cy + px(4.8)), px(0.8), con_a(c.tinta, 0.85));
+        }
+        x += ancho + px(2.0);
     }
     sep(x + px(4.0));
     x += px(11.0);

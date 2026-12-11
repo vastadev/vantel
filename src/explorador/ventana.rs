@@ -261,7 +261,20 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
         }
         WM_ACTIVATE => {
             // Al volver a la ventana se recargan las carpetas por si cambiaron por fuera.
-            if (wp.0 & 0xFFFF) as u32 != WA_INACTIVE {
+            if (wp.0 & 0xFFFF) as u32 == WA_INACTIVE {
+                // Clic fuera de la ventana: la ruta o la busqueda que se editaban se sueltan.
+                let solto = con(|e| {
+                    let s = matches!(e.foco, Foco::Ruta);
+                    if s {
+                        e.foco = Foco::Lista;
+                    }
+                    s
+                })
+                .unwrap_or(false);
+                if solto {
+                    pintar();
+                }
+            } else {
                 let libre = con(|e| !e.pestanas[e.activa].cargando).unwrap_or(false);
                 if libre {
                     cargar_visibles(true);
@@ -803,11 +816,9 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                 VK_RETURN => abrir_seleccion(ctrl),
                 VK_BACK => historial(-1),
                 VK_F2 => empezar_renombrar(),
-                VK_Z if ctrl => {
-                    if !renombrado::deshacer() {
-                        avisar(crate::i18n::tr("No hay nada que deshacer."), false);
-                    }
-                }
+                VK_Z if ctrl && shift => deshacer_rehacer(false),
+                VK_Z if ctrl => deshacer_rehacer(true),
+                VK_Y if ctrl => deshacer_rehacer(false),
                 VK_DELETE => borrar(shift),
                 VK_A if ctrl => seleccionar_todo(),
                 VK_C if ctrl && shift => {

@@ -2,6 +2,13 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Explorador: deshacer y rehacer, traducciones y detalles visuales (2026-12-10)
+- **Deshacer y rehacer:** Ctrl+Z y Ctrl+Y (o Ctrl+Shift+Z), y también en el menú «…». Cubren renombrar (uno o varios), mover, copiar, duplicar y crear carpetas. El historial vive en `explorador/historial.rs` mientras la ventana está abierta (hasta 50 pasos). Lo que va a la papelera se recupera desde la Papelera.
+- **Traducciones:** los textos nuevos del explorador renovado ya están en EN, PT, ZH, RU, DE, FR y JA.
+- **Pestañas:** separadores entre las pestañas inactivas y un borde fino en la activa.
+- **Barra de ruta:** si la ventana pierde el foco mientras editas la ruta, la edición se cierra.
+- **Ícono de información:** ahora se dibuja a mano, con un aro y la «i» en los colores del tema.
+
 ### Menú Inicio: íconos al instante (2026-12-10)
 - **El problema:** los íconos se pedían a Windows mientras se dibujaba el menú, de a 2 por cuadro y ninguno durante la animación de apertura, así que aparecían de a poco.
 - **El cambio:** ahora un hilo aparte (`menu_inicio::precarga`) los pide y guarda sus píxeles. Al arrancar Vantel se precargan las apps ancladas y todas las apps del índice. Al abrir el menú solo se crea el bitmap, que es inmediato, también durante la animación.

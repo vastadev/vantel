@@ -402,6 +402,9 @@ fn menu_mas() {
     let Some((hay_sel, virtual_)) = con(|e| (!e.pest_ref().sel.is_empty(), vistas::es_virtual(e.pest_ref().ruta()))) else { return };
     let id = unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
+        item(m, 13, tr("Deshacer\tCtrl+Z"), super::historial::hay_deshacer(), false);
+        item(m, 14, tr("Rehacer\tCtrl+Y"), super::historial::hay_rehacer(), false);
+        sep(m);
         item(m, 1, tr("Seleccionar todo\tCtrl+A"), true, false);
         item(m, 2, tr("No seleccionar ninguno"), hay_sel, false);
         item(m, 3, tr("Invertir selección"), true, false);
@@ -421,6 +424,8 @@ fn menu_mas() {
     };
     let (hwnd, dir, sel) = seleccion_actual();
     match id {
+        13 => super::deshacer_rehacer(true),
+        14 => super::deshacer_rehacer(false),
         1 => seleccionar_todo(),
         2 => {
             con(|e| e.pest().sel.clear());

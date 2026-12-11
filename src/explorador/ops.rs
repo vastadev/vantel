@@ -44,7 +44,17 @@ pub fn lanzar(hwnd: HWND, tipo: Tipo, origen: Vec<PathBuf>, destino: Option<Path
         let hwnd = HWND(h as *mut _);
         let ok = unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            // Foto del destino para anotar en el historial lo que se creo.
+            let dir_dest = match tipo {
+                Tipo::Duplicar => origen.first().and_then(|o| o.parent().map(Path::to_path_buf)),
+                Tipo::Copiar => destino.clone(),
+                _ => None,
+            };
+            let antes = dir_dest.as_deref().map(super::historial::foto);
             let r = realizar(hwnd, tipo, &origen, destino.as_deref());
+            if r.is_ok() || tipo == Tipo::Mover {
+                anotar(tipo, &origen, destino.as_deref(), dir_dest.as_deref(), antes.as_ref());
+            }
             CoUninitialize();
             r
         };
@@ -55,6 +65,40 @@ pub fn lanzar(hwnd: HWND, tipo: Tipo, origen: Vec<PathBuf>, destino: Option<Path
             let _ = PostMessageW(hwnd, WM_OP_LISTA, WPARAM(ok.is_err() as usize), LPARAM(0));
         }
     });
+}
+
+fn anotar(tipo: Tipo, origen: &[PathBuf], destino: Option<&Path>, dir_dest: Option<&Path>, antes: Option<&std::collections::HashSet<PathBuf>>) {
+    use super::historial::{anotar, nuevos, pares_movidos, Accion};
+    match tipo {
+        Tipo::Mover => {
+            if let Some(d) = destino {
+                let p = pares_movidos(origen, d);
+                if !p.is_empty() {
+                    anotar(Accion::Mover(p));
+                }
+            }
+        }
+        Tipo::Copiar | Tipo::Duplicar => {
+            if let (Some(d), Some(a)) = (dir_dest, antes) {
+                let creados = nuevos(d, a);
+                if !creados.is_empty() {
+                    anotar(Accion::Copiar { origen: origen.to_vec(), destino: destino.map(Path::to_path_buf), creados });
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Para el historial: mueve, copia o manda a la papelera sin anotar (ya en un hilo con COM).
+pub unsafe fn mover_sin_dialogo(a: &Path, dir: &Path) -> windows::core::Result<()> {
+    realizar(HWND::default(), Tipo::Mover, &[a.to_path_buf()], Some(dir))
+}
+pub unsafe fn copiar_sin_dialogo(origen: &[PathBuf], dir: &Path) -> windows::core::Result<()> {
+    realizar(HWND::default(), Tipo::Copiar, origen, Some(dir))
+}
+pub unsafe fn papelera_sin_dialogo(lista: &[PathBuf]) -> windows::core::Result<()> {
+    realizar(HWND::default(), Tipo::Papelera, lista, None)
 }
 
 unsafe fn item(p: &Path) -> windows::core::Result<IShellItem> {
