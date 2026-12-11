@@ -363,11 +363,14 @@ fn instalar(p: &Paquete) -> Result<(), String> {
         return Err(crate::i18n::tr("Nombre de paquete no válido").into());
     }
     let (ok, salida) = match p.fuente {
-        Fuente::Winget => correr(
-            "winget",
-            &["upgrade", "--id", &p.id, "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"],
-            LIMITE_INSTALAR,
-        )?,
+        Fuente::Winget => {
+            let mut a = vec!["upgrade", "--id", &p.id, "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"];
+            // Con version instalada desconocida, winget no actualiza si no se le pide explicitamente.
+            if version_desconocida(&p.actual) {
+                a.push("--include-unknown");
+            }
+            correr("winget", &a, LIMITE_INSTALAR)?
+        }
         Fuente::Scoop => correr("scoop.cmd", &["update", &p.id], LIMITE_INSTALAR)?,
         // Chocolatey necesita administrador: se pide permiso (UAC) solo para este paquete, directo a
         // Windows (ShellExecuteEx "runas"), sin PowerShell ni consolas ocultas de por medio.
@@ -513,6 +516,12 @@ fn tablas(s: &str) -> Vec<Vec<Vec<String>>> {
         out.push(filas);
     }
     out
+}
+
+/// "Unknown", "Desconocido", "< 1.2"... (winget no sabe que version esta instalada).
+fn version_desconocida(v: &str) -> bool {
+    let v = v.trim().to_lowercase();
+    v == "unknown" || v.starts_with("descon") || v.starts_with('<')
 }
 
 fn leer_winget(s: &str) -> Vec<Paquete> {

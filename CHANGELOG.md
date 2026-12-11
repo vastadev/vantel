@@ -2,6 +2,12 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Actualizador: programas con versión desconocida (2026-12-11)
+- **El problema:** los programas cuya versión instalada winget no sabe leer (por ejemplo Roblox, «Unknown») no aparecían en el actualizador.
+- **Lo que cambió:**
+  - La opción «winget: versiones desconocidas» ahora viene encendida en configuraciones nuevas.
+  - Al actualizar uno de esos paquetes se pasa `--include-unknown`; sin eso, winget decía que no había nada que actualizar.
+
 ### Administrador de tareas propio (2026-12-11)
 - **Nuevo proceso `vantel.exe --tareas` (`src/tareas.rs`).** Vantel lo abre en lugar del de Windows desde el panel de procesos, el menú del sistema y la búsqueda («Administrador de tareas»). Si no puede abrirlo, usa el de Windows.
 - **Procesos:**

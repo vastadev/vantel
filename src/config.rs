@@ -678,7 +678,7 @@ pub struct Paquetes {
 
 impl Default for Paquetes {
     fn default() -> Self {
-        Self { cada_horas: 6, winget: true, scoop: true, choco: true, pip: true, desconocidos: false, avisar: true, auto: false, ignorados: Vec::new() }
+        Self { cada_horas: 6, winget: true, scoop: true, choco: true, pip: true, desconocidos: true, avisar: true, auto: false, ignorados: Vec::new() }
     }
 }
 
