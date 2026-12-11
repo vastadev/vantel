@@ -37,6 +37,7 @@ fn clic(z: Zona, ctrl: bool, shift: bool, doble: bool) {
     match (&foco, &z) {
         (Foco::Renombrar(_), _) => terminar_renombrar(true),
         (Foco::Etiqueta(_), _) => terminar_etiqueta(true),
+        (Foco::Unidad(_), _) => terminar_unidad(true),
         (Foco::Ruta, Zona::Ruta) | (Foco::Buscar, Zona::Buscar) => {}
         (Foco::Ruta, _) | (Foco::Buscar, _) => {
             con(|e| e.foco = Foco::Lista);
@@ -275,6 +276,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                     pintar();
                 }
             } else {
+                if UNIDADES_PENDIENTES.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    con(|e| e.unidades = datos::unidades());
+                    pintar();
+                }
                 let libre = con(|e| !e.pestanas[e.activa].cargando).unwrap_or(false);
                 if libre {
                     cargar_visibles(true);
@@ -541,6 +546,12 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                     menu_etiqueta(hwnd, pt, i);
                     return LRESULT(0);
                 }
+                Some(Zona::Lugar(r)) if es_unidad(&r) => {
+                    let mut pt = POINT { x: x as i32, y: y as i32 };
+                    let _ = ClientToScreen(hwnd, &mut pt);
+                    menu_unidad(hwnd, pt, r);
+                    return LRESULT(0);
+                }
                 Some(Zona::Lugar(r)) if biblioteca::es_favorito(&r) => {
                     let mut pt = POINT { x: x as i32, y: y as i32 };
                     let _ = ClientToScreen(hwnd, &mut pt);
@@ -744,6 +755,8 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                             terminar_renombrar(false);
                         } else if matches!(foco, Foco::Etiqueta(_)) {
                             terminar_etiqueta(false);
+                        } else if matches!(foco, Foco::Unidad(_)) {
+                            terminar_unidad(false);
                         } else {
                             con(|e| e.foco = Foco::Lista);
                             pintar();
@@ -764,6 +777,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                         }
                         Foco::Renombrar(_) => terminar_renombrar(true),
                         Foco::Etiqueta(_) => terminar_etiqueta(true),
+                        Foco::Unidad(_) => terminar_unidad(true),
                         _ => {
                             con(|e| e.foco = Foco::Lista);
                             pintar();
@@ -890,6 +904,114 @@ fn menu_fijado(hwnd: HWND, pt: POINT, ruta: PathBuf) {
     refrescar_biblioteca();
     pintar();
 }
+
+/// Raiz de una unidad ("C:\\").
+fn es_unidad(r: &Path) -> bool {
+    let s = r.to_string_lossy();
+    s.len() <= 3 && s.as_bytes().get(1) == Some(&b':') && r.parent().is_none()
+}
+
+/// Etiqueta actual de una unidad (vacia si no tiene).
+fn etiqueta_unidad(r: &Path) -> String {
+    let mut nombre = [0u16; 261];
+    let raiz = HSTRING::from(r.as_os_str());
+    unsafe {
+        if windows::Win32::Storage::FileSystem::GetVolumeInformationW(&raiz, Some(&mut nombre), None, None, None, None).is_ok() {
+            let n = nombre.iter().position(|&c| c == 0).unwrap_or(0);
+            return String::from_utf16_lossy(&nombre[..n]);
+        }
+    }
+    String::new()
+}
+
+/// Menu de una unidad del panel lateral.
+fn menu_unidad(hwnd: HWND, pt: POINT, ruta: PathBuf) {
+    let tr = crate::i18n::tr;
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return };
+        let _ = AppendMenuW(m, MF_STRING, 1, &HSTRING::from(tr("Abrir")));
+        let _ = AppendMenuW(m, MF_STRING, 2, &HSTRING::from(tr("Abrir en una pestaña nueva")));
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(m, MF_STRING, 3, &HSTRING::from(tr("Cambiar etiqueta")));
+        let _ = AppendMenuW(m, MF_STRING, 4, &HSTRING::from(tr("Copiar ruta")));
+        let _ = AppendMenuW(m, MF_STRING, 5, &HSTRING::from(tr("Agregar a favoritos")));
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(m, MF_STRING, 6, &HSTRING::from(tr("Mostrar más opciones")));
+        let _ = AppendMenuW(m, MF_STRING, 7, &HSTRING::from(tr("Propiedades")));
+        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, None);
+        let _ = DestroyMenu(m);
+        match r.0 {
+            1 => ir(ruta),
+            2 => nueva_pestana(ruta, true),
+            3 => {
+                let n = etiqueta_unidad(&ruta);
+                con(|e| {
+                    e.campo = Campo::con(&n);
+                    e.foco = Foco::Unidad(ruta);
+                    e.cursor_vis = true;
+                });
+                pintar();
+            }
+            4 => {
+                ops::texto_poner(&ruta.to_string_lossy());
+                avisar(tr("Ruta copiada"), false);
+            }
+            5 => {
+                biblioteca::alternar_favorito(&ruta);
+                refrescar_biblioteca();
+                pintar();
+            }
+            6 => herramientas::menu_windows(pt.x, pt.y, vec![ruta]),
+            7 => ops::propiedades(hwnd, &ruta),
+            _ => {}
+        }
+    }
+}
+
+/// Termina el cambio de etiqueta de una unidad. Si Windows pide permisos (unidades fijas), lo
+/// reintenta elevado con `label`, que muestra el aviso de UAC.
+fn terminar_unidad(aceptar: bool) {
+    let Some((r, t)) = con(|e| {
+        let Foco::Unidad(r) = e.foco.clone() else { return None };
+        e.foco = Foco::Lista;
+        Some((r, e.campo.texto.trim().to_string()))
+    })
+    .flatten() else {
+        return;
+    };
+    pintar();
+    if !aceptar || t == etiqueta_unidad(&r) {
+        return;
+    }
+    if t.chars().any(|c| "\\/:*?\"<>|".contains(c)) || t.chars().count() > 32 {
+        avisar(crate::i18n::tr("La etiqueta no puede pasar de 32 caracteres ni tener \\ / : * ? \" < > |"), true);
+        return;
+    }
+    let raiz = HSTRING::from(r.as_os_str());
+    let nombre = HSTRING::from(t.as_str());
+    let ok = unsafe { windows::Win32::Storage::FileSystem::SetVolumeLabelW(&raiz, &nombre).is_ok() };
+    if !ok && t.is_empty() {
+        avisar(crate::i18n::tr("Windows no dejó quitar la etiqueta de esta unidad."), true);
+        return;
+    }
+    if !ok {
+        let letra: String = r.to_string_lossy().chars().take(2).collect();
+        // label.exe directo (sin cmd) para que el texto no se interprete como comandos.
+        let args = HSTRING::from(format!("{letra} {t}"));
+        unsafe {
+            windows::Win32::UI::Shell::ShellExecuteW(None, windows::core::w!("runas"), windows::core::w!("label.exe"), &args, None, SW_HIDE);
+        }
+    }
+    if ok {
+        con(|e| e.unidades = datos::unidades());
+        pintar();
+    } else {
+        // Tras el aviso de UAC la ventana vuelve a activarse: ahi se rehace la lista.
+        UNIDADES_PENDIENTES.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+static UNIDADES_PENDIENTES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Menu de una etiqueta del panel lateral.
 fn menu_etiqueta(hwnd: HWND, pt: POINT, i: usize) {

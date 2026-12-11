@@ -3658,11 +3658,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 
 /// Menus nativos en modo oscuro (Windows 10 1903 o superior).
 fn menus_oscuros() {
+    menus_segun_tema(true);
+}
+
+/// Menus nativos (TrackPopupMenu) oscuros o claros segun el tema: 2 = forzar oscuro, 3 = forzar claro.
+pub(crate) fn menus_segun_tema(oscuro: bool) {
     unsafe {
         let Ok(ux) = LoadLibraryW(w!("uxtheme.dll")) else { return };
         if let Some(f) = GetProcAddress(ux, windows::core::PCSTR(135 as *const u8)) {
             let set: extern "system" fn(i32) -> i32 = std::mem::transmute(f);
-            set(2);
+            set(if oscuro { 2 } else { 3 });
         }
         if let Some(f) = GetProcAddress(ux, windows::core::PCSTR(136 as *const u8)) {
             let flush: extern "system" fn() = std::mem::transmute(f);

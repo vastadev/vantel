@@ -2,6 +2,20 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Calculadora del buscador, menús según el tema y unidades (2026-12-10)
+- **Calculadora (Alt+Espacio y Menú Inicio):**
+  - Antes «2x2=» no daba resultado porque el «=» final la invalidaba. Ahora se acepta un «=» al principio o al final.
+  - Multiplicar con x, × o *; dividir con /, ÷ o :.
+  - Potencias, factorial (5!), multiplicación implícita (2(3+1), 2pi) y constantes pi y e.
+  - Porcentajes: «20% de 150» y «100 + 10%». El resto se calcula con «7 % 3».
+  - Funciones: raiz/sqrt, sin, cos y tan en grados, asin, acos, atan, ln, log, abs, redondear, piso y techo.
+  - Conversiones de unidades: longitud, masa, volumen, temperatura, tiempo, datos y velocidad (por ejemplo «10 km a mi» o «100 c en f»).
+  - Pruebas nuevas en `indice::pruebas_calculo`.
+- **Menús del explorador según el tema:** el clic derecho, «Abrir con» y los menús de la barra de herramientas salen oscuros con el tema oscuro y claros con el claro.
+- **Unidades en el panel lateral:** el clic derecho ofrece Abrir, Abrir en una pestaña nueva, Cambiar etiqueta, Copiar ruta, Agregar a favoritos, Mostrar más opciones y Propiedades.
+  - La etiqueta se edita en el mismo panel.
+  - Si Windows exige permisos (unidades fijas), se reintenta con `label.exe` elevado, que muestra el aviso de UAC.
+
 ### Explorador: deshacer y rehacer, traducciones y detalles visuales (2026-12-10)
 - **Deshacer y rehacer:** Ctrl+Z y Ctrl+Y (o Ctrl+Shift+Z), y también en el menú «…». Cubren renombrar (uno o varios), mover, copiar, duplicar y crear carpetas. El historial vive en `explorador/historial.rs` mientras la ventana está abierta (hasta 50 pasos). Lo que va a la papelera se recupera desde la Papelera.
 - **Traducciones:** los textos nuevos del explorador renovado ya están en EN, PT, ZH, RU, DE, FR y JA.

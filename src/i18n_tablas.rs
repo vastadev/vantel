@@ -1,6 +1,9 @@
 //! Tablas de traduccion de Vantel 1.0.0 (generadas desde i18n-app\tr\*.tsv). Cada par es
 //! (frase en espanol del codigo, traduccion). Lo que falta cae al espanol.
 pub static EN: &[(&str, &str)] = &[
+    ("Cambiar etiqueta", "Change label"),
+    ("La etiqueta no puede pasar de 32 caracteres ni tener \\ / : * ? \" < > |", "The label can't be over 32 characters or contain \\ / : * ? \" < > |"),
+    ("Windows no dejó quitar la etiqueta de esta unidad.", "Windows didn't allow removing this drive's label."),
     ("Deshecho", "Undone"),
     ("Rehecho", "Redone"),
     ("No se pudo: {}", "Couldn't do it: {}"),
@@ -1405,6 +1408,9 @@ pub static EN: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "If you turn this off, what you left on the shelf is still there next time."),
 ];
 pub static PT: &[(&str, &str)] = &[
+    ("Cambiar etiqueta", "Alterar rótulo"),
+    ("La etiqueta no puede pasar de 32 caracteres ni tener \\ / : * ? \" < > |", "O rótulo não pode passar de 32 caracteres nem ter \\ / : * ? \" < > |"),
+    ("Windows no dejó quitar la etiqueta de esta unidad.", "O Windows não permitiu remover o rótulo desta unidade."),
     ("Deshecho", "Desfeito"),
     ("Rehecho", "Refeito"),
     ("No se pudo: {}", "Não foi possível: {}"),
@@ -2809,6 +2815,9 @@ pub static PT: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Se desativar, o que você deixou na prateleira continua lá na próxima vez."),
 ];
 pub static ZH: &[(&str, &str)] = &[
+    ("Cambiar etiqueta", "更改卷标"),
+    ("La etiqueta no puede pasar de 32 caracteres ni tener \\ / : * ? \" < > |", "卷标不能超过 32 个字符，也不能包含 \\ / : * ? \" < > |"),
+    ("Windows no dejó quitar la etiqueta de esta unidad.", "Windows 不允许删除此驱动器的卷标。"),
     ("Deshecho", "已撤销"),
     ("Rehecho", "已重做"),
     ("No se pudo: {}", "无法完成：{}"),
@@ -4213,6 +4222,9 @@ pub static ZH: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "关闭此项后，下次打开时拖放架里的东西仍在。"),
 ];
 pub static RU: &[(&str, &str)] = &[
+    ("Cambiar etiqueta", "Изменить метку"),
+    ("La etiqueta no puede pasar de 32 caracteres ni tener \\ / : * ? \" < > |", "Метка не может быть длиннее 32 символов и содержать \\ / : * ? \" < > |"),
+    ("Windows no dejó quitar la etiqueta de esta unidad.", "Windows не разрешил удалить метку этого диска."),
     ("Deshecho", "Отменено"),
     ("Rehecho", "Повторено"),
     ("No se pudo: {}", "Не удалось: {}"),
@@ -5617,6 +5629,9 @@ pub static RU: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Если выключить, оставленное на полке сохранится до следующего раза."),
 ];
 pub static DE: &[(&str, &str)] = &[
+    ("Cambiar etiqueta", "Bezeichnung ändern"),
+    ("La etiqueta no puede pasar de 32 caracteres ni tener \\ / : * ? \" < > |", "Die Bezeichnung darf höchstens 32 Zeichen haben und kein \\ / : * ? \" < > | enthalten"),
+    ("Windows no dejó quitar la etiqueta de esta unidad.", "Windows hat das Entfernen der Bezeichnung nicht erlaubt."),
     ("Deshecho", "Rückgängig gemacht"),
     ("Rehecho", "Wiederholt"),
     ("No se pudo: {}", "Nicht möglich: {}"),
@@ -7021,6 +7036,9 @@ pub static DE: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Wenn du das ausschaltest, bleibt der Inhalt der Ablage bis zum nächsten Mal erhalten."),
 ];
 pub static FR: &[(&str, &str)] = &[
+    ("Cambiar etiqueta", "Modifier le nom du volume"),
+    ("La etiqueta no puede pasar de 32 caracteres ni tener \\ / : * ? \" < > |", "Le nom ne peut pas dépasser 32 caractères ni contenir \\ / : * ? \" < > |"),
+    ("Windows no dejó quitar la etiqueta de esta unidad.", "Windows n’a pas permis de retirer le nom de ce lecteur."),
     ("Deshecho", "Annulé"),
     ("Rehecho", "Rétabli"),
     ("No se pudo: {}", "Impossible : {}"),
@@ -8425,6 +8443,9 @@ pub static FR: &[(&str, &str)] = &[
     ("Si lo apagas, lo que dejaste en el estante sigue ahí la próxima vez.", "Si vous le désactivez, ce que vous avez laissé sur l’étagère y sera encore la prochaine fois."),
 ];
 pub static JA: &[(&str, &str)] = &[
+    ("Cambiar etiqueta", "ラベルの変更"),
+    ("La etiqueta no puede pasar de 32 caracteres ni tener \\ / : * ? \" < > |", "ラベルは 32 文字以内で、\\ / : * ? \" < > | は使えません"),
+    ("Windows no dejó quitar la etiqueta de esta unidad.", "Windows でこのドライブのラベルを削除できませんでした。"),
     ("Deshecho", "元に戻しました"),
     ("Rehecho", "やり直しました"),
     ("No se pudo: {}", "できませんでした: {}"),

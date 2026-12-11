@@ -145,78 +145,252 @@ pub fn plegar(s: &str) -> String {
         .collect()
 }
 
-/// Resultado de una cuenta simple escrita en el buscador: + - * / ^ %, parentesis y coma decimal.
-/// None si no es una cuenta (tiene que haber al menos un numero y una operacion).
+/// Resultado de una cuenta escrita en el buscador. Acepta + - * x × / ÷ : ^ % !, parentesis,
+/// coma o punto decimal, un "=" al principio o al final, constantes (pi, e) y funciones
+/// (raiz/sqrt, sin, cos, tan, asin, acos, atan, ln, log, abs, redondear/round, piso/floor,
+/// techo/ceil). Los angulos van en grados. "20% de 150" da 30. None si no es una cuenta.
 pub fn calcular(texto: &str) -> Option<f64> {
-    let t: String = texto.trim().trim_start_matches('=').replace(',', ".").replace(['x', '×'], "*").replace('÷', "/").chars().filter(|c| !c.is_whitespace()).collect();
-    if t.is_empty() || !t.chars().any(|c| c.is_ascii_digit()) || !t.chars().any(|c| "+-*/^%".contains(c)) || !t.chars().all(|c| c.is_ascii_digit() || "+-*/^%().".contains(c)) {
+    let mut t = plegar(texto.trim()).trim_start_matches('=').trim_end_matches('=').trim().to_string();
+    // "20% de 150" -> 20%*150
+    for de in [" de ", " of "] {
+        if let Some(p) = t.find(de) {
+            if t[..p].trim_end().ends_with('%') {
+                t = format!("({})*({})", &t[..p], &t[p + de.len()..]);
+            }
+        }
+    }
+    let t: String = t.replace('×', "*").replace('÷', "/").replace('√', "raiz").chars().filter(|c| !c.is_whitespace()).collect();
+    if t.is_empty() || !t.chars().any(|c| c.is_ascii_digit() || c == 'p') {
         return None;
     }
-    let b = t.as_bytes();
+    let toks = fichas(&t)?;
+    // Tiene que haber una operacion o una funcion: un numero solo no es una cuenta.
+    if !toks.iter().any(|k| matches!(k, F::Op(_) | F::Fun(_))) {
+        return None;
+    }
     let mut i = 0usize;
-    let v = expr(b, &mut i)?;
-    (i == b.len() && v.is_finite()).then_some(v)
+    let v = expr(&toks, &mut i)?;
+    (i == toks.len() && v.is_finite()).then_some(v)
 }
 
-fn expr(b: &[u8], i: &mut usize) -> Option<f64> {
+#[derive(Clone, Debug, PartialEq)]
+enum F {
+    Num(f64),
+    Op(char),
+    Fun(&'static str),
+    Abre,
+    Cierra,
+}
+
+fn fichas(t: &str) -> Option<Vec<F>> {
+    const FUNS: &[(&str, &str)] = &[
+        ("sqrt", "raiz"), ("raiz", "raiz"), ("asin", "asin"), ("acos", "acos"), ("atan", "atan"), ("sin", "sin"), ("sen", "sin"), ("cos", "cos"), ("tan", "tan"), ("ln", "ln"),
+        ("log", "log"), ("abs", "abs"), ("redondear", "round"), ("round", "round"), ("piso", "floor"), ("floor", "floor"), ("techo", "ceil"), ("ceil", "ceil"),
+    ];
+    let c: Vec<char> = t.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < c.len() {
+        let ch = c[i];
+        if ch.is_ascii_digit() || ch == '.' || ch == ',' {
+            let ini = i;
+            while i < c.len() && (c[i].is_ascii_digit() || c[i] == '.' || c[i] == ',') {
+                i += 1;
+            }
+            let s: String = c[ini..i].iter().collect::<String>().replace(',', ".");
+            out.push(F::Num(s.parse().ok()?));
+            continue;
+        }
+        if ch.is_alphabetic() {
+            let ini = i;
+            while i < c.len() && c[i].is_alphabetic() {
+                i += 1;
+            }
+            let w: String = c[ini..i].iter().collect();
+            match w.as_str() {
+                "pi" | "π" => out.push(F::Num(std::f64::consts::PI)),
+                "e" => out.push(F::Num(std::f64::consts::E)),
+                // "x" entre numeros es multiplicar (2x2).
+                "x" => out.push(F::Op('*')),
+                _ => {
+                    let f = FUNS.iter().find(|(n, _)| *n == w)?.1;
+                    out.push(F::Fun(f));
+                }
+            }
+            continue;
+        }
+        match ch {
+            '+' | '-' | '*' | '/' | '^' | '%' | '!' => out.push(F::Op(ch)),
+            ':' => out.push(F::Op('/')),
+            '(' | '[' => out.push(F::Abre),
+            ')' | ']' => out.push(F::Cierra),
+            _ => return None,
+        }
+        i += 1;
+    }
+    // Multiplicacion implicita: 2(3), 2pi, (1)(2), 3raiz(4).
+    let mut r: Vec<F> = Vec::with_capacity(out.len());
+    for k in out {
+        let antes_valor = matches!(r.last(), Some(F::Num(_)) | Some(F::Cierra) | Some(F::Op('!')));
+        if antes_valor && matches!(k, F::Num(_) | F::Abre | F::Fun(_)) {
+            r.push(F::Op('*'));
+        }
+        r.push(k);
+    }
+    Some(r)
+}
+
+fn expr(b: &[F], i: &mut usize) -> Option<f64> {
     let mut v = term(b, i)?;
-    while *i < b.len() && (b[*i] == b'+' || b[*i] == b'-') {
-        let op = b[*i];
+    while let Some(F::Op(op @ ('+' | '-'))) = b.get(*i) {
+        let op = *op;
         *i += 1;
-        let r = term(b, i)?;
-        v = if op == b'+' { v + r } else { v - r };
+        // "100 + 10%" suma el 10 % de 100, como las calculadoras de bolsillo.
+        let r = if matches!(b.get(*i), Some(F::Num(_))) && b.get(*i + 1) == Some(&F::Op('%')) && !matches!(b.get(*i + 2), Some(F::Num(_)) | Some(F::Abre) | Some(F::Fun(_))) {
+            let F::Num(n) = b[*i] else { unreachable!() };
+            *i += 2;
+            v * n / 100.0
+        } else {
+            term(b, i)?
+        };
+        v = if op == '+' { v + r } else { v - r };
     }
     Some(v)
 }
 
-fn term(b: &[u8], i: &mut usize) -> Option<f64> {
-    let mut v = potencia(b, i)?;
-    while *i < b.len() && (b[*i] == b'*' || b[*i] == b'/' || b[*i] == b'%') {
-        let op = b[*i];
+fn term(b: &[F], i: &mut usize) -> Option<f64> {
+    let mut v = unario(b, i)?;
+    while let Some(F::Op(op @ ('*' | '/' | '%'))) = b.get(*i) {
+        let op = *op;
         *i += 1;
-        // "20%" al final o antes de otra operacion es un porcentaje; si no, es el resto.
-        if op == b'%' && (*i >= b.len() || b"+-*/)".contains(&b[*i])) {
-            v /= 100.0;
-            continue;
-        }
-        let r = potencia(b, i)?;
+        let r = unario(b, i)?;
         v = match op {
-            b'*' => v * r,
-            b'/' => v / r,
+            '*' => v * r,
+            '/' => v / r,
             _ => v % r,
         };
     }
     Some(v)
 }
 
-fn potencia(b: &[u8], i: &mut usize) -> Option<f64> {
-    let base = unario(b, i)?;
-    if *i < b.len() && b[*i] == b'^' {
+fn unario(b: &[F], i: &mut usize) -> Option<f64> {
+    match b.get(*i) {
+        Some(F::Op('-')) => {
+            *i += 1;
+            unario(b, i).map(|v| -v)
+        }
+        Some(F::Op('+')) => {
+            *i += 1;
+            unario(b, i)
+        }
+        _ => potencia(b, i),
+    }
+}
+
+fn potencia(b: &[F], i: &mut usize) -> Option<f64> {
+    let base = postfijo(b, i)?;
+    if b.get(*i) == Some(&F::Op('^')) {
         *i += 1;
-        let e = potencia(b, i)?;
+        let e = unario(b, i)?;
         return Some(base.powf(e));
     }
     Some(base)
 }
 
-fn unario(b: &[u8], i: &mut usize) -> Option<f64> {
-    if *i < b.len() && b[*i] == b'-' {
-        *i += 1;
-        return unario(b, i).map(|v| -v);
-    }
-    if *i < b.len() && b[*i] == b'(' {
-        *i += 1;
-        let v = expr(b, i)?;
-        if *i < b.len() && b[*i] == b')' {
-            *i += 1;
+fn postfijo(b: &[F], i: &mut usize) -> Option<f64> {
+    let mut v = atomo(b, i)?;
+    loop {
+        match b.get(*i) {
+            Some(F::Op('!')) => {
+                *i += 1;
+                if v < 0.0 || v.fract() != 0.0 || v > 170.0 {
+                    return None;
+                }
+                v = (1..=v as u64).fold(1.0, |a, k| a * k as f64);
+            }
+            // Porcentaje: "20%" al final o antes de otra operacion.
+            Some(F::Op('%')) if !matches!(b.get(*i + 1), Some(F::Num(_)) | Some(F::Abre) | Some(F::Fun(_)) | Some(F::Op('-'))) => {
+                *i += 1;
+                v /= 100.0;
+            }
+            _ => return Some(v),
         }
-        return Some(v);
     }
-    let ini = *i;
-    while *i < b.len() && (b[*i].is_ascii_digit() || b[*i] == b'.') {
-        *i += 1;
+}
+
+fn atomo(b: &[F], i: &mut usize) -> Option<f64> {
+    match b.get(*i)?.clone() {
+        F::Num(n) => {
+            *i += 1;
+            Some(n)
+        }
+        F::Abre => {
+            *i += 1;
+            let v = expr(b, i)?;
+            if b.get(*i) == Some(&F::Cierra) {
+                *i += 1;
+            }
+            Some(v)
+        }
+        F::Fun(f) => {
+            *i += 1;
+            let x = unario(b, i)?;
+            let g = x.to_radians();
+            Some(match f {
+                "raiz" => x.sqrt(),
+                "sin" => g.sin(),
+                "cos" => g.cos(),
+                "tan" => g.tan(),
+                "asin" => x.asin().to_degrees(),
+                "acos" => x.acos().to_degrees(),
+                "atan" => x.atan().to_degrees(),
+                "ln" => x.ln(),
+                "log" => x.log10(),
+                "abs" => x.abs(),
+                "round" => x.round(),
+                "floor" => x.floor(),
+                _ => x.ceil(),
+            })
+        }
+        _ => None,
     }
-    std::str::from_utf8(&b[ini..*i]).ok()?.parse().ok()
+}
+
+/// Conversion de unidades: "10 km a mi", "100 f en c", "2 gb a mb", "5 h a min".
+/// Devuelve el valor convertido y la unidad de destino.
+pub fn convertir(texto: &str) -> Option<(f64, String)> {
+    let t = plegar(texto.trim()).replace(',', ".");
+    let (izq, der) = [" a ", " en ", " to ", " in "].iter().find_map(|s| t.split_once(s))?;
+    let izq = izq.trim();
+    let corte = izq.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == ' '))?;
+    let n: f64 = izq[..corte].trim().parse().ok()?;
+    let (de, a) = (unidad(izq[corte..].trim())?, unidad(der.trim())?);
+    if de.0 != a.0 {
+        return None;
+    }
+    let v = if de.0 == "temp" {
+        let c = match de.1 as i32 { 0 => n, 1 => (n - 32.0) * 5.0 / 9.0, _ => n - 273.15 };
+        match a.1 as i32 { 0 => c, 1 => c * 9.0 / 5.0 + 32.0, _ => c + 273.15 }
+    } else {
+        n * de.1 / a.1
+    };
+    Some((v, der.trim().to_string()))
+}
+
+/// (magnitud, factor a la unidad base). En temperatura el factor es 0=C, 1=F, 2=K.
+fn unidad(u: &str) -> Option<(&'static str, f64)> {
+    let u = u.trim_end_matches('.');
+    Some(match u {
+        "mm" => ("lon", 0.001), "cm" => ("lon", 0.01), "m" | "metro" | "metros" => ("lon", 1.0), "km" => ("lon", 1000.0),
+        "in" | "pulgada" | "pulgadas" => ("lon", 0.0254), "ft" | "pie" | "pies" => ("lon", 0.3048), "yd" => ("lon", 0.9144), "mi" | "milla" | "millas" => ("lon", 1609.344),
+        "mg" => ("masa", 0.001), "g" | "gramos" => ("masa", 1.0), "kg" | "kilos" => ("masa", 1000.0), "t" | "ton" => ("masa", 1e6), "lb" | "libras" => ("masa", 453.59237), "oz" | "onzas" => ("masa", 28.349523125),
+        "ml" => ("vol", 0.001), "l" | "litro" | "litros" => ("vol", 1.0), "gal" | "galon" | "galones" => ("vol", 3.785411784),
+        "c" | "°c" | "celsius" => ("temp", 0.0), "f" | "°f" | "fahrenheit" => ("temp", 1.0), "k" | "kelvin" => ("temp", 2.0),
+        "ms" => ("tiempo", 0.001), "s" | "seg" | "segundos" => ("tiempo", 1.0), "min" | "minutos" => ("tiempo", 60.0), "h" | "hora" | "horas" => ("tiempo", 3600.0), "dia" | "dias" | "d" => ("tiempo", 86400.0), "semana" | "semanas" => ("tiempo", 604800.0),
+        "b" | "bytes" => ("dato", 1.0), "kb" => ("dato", 1024.0), "mb" => ("dato", 1024f64.powi(2)), "gb" => ("dato", 1024f64.powi(3)), "tb" => ("dato", 1024f64.powi(4)),
+        "kmh" | "km/h" => ("vel", 1.0 / 3.6), "m/s" => ("vel", 1.0), "mph" => ("vel", 0.44704),
+        _ => return None,
+    })
 }
 
 /// Numero con coma decimal y sin ceros de sobra ("1234,5").
@@ -546,6 +720,9 @@ pub fn buscar(texto: &str, max: usize) -> Vec<Entrada> {
     if let Some(v) = calcular(texto) {
         let n = numero(v);
         res.push(Entrada { nombre: format!("= {n}"), ruta: format!("vantel:calc:{n}"), detalle: texto.trim().to_string(), clase: Clase::Calculo });
+    } else if let Some((v, u)) = convertir(texto) {
+        let n = numero(v);
+        res.push(Entrada { nombre: format!("= {n} {u}"), ruta: format!("vantel:calc:{n}"), detalle: texto.trim().to_string(), clase: Clase::Calculo });
     }
     let Ok(d) = datos().read() else { return res };
     // Apps: mejor coincidencia primero; a igual coincidencia, la mas usada.
@@ -589,4 +766,39 @@ pub fn buscar(texto: &str, max: usize) -> Vec<Entrada> {
     // Al final, buscarlo en la web.
     res.push(Entrada { nombre: crate::i18n::fmt("Buscar «{}» en la web", &[&texto.trim()]), ruta: url_web(texto), detalle: crate::i18n::tr("Se abre en tu navegador").into(), clase: Clase::Web });
     res
+}
+
+#[cfg(test)]
+mod pruebas_calculo {
+    use super::*;
+
+    #[test]
+    fn cuentas() {
+        let c = |t: &str| calcular(t).map(|v| (v * 1e6).round() / 1e6);
+        assert_eq!(c("2x2="), Some(4.0));
+        assert_eq!(c("3 * 4 / 2"), Some(6.0));
+        assert_eq!(c("10:4"), Some(2.5));
+        assert_eq!(c("2^10"), Some(1024.0));
+        assert_eq!(c("-2^2"), Some(-4.0));
+        assert_eq!(c("raiz(16)+1"), Some(5.0));
+        assert_eq!(c("5!"), Some(120.0));
+        assert_eq!(c("20% de 150"), Some(30.0));
+        assert_eq!(c("100 + 10%"), Some(110.0));
+        assert_eq!(c("7 % 3"), Some(1.0));
+        assert_eq!(c("2(3+1)"), Some(8.0));
+        assert_eq!(c("sin(30)"), Some(0.5));
+        assert_eq!(c("1,5*2"), Some(3.0));
+        assert_eq!(c("42"), None);
+        assert_eq!(c("hola"), None);
+    }
+
+    #[test]
+    fn conversiones() {
+        let v = |t: &str| convertir(t).map(|(v, _)| (v * 1000.0).round() / 1000.0);
+        assert_eq!(v("1 km a m"), Some(1000.0));
+        assert_eq!(v("100 c a f"), Some(212.0));
+        assert_eq!(v("1 gb en mb"), Some(1024.0));
+        assert_eq!(v("2 h a min"), Some(120.0));
+        assert_eq!(v("1 kg a m"), None);
+    }
 }

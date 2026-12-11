@@ -174,6 +174,8 @@ enum Foco {
     Renombrar(PathBuf),
     /// Cambiando el nombre de una etiqueta en el panel lateral.
     Etiqueta(usize),
+    /// Cambiando la etiqueta (nombre) de una unidad en el panel lateral.
+    Unidad(PathBuf),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -397,6 +399,8 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         let tm = crate::tema::por_id(&cfg.barra.estilo);
         // Fondo Mica, tema oscuro o claro, esquinas redondas.
         let oscuro: i32 = (!tm.claro) as i32;
+        // Los menus del clic derecho, «Abrir con» y la barra siguen el tema (no siempre claros).
+        crate::menus_segun_tema(!tm.claro);
         let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(20), &oscuro as *const _ as *const _, 4);
         let mica: i32 = 2;
         let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(38), &mica as *const _ as *const _, 4);

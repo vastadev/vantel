@@ -579,7 +579,7 @@ unsafe fn lateral(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zo
         let iq = rect(r.left + px(10.0), r.top + px(6.0), r.left + px(30.0), r.top + px(26.0));
         iconos::glifo(dc, dw, ch, iq, px(15.0), iconos::color(rgb, 1.0));
         let rt = rect(r.left + px(38.0), r.top + px(2.0), r.right - px(6.0), r.top + px(30.0));
-        let editando = matches!(&e.foco, Foco::Etiqueta(i) if super::vistas::etiqueta(*i) == l.ruta);
+        let editando = matches!(&e.foco, Foco::Etiqueta(i) if super::vistas::etiqueta(*i) == l.ruta) || matches!(&e.foco, Foco::Unidad(u) if *u == l.ruta);
         if editando {
             caja(dc, rt, px(4.0), c.superficie);
             borde(dc, rt, px(4.0), c.acento, px(1.5));
