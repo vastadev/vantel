@@ -985,7 +985,8 @@ fn menu_unidad(hwnd: HWND, pt: POINT, ruta: PathBuf) {
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(m, MF_STRING, 3, &HSTRING::from(tr("Cambiar etiqueta")));
         let _ = AppendMenuW(m, MF_STRING, 4, &HSTRING::from(tr("Copiar ruta")));
-        let _ = AppendMenuW(m, MF_STRING, 5, &HSTRING::from(tr("Agregar a favoritos")));
+        let fav = biblioteca::es_favorito(&ruta);
+        let _ = AppendMenuW(m, MF_STRING, 5, &HSTRING::from(tr(if fav { "Quitar de favoritos" } else { "Agregar a favoritos" })));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(m, MF_STRING, 6, &HSTRING::from(tr("Mostrar más opciones")));
         let _ = AppendMenuW(m, MF_STRING, 7, &HSTRING::from(tr("Propiedades")));

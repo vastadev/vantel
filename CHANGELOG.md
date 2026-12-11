@@ -2,6 +2,9 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Explorador: quitar una unidad de favoritos (2026-12-11)
+- El menú de una unidad decía siempre «Agregar a favoritos», aunque ya estuviera agregada (y al elegirlo la quitaba). Ahora dice «Quitar de favoritos» cuando corresponde.
+
 ### Actualizador: programas con versión desconocida (2026-12-11)
 - **El problema:** los programas cuya versión instalada winget no sabe leer (por ejemplo Roblox, «Unknown») no aparecían en el actualizador.
 - **Lo que cambió:**
