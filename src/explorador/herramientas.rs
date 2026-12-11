@@ -414,6 +414,7 @@ fn menu_mas() {
         sep(m);
         item(m, 5, tr("Duplicar\tCtrl+D"), hay_sel, false);
         item(m, 6, tr("Comprimir en ZIP"), hay_sel, false);
+        item(m, 15, tr("Comprimir…"), hay_sel && !virtual_, false);
         item(m, 7, tr("Renombrar varios…"), hay_sel, false);
         sep(m);
         item(m, 8, tr("Copiar ruta"), true, false);
@@ -455,6 +456,9 @@ fn menu_mas() {
             if comprimir::comprimir(hwnd, sel, dir) {
                 avisar(crate::i18n::tr("Comprimiendo…"), false);
             }
+        }
+        15 => {
+            ops::dialogo_comprimir(&dir, &sel);
         }
         7 => empezar_renombrar(),
         8 => accion(20),

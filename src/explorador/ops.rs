@@ -216,6 +216,17 @@ pub fn propiedades(hwnd: HWND, ruta: &Path) {
     }
 }
 
+/// Dialogo «Comprimir…» (formato, nivel y contrasena), en su propio proceso.
+pub fn dialogo_comprimir(dir: &Path, rutas: &[PathBuf]) -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let lista = std::env::temp_dir().join(format!("vantel_comprimir_{}_{}.txt", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)));
+    let mut t = format!("{}\n", dir.display());
+    for r in rutas {
+        t.push_str(&format!("{}\n", r.display()));
+    }
+    std::fs::write(&lista, t).is_ok() && std::process::Command::new(exe).arg("--comprimir").arg(&lista).spawn().is_ok()
+}
+
 /// Ventanita del hash de un archivo (copiable).
 pub fn ventana_hash(ruta: &Path) {
     lanzar_propiedades(ruta, true);

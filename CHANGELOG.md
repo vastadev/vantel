@@ -2,6 +2,20 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Diálogo «Comprimir…» con formatos, nivel y contraseña (2026-12-11)
+- **Proceso nuevo `vantel.exe --comprimir <lista>`** (`src/dialogo_comprimir.rs`). Lo abre «Comprimir…» en el clic derecho y en el menú «…» del explorador. «Comprimir en ZIP» sigue siendo la opción rápida, sin preguntas.
+- **Opciones:**
+  - Nombre editable, con la extensión a la vista y la carpeta donde se guarda.
+  - Formatos ZIP, 7z, TAR, TAR.GZ y TAR.XZ, cada uno con una línea que explica para qué sirve.
+  - Nivel de compresión de 0 a 9 (sin compresión, rápida, normal, alta, máxima).
+- **Contraseña:** solo en ZIP, con cifrado AES-256, campo para repetirla y opción de mostrarla.
+- **Avance:** barra de progreso y Cancelar (o Esc). Al terminar muestra el tamaño, cuánto se ahorró y un botón «Mostrar en la carpeta».
+- **Motor (`explorador::comprimir::crear`):**
+  - ZIP con la crate `zip`, que suma la función `aes-crypto`. No se agregan crates nuevas.
+  - 7z y TAR con el `tar.exe` de Windows (libarchive), con su nivel y cancelable. `tar.exe` no cifra, por eso la contraseña queda solo para ZIP.
+- **Extraer un ZIP con contraseña:** ahora da un aviso claro. Extraerlo todavía no se puede.
+- **Prueba nueva:** `zip_con_clave_y_tar` (ZIP cifrado que solo abre con la clave, y 7z y TAR.GZ con `tar.exe`).
+
 ### Propiedades propias y ventana de hash (2026-12-11)
 - **Proceso nuevo `vantel.exe --propiedades <ruta> [--hash]`** (`src/propiedades.rs`, en egui, con el estilo y el tema de Configuración). Reemplaza la hoja de Windows al elegir Propiedades en el explorador, con Alt+Enter, en la barra de herramientas o en las unidades.
 - **Archivos y carpetas:**

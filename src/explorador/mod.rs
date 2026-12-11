@@ -1070,6 +1070,7 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
                 item(20, tr("Extraer aquí"), true);
             }
             item(19, tr("Comprimir en ZIP"), true);
+            item(48, tr("Comprimir…"), !en_virtual);
             sep();
             item(8, tr("Copiar ruta"), true);
             if es_dir && !varios {
@@ -1204,6 +1205,9 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
                 if vistas::es_virtual(&dir) {
                     cargar_actual(true);
                 }
+            }
+            48 => {
+                ops::dialogo_comprimir(&dir, &sel);
             }
             19 => {
                 if comprimir::comprimir(hwnd, sel, dir) {
