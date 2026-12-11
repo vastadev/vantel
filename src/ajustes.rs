@@ -1873,6 +1873,7 @@ impl Ajustes {
         titulo_seccion(ui, crate::i18n::tr("Fondo de escritorio"), crate::i18n::tr("Vantel dibuja su propio fondo detrás de tus íconos: un estilo animado, tu imagen, tu video o una carpeta que va cambiando. Si cierras Vantel, vuelve el fondo normal de Windows."));
         // Las vistas previas se mueven: se vuelve a dibujar unas 30 veces por segundo mientras se ve esta pagina.
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        c |= fila(ui, crate::i18n::tr("Menú de Vantel al hacer clic derecho en el escritorio"), crate::i18n::tr("En el espacio vacío del escritorio sale un menú de Vantel con el estilo de tu tema: ver, ordenar, nuevo, pegar y accesos rápidos. Sobre un ícono sigue saliendo el de Windows, y «Mostrar más opciones» abre el menú completo de Windows."), |ui| interruptor(ui, &mut self.cfg.fondos.menu_propio));
         let t = ui.input(|i| i.time) as f32;
 
         // Encendido y vista previa grande.

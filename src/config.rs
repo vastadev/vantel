@@ -741,6 +741,8 @@ pub struct Fondos {
     pub ocultar_iconos: bool,
     /// Se sube desde Configurar para pedir "el siguiente ahora".
     pub salto: u32,
+    /// Clic derecho en el escritorio vacio: menu de Vantel en vez del de Windows.
+    pub menu_propio: bool,
 }
 
 impl Default for Fondos {
@@ -767,6 +769,7 @@ impl Default for Fondos {
             pausar_completa: true,
             ocultar_iconos: false,
             salto: 0,
+            menu_propio: false,
         }
     }
 }

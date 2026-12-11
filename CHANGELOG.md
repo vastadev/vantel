@@ -2,6 +2,21 @@
 
 ## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
+### Menú propio del clic derecho en el escritorio (2026-12-11)
+- **Opción nueva en Configuración → Escritorio:** «Menú de Vantel al hacer clic derecho en el escritorio». Viene apagada (`fondos.menu_propio`).
+- **Cómo funciona (`src/escritorio_menu.rs`):**
+  - Un hilo propio con un gancho de mouse (`WH_MOUSE_LL`) que solo existe mientras la opción está encendida.
+  - El clic derecho sobre la lista de íconos del escritorio se retiene. Si debajo hay un ícono (se mira con accesibilidad), el clic se reenvía marcado y sale el menú de Windows de ese ícono, como siempre.
+- **El menú, en el espacio vacío:**
+  - Ver: íconos grandes, medianos o pequeños, organizar automáticamente, alinear a la cuadrícula y mostrar íconos del escritorio.
+  - Ordenar por nombre, tamaño, tipo o fecha, y Actualizar.
+  - Pegar (copia o mueve lo que haya en el portapapeles) y Nuevo (carpeta o documento de texto).
+  - Accesos: abrir el escritorio en el explorador de Vantel y una terminal aquí.
+  - Configuración: fondo de Vantel, configuración de pantalla, Personalizar y Configuración de Vantel.
+  - «Mostrar más opciones» abre el menú de fondo completo de Windows.
+  - Sigue el tema (oscuro o claro).
+- **Implementación:** Ver, Ordenar y Actualizar usan `IFolderView2` y `IShellView` del escritorio, la vía documentada. Se agrega la función `Win32_UI_Accessibility` de la crate `windows`.
+
 ### Diálogo «Comprimir…» con formatos, nivel y contraseña (2026-12-11)
 - **Proceso nuevo `vantel.exe --comprimir <lista>`** (`src/dialogo_comprimir.rs`). Lo abre «Comprimir…» en el clic derecho y en el menú «…» del explorador. «Comprimir en ZIP» sigue siendo la opción rápida, sin preguntas.
 - **Opciones:**

@@ -54,6 +54,7 @@ mod sistema;
 mod soporte;
 mod propiedades;
 mod dialogo_comprimir;
+mod escritorio_menu;
 
 use std::cell::RefCell;
 use std::time::SystemTime;
@@ -644,6 +645,8 @@ fn main() -> Result<()> {
         menu_inicio::sincronizar();
         menu_inicio::precarga::iniciar();
         marca("inicio");
+        // Menu propio del clic derecho en el escritorio (si esta activo).
+        escritorio_menu::sincronizar(con_app(|a| a.cfg.fondos.menu_propio).unwrap_or(false));
         // Fondo de pantalla de Vantel (si esta activo).
         if let Some(f) = con_app(|a| a.cfg.fondos.clone()) {
             fondos::aplicar(&f);
@@ -2588,6 +2591,7 @@ fn revisar_config() {
     // El dock se crea, se mueve o se quita segun la barra de tareas en la config.
     dock::sincronizar();
     menu_inicio::sincronizar();
+    escritorio_menu::sincronizar(con_app(|a| a.cfg.fondos.menu_propio).unwrap_or(false));
     // Fondo de pantalla: solo cambia algo si cambio su configuracion.
     if let Some(f) = con_app(|a| a.cfg.fondos.clone()) {
         fondos::aplicar(&f);
