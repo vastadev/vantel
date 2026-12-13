@@ -43,6 +43,15 @@ struct Proc {
     disco: f64,
     hilos: u32,
     prioridad: u32,
+    /// Descripcion y editor del ejecutable (de su informacion de version).
+    descripcion: String,
+    editor: String,
+    version: String,
+    handles: u32,
+    /// Memoria en uso (conjunto de trabajo).
+    trabajo: u64,
+    /// Hora en que arranco.
+    inicio: String,
 }
 
 #[derive(Clone, Default)]
@@ -100,6 +109,7 @@ enum Modo {
 }
 
 struct App {
+    ayuda: bool,
     c: Arc<Compartido>,
     pest: Pest,
     filtro: String,
@@ -111,6 +121,12 @@ struct App {
     eventos: VecDeque<(String, String)>,
     umbral: f32,
     aviso: Option<String>,
+    /// En pausa: la foto congelada (y la hora en que se tomo).
+    pausa: Option<(Muestra, String)>,
+    /// Graficos congelados durante la pausa.
+    hist_pausa: Option<[VecDeque<f32>; 4]>,
+    iconos: HashMap<String, Option<egui::TextureHandle>>,
+    cola_iconos: Arc<Mutex<(VecDeque<String>, Vec<(String, u32, u32, Vec<u8>)>)>>,
 }
 
 pub fn ejecutar() {
@@ -122,7 +138,7 @@ pub fn ejecutar() {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(crate::i18n::tr("Administrador de tareas de Vantel"))
-            .with_icon(egui::IconData { rgba: include_bytes!("../assets/logo/logo_96.rgba").to_vec(), width: 96, height: 96 })
+            .with_icon(egui::IconData { rgba: include_bytes!("../assets/logo/apps/rgba/vantel-tareas-96.rgba").to_vec(), width: 96, height: 96 })
             .with_inner_size([980.0, 680.0])
             .with_min_inner_size([720.0, 460.0]),
         ..Default::default()
@@ -132,9 +148,43 @@ pub fn ejecutar() {
         opts,
         Box::new(move |cc| {
             crate::ajustes::estilo(&cc.egui_ctx);
-            Ok(Box::new(App { c, pest: Pest::Procesos, filtro: String::new(), col: Col::Cpu, desc: true, modo: Modo::Grupos, sel: None, confirmar: None, eventos: VecDeque::new(), umbral: 1.0, aviso: None }))
+            let cola_iconos: Arc<Mutex<(VecDeque<String>, Vec<(String, u32, u32, Vec<u8>)>)>> = Arc::default();
+            {
+                let q = cola_iconos.clone();
+                let ctx = cc.egui_ctx.clone();
+                std::thread::spawn(move || iconos_hilo(q, ctx));
+            }
+            Ok(Box::new(App { ayuda: false, c, pest: Pest::Procesos, filtro: String::new(), col: Col::Cpu, desc: true, modo: Modo::Grupos, sel: None, confirmar: None, eventos: VecDeque::new(), umbral: 1.0, aviso: None, pausa: None, hist_pausa: None, iconos: HashMap::new(), cola_iconos }))
         }),
     );
+}
+
+/// Carga en segundo plano los iconos de los ejecutables que la ventana pide.
+fn iconos_hilo(q: Arc<Mutex<(VecDeque<String>, Vec<(String, u32, u32, Vec<u8>)>)>>, ctx: egui::Context) {
+    unsafe {
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    loop {
+        let sig = q.lock().unwrap().0.pop_front();
+        let Some(ruta) = sig else {
+            std::thread::sleep(Duration::from_millis(120));
+            continue;
+        };
+        // Los procesos de Vantel (cada app de la suite) llevan su icono de marca.
+        let (w, h, px) = if let Some(px) = crate::asociaciones::rgba_de_exe(&ruta) {
+            (96, 96, crate::asociaciones::rgba_premultiplicado(px, false))
+        } else {
+            let r = crate::explorador::iconos::icono_app(&ruta, 32);
+            let (w, h, mut px) = r.unwrap_or((0, 0, Vec::new()));
+            for p in px.chunks_exact_mut(4) {
+                p.swap(0, 2);
+            }
+            (w, h, px)
+        };
+        q.lock().unwrap().1.push((ruta.to_lowercase(), w, h, px));
+        ctx.request_repaint();
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -143,6 +193,66 @@ pub fn ejecutar() {
 
 fn tiempo(f: FILETIME) -> u64 {
     ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64
+}
+
+/// Hora local de un FILETIME (hora de inicio de un proceso).
+fn hora_de(f: FILETIME) -> String {
+    use windows::Win32::Storage::FileSystem::FileTimeToLocalFileTime;
+    use windows::Win32::System::Time::FileTimeToSystemTime;
+    unsafe {
+        let mut l = FILETIME::default();
+        let mut st = SYSTEMTIME::default();
+        if f.dwHighDateTime == 0 || FileTimeToLocalFileTime(&f, &mut l).is_err() || FileTimeToSystemTime(&l, &mut st).is_err() {
+            return String::new();
+        }
+        format!("{:02}-{:02} {:02}:{:02}:{:02}", st.wDay, st.wMonth, st.wHour, st.wMinute, st.wSecond)
+    }
+}
+
+/// (descripcion, editor, version) del ejecutable, de su recurso de version.
+fn info_version(ruta: &str) -> (String, String, String) {
+    use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+    let r = windows::core::HSTRING::from(ruta);
+    unsafe {
+        let n = GetFileVersionInfoSizeW(&r, None);
+        if n == 0 {
+            return Default::default();
+        }
+        let mut buf = vec![0u8; n as usize];
+        if GetFileVersionInfoW(&r, 0, n, buf.as_mut_ptr() as *mut _).is_err() {
+            return Default::default();
+        }
+        let leer = |clave: &str| -> Option<String> {
+            let mut p: *mut std::ffi::c_void = std::ptr::null_mut();
+            let mut l = 0u32;
+            if !VerQueryValueW(buf.as_ptr() as *const _, &windows::core::HSTRING::from(clave), &mut p, &mut l).as_bool() || p.is_null() || l == 0 {
+                return None;
+            }
+            let s = std::slice::from_raw_parts(p as *const u16, l as usize);
+            let fin = s.iter().position(|c| *c == 0).unwrap_or(s.len());
+            Some(String::from_utf16_lossy(&s[..fin]).trim().to_string()).filter(|x| !x.is_empty())
+        };
+        // Idioma y pagina de codigos del recurso; si no hay, los mas comunes.
+        let mut idiomas: Vec<String> = Vec::new();
+        let mut p: *mut std::ffi::c_void = std::ptr::null_mut();
+        let mut l = 0u32;
+        if VerQueryValueW(buf.as_ptr() as *const _, &windows::core::HSTRING::from("\\VarFileInfo\\Translation"), &mut p, &mut l).as_bool() && l >= 4 && !p.is_null() {
+            let t = std::slice::from_raw_parts(p as *const u16, (l / 2) as usize);
+            for par in t.chunks_exact(2) {
+                idiomas.push(format!("{:04x}{:04x}", par[0], par[1]));
+            }
+        }
+        idiomas.extend(["040904b0".to_string(), "040904e4".to_string(), "000004b0".to_string()]);
+        for i in idiomas {
+            let d = leer(&format!("\\StringFileInfo\\{i}\\FileDescription"));
+            let e = leer(&format!("\\StringFileInfo\\{i}\\CompanyName"));
+            let v = leer(&format!("\\StringFileInfo\\{i}\\FileVersion"));
+            if d.is_some() || e.is_some() {
+                return (d.unwrap_or_default(), e.unwrap_or_default(), v.unwrap_or_default());
+            }
+        }
+        Default::default()
+    }
 }
 
 fn hora() -> String {
@@ -180,6 +290,7 @@ fn muestrear(c: Arc<Compartido>) {
     let ncpu = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f64;
     let mut previo: HashMap<u32, (u64, u64)> = HashMap::new();
     let mut rutas: HashMap<u32, String> = HashMap::new();
+    let mut info: HashMap<String, (String, String, String)> = HashMap::new();
     let mut vivos: HashMap<u32, String> = HashMap::new();
     let mut sis_prev: Option<(u64, u64)> = None;
     let mut red_prev: Option<(u64, u64)> = None;
@@ -215,6 +326,12 @@ fn muestrear(c: Arc<Compartido>) {
                                 p.ram = mc.PrivateUsage as u64;
                             }
                             p.prioridad = GetPriorityClass(h);
+                            p.trabajo = mc.WorkingSetSize as u64;
+                            let mut nh = 0u32;
+                            if GetProcessHandleCount(h, &mut nh).is_ok() {
+                                p.handles = nh;
+                            }
+                            p.inicio = hora_de(a);
                             if !rutas.contains_key(&pid) {
                                 let mut buf = [0u16; 520];
                                 let mut n = buf.len() as u32;
@@ -224,6 +341,12 @@ fn muestrear(c: Arc<Compartido>) {
                             let _ = CloseHandle(h);
                         }
                         p.ruta = rutas.get(&pid).cloned().unwrap_or_default();
+                        if !p.ruta.is_empty() {
+                            let i = info.entry(p.ruta.to_lowercase()).or_insert_with(|| info_version(&p.ruta));
+                            p.descripcion = i.0.clone();
+                            p.editor = i.1.clone();
+                            p.version = i.2.clone();
+                        }
                         m.disco += p.disco;
                         m.procs.push(p);
                     }
@@ -428,7 +551,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         ctx.request_repaint_after(Duration::from_millis(500));
-        let m = {
+        let viva = {
             let mut u = self.c.ultima.lock().unwrap();
             let ev = std::mem::take(&mut u.eventos);
             for e in ev {
@@ -436,6 +559,17 @@ impl eframe::App for App {
             }
             u.clone()
         };
+        // En pausa se muestra la foto congelada (el muestreo sigue por detras).
+        let m = match &self.pausa {
+            Some((f, _)) => f.clone(),
+            None => viva,
+        };
+        // Iconos listos.
+        let listos: Vec<_> = std::mem::take(&mut self.cola_iconos.lock().unwrap().1);
+        for (r, w, h, px) in listos {
+            let t = (w > 0).then(|| ctx.load_texture(&r, egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], &px), egui::TextureOptions::LINEAR));
+            self.iconos.insert(r, t);
+        }
         self.eventos.truncate(500);
         egui::CentralPanel::default().show_inside(ui, |ui| {
             let tr = crate::i18n::tr;
@@ -448,6 +582,9 @@ impl eframe::App for App {
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::ayuda::boton(ui) {
+                        self.ayuda = !self.ayuda;
+                    }
                     let ram = if m.ram_total > 0 { m.ram_usada as f32 * 100.0 / m.ram_total as f32 } else { 0.0 };
                     ui.label(RichText::new(format!("CPU {:.0} %   ·   {} {:.0} %   ·   {} {}", m.cpu, tr("Memoria"), ram, tr("Procesos"), m.procs.len())).color(tenue()));
                     if self.c.registro.lock().map(|r| r.is_some()).unwrap_or(false) {
@@ -462,6 +599,25 @@ impl eframe::App for App {
                 Pest::Registro => self.registro(ui),
             }
         });
+        if self.ayuda {
+            let mut a = true;
+            crate::ayuda::ventana(
+                ui.ctx(),
+                &mut a,
+                &[
+                    ("Buscar", "Escribe parte del nombre, la descripción o el editor de un proceso."),
+                    ("Pausar", "Congela la lista y los gráficos para revisarlos con calma. Reanudar vuelve a los datos al día."),
+                    ("Por programa / Todos / Árbol", "Agrupa los procesos por programa, los muestra uno por uno, o según quién abrió a quién."),
+                    ("Ordenar", "Clic en el título de una columna. Otro clic invierte el orden."),
+                    ("Clic en un proceso", "Muestra abajo sus detalles: ruta, editor, versión, memoria, hilos y más."),
+                    ("Clic derecho", "Finalizar, abrir la ubicación en el Explorador de Vantel, copiar la ruta o cambiar la prioridad."),
+                    ("Finalizar tarea", "Cierra el proceso marcado (pide confirmación)."),
+                    ("Rendimiento", "Gráficos de CPU, memoria, disco y red."),
+                    ("Registro", "Anota qué procesos se abren y cierran mientras está grabando."),
+                ],
+            );
+            self.ayuda = a;
+        }
         // Confirmacion de finalizar.
         if let Some((pids, nombre)) = self.confirmar.clone() {
             let tr = crate::i18n::tr;
@@ -493,6 +649,18 @@ impl App {
                     self.modo = md;
                 }
             }
+            ui.separator();
+            let pausado = self.pausa.is_some();
+            let b = egui::Button::new(RichText::new(if pausado { tr("Reanudar") } else { tr("Pausar") }).color(if pausado { Color32::BLACK } else { texto() }))
+                .fill(if pausado { Color32::from_rgb(245, 194, 17) } else { mezcla(tarjeta(), texto(), 0.06) })
+                .corner_radius(CornerRadius::same(8));
+            if ui.add(b).on_hover_text(tr("Congela la lista para revisarla con calma (el muestreo sigue por detrás)")).clicked() {
+                self.pausa = if pausado { None } else { Some((m.clone(), hora())) };
+                self.hist_pausa = if pausado { None } else { self.c.hist.lock().ok().map(|h| h.clone()) };
+            }
+            if let Some((_, h)) = &self.pausa {
+                ui.label(RichText::new(crate::i18n::fmt("En pausa · foto de las {}", &[h])).color(Color32::from_rgb(245, 194, 17)));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let sel = self.sel.and_then(|s| m.procs.iter().find(|p| p.pid == s));
                 if ui.add_enabled(sel.is_some(), egui::Button::new(tr("Finalizar tarea"))).clicked() {
@@ -509,7 +677,7 @@ impl App {
 
         // Filas a mostrar: (nivel de sangria, proceso con valores sumados si es grupo, cantidad).
         let f = self.filtro.trim().to_lowercase();
-        let coincide = |p: &Proc| f.is_empty() || p.exe.to_lowercase().contains(&f) || p.pid.to_string() == f;
+        let coincide = |p: &Proc| f.is_empty() || p.exe.to_lowercase().contains(&f) || p.descripcion.to_lowercase().contains(&f) || p.editor.to_lowercase().contains(&f) || p.pid.to_string() == f;
         let mut filas: Vec<(usize, Proc, usize)> = match self.modo {
             Modo::Lista => m.procs.iter().filter(|p| coincide(p)).map(|p| (0, p.clone(), 1)).collect(),
             Modo::Grupos => {
@@ -537,7 +705,10 @@ impl App {
                     Col::Disco => a.1.disco.partial_cmp(&b.1.disco).unwrap_or(std::cmp::Ordering::Equal),
                     Col::Hilos => a.1.hilos.cmp(&b.1.hilos),
                 };
-                if desc { o.reverse() } else { o }
+                // Empates (muchos procesos en 0 %): siempre el mismo orden, por nombre y PID,
+                // para que la lista no salte (los grupos salen de un HashMap sin orden fijo).
+                let o = if desc { o.reverse() } else { o };
+                o.then_with(|| a.1.exe.to_lowercase().cmp(&b.1.exe.to_lowercase())).then(a.1.pid.cmp(&b.1.pid))
             });
         } else {
             // Arbol: raices (padre inexistente) y sus hijos en profundidad.
@@ -575,13 +746,32 @@ impl App {
         // Cabecera
         let anchos = [0.0, 70.0, 70.0, 100.0, 100.0, 60.0, 150.0];
         let total_fijo: f32 = anchos[1..].iter().sum();
-        let ancho_nombre = (ui.available_width() - total_fijo - 20.0).max(160.0);
+        let disponible = (ui.available_width() - total_fijo - 20.0).max(260.0);
+        // Nombre (con icono) y descripcion se reparten el espacio libre.
+        let ancho_nombre = (disponible * 0.45).max(170.0);
+        let ancho_desc = disponible - ancho_nombre;
         let cab = [(Col::Nombre, tr("Nombre")), (Col::Pid, "PID"), (Col::Cpu, "CPU"), (Col::Ram, tr("Memoria")), (Col::Disco, tr("Disco")), (Col::Hilos, tr("Hilos"))];
         ui.horizontal(|ui| {
             for (k, (c, n)) in cab.iter().enumerate() {
+                if k == 1 {
+                    ui.allocate_ui_with_layout(egui::vec2(ancho_desc, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.set_width(ancho_desc);
+                        ui.label(RichText::new(tr("Descripción")).strong().color(tenue()));
+                    });
+                }
                 let w = if k == 0 { ancho_nombre } else { anchos[k] };
-                let flecha = if self.col == *c { if self.desc { " ▾" } else { " ▴" } } else { "" };
-                let r = ui.add_sized([w, 22.0], egui::Button::new(RichText::new(format!("{n}{flecha}")).strong().color(tenue())).frame(false));
+                let flecha = if self.col == *c { if self.desc { " ↓" } else { " ↑" } } else { "" };
+                let boton = egui::Button::new(RichText::new(format!("{n}{flecha}")).strong().color(tenue())).frame(false);
+                let r = if k == 0 {
+                    ui.allocate_ui_with_layout(egui::vec2(w, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.set_width(w);
+                        ui.add_space(24.0);
+                        ui.add(boton)
+                    })
+                    .inner
+                } else {
+                    ui.add_sized([w, 22.0], boton)
+                };
                 if r.clicked() {
                     if self.col == *c {
                         self.desc = !self.desc;
@@ -596,7 +786,9 @@ impl App {
         ui.separator();
         let alto_fila = 26.0;
         let todos = m.procs.clone();
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, alto_fila, filas.len(), |ui, rango| {
+        let elegido_p = self.sel.and_then(|s| m.procs.iter().find(|p| p.pid == s)).cloned();
+        let alto_det = if elegido_p.is_some() { 190.0 } else { 0.0 };
+        egui::ScrollArea::vertical().max_height((ui.available_height() - alto_det).max(80.0)).auto_shrink([false, false]).show_rows(ui, alto_fila, filas.len(), |ui, rango| {
             for (nivel, p, n) in &filas[rango] {
                 let elegido = self.sel == Some(p.pid);
                 let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), alto_fila), Sense::click());
@@ -618,9 +810,30 @@ impl App {
                 };
                 let sangria = *nivel as f32 * 16.0;
                 let nombre = if *n > 1 { format!("{} ({n})", p.exe) } else { p.exe.clone() };
-                let corto: String = nombre.chars().take(((ancho_nombre - sangria) / 7.5) as usize).collect();
-                pinta(ui, x + sangria, ancho_nombre - sangria, &corto, None, false);
+                // Icono del ejecutable (se pide una vez por ruta).
+                let ir = egui::Rect::from_center_size(egui::pos2(x + sangria + 9.0, y), egui::vec2(18.0, 18.0));
+                let clave = p.ruta.to_lowercase();
+                let estado = self.iconos.get(&clave).map(|t| t.as_ref().map(|t| t.id()));
+                match estado {
+                    Some(Some(id)) => {
+                        ui.painter().image(id, ir, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                    }
+                    otro => {
+                        if otro.is_none() && !p.ruta.is_empty() {
+                            self.iconos.insert(clave.clone(), None);
+                            self.cola_iconos.lock().unwrap().0.push_back(p.ruta.clone());
+                        }
+                        ui.painter().rect_filled(ir.shrink(1.0), CornerRadius::same(4), mezcla(tarjeta(), verde(), 0.25));
+                        let ini: String = p.exe.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+                        ui.painter().text(ir.center(), egui::Align2::CENTER_CENTER, ini, egui::FontId::proportional(11.0), texto());
+                    }
+                }
+                let corto: String = nombre.chars().take(((ancho_nombre - sangria - 24.0) / 7.5) as usize).collect();
+                pinta(ui, x + sangria + 24.0, ancho_nombre - sangria - 24.0, &corto, None, false);
                 x += ancho_nombre;
+                let desc: String = p.descripcion.chars().take((ancho_desc / 7.0) as usize).collect();
+                ui.painter().text(egui::pos2(x, y), egui::Align2::LEFT_CENTER, desc, egui::FontId::proportional(13.0), tenue());
+                x += ancho_desc;
                 pinta(ui, x, anchos[1], &if *n > 1 { String::new() } else { p.pid.to_string() }, None, true);
                 x += anchos[1];
                 pinta(ui, x, anchos[2], &format!("{:.1} %", p.cpu), Some(calor(p.cpu * 4.0)), true);
@@ -661,7 +874,7 @@ impl App {
                     ui.separator();
                     let hay_ruta = !ruta.is_empty();
                     if ui.add_enabled(hay_ruta, egui::Button::new(tr("Abrir la ubicación"))).clicked() {
-                        crate::abrir("explorer.exe", &format!("/select,\"{ruta}\""));
+                        crate::abrir_ubicacion(&ruta);
                         ui.close();
                     }
                     if ui.add_enabled(hay_ruta, egui::Button::new(tr("Propiedades"))).clicked() {
@@ -683,6 +896,48 @@ impl App {
                 });
             }
         });
+        // Detalles del proceso elegido.
+        if let Some(p) = elegido_p {
+            ui.add_space(6.0);
+            tarjeta_ui(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    if let Some(Some(t)) = self.iconos.get(&p.ruta.to_lowercase()) {
+                        ui.add(egui::Image::new((t.id(), egui::vec2(32.0, 32.0))));
+                    }
+                    ui.vertical(|ui| {
+                        let titulo = if p.descripcion.is_empty() { p.exe.clone() } else { format!("{}  ·  {}", p.descripcion, p.exe) };
+                        ui.label(RichText::new(titulo).strong().size(15.0).color(texto()));
+                        ui.label(RichText::new(if p.ruta.is_empty() { tr("Ruta no disponible (proceso del sistema o protegido)") } else { p.ruta.as_str() }).color(tenue()));
+                    });
+                });
+                ui.add_space(4.0);
+                let padre = m.procs.iter().find(|q| q.pid == p.padre).map(|q| format!("{} ({})", q.exe, q.pid)).unwrap_or_else(|| p.padre.to_string());
+                let datos = [
+                    (tr("Editor"), p.editor.clone()),
+                    (tr("Versión"), p.version.clone()),
+                    ("PID", p.pid.to_string()),
+                    (tr("Abierto por"), padre),
+                    (tr("Inicio"), p.inicio.clone()),
+                    ("CPU", format!("{:.1} %", p.cpu)),
+                    (tr("Memoria privada"), tamano(p.ram)),
+                    (tr("Memoria en uso"), tamano(p.trabajo)),
+                    (tr("Disco"), velocidad(p.disco)),
+                    (tr("Hilos"), p.hilos.to_string()),
+                    ("Handles", p.handles.to_string()),
+                    (tr("Prioridad"), tr(nombre_prioridad(p.prioridad)).to_string()),
+                ];
+                egui::Grid::new("detalle_proc").num_columns(8).spacing([14.0, 3.0]).show(ui, |ui| {
+                    for (k, (a, b)) in datos.iter().enumerate() {
+                        ui.label(RichText::new(*a).color(tenue()));
+                        ui.label(RichText::new(if b.is_empty() { "—" } else { b.as_str() }).color(texto()));
+                        if k % 4 == 3 {
+                            ui.end_row();
+                        }
+                    }
+                });
+            });
+        }
     }
 
     /// PIDs que representa una fila (en "Por programa", todos los de ese ejecutable).
@@ -696,7 +951,10 @@ impl App {
 
     fn rendimiento(&mut self, ui: &mut egui::Ui, m: &Muestra) {
         let tr = crate::i18n::tr;
-        let hist = self.c.hist.lock().map(|h| h.clone()).unwrap_or_default();
+        let hist = match &self.hist_pausa {
+            Some(h) => h.clone(),
+            None => self.c.hist.lock().map(|h| h.clone()).unwrap_or_default(),
+        };
         let max_disco = hist[2].iter().cloned().fold(1_048_576.0f32, f32::max);
         let max_red = hist[3].iter().cloned().fold(131_072.0f32, f32::max);
         let ram_pct = if m.ram_total > 0 { m.ram_usada as f32 * 100.0 / m.ram_total as f32 } else { 0.0 };
@@ -799,8 +1057,8 @@ impl App {
                 if ui.button(tr("Abrir la carpeta de registros")).clicked() {
                     let d = carpeta_registros();
                     let _ = std::fs::create_dir_all(&d);
-                    if let Ok(e) = std::env::current_exe() {
-                        let _ = std::process::Command::new(e).arg("--explorador").arg(&d).spawn();
+                    if std::env::current_exe().is_ok() {
+                        let _ = std::process::Command::new(crate::asociaciones::exe_para("--explorador")).arg("--explorador").arg(&d).spawn();
                     }
                 }
             });

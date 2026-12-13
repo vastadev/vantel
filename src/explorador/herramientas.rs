@@ -77,6 +77,7 @@ pub(super) fn accion(id: u8) {
             avisar(crate::i18n::tr("Ruta copiada"), false);
         }
         21 => terminal(&dir),
+        22 => super::ventana::menu_comandos(),
         30 => {
             let r = con(|e| e.det.as_ref().and_then(|d| d.item.as_ref()).filter(|it| !it.dir).map(|it| it.ruta.clone())).flatten();
             if let Some(r) = r {

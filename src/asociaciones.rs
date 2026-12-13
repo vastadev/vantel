@@ -34,6 +34,71 @@ fn exe() -> String {
 /// `vantel.exe` (no ocupa espacio) y `main` sabe por el nombre que debe abrir.
 pub const EXE_NOTAS: &str = "VantelNotas.exe";
 pub const EXE_PDF: &str = "VantelPDF.exe";
+pub const EXE_ARCHIVOS: &str = "VantelArchivos.exe";
+pub const EXE_TAREAS: &str = "VantelTareas.exe";
+pub const EXE_DESINSTALADOR: &str = "VantelDesinstalador.exe";
+pub const EXE_ACTUALIZADOR: &str = "VantelActualizador.exe";
+
+/// Cada app de la suite corre con su propio nombre de exe (enlace duro a vantel.exe): asi la
+/// barra, el dock y el administrador de tareas la muestran aparte y con su icono.
+/// (bandera, exe, recurso de icono, id de app para Windows, icono RGBA 96x96)
+pub const APPS: [(&str, &str, u16, &str, &[u8]); 6] = [
+    ("--explorador", EXE_ARCHIVOS, 2, "Capataz.Vantel.Archivos", include_bytes!("../assets/logo/apps/rgba/vantel-explorador-96.rgba")),
+    ("--notas", EXE_NOTAS, 3, "Capataz.Vantel.Notas", include_bytes!("../assets/logo/apps/rgba/vantel-notas-96.rgba")),
+    ("--pdf", EXE_PDF, 4, "Capataz.Vantel.PDF", include_bytes!("../assets/logo/apps/rgba/vantel-pdf-96.rgba")),
+    ("--tareas", EXE_TAREAS, 5, "Capataz.Vantel.Tareas", include_bytes!("../assets/logo/apps/rgba/vantel-tareas-96.rgba")),
+    ("--desinstalador", EXE_DESINSTALADOR, 6, "Capataz.Vantel.Desinstalador", include_bytes!("../assets/logo/apps/rgba/vantel-desinstalador-96.rgba")),
+    ("--actualizador", EXE_ACTUALIZADOR, 7, "Capataz.Vantel.Actualizador", include_bytes!("../assets/logo/apps/rgba/vantel-actualizador-96.rgba")),
+];
+
+/// Icono RGBA 96x96 de Vantel (para lo que no es una app de la suite).
+pub const RGBA_VANTEL: &[u8] = include_bytes!("../assets/logo/apps/rgba/vantel-vantel-96.rgba");
+
+/// Exe con el que lanzar una app de la suite (su lanzador, o vantel.exe si no existe).
+pub fn exe_para(bandera: &str) -> std::path::PathBuf {
+    let yo = std::env::current_exe().unwrap_or_default();
+    APPS.iter().find(|a| a.0 == bandera).and_then(|a| lanzador(a.1)).filter(|p| p.exists()).unwrap_or(yo)
+}
+
+/// Lanza una app de la suite con su propio exe.
+pub fn lanzar(bandera: &str, args: &[&std::ffi::OsStr]) -> bool {
+    std::process::Command::new(exe_para(bandera)).arg(bandera).args(args).spawn().is_ok()
+}
+
+/// Datos de la app de la suite a la que pertenece un exe (por su nombre de archivo).
+pub fn app_de_exe(ruta: &str) -> Option<&'static (&'static str, &'static str, u16, &'static str, &'static [u8])> {
+    let n = std::path::Path::new(ruta).file_name()?.to_string_lossy().to_lowercase();
+    APPS.iter().find(|a| a.1.to_lowercase() == n)
+}
+
+/// Icono RGBA 96x96 que corresponde a un exe de Vantel (None si no es de Vantel).
+pub fn rgba_de_exe(ruta: &str) -> Option<&'static [u8]> {
+    if let Some(a) = app_de_exe(ruta) {
+        return Some(a.4);
+    }
+    std::path::Path::new(ruta).file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("vantel.exe")).then_some(RGBA_VANTEL)
+}
+
+/// El icono RGBA de un exe de Vantel, con alfa premultiplicado (BGRA si `bgra`).
+pub fn rgba_premultiplicado(px: &[u8], bgra: bool) -> Vec<u8> {
+    let mut b = px.to_vec();
+    for p in b.chunks_exact_mut(4) {
+        if bgra {
+            p.swap(0, 2);
+        }
+        let a = p[3] as u32;
+        for c in p.iter_mut().take(3) {
+            *c = (*c as u32 * a / 255) as u8;
+        }
+    }
+    b
+}
+
+/// Id de app y recurso de icono de este proceso, segun la bandera con que se abrio.
+pub fn app_de_este_proceso() -> Option<&'static (&'static str, &'static str, u16, &'static str, &'static [u8])> {
+    let args: Vec<String> = std::env::args().collect();
+    APPS.iter().find(|a| args.iter().any(|x| x == a.0)).or_else(|| app_de_exe(&std::env::current_exe().ok()?.to_string_lossy()))
+}
 
 /// Ruta de un lanzador (junto a vantel.exe).
 fn lanzador(nombre: &str) -> Option<std::path::PathBuf> {
@@ -45,7 +110,7 @@ pub fn asegurar_lanzadores() -> bool {
     let Ok(origen) = std::env::current_exe() else { return false };
     let Ok(m0) = std::fs::metadata(&origen) else { return false };
     let mut ok = true;
-    for n in [EXE_NOTAS, EXE_PDF] {
+    for n in APPS.iter().map(|a| a.1) {
         let Some(dest) = lanzador(n) else { return false };
         if dest == origen {
             continue;
@@ -70,13 +135,7 @@ pub fn asegurar_lanzadores() -> bool {
 pub fn modo_por_nombre() -> Option<&'static str> {
     let e = std::env::current_exe().ok()?;
     let n = e.file_name()?.to_string_lossy().to_lowercase();
-    if n == EXE_NOTAS.to_lowercase() {
-        Some("--notas")
-    } else if n == EXE_PDF.to_lowercase() {
-        Some("--pdf")
-    } else {
-        None
-    }
+    APPS.iter().find(|a| a.1.to_lowercase() == n).map(|a| a.0)
 }
 
 /// Escribe un valor de texto (nombre vacio = el valor "(predeterminado)").
@@ -184,7 +243,8 @@ pub fn registrar() -> bool {
 pub fn revisar_al_iniciar() {
     if leer("Software\\RegisteredApplications", "Vantel").is_some() && !registrado() {
         registrar();
-    } else if registrado() {
+    } else {
+        // Los lanzadores tambien dan nombre e icono propio a cada app de la suite.
         asegurar_lanzadores();
     }
 }

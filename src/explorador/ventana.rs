@@ -38,11 +38,36 @@ fn clic(z: Zona, ctrl: bool, shift: bool, doble: bool) {
         (Foco::Renombrar(_), _) => terminar_renombrar(true),
         (Foco::Etiqueta(_), _) => terminar_etiqueta(true),
         (Foco::Unidad(_), _) => terminar_unidad(true),
-        (Foco::Ruta, Zona::Ruta) | (Foco::Buscar, Zona::Buscar) | (Foco::Buscar, Zona::Sug(_)) => {}
-        (Foco::Ruta, _) | (Foco::Buscar, _) => {
+        (Foco::Ruta, Zona::Ruta) | (Foco::Buscar, Zona::Buscar) | (Foco::Buscar, Zona::Sug(_)) | (Foco::Nombre, Zona::SelNombre) | (Foco::Nombre, Zona::SelAceptar) => {}
+        (Foco::Nombre, _) => {
+            con(|e| {
+                e.nombre = e.campo.texto.clone();
+                e.foco = Foco::Lista;
+            });
+        }
+        (Foco::Ruta, _) => {
             con(|e| {
                 e.foco = Foco::Lista;
                 e.sug.clear();
+            });
+        }
+        // Clic fuera del buscador: se cierra y se borra lo escrito (salvo al elegir algo de la
+        // lista ya filtrada, que es justamente para lo que se busco).
+        (Foco::Buscar, z) => {
+            let deja = matches!(z, Zona::Fila(..));
+            con(|e| {
+                e.foco = Foco::Lista;
+                e.sug.clear();
+                e.sug_sel = None;
+                if !deja {
+                    e.campo = Campo::default();
+                    let ocultos = e.cfg.explorador.ocultos;
+                    let p = e.pest();
+                    if !p.filtro.is_empty() {
+                        p.filtro.clear();
+                        filtrar(p, ocultos);
+                    }
+                }
             });
         }
         _ => {}
@@ -55,6 +80,22 @@ fn clic(z: Zona, ctrl: bool, shift: bool, doble: bool) {
         });
     }
     match z {
+        Zona::SelNombre => {
+            con(|e| {
+                if e.foco != Foco::Nombre {
+                    // Se marca el nombre sin la extension, como en Windows.
+                    e.campo = Campo::sin_extension(&e.nombre, false);
+                    e.foco = Foco::Nombre;
+                    e.cursor_vis = true;
+                }
+            });
+            pintar();
+        }
+        Zona::SelAceptar => {
+            sel_aceptar();
+            pintar();
+        }
+        Zona::SelCancelar => sel_terminar(None),
         Zona::Tab(i) => {
             con(|e| {
                 e.activa = i;
@@ -95,6 +136,7 @@ fn clic(z: Zona, ctrl: bool, shift: bool, doble: bool) {
                 editar_busqueda();
             }
         }
+        Zona::Lugar(r) if r.as_os_str() == "vantel:nueva-etiqueta" => nueva_etiqueta(),
         Zona::Lugar(r) => ir(r),
         Zona::Herr(id) => herramientas::accion(id),
         Zona::Chevron(r) => herramientas::menu_subcarpetas(r),
@@ -145,7 +187,12 @@ fn clic(z: Zona, ctrl: bool, shift: bool, doble: bool) {
                     p.ancla = Some(k);
                 }
                 p.foco = Some(k);
+                // Modo selector: el archivo marcado pasa al campo del nombre.
+                let marcado = p.items.get(i).filter(|x| !x.dir).map(|x| x.nombre.clone());
                 e.foco = Foco::Lista;
+                if let (Some(_), Some(n)) = (selector(), marcado) {
+                    e.nombre = n;
+                }
             });
             pintar();
         }
@@ -295,6 +342,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
             recibir_listas();
             LRESULT(0)
         }
+        vigia::WM_CARPETA => {
+            recargar_cambiadas();
+            LRESULT(0)
+        }
         iconos::WM_ICONOS => {
             // Pixeles que dejaron los hilos: se crean los bitmaps y se pinta una vez (no por cada uno).
             let listos = iconos::recoger();
@@ -310,6 +361,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                 }
                 animar_con(e.hwnd);
             });
+            LRESULT(0)
+        }
+        WM_UNIDAD => {
+            unidad_lista();
             LRESULT(0)
         }
         detalles::WM_HASH => {
@@ -356,6 +411,11 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                 avisar(texto, wp.0 != 0);
             }
             cargar_visibles(true);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == crate::globo::TIMER => {
+            crate::globo::timer(hwnd);
+            pintar();
             LRESULT(0)
         }
         WM_TIMER if wp.0 == TIMER_ANIM => {
@@ -422,6 +482,36 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                 }
                 return LRESULT(0);
             }
+            // Recuadro de seleccion: marca las filas que toca.
+            if con(|e| e.marco.is_some()).unwrap_or(false) {
+                con(|e| {
+                    let Some((lado, x0, y0, _, _, base)) = e.marco.take() else { return };
+                    let (l, r) = (x0.min(x), x0.max(x));
+                    let (t, b) = (y0.min(y), y0.max(y));
+                    let tocadas: Vec<usize> = e
+                        .zonas
+                        .iter()
+                        .filter_map(|(z, q)| match z {
+                            Zona::Fila(ld, k) if *ld == lado && q.left < r && q.right > l && q.top < b && q.bottom > t => Some(*k),
+                            _ => None,
+                        })
+                        .collect();
+                    let p = e.panel_mut(lado);
+                    let mut sel = base.clone();
+                    for k in &tocadas {
+                        if let Some(&i) = p.vista.get(*k) {
+                            sel.insert(i);
+                        }
+                    }
+                    p.sel = sel;
+                    if let Some(&k) = tocadas.last() {
+                        p.foco = Some(k);
+                    }
+                    e.marco = Some((lado, x0, y0, x, y, base));
+                });
+                pintar();
+                return LRESULT(0);
+            }
             // Fila apretada que se movio unos pixeles: empieza el arrastre de archivos.
             if let Some((lado, _, x0, y0)) = con(|e| e.toma).flatten() {
                 if wp.0 & 0x0001 != 0 && ((x as i32 - x0).abs() > 6 || (y as i32 - y0).abs() > 6) {
@@ -470,11 +560,25 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                     con(|e| e.toma = Some((*lado, *k, x as i32, y as i32)));
                     let _ = SetCapture(hwnd);
                 }
+                Zona::Lista(lado) if !doble => {
+                    let lado = *lado;
+                    con(|e| {
+                        let base = if ctrl { e.panel(lado).sel.clone() } else { HashSet::new() };
+                        e.marco = Some((lado, x, y, x, y, base));
+                    });
+                    let _ = SetCapture(hwnd);
+                }
                 _ => {}
             }
             if al_presionar(&z) {
                 clic(z, ctrl, shift, doble);
             }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP if con(|e| e.marco.is_some()).unwrap_or(false) => {
+            con(|e| e.marco = None);
+            let _ = ReleaseCapture();
+            pintar();
             LRESULT(0)
         }
         WM_LBUTTONUP => {
@@ -546,6 +650,12 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                     });
                     pintar();
                     true
+                }
+                Some(Zona::Sug(i)) if i != usize::MAX => {
+                    let mut pt = POINT { x: x as i32, y: y as i32 };
+                    let _ = ClientToScreen(hwnd, &mut pt);
+                    menu_sugerencia(hwnd, pt, i);
+                    return LRESULT(0);
                 }
                 Some(Zona::Lugar(r)) if r.to_string_lossy().starts_with("vantel:etiqueta:") => {
                     let i: usize = r.to_string_lossy()["vantel:etiqueta:".len()..].parse().unwrap_or(0);
@@ -724,6 +834,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                     editar_ruta();
                     return LRESULT(0);
                 }
+                VK_F1 => {
+                    menu_comandos();
+                    return LRESULT(0);
+                }
                 VK_F if ctrl => {
                     editar_busqueda();
                     return LRESULT(0);
@@ -780,6 +894,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                     }
                     VK_RETURN => match foco {
                         Foco::Ruta => aceptar_ruta(),
+                        Foco::Nombre => {
+                            sel_aceptar();
+                            pintar();
+                        }
                         Foco::Buscar if con(|e| e.sug_sel.is_some()).unwrap_or(false) => {
                             let i = con(|e| e.sug_sel).flatten().unwrap_or(0);
                             abrir_sugerencia(i, ctrl);
@@ -934,7 +1052,7 @@ fn menu_fijado(hwnd: HWND, pt: POINT, ruta: PathBuf) {
         if let Ok(mc) = CreatePopupMenu() {
             let _ = AppendMenuW(mc, MF_STRING, 200, &HSTRING::from(tr("Predeterminado")));
             let _ = AppendMenuW(mc, MF_SEPARATOR, 0, PCWSTR::null());
-            for (k, (n, _)) in biblioteca::COLORES.iter().enumerate() {
+            for (k, (n, _)) in biblioteca::PALETA.iter().enumerate() {
                 let _ = AppendMenuW(mc, MF_STRING, 201 + k, &HSTRING::from(format!("●  {}", tr(n))));
             }
             let _ = AppendMenuW(m, MF_POPUP, mc.0 as usize, &HSTRING::from(tr("Cambiar color")));
@@ -952,7 +1070,7 @@ fn menu_fijado(hwnd: HWND, pt: POINT, ruta: PathBuf) {
             }
             200 => biblioteca::poner_estilo(&ruta, None, Some(0)),
             k @ 201..=299 => {
-                if let Some((_, c)) = biblioteca::COLORES.get(k as usize - 201) {
+                if let Some((_, c)) = biblioteca::PALETA.get(k as usize - 201) {
                     biblioteca::poner_estilo(&ruta, None, Some(*c));
                 }
             }
@@ -999,6 +1117,8 @@ fn menu_unidad(hwnd: HWND, pt: POINT, ruta: PathBuf) {
             let _ = AppendMenuW(m, MF_STRING, 3, &HSTRING::from(tr("Cambiar etiqueta")));
         }
         let _ = AppendMenuW(m, MF_STRING, 4, &HSTRING::from(tr("Copiar ruta")));
+        let _ = AppendMenuW(m, MF_STRING, 8, &HSTRING::from(tr("Ver uso del espacio")));
+        let _ = AppendMenuW(m, MF_STRING, 9, &HSTRING::from(tr("Buscar duplicados")));
         let fav = biblioteca::es_favorito(&ruta);
         let _ = AppendMenuW(m, MF_STRING, 5, &HSTRING::from(tr(if fav { "Quitar de favoritos" } else { "Agregar a favoritos" })));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
@@ -1029,6 +1149,8 @@ fn menu_unidad(hwnd: HWND, pt: POINT, ruta: PathBuf) {
             }
             6 => herramientas::menu_windows(pt.x, pt.y, vec![ruta]),
             7 => ops::propiedades(hwnd, &ruta),
+            8 => crate::espacio::abrir(&ruta, false),
+            9 => crate::espacio::abrir(&ruta, true),
             _ => {}
         }
     }
@@ -1053,9 +1175,35 @@ fn terminar_unidad(aceptar: bool) {
         avisar(crate::i18n::tr("La etiqueta no puede pasar de 32 caracteres ni tener \\ / : * ? \" < > |"), true);
         return;
     }
-    let raiz = HSTRING::from(r.as_os_str());
-    let nombre = HSTRING::from(t.as_str());
-    let ok = unsafe { windows::Win32::Storage::FileSystem::SetVolumeLabelW(&raiz, &nombre).is_ok() };
+    // Windows puede tardar varios segundos (discos USB que despiertan): se hace en otro hilo y
+    // mientras tanto la unidad muestra «cambiando…» con una barra en movimiento.
+    let Some(hwnd) = con(|e| {
+        e.unidad_cambiando = Some((r.clone(), t.clone()));
+        e.hwnd
+    }) else {
+        return;
+    };
+    pintar();
+    let h = hwnd.0 as isize;
+    std::thread::spawn(move || {
+        let raiz = HSTRING::from(r.as_os_str());
+        let nombre = HSTRING::from(t.as_str());
+        let ok = unsafe { windows::Win32::Storage::FileSystem::SetVolumeLabelW(&raiz, &nombre).is_ok() };
+        if let Ok(mut g) = UNIDAD_LISTA.lock() {
+            *g = Some((r, t, ok));
+        }
+        unsafe {
+            let _ = PostMessageW(HWND(h as *mut _), WM_UNIDAD, WPARAM(0), LPARAM(0));
+        }
+    });
+}
+
+static UNIDAD_LISTA: std::sync::Mutex<Option<(PathBuf, String, bool)>> = std::sync::Mutex::new(None);
+
+/// Llega cuando Windows termino de cambiar (o no) la etiqueta de una unidad.
+fn unidad_lista() {
+    let Some((r, t, ok)) = UNIDAD_LISTA.lock().ok().and_then(|mut g| g.take()) else { return };
+    con(|e| e.unidad_cambiando = None);
     if !ok && t.is_empty() {
         avisar(crate::i18n::tr("Windows no dejó quitar la etiqueta de esta unidad."), true);
         return;
@@ -1070,8 +1218,9 @@ fn terminar_unidad(aceptar: bool) {
     }
     if ok {
         con(|e| e.unidades = datos::unidades());
-        pintar();
+        avisar(crate::i18n::fmt("La unidad ahora se llama «{}»", &[&t]), false);
     } else {
+        pintar();
         // Tras el aviso de UAC la ventana vuelve a activarse: ahi se rehace la lista.
         UNIDADES_PENDIENTES.store(true, std::sync::atomic::Ordering::Relaxed);
     }
@@ -1086,22 +1235,194 @@ fn menu_etiqueta(hwnd: HWND, pt: POINT, i: usize) {
         let Ok(m) = CreatePopupMenu() else { return };
         let _ = AppendMenuW(m, MF_STRING, 1, &HSTRING::from(tr("Abrir")));
         let _ = AppendMenuW(m, MF_STRING, 2, &HSTRING::from(tr("Cambiar nombre")));
+        if let Ok(mc) = CreatePopupMenu() {
+            for (k, (n, _)) in biblioteca::PALETA.iter().enumerate() {
+                let _ = AppendMenuW(mc, MF_STRING, 100 + k, &HSTRING::from(format!("●  {}", tr(n))));
+            }
+            let _ = AppendMenuW(m, MF_POPUP, mc.0 as usize, &HSTRING::from(tr("Cambiar color")));
+        }
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(m, MF_STRING, 4, &HSTRING::from(tr("Nueva etiqueta")));
+        let _ = AppendMenuW(m, MF_STRING, 3, &HSTRING::from(tr("Borrar etiqueta")));
         let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, None);
         let _ = DestroyMenu(m);
         match r.0 {
             1 => ir(vistas::etiqueta(i)),
-            2 => {
-                con(|e| {
-                    let n = e.nombres_etiquetas.get(i).cloned().unwrap_or_default();
-                    e.campo = Campo::con(&n);
-                    e.foco = Foco::Etiqueta(i);
-                    e.cursor_vis = true;
-                });
-                pintar();
+            2 => empezar_etiqueta(i),
+            3 => {
+                let n = con(|e| e.nombres_etiquetas.get(i).cloned().unwrap_or_default()).unwrap_or_default();
+                let cuantos = biblioteca::con_etiqueta(i as u8).len();
+                let txt = crate::i18n::fmt("¿Borrar la etiqueta «{}»? Se quitará de {} elementos (los archivos no se tocan).", &[&n, &cuantos.to_string()]);
+                if MessageBoxW(hwnd, &HSTRING::from(txt), &HSTRING::from(tr("Borrar etiqueta")), MB_YESNO | MB_ICONQUESTION) == IDYES {
+                    biblioteca::borrar_etiqueta(i);
+                    refrescar_biblioteca();
+                    if con(|e| e.pest_ref().ruta() == vistas::etiqueta(i)).unwrap_or(false) {
+                        ir(vistas::equipo());
+                    }
+                    pintar();
+                }
+            }
+            4 => nueva_etiqueta(),
+            k @ 100..=199 => {
+                if let Some((_, c)) = biblioteca::PALETA.get(k as usize - 100) {
+                    biblioteca::color_etiqueta(i, *c);
+                    refrescar_biblioteca();
+                    pintar();
+                }
             }
             _ => {}
         }
     }
+}
+
+/// Todos los comandos del explorador con su atajo, para encontrarlos y aprenderlos (F1).
+pub(super) fn menu_comandos() {
+    let tr = crate::i18n::tr;
+    let Some((hwnd, r)) = con(|e| {
+        let r = e.zonas.iter().find(|z| z.0 == Zona::Herr(22)).map(|z| z.1);
+        (e.hwnd, r)
+    }) else {
+        return;
+    };
+    let mut pt = r.map(|r| POINT { x: r.left as i32, y: r.bottom as i32 + 4 }).unwrap_or_default();
+    unsafe {
+        let _ = ClientToScreen(hwnd, &mut pt);
+        let Ok(m) = CreatePopupMenu() else { return };
+        let grupos: &[(&str, &[(usize, &str, &str)])] = &[
+            ("Pestañas y ventanas", &[(1, "Nueva pestaña", "Ctrl+T"), (2, "Cerrar pestaña", "Ctrl+W"), (3, "Pestaña siguiente", "Ctrl+Tab"), (4, "Nueva ventana", ""), (5, "Doble panel", "Ctrl+Shift+U")]),
+            ("Ir a", &[(10, "Escribir una ruta", "Ctrl+L"), (11, "Buscar", "Ctrl+F"), (12, "Atrás", "Alt+←"), (13, "Adelante", "Alt+→"), (14, "Subir una carpeta", "Alt+↑"), (15, "Este equipo", ""), (16, "Recargar", "F5")]),
+            ("Archivos", &[(20, "Nueva carpeta", "Ctrl+Shift+N"), (21, "Nuevo…", ""), (22, "Copiar", "Ctrl+C"), (23, "Cortar", "Ctrl+X"), (24, "Pegar", "Ctrl+V"), (25, "Duplicar", "Ctrl+D"), (26, "Cambiar nombre", "F2"), (27, "Mover a la papelera", "Supr"), (28, "Borrar para siempre", "Shift+Supr"), (29, "Deshacer", "Ctrl+Z"), (30, "Seleccionar todo", "Ctrl+A"), (31, "Copiar la ruta", "Ctrl+Shift+C"), (32, "Propiedades", "Alt+Intro"), (33, "Vista previa", "Espacio")]),
+            ("Ver", &[(40, "Vista de iconos", "Ctrl+Shift+6"), (41, "Vista de detalles", "Ctrl+Shift+2"), (42, "Panel de detalles", "Alt+P"), (43, "Ordenar por…", "")]),
+            ("Herramientas", &[(50, "Ver uso del espacio", ""), (51, "Buscar duplicados", ""), (52, "Abrir una terminal aquí", ""), (53, "Nueva etiqueta", "")]),
+        ];
+        for (titulo, items) in grupos {
+            if let Ok(sub) = CreatePopupMenu() {
+                for (id, n, atajo) in items.iter() {
+                    let t = if atajo.is_empty() { tr(n).to_string() } else { format!("{}\t{}", tr(n), atajo) };
+                    let _ = AppendMenuW(sub, MF_STRING, *id, &HSTRING::from(t));
+                }
+                let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &HSTRING::from(tr(titulo)));
+            }
+        }
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(m, MF_STRING, 90, &HSTRING::from(tr("Consejos para usar el explorador")));
+        let r = TrackPopupMenu(m, TPM_RETURNCMD, pt.x, pt.y, 0, hwnd, None);
+        let _ = DestroyMenu(m);
+        let (_, dir, sel) = seleccion_actual();
+        let ruta = sel.first().filter(|p| p.is_dir()).cloned().unwrap_or(dir.clone());
+        match r.0 {
+            1 => nueva_pestana(dir, true),
+            2 => {
+                let a = con(|e| e.activa).unwrap_or(0);
+                cerrar_pestana(a);
+            }
+            3 => {
+                con(|e| e.activa = (e.activa + 1) % e.pestanas.len().max(1));
+                pintar();
+            }
+            4 => {
+                crate::asociaciones::lanzar("--explorador", &[dir.as_os_str()]);
+            }
+            5 => alternar_doble(),
+            10 => editar_ruta(),
+            11 => editar_busqueda(),
+            12 => historial(-1),
+            13 => historial(1),
+            14 => subir(),
+            15 => ir(vistas::equipo()),
+            16 => cargar_actual(true),
+            20 => crear_carpeta(),
+            21 => herramientas::accion(0),
+            22 => copiar(false),
+            23 => copiar(true),
+            24 => pegar(),
+            25 => ops::lanzar(hwnd, Tipo::Duplicar, sel, None),
+            26 => empezar_renombrar(),
+            27 => borrar(false),
+            28 => borrar(true),
+            29 => deshacer_rehacer(true),
+            30 => seleccionar_todo(),
+            31 => {
+                ops::texto_poner(&sel.iter().map(|p| format!("\"{}\"", p.display())).collect::<Vec<_>>().join("\r\n"));
+                avisar(tr("Ruta copiada"), false);
+            }
+            32 => ops::propiedades(hwnd, sel.first().unwrap_or(&dir)),
+            33 => vista::mostrar(),
+            40 | 41 => {
+                if con(|e| e.iconos_grandes() != (r.0 == 40)).unwrap_or(false) {
+                    alternar_vista();
+                }
+            }
+            42 => herramientas::alternar_detalles(),
+            43 => herramientas::accion(10),
+            50 => crate::espacio::abrir(&ruta, false),
+            51 => crate::espacio::abrir(&ruta, true),
+            52 => herramientas::accion(21),
+            53 => nueva_etiqueta(),
+            90 => {
+                let txt = tr("• Escribe en el buscador (Ctrl+F) para filtrar la carpeta y ver archivos de todo el equipo. Clic derecho en un resultado: ir a su ubicación.\n\n• Arrastra carpetas al panel lateral para dejarlas en Favoritos.\n\n• Etiquetas: clic derecho en un archivo → Etiquetas. En el panel lateral puedes crear, renombrar, cambiar el color o borrar etiquetas.\n\n• Clic derecho en una unidad o carpeta → «Ver uso del espacio» muestra qué ocupa más, y «Buscar duplicados» encuentra copias.\n\n• Doble panel (Ctrl+Shift+U) para copiar o mover entre dos carpetas con Shift+F5 / Shift+F6.\n\n• Espacio abre una vista previa rápida del archivo marcado.");
+                MessageBoxW(hwnd, &HSTRING::from(txt), &HSTRING::from(tr("Consejos")), MB_OK | MB_ICONINFORMATION);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Menu de una sugerencia del buscador: abrir, ir a su ubicacion o copiar la ruta.
+fn menu_sugerencia(hwnd: HWND, pt: POINT, i: usize) {
+    let tr = crate::i18n::tr;
+    let Some(s) = con(|e| e.sug.get(i).cloned()).flatten() else { return };
+    let es_ruta = matches!(s.clase, crate::indice::Clase::Archivo | crate::indice::Clase::Carpeta | crate::indice::Clase::App) && !s.ruta.starts_with("vantel:") && !s.ruta.starts_with("shell:");
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return };
+        let _ = AppendMenuW(m, MF_STRING, 1, &HSTRING::from(tr("Abrir")));
+        if es_ruta {
+            let _ = AppendMenuW(m, MF_STRING, 2, &HSTRING::from(tr("Abrir la ubicación del archivo")));
+            let _ = AppendMenuW(m, MF_STRING, 3, &HSTRING::from(tr("Copiar la ruta")));
+        }
+        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, None);
+        let _ = DestroyMenu(m);
+        match r.0 {
+            1 => abrir_sugerencia(i, false),
+            2 if s.clase == crate::indice::Clase::App => {
+                con(|e| {
+                    e.sug.clear();
+                    e.foco = Foco::Lista;
+                });
+                let r = PathBuf::from(&s.ruta);
+                if let Some(p) = r.parent() {
+                    let nombre = datos::nombre_de(&r);
+                    ir(p.to_path_buf());
+                    con(|e| e.pest().reseleccionar = vec![nombre]);
+                }
+            }
+            2 => abrir_sugerencia(i, true),
+            3 => {
+                ops::texto_poner(&s.ruta);
+                avisar(tr("Ruta copiada"), false);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Abre el campo para escribir el nombre de una etiqueta en el panel lateral.
+pub(super) fn empezar_etiqueta(i: usize) {
+    con(|e| {
+        let n = e.nombres_etiquetas.get(i).cloned().unwrap_or_default();
+        e.campo = Campo::con(&n);
+        e.foco = Foco::Etiqueta(i);
+        e.cursor_vis = true;
+    });
+    pintar();
+}
+
+/// Crea una etiqueta y deja escribir su nombre.
+pub(super) fn nueva_etiqueta() {
+    let n = con(|e| e.colores_etiquetas.iter().filter(|c| **c != 0).count()).unwrap_or(0);
+    let i = biblioteca::nueva_etiqueta("", biblioteca::PALETA[(n * 5 + 1) % biblioteca::PALETA.len()].1);
+    refrescar_biblioteca();
+    empezar_etiqueta(i);
 }
 
 /// Termina el cambio de nombre de una etiqueta (lo guarda si se acepta).

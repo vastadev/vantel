@@ -709,6 +709,17 @@ fn puntaje(nombre: &str, q: &str, palabras: &[&str], iniciales: bool) -> Option<
 }
 
 /// Busca en apps, ajustes y archivos. Devuelve primero las apps, despues ajustes y al final archivos.
+/// Apps de Vantel para el buscador: (ruta, nombre, otros nombres con que se buscan, separados por |).
+const SUITE_BUSQUEDA: [(&str, &str, &str); 7] = [
+    ("vantel:archivos", "Archivos", "explorador|explorador de archivos|vantel archivos|carpetas"),
+    ("vantel:notas", "Notas", "vantel notas|bloc de notas|notepad|editor de texto|texto"),
+    ("vantel:pdf", "Visor PDF", "pdf|vantel pdf|lector pdf"),
+    ("vantel:tareas", "Tareas", "administrador de tareas|procesos|task manager"),
+    ("vantel:desinstalador", "Desinstalador", "desinstalar|desinstalar programas|quitar programas"),
+    ("vantel:actualizador", "Actualizador", "actualizar|actualizaciones|actualizar programas|updates|winget"),
+    ("vantel:configurar", "Ajustes de Vantel", "ajustes|configuracion|configurar vantel|vantel"),
+];
+
 pub fn buscar(texto: &str, max: usize) -> Vec<Entrada> {
     let q = plegar(texto.trim());
     if q.is_empty() {
@@ -724,6 +735,17 @@ pub fn buscar(texto: &str, max: usize) -> Vec<Entrada> {
         let n = numero(v);
         res.push(Entrada { nombre: format!("= {n} {u}"), ruta: format!("vantel:calc:{n}"), detalle: texto.trim().to_string(), clase: Clase::Calculo });
     }
+    // Apps de Vantel (no estan en el menu Inicio de Windows: se abren por dentro).
+    let mut suite: Vec<(u8, usize, Entrada)> = SUITE_BUSQUEDA
+        .iter()
+        .filter_map(|(ruta, nombre, otros)| {
+            let nombre = crate::i18n::tr(nombre);
+            let mejor = std::iter::once(nombre.to_string()).chain(otros.split('|').map(|s| s.to_string())).filter_map(|n| puntaje(&plegar(&n), &q, &palabras, true)).min()?;
+            Some((mejor, nombre.len(), Entrada { nombre: nombre.to_string(), ruta: ruta.to_string(), detalle: "Vantel".into(), clase: Clase::App }))
+        })
+        .collect();
+    suite.sort_by_key(|x| (x.0, x.1));
+    res.extend(suite.into_iter().map(|x| x.2));
     let Ok(d) = datos().read() else { return res };
     // Apps: mejor coincidencia primero; a igual coincidencia, la mas usada.
     let mut apps: Vec<(u8, std::cmp::Reverse<u32>, usize, &Entrada)> = d.apps.iter().filter_map(|(m, e)| puntaje(m, &q, &palabras, true).map(|p| (p, std::cmp::Reverse(usos_de(&e.ruta)), m.len(), e))).collect();

@@ -37,6 +37,8 @@ struct Estado {
     lista: Vec<Noti>,
     /// La ultima que llego mientras Vantel corre, y cuando llego.
     capsula: Option<(Noti, Instant)>,
+    /// La ultima que se mostro en la capsula (para dibujarla mientras se recoge).
+    ultima: Option<Noti>,
     /// Windows no dio acceso a las notificaciones.
     sin_acceso: bool,
     /// Borradas desde Vantel. Si Windows no deja quitarlas de su centro de notificaciones,
@@ -98,10 +100,18 @@ pub fn capsula(segundos: u32) -> Option<(Noti, f32)> {
     (pasado < dur).then(|| (n.clone(), pasado.as_secs_f32() / dur.as_secs_f32()))
 }
 
+/// La ultima notificacion mostrada en la capsula, aunque ya haya pasado su tiempo: el aviso la
+/// sigue dibujando mientras se recoge (asi no queda un recuadro vacio).
+pub fn ultima_capsula() -> Option<Noti> {
+    estado().lock().ok()?.ultima.clone()
+}
+
 /// Muestra un aviso propio de Vantel (cuenta, actualizaciones) en la capsula de la barra.
 pub fn notificar_propio(titulo: &str, cuerpo: &str) {
     if let Ok(mut e) = estado().lock() {
-        e.capsula = Some((Noti { id: u32::MAX, app: "Vantel".into(), aumid: String::new(), titulo: titulo.into(), cuerpo: cuerpo.into(), llegada: 0 }, Instant::now()));
+        let n = Noti { id: u32::MAX, app: "Vantel".into(), aumid: String::new(), titulo: titulo.into(), cuerpo: cuerpo.into(), llegada: 0 };
+        e.ultima = Some(n.clone());
+        e.capsula = Some((n, Instant::now()));
         VERSION.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -163,6 +173,9 @@ pub fn borrar(id: u32) {
             orden = Orden::Borrar(id, n.aumid.clone(), n.titulo.clone(), n.cuerpo.clone());
         }
         e.lista.retain(|n| n.id != id);
+        if e.capsula.as_ref().is_some_and(|(n, _)| n.id == id) {
+            e.capsula = None;
+        }
     }
     VERSION.fetch_add(1, Ordering::Relaxed);
     if let Ok(mut o) = ordenes().lock() {
@@ -356,8 +369,14 @@ fn ciclo() {
             vistos = ids;
             primera = false;
             if let Ok(mut e) = estado().lock() {
+                // Si la que se muestra se borro (en Windows o la app que la envio), se recoge ya.
+                if e.capsula.as_ref().is_some_and(|(n, _)| n.id != u32::MAX && !vistos.contains(&n.id)) {
+                    e.capsula = None;
+                    VERSION.fetch_add(1, Ordering::Relaxed);
+                }
                 e.lista = lista;
                 if let Some(n) = nueva {
+                    e.ultima = Some(n.clone());
                     e.capsula = Some((n, Instant::now()));
                 }
             }

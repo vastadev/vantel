@@ -10,6 +10,19 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
 thread_local! {
+    /// Dibujando un widget dentro del notch: sin fondo propio ni forma pegada.
+    static INCRUSTADO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Dibuja el contenido de un widget sin su fondo (lo pone el notch). Mismas zonas que `dibujar`.
+pub fn dibujar_incrustado(app: &App, dc: &ID2D1DeviceContext, id: &str, w: f32, h: f32, d: f32, hover: Option<&str>) -> Vec<(String, D2D_RECT_F)> {
+    INCRUSTADO.with(|c| c.set(true));
+    let z = dibujar(app, dc, id, w, h, d, hover, 1.0);
+    INCRUSTADO.with(|c| c.set(false));
+    z
+}
+
+thread_local! {
     /// Puntos suspensivos de cada formato de texto (para no crearlos en cada cuadro).
     static SIGNOS: std::cell::RefCell<std::collections::HashMap<usize, IDWriteInlineObject>> = std::cell::RefCell::new(std::collections::HashMap::new());
 }
@@ -18,7 +31,7 @@ const ANCHO: f32 = 330.0;
 const M: f32 = 18.0;
 
 pub fn tiene(id: &str) -> bool {
-    matches!(id, "cpu" | "gpu" | "ram" | "discos" | "energia" | "bateria" | "reloj" | "sonido" | "microfono" | "red" | "wifi" | "usb" | "clima" | "cuenta" | "media" | "bluetooth" | "brillo" | "inicio" | "alarmas" | "portapapeles" | "notas" | "tareas" | "procesos" | "selector" | "vantel_update" | "estante" | "paquetes")
+    matches!(id, "cpu" | "gpu" | "ram" | "discos" | "energia" | "bateria" | "reloj" | "sonido" | "microfono" | "red" | "wifi" | "usb" | "clima" | "cuenta" | "media" | "bluetooth" | "brillo" | "inicio" | "alarmas" | "portapapeles" | "notas" | "tareas" | "procesos" | "selector" | "vantel_update" | "estante")
 }
 
 fn blanco(a: f32) -> D2D1_COLOR_F {
@@ -1100,7 +1113,8 @@ impl Lienzo<'_> {
 /// Dibuja el desplegable y devuelve las zonas clicables.
 pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f32, d: f32, hover: Option<&str>, entrada: f32) -> Vec<(String, D2D_RECT_F)> {
     // Pegado a la barra: la ventana es mas ancha que el panel para que quepan las orejas.
-    let pegado = es_pegado(app, id);
+    let incrustado = INCRUSTADO.with(|c| c.get());
+    let pegado = !incrustado && es_pegado(app, id);
     let oreja = if pegado { OREJA * d } else { 0.0 };
     let w = w_total - 2.0 * oreja;
     let mut zonas = Vec::new();
@@ -1194,7 +1208,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 dc.PushAxisAlignedClip(&rect(0.0, 0.0, w, h * entrada.max(0.05)), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             }
         }
-        if !pegado {
+        if !pegado && !incrustado {
         if let Ok(col) = dc.cast::<windows::Win32::Graphics::Direct2D::ID2D1RenderTarget>().and_then(|rt| {
             let paradas = [D2D1_GRADIENT_STOP { position: 0.0, color: arriba }, D2D1_GRADIENT_STOP { position: 1.0, color: abajo }];
             let c = rt.CreateGradientStopCollection(&paradas, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
@@ -1612,7 +1626,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                     l.texto(&m.app, tx + 10.0, y + 87.0, tw - 10.0, 22.0, 11.0, true, blanco(0.75), DWRITE_TEXT_ALIGNMENT_LEADING);
                 }
                 let py = y + tam + 22.0;
-                let frac = if m.duracion > 0.0 { (m.posicion / m.duracion).clamp(0.0, 1.0) as f32 } else { 0.0 };
+                let frac = if m.duracion > 0.0 { (m.posicion_ahora() / m.duracion).clamp(0.0, 1.0) as f32 } else { 0.0 };
                 if m.duracion > 0.0 {
                     l.deslizador(M, py + 2.5, ancho, frac * 100.0, verde(), 4.0);
                 } else {
@@ -1620,7 +1634,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 }
                 if m.duracion > 0.0 {
                     zonas.push(("slider:seek".into(), l.zona(M - 4.0, py - 8.0, ancho + 8.0, 20.0)));
-                    l.texto(&crate::media::tiempo(m.posicion), M, py + 10.0, 80.0, 18.0, 11.0, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    l.texto(&crate::media::tiempo(m.posicion_ahora()), M, py + 10.0, 80.0, 18.0, 11.0, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
                     l.texto(&crate::media::tiempo(m.duracion), M, py + 10.0, ancho, 18.0, 11.0, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_TRAILING);
                 }
                 let by = py + 36.0;
@@ -1722,7 +1736,8 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
         "toast" => {
             // Aviso de notificacion: app, titulo, texto y una linea que marca el tiempo que le queda.
             let c = &app.cfg.notificaciones;
-            if let Some((n, avance)) = crate::notificaciones::capsula(c.segundos) {
+            // Mientras se recoge sigue mostrando la ultima (no queda un recuadro vacio).
+            if let Some((n, avance)) = crate::notificaciones::capsula(c.segundos).or_else(|| crate::notificaciones::ultima_capsula().map(|n| (n, 1.0))) {
                 let sobre = hover == Some("toast:abrir") || hover == Some("toast:cerrar");
                 l.icono_centrado("campana", M - 4.0, 14.0, 26.0, 26.0, 15.0, verde());
                 l.texto(&n.app, M + 28.0, 16.0, ancho - 60.0, 20.0, 11.0, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -1831,6 +1846,46 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
         "inicio" => {
             let ini = &app.cfg.inicio;
             let mut y = M - 6.0;
+            // Suite de Vantel: baldosas arriba, cada una con su «×» para desanclarla.
+            let suite = crate::menu_inicio::suite_ancladas(ini);
+            let titulo = |l: &Lienzo, y: f32, t: &str| l.texto(t, M, y, ancho, 18.0, 11.0, true, blanco(0.45), DWRITE_TEXT_ALIGNMENT_LEADING);
+            if !suite.is_empty() {
+                titulo(&l, y, "VANTEL");
+                y += 22.0;
+                let cols = 3usize;
+                let (bw, bh) = ((ancho + 8.0 - 8.0 * (cols as f32 - 1.0)) / cols as f32, 78.0);
+                for (n, (ruta, nombre, ic)) in suite.iter().enumerate() {
+                    let (c, f) = (n % cols, n / cols);
+                    let (x, yy) = (M - 4.0 + c as f32 * (bw + 8.0), y + f as f32 * (bh + 8.0));
+                    let k = format!("vst:{ruta}");
+                    let kx = format!("vsx:{ruta}");
+                    let sobre = hover == Some(k.as_str()) || hover == Some(kx.as_str());
+                    l.caja(x, yy, bw, bh, 12.0, if sobre { blanco(0.10) } else { blanco(0.04) });
+                    let lado = 38.0;
+                    let (ix, iy) = (x + (bw - lado) / 2.0, yy + 8.0);
+                    let q = l.zona(ix, iy, lado, lado);
+                    if !crate::menu_inicio::dibujar_icono_suite(l.dc, ruta, q) {
+                        l.caja(ix, iy, lado, lado, 10.0, verde());
+                        l.icono_centrado(ic, ix, iy, lado, lado, 16.0, crate::tema::sobre_acento());
+                    }
+                    l.texto(nombre, x + 4.0, iy + lado + 5.0, bw - 8.0, 20.0, 11.5, false, blanco(0.92), DWRITE_TEXT_ALIGNMENT_CENTER);
+                    zonas.push((k, l.zona(x, yy, bw, bh)));
+                    if sobre {
+                        let (xx, xy) = (x + bw - 22.0, yy + 4.0);
+                        l.caja(xx, xy, 18.0, 18.0, 9.0, if hover == Some(kx.as_str()) { blanco(0.25) } else { blanco(0.10) });
+                        l.texto("×", xx, xy - 1.0, 18.0, 18.0, 12.0, true, blanco(0.9), DWRITE_TEXT_ALIGNMENT_CENTER);
+                        // La «×» va antes que la baldosa para tener prioridad.
+                        let z = l.zona(xx, xy, 18.0, 18.0);
+                        let pos = zonas.len() - 1;
+                        zonas.insert(pos, (kx, z));
+                    }
+                }
+                y += suite.len().div_ceil(cols) as f32 * (bh + 8.0) + 6.0;
+            }
+            if !ini.entradas.is_empty() {
+                titulo(&l, y, crate::i18n::tr("CARPETAS"));
+                y += 22.0;
+            }
             let fila = |l: &Lienzo, zonas: &mut Vec<(String, D2D_RECT_F)>, y: f32, k: String, icono: &str, texto: &str, peligro: bool| {
                 let conf = app.inicio_confirmar.as_deref() == Some(k.as_str());
                 if conf {
@@ -1850,7 +1905,13 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             if ini.mostrar_sistema {
                 l.caja(M, y + 4.0, ancho, 1.0, 0.5, blanco(0.08));
                 y += 12.0;
-                for (k, ic, t) in [("sis:ajustes", "ajustes", crate::i18n::tr("Configuración de Windows")), ("sis:tareas", "tareas", crate::i18n::tr("Administrador de tareas")), ("sis:vas7ab", "deslizadores", crate::i18n::tr("Configurar Vantel"))] {
+                titulo(&l, y, crate::i18n::tr("SISTEMA"));
+                y += 22.0;
+                let mut sis = vec![("sis:ajustes", "ajustes", crate::i18n::tr("Configuración de Windows"))];
+                if suite.len() < 6 {
+                    sis.push(("sis:restaurar_suite", "estrella", crate::i18n::tr("Volver a anclar las apps de Vantel")));
+                }
+                for (k, ic, t) in sis {
                     fila(&l, &mut zonas, y, k.into(), ic, t, false);
                     y += FILA;
                 }
@@ -1858,6 +1919,8 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             if ini.mostrar_energia {
                 l.caja(M, y + 4.0, ancho, 1.0, 0.5, blanco(0.08));
                 y += 12.0;
+                titulo(&l, y, crate::i18n::tr("ENERGÍA"));
+                y += 22.0;
                 for (k, ic, t, p) in [("en:bloquear", "candado", "Bloquear", false), ("en:suspender", "luna", "Suspender", false), ("en:sesion", "salir", crate::i18n::tr("Cerrar sesión"), true), ("en:reiniciar", "reiniciar", "Reiniciar", true), ("en:apagar", "apagar", "Apagar", true)] {
                     fila(&l, &mut zonas, y, k.into(), ic, t, p);
                     y += FILA;
@@ -2656,7 +2719,7 @@ const SEL_FILA: f32 = 48.0;
 const SEL_MAX: usize = 14;
 
 /// Todas las ventanas abiertas para el selector: (nombre de la app, ventana).
-fn ventanas_selector(app: &App) -> Vec<(String, isize)> {
+pub(crate) fn ventanas_selector(app: &App) -> Vec<(String, isize)> {
     app.apps.grupos.iter().flat_map(|g| g.ventanas.iter().map(move |h| (g.nombre.clone(), *h))).collect()
 }
 const MENU_FILA: f32 = 32.0;
@@ -2668,6 +2731,7 @@ fn filas_menu(app: &App) -> Vec<(&'static str, &'static str, String, bool)> {
     let mut v = vec![
         ("sis:vas7ab", "deslizadores", crate::i18n::tr("Configurar Vantel").to_string(), false),
         ("sis:tareas", "tareas", crate::i18n::tr("Administrador de tareas").to_string(), false),
+        ("sis:desinstalar", "basura", crate::i18n::tr("Desinstalar programas").to_string(), false),
         ("sis:ajustes", "ajustes", crate::i18n::tr("Configuración de Windows").to_string(), false),
         ("", "", String::new(), false),
     ];
@@ -2689,12 +2753,19 @@ fn alto_menu(app: &App) -> f32 {
 
 fn alto_inicio(app: &App) -> f32 {
     let i = &app.cfg.inicio;
+    let suite = crate::menu_inicio::suite_ancladas(i).len();
     let mut h = M + FILA * i.entradas.len() as f32;
+    if suite > 0 {
+        h += 22.0 + suite.div_ceil(3) as f32 * 86.0 + 6.0;
+    }
+    if !i.entradas.is_empty() {
+        h += 22.0;
+    }
     if i.mostrar_sistema {
-        h += 12.0 + FILA * 3.0;
+        h += 12.0 + 22.0 + FILA * if suite < 6 { 2.0 } else { 1.0 };
     }
     if i.mostrar_energia {
-        h += 12.0 + FILA * 6.0;
+        h += 12.0 + 22.0 + FILA * 6.0;
         if app.inicio_apagado {
             h += 84.0;
         }
@@ -3527,6 +3598,19 @@ pub fn clic(app: &mut App, zona: &str, frac: f32) -> (bool, bool) {
         app.bt.alternar(i);
         return (true, false);
     }
+    if let Some(r) = zona.strip_prefix("vsx:") {
+        let r = r.to_string();
+        crate::menu_inicio::desanclar(app, &r);
+        return (true, false);
+    }
+    if let Some(r) = zona.strip_prefix("vst:") {
+        crate::menu_inicio::abrir_suite(r);
+        return (false, true);
+    }
+    if zona == "sis:restaurar_suite" {
+        crate::menu_inicio::restaurar_suite(app);
+        return (true, false);
+    }
     if let Some(i) = zona.strip_prefix("ini:").and_then(|x| x.parse::<usize>().ok()) {
         if let Some(e) = app.cfg.inicio.entradas.get(i) {
             crate::inicio::abrir(&e.ruta, &app.cfg.inicio.explorador);
@@ -3863,6 +3947,10 @@ pub fn clic(app: &mut App, zona: &str, frac: f32) -> (bool, bool) {
         }
         "sis:tareas" => {
             crate::abrir_tareas();
+            return (false, true);
+        }
+        "sis:desinstalar" => {
+            crate::abrir_desinstalador();
             return (false, true);
         }
         "sis:vas7ab" => {

@@ -483,7 +483,7 @@ fn captura_reciente(desde: SystemTime) -> Option<String> {
         .map(|(_, p)| p.to_string_lossy().to_string())
 }
 
-fn wic() -> Option<IWICImagingFactory> {
+pub(crate) fn wic() -> Option<IWICImagingFactory> {
     unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok() }
 }
 
@@ -505,7 +505,7 @@ unsafe fn guardar_png(bmp: HBITMAP, ruta: &str) -> Option<()> {
 }
 
 /// Decodifica un archivo de imagen, reducido para que el lado mayor mida `max` como mucho.
-unsafe fn decodificar(f: &IWICImagingFactory, ruta: &str, max: u32) -> Option<IWICBitmapSource> {
+pub(crate) unsafe fn decodificar(f: &IWICImagingFactory, ruta: &str, max: u32) -> Option<IWICBitmapSource> {
     let dec = f.CreateDecoderFromFilename(&HSTRING::from(ruta), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand).ok()?;
     let frame = dec.GetFrame(0).ok()?;
     let (mut w, mut h) = (0u32, 0u32);

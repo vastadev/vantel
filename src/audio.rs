@@ -14,6 +14,35 @@ fn control(flujo: EDataFlow) -> Option<IAudioEndpointVolume> {
     }
 }
 
+/// Id de la salida de sonido predeterminada (para notar cuando cambia).
+pub fn id_salida() -> Option<String> {
+    unsafe {
+        let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let d = e.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+        let p = d.GetId().ok()?;
+        let s = p.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
+        s
+    }
+}
+
+/// Espera (hasta `segundos`) a que la salida predeterminada deje de ser `antes` y le pone `volumen`.
+/// Asi un audifono Bluetooth recien conectado no llega al 100 % (trae su propio volumen).
+pub fn mantener_volumen(antes: Option<String>, volumen: f32, segundos: u32) {
+    for _ in 0..segundos * 4 {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let ahora = id_salida();
+        if ahora.is_some() && ahora != antes {
+            // Algunos audifonos reajustan su volumen al terminar de conectarse: se pone dos veces.
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            fijar(false, volumen);
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            fijar(false, volumen);
+            return;
+        }
+    }
+}
+
 /// (volumen 0-100, silenciado). None si no hay dispositivo.
 pub fn leer(microfono: bool) -> Option<(f32, bool)> {
     let c = control(if microfono { eCapture } else { eRender })?;
@@ -101,6 +130,18 @@ pub fn dispositivos(microfono: bool) -> Vec<Dispositivo> {
 
 /// Usa este dispositivo como predeterminado para todo (sonidos, multimedia y comunicaciones).
 pub fn elegir(id: &str) {
+    // El volumen sigue igual al cambiar de salida (si no, cada una trae el suyo, a veces 100 %).
+    if let (Some((vol, _)), Some(antes)) = (leer(false), id_salida()) {
+        if antes != id {
+            let antes = Some(antes);
+            std::thread::spawn(move || {
+                unsafe {
+                    let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+                }
+                mantener_volumen(antes, vol, 3);
+            });
+        }
+    }
     unsafe {
         let Ok(p) = CoCreateInstance::<_, IPolicyConfig>(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL) else { return };
         let w: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
@@ -224,3 +265,4 @@ pub fn silenciar_app(nombre: &str) {
         }
     }
 }
+

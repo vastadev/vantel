@@ -133,3 +133,54 @@ pub fn salida(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
 }
+
+/// Resorte fisico (masa 1, rigidez y amortiguacion al estilo framer-motion). Se integra en pasos
+/// fijos de 1/480 s, asi da lo mismo si la pantalla va a 60 o a 165 Hz: el movimiento es identico.
+/// Al cambiar el objetivo a medio camino conserva su velocidad: nunca salta.
+#[derive(Clone, Copy, Debug)]
+pub struct Resorte {
+    pub x: f32,
+    pub v: f32,
+    pub objetivo: f32,
+    pub rigidez: f32,
+    pub amort: f32,
+    resto: f32,
+}
+
+impl Resorte {
+    pub fn en(x: f32, rigidez: f32, amort: f32) -> Self {
+        Self { x, v: 0.0, objetivo: x, rigidez, amort, resto: 0.0 }
+    }
+
+    pub fn ir(&mut self, objetivo: f32) {
+        self.objetivo = objetivo;
+    }
+
+    pub fn fijar(&mut self, x: f32) {
+        self.x = x;
+        self.objetivo = x;
+        self.v = 0.0;
+    }
+
+    pub fn quieto(&self) -> bool {
+        self.x == self.objetivo && self.v == 0.0
+    }
+
+    /// Avanza `dt` segundos. `tol` es la distancia a la que se da por llegado (en sus unidades).
+    pub fn paso(&mut self, dt: f32, tol: f32) {
+        if self.quieto() {
+            return;
+        }
+        const H: f32 = 1.0 / 480.0;
+        self.resto += dt.min(0.1);
+        while self.resto >= H {
+            self.resto -= H;
+            let a = -self.rigidez * (self.x - self.objetivo) - self.amort * self.v;
+            self.v += a * H;
+            self.x += self.v * H;
+        }
+        if (self.x - self.objetivo).abs() < tol && self.v.abs() < tol * 10.0 {
+            self.fijar(self.objetivo);
+        }
+    }
+}

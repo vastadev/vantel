@@ -46,6 +46,9 @@ const TIMER_CURSOR: usize = 2;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
 const BARRA: f32 = 48.0;
+/// Fila de menus (Archivo, Editar...) debajo de la barra.
+const MENUS: f32 = 34.0;
+const ARRIBA: f32 = BARRA + MENUS;
 const LATERAL: f32 = 270.0;
 const SEPARACION: f32 = 14.0;
 const MARGEN: f32 = 24.0;
@@ -92,6 +95,7 @@ enum Foco {
 enum Zona {
     Menu,
     Abrir,
+    Comandos,
     IrA,
     Menos,
     Mas,
@@ -109,6 +113,8 @@ enum Zona {
     Cerrar,
     Indice(usize),
     Doc,
+    /// Menu de la fila de menus (0 Archivo, 1 Editar, 2 Ver, 3 Paginas).
+    MenuBarra(u8),
 }
 
 enum Estado {
@@ -154,6 +160,7 @@ struct Visor {
     resultados: Vec<(i32, Vec<[f32; 4]>)>,
     actual: Option<usize>,
     hover: Option<Zona>,
+    globo: crate::globo::Estado,
     zonas: Vec<(Zona, D2D_RECT_F)>,
     /// Arrastre con el boton apretado sobre el documento (mano): (x, y, scroll, scroll_x).
     mano: Option<(f32, f32, f32, f32)>,
@@ -223,7 +230,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
             lpfnWndProc: Some(wndproc),
             hInstance: hinst.into(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            hIcon: LoadIconW(hinst, PCWSTR(1 as *const u16)).unwrap_or_default(),
+            hIcon: LoadIconW(hinst, PCWSTR(4 as *const u16)).unwrap_or_default(),
             lpszClassName: CLASE,
             ..Default::default()
         };
@@ -300,6 +307,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
                 zonas: Vec::new(),
                 mano: None,
                 aviso: None,
+                globo: Default::default(),
                 ir_al_abrir: None,
             })
         });
@@ -354,6 +362,14 @@ fn elegir_archivo() {
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
     let h = con(|v| v.hwnd).unwrap_or_default();
+    let carpeta = con(|v| v.ruta.as_ref().and_then(|r| r.parent().map(|p| p.to_path_buf()))).flatten();
+    if let Some(r) = crate::explorador::elegir(h, false, carpeta, None) {
+        if let Some(r) = r {
+            crate::explorador::biblioteca::registrar(&r);
+            abrir(r, String::new());
+        }
+        return;
+    }
     let r = unsafe {
         (|| -> Option<String> {
             let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -392,7 +408,7 @@ fn area(v: &Visor) -> D2D_RECT_F {
         return rect(0.0, 0.0, w, h);
     }
     let x0 = if v.lateral { LATERAL * v.dpi } else { 0.0 };
-    rect(x0, BARRA * v.dpi, w, h)
+    rect(x0, ARRIBA * v.dpi, w, h)
 }
 
 /// Tamano en puntos de una pagina segun el giro.
@@ -516,6 +532,7 @@ fn animar(h: HWND) {
 
 fn recibir() {
     let lista = motor::recibir();
+    let mut reabrir: Option<PathBuf> = None;
     con(|v| {
         for r in lista {
             match r {
@@ -573,6 +590,16 @@ fn recibir() {
                         }
                     }
                 }
+                Respuesta::Hecho { res, copiar, reabrir: r } => {
+                    if let Some(s) = copiar {
+                        crate::explorador::ops::texto_poner(&s);
+                    }
+                    match res {
+                        Ok(m) => avisar(v, m),
+                        Err(e) => avisar(v, format!("⚠ {e}")),
+                    }
+                    reabrir = r;
+                }
                 Respuesta::BusquedaFin { gen } => {
                     if gen == v.busq_gen {
                         v.busq_lista = true;
@@ -585,6 +612,9 @@ fn recibir() {
             }
         }
     });
+    if let Some(r) = reabrir {
+        abrir(r, String::new());
+    }
     pintar();
 }
 
@@ -821,7 +851,7 @@ fn dibujar(v: &mut Visor) {
 
         // ---- Indice lateral ----
         if v.lateral && v.completa.is_none() {
-            let rl = rect(0.0, px(BARRA), px(LATERAL), hf);
+            let rl = rect(0.0, px(ARRIBA), px(LATERAL), hf);
             caja(&dc, rl, 0.0, c.barra);
             caja(&dc, rect(rl.right - px(1.0), rl.top, rl.right, rl.bottom), 0.0, t(0.08));
             if let Some(f) = f_tit.as_ref() {
@@ -864,10 +894,31 @@ fn dibujar(v: &mut Visor) {
             dc.PopAxisAlignedClip();
         }
 
+        // ---- Fila de menus ----
+        if v.completa.is_none() {
+            let rm = rect(0.0, px(BARRA), wf, px(ARRIBA));
+            caja(&dc, rm, 0.0, D2D1_COLOR_F { a: 1.0, ..c.barra });
+            caja(&dc, rect(0.0, rm.bottom - px(1.0), wf, rm.bottom), 0.0, t(0.08));
+            let mut x = px(8.0);
+            for (k, n) in ["Archivo", "Editar", "Ver", "Páginas"].iter().enumerate() {
+                let s = crate::i18n::tr(n);
+                let w = f_txt.as_ref().map(|f| render::medir(&v.gpu.dwrite, f, s)).unwrap_or(50.0) + px(20.0);
+                let r = rect(x, rm.top + px(4.0), x + w, rm.bottom - px(5.0));
+                if v.hover == Some(Zona::MenuBarra(k as u8)) {
+                    caja(&dc, r, px(6.0), t(0.08));
+                }
+                if let Some(f) = f_txt.as_ref() {
+                    render::draw_text(&dc, f, s, r, t(0.85), DWRITE_TEXT_ALIGNMENT_CENTER);
+                }
+                zonas.push((Zona::MenuBarra(k as u8), r));
+                x = r.right + px(2.0);
+            }
+        }
+
         // ---- Barra de herramientas ----
         if v.completa.is_none() {
             let rb = rect(0.0, 0.0, wf, px(BARRA));
-            caja(&dc, rb, 0.0, c.barra);
+            caja(&dc, rb, 0.0, D2D1_COLOR_F { a: 1.0, ..c.barra });
             caja(&dc, rect(0.0, rb.bottom - px(1.0), wf, rb.bottom), 0.0, t(0.08));
             let hover = v.hover.clone();
             let boton = |dc: &ID2D1DeviceContext, zonas: &mut Vec<(Zona, D2D_RECT_F)>, z: Zona, ch: char, x: f32, activo: bool, on: bool| -> f32 {
@@ -885,6 +936,7 @@ fn dibujar(v: &mut Visor) {
             let mut x = px(8.0);
             x = boton(&dc, &mut zonas, Zona::Menu, g::MENU, x, true, v.lateral);
             x = boton(&dc, &mut zonas, Zona::Abrir, g::ABRIR, x, true, false);
+            x = boton(&dc, &mut zonas, Zona::Comandos, '\u{E897}', x, true, false);
             // Nombre del documento (titulo si lo trae, si no el archivo).
             let nombre = if !v.titulo.is_empty() { v.titulo.clone() } else { v.ruta.as_ref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Vantel PDF".into()) };
             let centro_ancho = px(420.0);
@@ -977,6 +1029,16 @@ fn dibujar(v: &mut Visor) {
                     render::draw_text(&dc, f, m, r, rgba(1.0, 1.0, 1.0, 0.95), DWRITE_TEXT_ALIGNMENT_CENTER);
                 }
                 sigue = true;
+            }
+        }
+        // Globo con el nombre del boton bajo el mouse.
+        let gz = v.hover.clone().filter(|z| texto_globo(z).is_some());
+        if v.globo.listo(v.hwnd, gz.as_ref().map(|z| format!("{z:?}"))) {
+            if let (Some(z), Some(f)) = (gz, f_peq.as_ref()) {
+                if let (Some(r), Some(s)) = (zonas.iter().find(|(x, _)| *x == z).map(|x| x.1), texto_globo(&z)) {
+                    let claro = crate::tema::por_id(&v.cfg.barra.estilo).claro;
+                    crate::globo::dibujar(&dc, &v.gpu.dwrite, f, crate::i18n::tr(s), r, wf, hf, d, claro);
+                }
             }
         }
         let _ = dc.EndDraw(None, None);
@@ -1180,6 +1242,31 @@ fn aceptar_campo(atras: bool) {
     }
 }
 
+/// Nombre (y atajo) de cada boton, para el globo de ayuda.
+fn texto_globo(z: &Zona) -> Option<&'static str> {
+    Some(match z {
+        Zona::Menu => "Índice (Ctrl+B)",
+        Zona::Abrir => "Abrir un PDF (Ctrl+O)",
+        Zona::Comandos => "Comandos y atajos",
+        Zona::IrA => "Ir a la página (Ctrl+G)",
+        Zona::Menos => "Alejar (Ctrl+-)",
+        Zona::Mas => "Acercar (Ctrl++)",
+        Zona::Porcentaje => "Zoom (clic para escribirlo)",
+        Zona::Ancho => "Ajustar al ancho (Ctrl+2)",
+        Zona::Pagina => "Ajustar a la página (Ctrl+1)",
+        Zona::Girar => "Girar la vista (Ctrl+Shift++)",
+        Zona::Oscuro => "Modo oscuro (Ctrl+D)",
+        Zona::Completa => "Pantalla completa (F11)",
+        Zona::Buscar => "Buscar en el documento (Ctrl+F)",
+        Zona::Anterior => "Resultado anterior (Shift+F3)",
+        Zona::Siguiente => "Resultado siguiente (F3)",
+        Zona::Min => "Minimizar",
+        Zona::Max => "Maximizar",
+        Zona::Cerrar => "Cerrar",
+        _ => return None,
+    })
+}
+
 fn zona_en(x: f32, y: f32) -> Option<Zona> {
     con(|v| {
         let dentro = |r: &D2D_RECT_F| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
@@ -1194,6 +1281,17 @@ fn clic(z: Zona) {
         con(|v| v.foco = Foco::Doc);
     }
     match z {
+        Zona::MenuBarra(k) => {
+            let r = con(|v| v.zonas.iter().find(|(zz, _)| *zz == Zona::MenuBarra(k)).map(|(_, r)| (*r, v.hwnd))).flatten();
+            if let Some((r, h)) = r {
+                let mut pt = POINT { x: r.left as i32, y: r.bottom as i32 };
+                unsafe {
+                    let _ = windows::Win32::Graphics::Gdi::ClientToScreen(h, &mut pt);
+                }
+                menu_barra(h, k, pt);
+            }
+            return;
+        }
         Zona::Menu => {
             con(|v| {
                 v.lateral = !v.lateral;
@@ -1203,6 +1301,7 @@ fn clic(z: Zona) {
             });
         }
         Zona::Abrir => elegir_archivo(),
+        Zona::Comandos => menu_en_cursor(),
         Zona::IrA => {
             if foco != Foco::IrA {
                 editar(Foco::IrA);
@@ -1385,6 +1484,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
+        WM_TIMER if wp.0 == crate::globo::TIMER => {
+            crate::globo::timer(hwnd);
+            pintar();
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == TIMER_ANIM => {
             let _ = KillTimer(hwnd, TIMER_ANIM);
             pintar();
@@ -1471,12 +1575,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             // La rueda sobre el indice mueve el indice.
             let mut pt = POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
             let _ = ScreenToClient(hwnd, &mut pt);
-            let sobre_indice = con(|v| v.lateral && v.completa.is_none() && (pt.x as f32) < LATERAL * v.dpi && (pt.y as f32) > BARRA * v.dpi).unwrap_or(false);
+            let sobre_indice = con(|v| v.lateral && v.completa.is_none() && (pt.x as f32) < LATERAL * v.dpi && (pt.y as f32) > ARRIBA * v.dpi).unwrap_or(false);
             if ctrl {
                 zoom_paso(delta > 0.0);
             } else if sobre_indice {
                 con(|v| {
-                    let max = (v.indice.len() as f32 * 30.0 * v.dpi - (tam(v.hwnd).1 - (BARRA + 40.0) * v.dpi)).max(0.0);
+                    let max = (v.indice.len() as f32 * 30.0 * v.dpi - (tam(v.hwnd).1 - (ARRIBA + 40.0) * v.dpi)).max(0.0);
                     v.indice_scroll = (v.indice_scroll - delta * 90.0 * v.dpi).clamp(0.0, max);
                 });
                 pintar();
@@ -1522,12 +1626,28 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     elegir_archivo();
                     return LRESULT(0);
                 }
+                VK_S if ctrl => {
+                    accion(30);
+                    return LRESULT(0);
+                }
+                VK_P if ctrl => {
+                    accion(33);
+                    return LRESULT(0);
+                }
+                VK_W if ctrl => {
+                    accion(35);
+                    return LRESULT(0);
+                }
                 VK_F3 => {
                     siguiente_resultado(!shift);
                     return LRESULT(0);
                 }
                 VK_F11 => {
                     alternar_completa();
+                    return LRESULT(0);
+                }
+                VK_F1 => {
+                    menu_en_cursor();
                     return LRESULT(0);
                 }
                 _ => {}
@@ -1622,6 +1742,222 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     }
 }
 
+/// Todos los comandos (el mismo menu del clic derecho) junto al puntero: boton «?» y F1.
+fn menu_en_cursor() {
+    let Some(h) = con(|v| v.hwnd) else { return };
+    let mut pt = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut pt);
+    }
+    menu(h, pt);
+}
+
+/// Menus de la fila de arriba.
+fn menu_barra(hwnd: HWND, k: u8, pt: POINT) {
+    let tr = crate::i18n::tr;
+    let (oscuro, lateral, hay) = con(|v| (v.oscuro, v.lateral, matches!(v.estado, Estado::Listo))).unwrap_or((false, false, false));
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return };
+        let item = |id: usize, t: &str, activo: bool, marcado: bool| {
+            let mut f = MF_STRING;
+            if !activo {
+                f |= MF_GRAYED;
+            }
+            if marcado {
+                f |= MF_CHECKED;
+            }
+            let _ = AppendMenuW(m, f, id, &HSTRING::from(t));
+        };
+        let sep = || {
+            let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        };
+        match k {
+            0 => {
+                item(1, tr("Abrir…\tCtrl+O"), true, false);
+                sep();
+                item(30, tr("Guardar una copia…\tCtrl+S"), hay, false);
+                item(31, tr("Exportar como texto (.txt)…"), hay, false);
+                item(32, tr("Exportar página como imagen (.png)…"), hay, false);
+                item(43, tr("Exportar página como PDF…"), hay, false);
+                sep();
+                item(33, tr("Imprimir…\tCtrl+P"), hay, false);
+                sep();
+                item(11, tr("Mostrar en la carpeta"), hay, false);
+                item(34, tr("Propiedades del archivo"), hay, false);
+                sep();
+                item(35, tr("Cerrar\tCtrl+W"), true, false);
+            }
+            1 => {
+                item(36, tr("Copiar texto de la página"), hay, false);
+                item(12, tr("Copiar ruta del archivo"), hay, false);
+                sep();
+                item(3, tr("Buscar…\tCtrl+F"), hay, false);
+                item(2, tr("Ir a la página…\tCtrl+G"), hay, false);
+            }
+            2 => {
+                item(37, tr("Acercar\tCtrl++"), hay, false);
+                item(38, tr("Alejar\tCtrl+-"), hay, false);
+                item(6, tr("Tamaño real\tCtrl+0"), hay, false);
+                item(4, tr("Ajustar al ancho\tCtrl+2"), hay, false);
+                item(5, tr("Ajustar a la página\tCtrl+1"), hay, false);
+                sep();
+                item(7, tr("Girar la vista\tCtrl+Shift++"), hay, false);
+                item(8, tr("Índice\tCtrl+B"), true, lateral);
+                item(9, tr("Modo oscuro\tCtrl+D"), true, oscuro);
+                item(10, tr("Pantalla completa\tF11"), true, false);
+            }
+            _ => {
+                item(40, tr("Girar esta página y guardar"), hay, false);
+                item(41, tr("Girar todas las páginas y guardar"), hay, false);
+                item(42, tr("Eliminar esta página…"), hay, false);
+                sep();
+                item(43, tr("Extraer esta página a un PDF…"), hay, false);
+                item(45, tr("Extraer desde esta página hasta el final…"), hay, false);
+                item(44, tr("Unir con otro PDF…"), hay, false);
+            }
+        }
+        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, 0, hwnd, None);
+        let _ = DestroyMenu(m);
+        accion(r.0);
+    }
+}
+
+/// Elige donde guardar (con el Explorador de Vantel; si no, el dialogo de Windows).
+fn elegir_destino(sufijo: &str, ext: &str) -> Option<PathBuf> {
+    let (h, ruta) = con(|v| (v.hwnd, v.ruta.clone())).unwrap_or_default();
+    let ruta = ruta?;
+    let base = ruta.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "documento".into());
+    let nombre = format!("{base}{sufijo}.{ext}");
+    match crate::explorador::elegir(h, true, ruta.parent().map(|p| p.to_path_buf()), Some(nombre.clone())) {
+        Some(r) => r,
+        None => {
+            // Sin el Explorador de Vantel: junto al original.
+            ruta.parent().map(|p| p.join(nombre))
+        }
+    }
+}
+
+fn operar(op: motor::Op) {
+    con(|v| {
+        avisar(v, crate::i18n::tr("Trabajando…").into());
+        let _ = v.tx.send(Pedido::Operar(op));
+    });
+    pintar();
+}
+
+fn imprimir() {
+    use windows::Win32::UI::Controls::Dialogs::*;
+    let Some((h, n, pag, nombre)) = con(|v| (v.hwnd, v.tams.len() as u16, pagina_actual(v), v.ruta.as_ref().and_then(|r| r.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default())) else { return };
+    if n == 0 {
+        return;
+    }
+    let mut rango = PRINTPAGERANGE { nFromPage: 1, nToPage: n as u32 };
+    let mut pd = PRINTDLGEXW {
+        lStructSize: std::mem::size_of::<PRINTDLGEXW>() as u32,
+        hwndOwner: h,
+        Flags: PD_RETURNDC | PD_NOSELECTION | PD_USEDEVMODECOPIESANDCOLLATE | PD_CURRENTPAGE,
+        nPageRanges: 0,
+        nMaxPageRanges: 1,
+        lpPageRanges: &mut rango,
+        nMinPage: 1,
+        nMaxPage: n as u32,
+        nCopies: 1,
+        nStartPage: START_PAGE_GENERAL,
+        ..Default::default()
+    };
+    unsafe {
+        if PrintDlgExW(&mut pd).is_err() || pd.dwResultAction != PD_RESULT_PRINT || pd.hDC.is_invalid() {
+            return;
+        }
+    }
+    let (desde, hasta) = if pd.Flags.0 & PD_CURRENTPAGE.0 != 0 {
+        (pag, pag)
+    } else if pd.Flags.0 & PD_PAGENUMS.0 != 0 && pd.nPageRanges > 0 {
+        (rango.nFromPage as i32 - 1, rango.nToPage as i32 - 1)
+    } else {
+        (0, n as i32 - 1)
+    };
+    operar(motor::Op::Imprimir { hdc: pd.hDC.0 as isize, desde, hasta, copias: 1, nombre });
+}
+
+fn accion(id: i32) {
+    let pag = con(|v| pagina_actual(v)).unwrap_or(0);
+    match id {
+        30 => {
+            let Some(orig) = con(|v| v.ruta.clone()).flatten() else { return };
+            if let Some(d) = elegir_destino(" (copia)", "pdf") {
+                let r = std::fs::copy(&orig, &d);
+                con(|v| avisar(v, if r.is_ok() { crate::i18n::tr("Copia guardada").into() } else { crate::i18n::tr("No se pudo guardar la copia").into() }));
+                pintar();
+            }
+        }
+        31 => {
+            if let Some(d) = elegir_destino("", "txt") {
+                operar(motor::Op::Texto(d));
+            }
+        }
+        32 => {
+            if let Some(d) = elegir_destino(&format!(" - página {}", pag + 1), "png") {
+                operar(motor::Op::Imagen { pag, destino: d });
+            }
+        }
+        33 => imprimir(),
+        34 => {
+            if let Some(r) = con(|v| v.ruta.clone()).flatten() {
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::process::Command::new(exe.with_file_name("vantel.exe")).arg("--propiedades").arg(r).spawn();
+                }
+            }
+        }
+        35 => unsafe {
+            if let Some(h) = con(|v| v.hwnd) {
+                let _ = PostMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        },
+        36 => operar(motor::Op::CopiarTexto(pag)),
+        37 => zoom_paso(true),
+        38 => zoom_paso(false),
+        40 | 41 => {
+            if let Some(d) = elegir_destino("", "pdf") {
+                operar(motor::Op::Girar { pag: (id == 40).then_some(pag), destino: d });
+            }
+        }
+        42 => {
+            let h = con(|v| v.hwnd).unwrap_or_default();
+            let si = unsafe { MessageBoxW(h, &HSTRING::from(crate::i18n::fmt("¿Eliminar la página {}? Luego eliges dónde guardar el PDF sin ella.", &[&(pag + 1).to_string()])), w!("Vantel PDF"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK };
+            if si {
+                if let Some(d) = elegir_destino("", "pdf") {
+                    operar(motor::Op::Eliminar { pag, destino: d });
+                }
+            }
+        }
+        43 => {
+            if let Some(d) = elegir_destino(&format!(" - página {}", pag + 1), "pdf") {
+                operar(motor::Op::Extraer { rango: (pag + 1).to_string(), destino: d });
+            }
+        }
+        45 => {
+            let n = con(|v| v.tams.len()).unwrap_or(1);
+            if let Some(d) = elegir_destino(&format!(" - páginas {}-{}", pag + 1, n), "pdf") {
+                operar(motor::Op::Extraer { rango: format!("{}-{}", pag + 1, n), destino: d });
+            }
+        }
+        44 => {
+            let (h, ruta) = con(|v| (v.hwnd, v.ruta.clone())).unwrap_or_default();
+            let otro = match crate::explorador::elegir(h, false, ruta.as_ref().and_then(|r| r.parent().map(|p| p.to_path_buf())), None) {
+                Some(r) => r,
+                None => None,
+            };
+            if let Some(otro) = otro {
+                if let Some(d) = elegir_destino(" (unido)", "pdf") {
+                    operar(motor::Op::Unir { otro, destino: d });
+                }
+            }
+        }
+        _ => accion_vieja(id),
+    }
+}
+
 /// Menu contextual del documento.
 fn menu(hwnd: HWND, pt: POINT) {
     let tr = crate::i18n::tr;
@@ -1650,7 +1986,13 @@ fn menu(hwnd: HWND, pt: POINT) {
         }
         let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, None);
         let _ = DestroyMenu(m);
-        match r.0 {
+        accion(r.0);
+    }
+}
+
+fn accion_vieja(id: i32) {
+    {
+        match id {
             1 => elegir_archivo(),
             2 => editar(Foco::IrA),
             3 => editar(Foco::Buscar),
@@ -1666,7 +2008,7 @@ fn menu(hwnd: HWND, pt: POINT) {
             10 => alternar_completa(),
             11 => {
                 if let Some(r) = con(|v| v.ruta.clone()).flatten() {
-                    crate::explorador::ops::en_explorador_windows(&r);
+                    crate::abrir_ubicacion(&r.to_string_lossy());
                 }
             }
             12 => {

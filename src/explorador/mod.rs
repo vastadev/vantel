@@ -29,6 +29,7 @@ mod renombrado;
 pub mod historial;
 mod ventana;
 mod vista;
+mod vigia;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -57,6 +58,8 @@ use ops::Tipo;
 const CLASE: PCWSTR = w!("Vantel_Explorador");
 const WM_LISTA: u32 = WM_APP + 40;
 const WM_TAM: u32 = WM_APP + 42;
+/// Termino el cambio de nombre de una unidad (en otro hilo).
+const WM_UNIDAD: u32 = WM_APP + 61;
 const TIMER_ANIM: usize = 1;
 const TIMER_CURSOR: usize = 2;
 
@@ -70,6 +73,90 @@ const DET_W: f32 = 300.0;
 const LATERAL: f32 = 236.0;
 const CABECERA: f32 = 32.0;
 const ESTADO: f32 = 30.0;
+
+/// Modo «Guardar como» / «Abrir» para otras apps de Vantel (Notas): el explorador elige un
+/// archivo y escribe su ruta en `salida` (vacio o sin archivo = cancelado).
+pub(crate) struct Selector {
+    pub guardar: bool,
+    pub salida: PathBuf,
+}
+static SELECTOR: std::sync::OnceLock<Selector> = std::sync::OnceLock::new();
+static SELECTOR_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+pub(crate) fn selector() -> Option<&'static Selector> {
+    SELECTOR.get()
+}
+
+/// Alto de la barra de abajo (mas alta en el modo selector: lleva el nombre y los botones).
+pub(super) fn alto_estado() -> f32 {
+    if selector().is_some() { 64.0 } else { ESTADO }
+}
+
+/// Termina el modo selector: deja la ruta elegida (o nada) y cierra la ventana.
+pub(super) fn sel_terminar(r: Option<PathBuf>) {
+    let Some(s) = selector() else { return };
+    let _ = std::fs::write(&s.salida, r.map(|p| p.to_string_lossy().to_string()).unwrap_or_default());
+    let h = HWND(SELECTOR_HWND.load(Ordering::Relaxed) as *mut _);
+    unsafe {
+        let _ = PostMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0));
+    }
+}
+
+fn sel_preguntar(texto: &str) -> bool {
+    let h = HWND(SELECTOR_HWND.load(Ordering::Relaxed) as *mut _);
+    unsafe { MessageBoxW(h, &HSTRING::from(texto), crate::i18n::w("Vantel"), MB_YESNO | MB_ICONQUESTION) == IDYES }
+}
+
+fn sel_avisar(texto: &str) {
+    let h = HWND(SELECTOR_HWND.load(Ordering::Relaxed) as *mut _);
+    unsafe {
+        MessageBoxW(h, &HSTRING::from(texto), crate::i18n::w("Vantel"), MB_OK | MB_ICONINFORMATION);
+    }
+}
+
+/// Se eligio un archivo (doble clic o Enter sobre el).
+pub(super) fn sel_archivo(r: PathBuf) {
+    let Some(s) = selector() else { return };
+    if s.guardar && r.exists() && !sel_preguntar(&crate::i18n::fmt("«{}» ya existe. ¿Quieres reemplazarlo?", &[&r.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()])) {
+        return;
+    }
+    sel_terminar(Some(r));
+}
+
+/// Boton Guardar / Abrir de la barra del selector.
+pub(super) fn sel_aceptar() {
+    let Some(s) = selector() else { return };
+    let Some((carpeta, nombre, marcado)) = con(|e| {
+        if e.foco == Foco::Nombre {
+            e.nombre = e.campo.texto.clone();
+            e.foco = Foco::Lista;
+        }
+        let p = e.pest_ref();
+        let marcado = p.item_foco().filter(|i| !i.dir).map(|i| i.ruta.clone());
+        (p.ruta().to_path_buf(), e.nombre.trim().to_string(), marcado)
+    }) else { return };
+    if !nombre.is_empty() {
+        let r = carpeta.join(&nombre);
+        if r.is_dir() {
+            con(|e| e.nombre.clear());
+            ir(r);
+            return;
+        }
+        if !carpeta.is_dir() {
+            sel_avisar(crate::i18n::tr("Elige primero una carpeta donde guardar."));
+            return;
+        }
+        if !s.guardar && !r.is_file() {
+            sel_avisar(&crate::i18n::fmt("No se encontró «{}».", &[&nombre]));
+            return;
+        }
+        sel_archivo(r);
+    } else if let (false, Some(r)) = (s.guardar, marcado) {
+        sel_terminar(Some(r));
+    } else {
+        sel_avisar(crate::i18n::tr("Escribe un nombre para el archivo."));
+    }
+}
 const BOTON_VENTANA: f32 = 46.0;
 const COL_FECHA: f32 = 150.0;
 const COL_TIPO: f32 = 170.0;
@@ -130,6 +217,8 @@ pub(crate) struct Pestana {
     reseleccionar: Vec<String>,
     /// Carpeta de la que se vino (se marca al subir o volver).
     venia_de: Option<PathBuf>,
+    /// Recarga por un cambio de afuera: no mover la lista ni el foco.
+    mantener: bool,
 }
 
 impl Pestana {
@@ -151,6 +240,7 @@ impl Pestana {
             filtro: String::new(),
             reseleccionar: Vec::new(),
             venia_de: None,
+            mantener: false,
         }
     }
     fn ruta(&self) -> &Path {
@@ -176,6 +266,8 @@ enum Foco {
     Etiqueta(usize),
     /// Cambiando la etiqueta (nombre) de una unidad en el panel lateral.
     Unidad(PathBuf),
+    /// Escribiendo el nombre del archivo (modo selector).
+    Nombre,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -209,6 +301,10 @@ enum Zona {
     Seccion(u8),
     /// Sugerencia del buscador (como en Alt+Espacio).
     Sug(usize),
+    /// Modo selector: campo del nombre y botones.
+    SelNombre,
+    SelAceptar,
+    SelCancelar,
 }
 
 pub(crate) struct Ex {
@@ -228,6 +324,8 @@ pub(crate) struct Ex {
     campo: Campo,
     cursor_vis: bool,
     hover: Option<Zona>,
+    /// Globo con el nombre del boton bajo el mouse.
+    globo: crate::globo::Estado,
     zonas: Vec<(Zona, D2D_RECT_F)>,
     favoritos: Vec<Lugar>,
     unidades: Vec<Lugar>,
@@ -243,6 +341,9 @@ pub(crate) struct Ex {
     sug_sel: Option<usize>,
     /// Pestana que se arrastra para reordenar o sacar a otra ventana.
     arrastre: Option<usize>,
+    /// Recuadro de seleccion arrastrando desde un espacio vacio: (panel, x0, y0, x1, y1, lo que
+    /// ya estaba marcado si se empezo con Ctrl).
+    marco: Option<(usize, f32, f32, f32, f32, HashSet<usize>)>,
     /// Fila apretada que puede empezar un arrastre: (panel, indice, x, y).
     toma: Option<(usize, usize, i32, i32)>,
     /// Donde se soltaria lo que se arrastra (se resalta).
@@ -259,6 +360,10 @@ pub(crate) struct Ex {
     etiquetas: HashMap<String, Vec<u8>>,
     /// Nombres de las 7 etiquetas.
     nombres_etiquetas: Vec<String>,
+    /// Color de cada etiqueta por indice (0 = borrada).
+    colores_etiquetas: Vec<u32>,
+    /// Unidad a la que se le esta cambiando el nombre (y el nombre nuevo), mientras Windows trabaja.
+    unidad_cambiando: Option<(PathBuf, String)>,
     /// Iconos y miniaturas pedidos a los hilos que todavia no llegan.
     pedidos: HashSet<String>,
     /// Secciones del panel lateral plegadas.
@@ -269,6 +374,8 @@ pub(crate) struct Ex {
     det: Option<detalles::Info>,
     /// Hash del archivo: (ruta, None mientras se calcula).
     hashes: Option<(PathBuf, Option<Vec<(String, String)>>)>,
+    /// Nombre del archivo en el modo selector (Guardar como / Abrir).
+    nombre: String,
 }
 
 impl Ex {
@@ -344,8 +451,52 @@ pub fn disponible() -> bool {
 }
 
 /// Punto de entrada del proceso `--explorador [ruta]`.
+/// «Guardar como» / «Abrir» con el Explorador de Vantel (en su propio proceso, en modo selector).
+/// Lo usan Notas y PDF. None si no se pudo abrir (usar el de Windows); Some(None) si se cancelo.
+pub fn elegir(h: HWND, guardar: bool, carpeta: Option<PathBuf>, sugerido: Option<String>) -> Option<Option<PathBuf>> {
+    if !disponible() {
+        return None;
+    }
+    let carpeta = carpeta.or_else(|| std::env::var_os("USERPROFILE").map(|u| PathBuf::from(u).join("Documents"))).unwrap_or_default();
+    let salida = std::env::temp_dir().join(format!("vantel-selector-{}-{}.txt", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)));
+    let _ = std::fs::remove_file(&salida);
+    let mut cmd = std::process::Command::new(crate::asociaciones::exe_para("--explorador"));
+    cmd.arg("--explorador").arg(&carpeta).args(["--seleccionar", if guardar { "guardar" } else { "abrir" }]).arg("--salida").arg(&salida);
+    if let Some(n) = sugerido {
+        cmd.arg("--nombre").arg(n);
+    }
+    let mut hijo = cmd.spawn().ok()?;
+    // Modal: la ventana que lo pide queda quieta (pero se sigue pintando) hasta que el explorador se cierra.
+    unsafe {
+        let _ = windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(h, false);
+        loop {
+            if !matches!(hijo.try_wait(), Ok(None)) {
+                break;
+            }
+            let mut m = MSG::default();
+            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        let _ = windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(h, true);
+        let _ = SetForegroundWindow(h);
+    }
+    let r = std::fs::read_to_string(&salida).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).map(PathBuf::from);
+    let _ = std::fs::remove_file(&salida);
+    Some(r)
+}
+
 pub fn ejecutar(ruta: Option<PathBuf>) {
     let cfg = crate::config::cargar();
+    // --seleccionar guardar|abrir --nombre <archivo> --salida <archivo donde escribir la ruta>
+    let args: Vec<String> = std::env::args().collect();
+    let arg = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
+    if let (Some(modo), Some(salida)) = (arg("--seleccionar"), arg("--salida")) {
+        let _ = SELECTOR.set(Selector { guardar: modo == "guardar", salida: PathBuf::from(salida) });
+    }
+    let nombre_ini = arg("--nombre").unwrap_or_default();
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         // OLE (no solo COM): lo pide arrastrar y soltar.
@@ -362,6 +513,9 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         return;
     };
     // Sin carpeta pedida se abre «Este equipo» (o la carpeta personal, si asi se eligio).
+    // Si piden un archivo, se abre su carpeta con el archivo marcado («Abrir ubicación»).
+    let marcar: Vec<String> = ruta.as_ref().filter(|p| p.is_file()).and_then(|p| p.file_name()).map(|n| vec![n.to_string_lossy().to_string()]).unwrap_or_default();
+    let ruta = ruta.map(|p| if p.is_file() { p.parent().map(|d| d.to_path_buf()).unwrap_or(p) } else { p });
     let inicio = ruta.filter(|p| p.is_dir()).unwrap_or_else(|| if cfg.explorador.inicio_equipo { vistas::equipo() } else { datos::inicio() });
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
@@ -371,7 +525,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
             lpfnWndProc: Some(ventana::wndproc),
             hInstance: hinst.into(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            hIcon: LoadIconW(hinst, PCWSTR(1 as *const u16)).unwrap_or_default(),
+            hIcon: LoadIconW(hinst, PCWSTR(2 as *const u16)).unwrap_or_default(),
             lpszClassName: CLASE,
             ..Default::default()
         };
@@ -404,6 +558,10 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
             return;
         };
         let dpi = GetDpiForWindow(hwnd) as f32 / 96.0;
+        SELECTOR_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
+        if let Some(s) = selector() {
+            let _ = SetWindowTextW(hwnd, crate::i18n::w(if s.guardar { "Guardar como" } else { "Abrir" }));
+        }
         let tm = crate::tema::por_id(&cfg.barra.estilo);
         // Fondo Mica, tema oscuro o claro, esquinas redondas.
         let oscuro: i32 = (!tm.claro) as i32;
@@ -416,7 +574,8 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &esquina as *const _ as *const _, 4);
         let _ = DwmExtendFrameIntoClientArea(hwnd, &MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 });
         let doble = cfg.explorador.doble;
-        let primera = Pestana::nueva(inicio.clone());
+        let mut primera = Pestana::nueva(inicio.clone());
+        primera.reseleccionar = marcar;
         let (id_izq, id_der) = (primera.id, if doble { Some(GENERACION.load(Ordering::Relaxed)) } else { None });
         E.with(|e| {
             *e.borrow_mut() = Some(Ex {
@@ -454,11 +613,16 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
                 fijados: Vec::new(),
                 etiquetas: HashMap::new(),
                 nombres_etiquetas: Vec::new(),
+                colores_etiquetas: Vec::new(),
+                unidad_cambiando: None,
                 pedidos: HashSet::new(),
                 plegadas: HashSet::new(),
                 lat_scroll: 0.0,
                 det: None,
                 hashes: None,
+                marco: None,
+                globo: Default::default(),
+                nombre: nombre_ini,
             })
         });
         // Fuerza el recalculo del marco (sin barra de titulo del sistema).
@@ -486,12 +650,14 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
 fn refrescar_biblioteca() {
     let d = biblioteca::cargar();
     let fijados: Vec<Lugar> = d.favoritos.iter().map(PathBuf::from).filter(|p| p.exists()).map(|p| Lugar { nombre: datos::nombre_de(&p), detalle: biblioteca::clase_anclado(&d, &p), ruta: p, uso: None, bytes: None }).collect();
-    let nombres: Vec<String> = (0..biblioteca::COLORES.len()).map(|i| biblioteca::nombre_etiqueta(&d, i)).collect();
+    let colores = biblioteca::colores_etiquetas(&d);
+    let nombres: Vec<String> = (0..colores.len()).map(|i| biblioteca::nombre_etiqueta(&d, i)).collect();
     let mapa: HashMap<String, Vec<u8>> = d.marcas.into_iter().map(|(k, (_, v))| (k, v)).collect();
     con(|e| {
         e.fijados = fijados;
         e.etiquetas = mapa;
         e.nombres_etiquetas = nombres;
+        e.colores_etiquetas = colores;
     });
 }
 
@@ -521,6 +687,7 @@ fn cargar(id: u64, conservar: bool) {
     })
     .flatten();
     let Some((h, gen, ruta)) = datos else { return };
+    actualizar_vigia();
     std::thread::spawn(move || {
         let r = if vistas::es_virtual(&ruta) { vistas::leer(&ruta) } else { datos::leer(&ruta) };
         if let Ok(mut v) = pendientes().lock() {
@@ -555,6 +722,43 @@ fn cargar_visibles(conservar: bool) {
     }
 }
 
+/// Vigila las carpetas reales que se ven (los dos paneles), para recargarlas si cambian por fuera.
+fn actualizar_vigia() {
+    let Some((hwnd, rutas)) = con(|e| {
+        let mut v = vec![e.pestanas[e.activa].ruta().to_path_buf()];
+        if let Some(d) = &e.derecha {
+            v.push(d.ruta().to_path_buf());
+        }
+        v.retain(|r| !vistas::es_virtual(r));
+        (e.hwnd, v)
+    }) else {
+        return;
+    };
+    vigia::seguir(hwnd, rutas);
+}
+
+/// Algo cambio por fuera en carpetas que se ven: se recargan sin mover la lista.
+fn recargar_cambiadas() {
+    let cambiadas = vigia::cambiadas();
+    let ids: Vec<u64> = con(|e| {
+        let mut v = Vec::new();
+        let activa = e.pestanas[e.activa].id;
+        let derecha = e.derecha.as_ref().map(|d| d.id);
+        for id in std::iter::once(activa).chain(derecha) {
+            let Some(p) = e.por_id(id) else { continue };
+            if !p.cargando && cambiadas.iter().any(|c| c.as_path() == p.ruta()) {
+                p.mantener = true;
+                v.push(id);
+            }
+        }
+        v
+    })
+    .unwrap_or_default();
+    for id in ids {
+        cargar(id, true);
+    }
+}
+
 fn recibir_listas() {
     let lista: Vec<Resultado> = pendientes().lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default();
     con(|e| {
@@ -565,6 +769,8 @@ fn recibir_listas() {
                 continue;
             }
             p.cargando = false;
+            let mantener = std::mem::take(&mut p.mantener);
+            let foco_previo = p.foco;
             match r {
                 Ok(mut v) => {
                     // Recientes y busqueda llegan en su orden (lo mas nuevo o lo mejor primero).
@@ -594,7 +800,10 @@ fn recibir_listas() {
                     p.foco = Some(k);
                 }
             }
-            if p.foco.is_none() && !p.vista.is_empty() {
+            if mantener && p.foco.is_none() && !p.vista.is_empty() {
+                // Cambio de afuera sin nada marcado: el foco y el desplazamiento quedan donde estaban.
+                p.foco = foco_previo.map(|f| f.min(p.vista.len() - 1));
+            } else if p.foco.is_none() && !p.vista.is_empty() {
                 p.foco = Some(0);
                 p.scroll = 0.0;
                 p.scroll_obj = 0.0;
@@ -741,8 +950,8 @@ fn cerrar_pestana(i: usize) {
 fn sacar_pestana(i: usize) {
     let r = con(|e| if e.pestanas.len() > 1 { e.pestanas.get(i).map(|p| p.ruta().to_path_buf()) } else { None }).flatten();
     let Some(ruta) = r else { return };
-    if let Ok(exe) = std::env::current_exe() {
-        if std::process::Command::new(exe).arg("--explorador").arg(&ruta).spawn().is_ok() {
+    if std::env::current_exe().is_ok() {
+        if std::process::Command::new(crate::asociaciones::exe_para("--explorador")).arg("--explorador").arg(&ruta).spawn().is_ok() {
             cerrar_pestana(i);
         }
     }
@@ -1026,8 +1235,9 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
         let p = e.pest_ref();
         let sel = p.seleccionados();
         // Etiquetas que tienen todos los seleccionados (se muestran marcadas).
-        let todas: Vec<u8> = (0..biblioteca::COLORES.len() as u8).filter(|i| !sel.is_empty() && sel.iter().all(|r| biblioteca::etiquetas_de(&e.etiquetas, r).contains(i))).collect();
-        (vistas::es_virtual(p.ruta()), todas, e.nombres_etiquetas.clone())
+        let todas: Vec<u8> = (0..e.colores_etiquetas.len() as u8).filter(|i| !sel.is_empty() && sel.iter().all(|r| biblioteca::etiquetas_de(&e.etiquetas, r).contains(i))).collect();
+        let lista: Vec<(usize, String)> = e.colores_etiquetas.iter().enumerate().filter(|(_, c)| **c != 0).map(|(i, _)| (i, e.nombres_etiquetas.get(i).cloned().unwrap_or_default())).collect();
+        (vistas::es_virtual(p.ruta()), todas, lista)
     })
     .unwrap_or((false, Vec::new(), Vec::new()));
 
@@ -1061,17 +1271,20 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
             }
             // Etiquetas de color (submenu).
             if let Ok(sub) = CreatePopupMenu() {
-                for (i, n) in nombres_et.iter().enumerate() {
-                    let f = if etiquetas_sel.contains(&(i as u8)) { MF_STRING | MF_CHECKED } else { MF_STRING };
-                    let _ = AppendMenuW(sub, f, 40 + i, &HSTRING::from(format!("●  {n}")));
+                for (i, n) in nombres_et.iter() {
+                    let f = if etiquetas_sel.contains(&(*i as u8)) { MF_STRING | MF_CHECKED } else { MF_STRING };
+                    let _ = AppendMenuW(sub, f, 300 + i, &HSTRING::from(format!("●  {n}")));
                 }
                 let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
+                let _ = AppendMenuW(sub, MF_STRING, 299, &HSTRING::from(tr("Nueva etiqueta…")));
                 let _ = AppendMenuW(sub, MF_STRING, 49, &HSTRING::from(tr("Quitar etiquetas")));
                 let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &HSTRING::from(tr("Etiquetas")));
             }
             if es_dir && !varios {
                 let fav = sel_es_favorito();
                 item(21, if fav { tr("Quitar de favoritos") } else { tr("Agregar a favoritos") }, true);
+                item(26, tr("Ver uso del espacio"), true);
+                item(27, tr("Buscar duplicados"), true);
             }
             if en_virtual {
                 item(22, tr("Abrir la ubicación"), !varios);
@@ -1203,8 +1416,19 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
                     }
                 }
             }
-            40..=46 => {
-                biblioteca::alternar_etiqueta(&sel, (r.0 - 40) as u8);
+            26 | 27 => {
+                if let Some(p) = sel.first() {
+                    crate::espacio::abrir(p, r.0 == 27);
+                }
+            }
+            299 => {
+                let i = biblioteca::nueva_etiqueta("", biblioteca::PALETA[(sel.len() * 5) % biblioteca::PALETA.len()].1);
+                biblioteca::alternar_etiqueta(&sel, i as u8);
+                refrescar_biblioteca();
+                ventana::empezar_etiqueta(i);
+            }
+            300..=555 => {
+                biblioteca::alternar_etiqueta(&sel, (r.0 - 300) as u8);
                 refrescar_biblioteca();
                 if vistas::es_virtual(&dir) {
                     cargar_actual(true);
@@ -1266,7 +1490,7 @@ fn alto_fila(e: &Ex) -> f32 {
 fn area_panel(e: &Ex, lado: usize) -> D2D_RECT_F {
     let (w, h) = tam(e.hwnd);
     let d = e.dpi;
-    let (x0, y0, y1) = (LATERAL * d, (TITULO + BARRA + HERR) * d, h - ESTADO * d);
+    let (x0, y0, y1) = (LATERAL * d, (TITULO + BARRA + HERR) * d, h - alto_estado() * d);
     let w = w - ancho_detalles(e);
     if e.derecha.is_none() {
         return rect(x0, y0, w, y1);

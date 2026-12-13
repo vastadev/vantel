@@ -426,6 +426,10 @@ pub struct Inicio {
     pub ancladas: Vec<Entrada>,
     /// Ya se armo la lista de ancladas de fabrica (si el usuario las quita todas, no vuelven).
     pub ancladas_iniciadas: bool,
+    /// Ya se anclaron de fabrica las apps de la suite de Vantel (si se desanclan, no vuelven).
+    pub suite_iniciada: bool,
+    /// El Actualizador (app nueva) ya se anclo una vez en la suite.
+    pub suite_actualizador: bool,
     /// Apps que el usuario oculto del lanzador (por lo que abren). Se pueden volver a mostrar.
     pub ocultas_lanzador: Vec<String>,
 }
@@ -448,6 +452,8 @@ impl Default for Inicio {
             reemplazar_tecla_windows: true,
             ancladas: Vec::new(),
             ancladas_iniciadas: false,
+            suite_iniciada: false,
+            suite_actualizador: false,
             ocultas_lanzador: Vec::new(),
         }
     }
@@ -657,6 +663,70 @@ impl Default for Explorador {
     }
 }
 
+/// Isla dinamica (notch) arriba al centro.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Notch {
+    pub activo: bool,
+    /// "burbujas": la barra queda en dos islas (izquierda y derecha) con el notch al centro.
+    /// "solo": no hay barra, solo el notch. "barra": barra continua con el notch al centro.
+    pub barra: String,
+    /// Como se abre: "clic", "hover" (al pasar el mouse) o "espera" (pasar el mouse y esperar un poco).
+    pub abrir: String,
+    pub hora: bool,
+    pub segundos: bool,
+    pub fecha: bool,
+    /// Cuando suena musica: caratula a la izquierda y ondas a la derecha.
+    pub caratula: bool,
+    pub ondas: bool,
+    /// Lo que aparece un momento y vuelve a reposo.
+    pub avisos: bool,
+    pub volumen: bool,
+    pub cancion: bool,
+    pub brillo: bool,
+    /// Aparece un momento al conectar audifonos Bluetooth o un USB.
+    pub dispositivos: bool,
+    /// Segundos que dura lo momentaneo.
+    pub duracion: f32,
+    /// Widgets que viven dentro del notch abierto (pestañas), en orden.
+    pub widgets: Vec<String>,
+    /// Version de la lista de widgets (para sumar las pestañas nuevas una sola vez).
+    #[serde(default)]
+    pub widgets_v: u32,
+    /// "Inter" (incluida en Vantel) o cualquier fuente del sistema.
+    pub fuente: String,
+    /// Opacidad del negro del notch (0.5 a 1).
+    pub opacidad: f32,
+    /// Exageracion del efecto liquido (0 = sobrio, 1 = normal, 2 = mucho).
+    pub liquido: f32,
+}
+
+impl Default for Notch {
+    fn default() -> Self {
+        Self {
+            activo: false,
+            barra: "barra".into(),
+            abrir: "clic".into(),
+            hora: true,
+            segundos: false,
+            fecha: false,
+            caratula: true,
+            ondas: true,
+            avisos: true,
+            volumen: true,
+            cancion: true,
+            brillo: true,
+            dispositivos: true,
+            duracion: 2.5,
+            widgets: vec!["control".into(), "interruptores".into(), "musica".into(), "selector".into(), "reloj".into(), "alarmas".into(), "estante".into(), "mas".into()],
+            widgets_v: 1,
+            fuente: "Inter".into(),
+            opacidad: 0.94,
+            liquido: 1.0,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Paquetes {
@@ -821,6 +891,7 @@ pub struct Config {
     pub portapapeles: Portapapeles,
     pub estante: EstanteCfg,
     pub paquetes: Paquetes,
+    pub notch: Notch,
     pub explorador: Explorador,
     #[serde(default)]
     pub notas: NotasCfg,
@@ -1597,7 +1668,7 @@ pub fn fabrica() -> &'static Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let mut c = Self { version: 0, idioma: String::new(), barra: Barra::default(), reloj: Reloj::default(), iconos: Iconos::default(), energia: Energia::default(), clima: Clima::default(), cuenta: Cuenta::default(), multimedia: Multimedia::default(), visualizador: Visualizador::default(), ventana: Ventana::default(), inicio: Inicio::default(), alarmas: Alarmas::default(), portapapeles: Portapapeles::default(), estante: EstanteCfg::default(), paquetes: Paquetes::default(), explorador: Explorador::default(), notas: NotasCfg::default(), pdf: PdfCfg::default(), google: Google::default(), animacion: Animacion::default(), notificaciones: Notificaciones::default(), widgets: Vec::new(), fondos: Fondos::default(), barra_tareas: BarraTareas::default() };
+        let mut c = Self { version: 0, idioma: String::new(), barra: Barra::default(), reloj: Reloj::default(), iconos: Iconos::default(), energia: Energia::default(), clima: Clima::default(), cuenta: Cuenta::default(), multimedia: Multimedia::default(), visualizador: Visualizador::default(), ventana: Ventana::default(), inicio: Inicio::default(), alarmas: Alarmas::default(), portapapeles: Portapapeles::default(), estante: EstanteCfg::default(), paquetes: Paquetes::default(), notch: Notch::default(), explorador: Explorador::default(), notas: NotasCfg::default(), pdf: PdfCfg::default(), google: Google::default(), animacion: Animacion::default(), notificaciones: Notificaciones::default(), widgets: Vec::new(), fondos: Fondos::default(), barra_tareas: BarraTareas::default() };
         c.normalizar();
         c
     }

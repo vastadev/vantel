@@ -115,8 +115,7 @@ pub(super) fn bitmap_de(it: &Item, grande: bool, cubeta: i32) -> Option<(String,
         return Some((clave.clone(), iconos::Pedido::Mini { clave, ruta: it.ruta.clone(), tam: cubeta }));
     }
     if iconos::usa_icono_sistema(it) {
-        let clave = format!("s:{}", it.ruta.display());
-        return Some((clave.clone(), iconos::Pedido::Sistema { clave, ruta: it.ruta.clone() }));
+        return Some(iconos::pedido_sistema(it, if grande { cubeta } else { 32 }));
     }
     None
 }
@@ -158,6 +157,16 @@ pub(super) fn dibujar(e: &mut Ex) {
         for k in desde..hasta {
             let it = &p.items[p.vista[k]];
             if let Some((clave, ped)) = bitmap_de(it, grande, cub) {
+                if !e.iconos.contains_key(&clave) && !e.pedidos.contains(&clave) && !nuevos.iter().any(|n| n.0 == clave) {
+                    nuevos.push((clave, ped));
+                }
+            }
+        }
+    }
+    // Iconos reales de las sugerencias del buscador.
+    if e.foco == Foco::Buscar {
+        for s in &e.sug {
+            if let Some((clave, ped)) = pedido_sug(s) {
                 if !e.iconos.contains_key(&clave) && !e.pedidos.contains(&clave) && !nuevos.iter().any(|n| n.0 == clave) {
                     nuevos.push((clave, ped));
                 }
@@ -211,12 +220,25 @@ pub(super) fn dibujar(e: &mut Ex) {
             caja(&dc, rect(a.right + px(DIVISION) / 2.0 - px(0.5), a.top + px(8.0), a.right + px(DIVISION) / 2.0 + px(0.5), a.bottom - px(8.0)), 0.0, con_a(c.tinta, 0.10));
         }
         panel_detalles(e, &dc, &fs, &c, &mut zonas, wf, hf);
+        // Recuadro de seleccion.
+        if let Some((lado, x0, y0, x1, y1, _)) = e.marco.as_ref() {
+            let a = area_panel(e, *lado);
+            let r = rect(x0.min(*x1).max(a.left), y0.min(*y1).max(a.top), x0.max(*x1).min(a.right), y0.max(*y1).min(a.bottom));
+            if r.right > r.left && r.bottom > r.top {
+                caja(&dc, r, px(2.0), con_a(c.acento, 0.18));
+                borde(&dc, r, px(2.0), con_a(c.acento, 0.85), px(1.0));
+            }
+        }
         let mut zs = Vec::new();
         sugerencias(e, &dc, &fs, &c, &mut zs, wf);
         zonas.splice(0..0, zs);
-        estado(e, &dc, &fs, &c, wf, hf);
-        ayuda(e, &dc, &fs, &c, &zonas, wf);
+        if super::selector().is_some() {
+            barra_selector(e, &dc, &fs, &c, &mut zonas, wf, hf);
+        } else {
+            estado(e, &dc, &fs, &c, wf, hf);
+        }
     }
+    ayuda(e, &dc, &fs, &c, &zonas, wf, hf);
     super::vista::dibujar(e, &dc, c.tinta, c.superficie, c.acento);
     super::renombrado::dibujar(e, &dc, c.tinta, c.superficie, c.acento);
     unsafe {
@@ -226,7 +248,7 @@ pub(super) fn dibujar(e: &mut Ex) {
         let _ = s.present();
     }
     e.zonas = zonas;
-    if sigue {
+    if sigue || e.unidad_cambiando.is_some() {
         animar_con(e.hwnd);
     }
 }
@@ -351,10 +373,10 @@ unsafe fn navegacion(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores,
     let ancho_busca = (wf * 0.20).clamp(px(180.0), px(300.0));
     let rb = rect(wf - ancho_busca - px(12.0), yb + px(8.0), wf - px(12.0), yb + px(BARRA) - px(8.0));
     let mut ox = rb.left - px(8.0);
-    for (id, ch) in [(21u8, '\u{E756}'), (20u8, '\u{E8C8}')] {
+    for (id, ch) in [(22u8, '\u{E897}'), (21u8, '\u{E756}'), (20u8, '\u{E8C8}')] {
         let r = rect(ox - px(34.0), rb.top, ox, rb.bottom);
         let z = Zona::Herr(id);
-        let activo = !virtual_;
+        let activo = !virtual_ || id == 22;
         if activo && hover.as_ref() == Some(&z) {
             caja(dc, r, px(6.0), t(0.08));
         }
@@ -430,6 +452,29 @@ unsafe fn navegacion(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores,
     caja(dc, rect(0.0, yb + px(BARRA) - px(1.0), wf, yb + px(BARRA)), 0.0, t(0.08));
 }
 
+/// Elemento de la lista que corresponde a una sugerencia de archivo o carpeta.
+fn item_sug(s: &crate::indice::Entrada) -> Option<Item> {
+    use crate::indice::Clase;
+    let dir = match s.clase {
+        Clase::Archivo => false,
+        Clase::Carpeta => true,
+        _ => return None,
+    };
+    let ruta = PathBuf::from(&s.ruta);
+    let ext = if dir { String::new() } else { ruta.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default() };
+    Some(Item { nombre: s.nombre.clone(), ruta, dir, tam: 0, fecha: None, oculto: false, sistema: false, ext })
+}
+
+/// Icono de Windows que se pide para una sugerencia (archivos y apps).
+fn pedido_sug(s: &crate::indice::Entrada) -> Option<(String, iconos::Pedido)> {
+    use crate::indice::Clase;
+    if s.clase == Clase::App && !s.ruta.is_empty() && !s.ruta.starts_with("vantel:") {
+        let clave = format!("s:{}", s.ruta);
+        return Some((clave.clone(), iconos::Pedido::Sistema { clave, ruta: PathBuf::from(&s.ruta) }));
+    }
+    item_sug(s).and_then(|it| bitmap_de(&it, false, 32))
+}
+
 /// Desplegable de sugerencias bajo el buscador (como Alt+Espacio).
 unsafe fn sugerencias(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zonas: &mut Vec<(Zona, D2D_RECT_F)>, wf: f32) {
     use crate::indice::Clase;
@@ -472,7 +517,14 @@ unsafe fn sugerencias(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores
             Clase::Web => '\u{E774}',
         };
         let iq = rect(rf.left + px(12.0), rf.top + px(12.0), rf.left + px(34.0), rf.top + px(34.0));
-        iconos::glifo(dc, &e.gpu.dwrite, ch, iq, px(16.0), if s.clase == Clase::Calculo { c.acento } else { t(0.75) });
+        let bm = pedido_sug(s).and_then(|(k, _)| e.iconos.get(&k).cloned().flatten());
+        if let Some(it) = item_sug(s) {
+            iconos::elemento(dc, &e.gpu.dwrite, &it, iq, 1.0, c.claro, bm.as_ref());
+        } else if let Some(bm) = bm.as_ref() {
+            dc.DrawBitmap(bm, Some(&iq), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
+        } else {
+            iconos::glifo(dc, &e.gpu.dwrite, ch, iq, px(16.0), if s.clase == Clase::Calculo { c.acento } else { t(0.75) });
+        }
         if let Some(f) = fs.txt.as_ref() {
             render::draw_text(dc, f, &s.nombre, rect(rf.left + px(46.0), rf.top + px(4.0), rf.right - px(10.0), rf.top + px(26.0)), t(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
         }
@@ -484,7 +536,7 @@ unsafe fn sugerencias(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores
     }
     caja(dc, rect(x0, y + px(4.0), x1, y + px(5.0)), 0.0, t(0.08));
     if let Some(f) = fs.peq.as_ref() {
-        let ayuda = crate::i18n::tr("↑↓: elegir   Intro: abrir   Ctrl+Intro: mostrar en la carpeta   Esc: cerrar");
+        let ayuda = crate::i18n::tr("Clic o Intro: abrir   Clic derecho o Ctrl+Intro: ir a la ubicación   Esc: cerrar");
         render::draw_text(dc, f, ayuda, rect(x0 + px(14.0), y + px(6.0), x1 - px(10.0), y + pie), t(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
     }
     zonas.push((Zona::Sug(usize::MAX), r));
@@ -582,23 +634,42 @@ fn ayuda_de(id: u8) -> Option<&'static str> {
         13 => "Panel de detalles (Alt+P)",
         20 => "Copiar ruta",
         21 => "Abrir una terminal aquí",
+        22 => "Comandos y ayuda (F1)",
         _ => return None,
     })
 }
 
-unsafe fn ayuda(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zonas: &[(Zona, D2D_RECT_F)], wf: f32) {
-    let Some(Zona::Herr(id)) = e.hover.as_ref() else { return };
-    let Some(txt) = ayuda_de(*id).map(crate::i18n::tr) else { return };
-    let Some(r) = zonas.iter().find(|z| z.0 == Zona::Herr(*id)).map(|z| z.1) else { return };
-    let Some(f) = fs.peq.as_ref() else { return };
-    let px = |v: f32| v * e.dpi;
-    let w = render::medir(&e.gpu.dwrite, f, txt) + px(20.0);
-    let x = ((r.left + r.right) / 2.0 - w / 2.0).clamp(px(4.0), wf - w - px(4.0));
-    let b = rect(x, r.bottom + px(6.0), x + w, r.bottom + px(32.0));
-    let fondo = if c.claro { rgba(0.99, 0.99, 0.99, 0.98) } else { rgba(0.17, 0.18, 0.19, 0.98) };
-    caja(dc, b, px(6.0), fondo);
-    borde(dc, b, px(6.0), con_a(c.tinta, 0.12), px(1.0));
-    render::draw_text(dc, f, txt, b, con_a(c.tinta, 0.9), DWRITE_TEXT_ALIGNMENT_CENTER);
+/// Nombre (y atajo) de los botones que no son de la barra de herramientas.
+fn ayuda_zona(z: &Zona) -> Option<&'static str> {
+    Some(match z {
+        Zona::Herr(id) => return ayuda_de(*id),
+        Zona::Atras => "Atrás (Alt+←)",
+        Zona::Adelante => "Adelante (Alt+→)",
+        Zona::Arriba => "Subir un nivel (Alt+↑)",
+        Zona::Recargar => "Actualizar (F5)",
+        Zona::TabNueva => "Nueva pestaña (Ctrl+T)",
+        Zona::TabCerrar(_) => "Cerrar pestaña (Ctrl+W)",
+        Zona::Min => "Minimizar",
+        Zona::Max => "Maximizar",
+        Zona::Cerrar => "Cerrar",
+        Zona::Papelera => "Papelera de reciclaje",
+        Zona::Buscar => "Buscar (Ctrl+F)",
+        Zona::SelAceptar => "Aceptar (Enter)",
+        Zona::SelCancelar => "Cancelar (Esc)",
+        _ => return None,
+    })
+}
+
+/// Globo con el nombre del boton bajo el mouse, tras dejarlo quieto un momento.
+fn ayuda(e: &mut Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zonas: &[(Zona, D2D_RECT_F)], wf: f32, hf: f32) {
+    let gz = e.hover.clone().filter(|z| ayuda_zona(z).is_some());
+    let hwnd = e.hwnd;
+    if !e.globo.listo(hwnd, gz.as_ref().map(|z| format!("{z:?}"))) {
+        return;
+    }
+    let (Some(z), Some(f)) = (gz, fs.peq.as_ref()) else { return };
+    let (Some(r), Some(s)) = (zonas.iter().find(|x| x.0 == z).map(|x| x.1), ayuda_zona(&z)) else { return };
+    crate::globo::dibujar(dc, &e.gpu.dwrite, f, crate::i18n::tr(s), r, wf, hf, e.dpi, c.claro);
 }
 
 unsafe fn lateral(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zonas: &mut Vec<(Zona, D2D_RECT_F)>) {
@@ -649,10 +720,24 @@ unsafe fn lateral(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zo
             caja(dc, rt, px(4.0), c.superficie);
             borde(dc, rt, px(4.0), c.acento, px(1.5));
             campo(dc, e, &fs.txt, rect(rt.left + px(2.0), rt.top, rt.right - px(2.0), rt.bottom), c.tinta, c.acento);
+        } else if let Some((_, nuevo)) = e.unidad_cambiando.as_ref().filter(|(u, _)| *u == l.ruta) {
+            // Windows tarda en renombrar algunas unidades: se avisa que se esta trabajando.
+            let puntos = ".".repeat(1 + (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() / 400 % 3) as usize);
+            if let Some(f) = fs.txt.as_ref() {
+                render::draw_text(dc, f, &format!("{nuevo}  ·  {}{puntos}", crate::i18n::tr("cambiando")), rt, con_a(c.acento, 0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
         } else if let Some(f) = fs.txt.as_ref() {
             render::draw_text(dc, f, &l.nombre, rt, t(0.92), DWRITE_TEXT_ALIGNMENT_LEADING);
         }
-        if let Some(u) = l.uso {
+        if e.unidad_cambiando.as_ref().is_some_and(|(u, _)| *u == l.ruta) {
+            // Barra que va y viene mientras dura el cambio.
+            let bar = rect(r.left + px(38.0), r.top + px(31.0), r.right - px(10.0), r.top + px(35.0));
+            caja(dc, bar, px(2.0), t(0.12));
+            let ancho = (bar.right - bar.left) * 0.3;
+            let k = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() % 1400) as f32 / 1400.0;
+            let x = bar.left + (bar.right - bar.left - ancho) * (1.0 - (k * 2.0 - 1.0).abs());
+            caja(dc, rect(x, bar.top, x + ancho, bar.bottom), px(2.0), c.acento);
+        } else if let Some(u) = l.uso {
             let bar = rect(r.left + px(38.0), r.top + px(31.0), r.right - px(10.0), r.top + px(35.0));
             caja(dc, bar, px(2.0), t(0.12));
             let col = if u > 0.9 { c.peligro } else { c.acento };
@@ -725,11 +810,17 @@ unsafe fn lateral(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zo
     let (a, abierta) = seccion(zonas, 4, crate::i18n::tr("Etiquetas"), ly);
     ly += a;
     if abierta {
-        for i in 0..super::biblioteca::COLORES.len() {
+        for (i, col) in e.colores_etiquetas.iter().enumerate() {
+            if *col == 0 {
+                continue;
+            }
             let nombre = e.nombres_etiquetas.get(i).cloned().unwrap_or_default();
             let l = Lugar { nombre, ruta: super::vistas::etiqueta(i), detalle: String::new(), uso: None, bytes: None };
-            ly += fila(zonas, &l, ly, '\u{E8EC}', super::biblioteca::COLORES[i].1);
+            ly += fila(zonas, &l, ly, '\u{E8EC}', *col);
         }
+        // Crear una etiqueta nueva.
+        let l = Lugar { nombre: crate::i18n::tr("Nueva etiqueta").into(), ruta: PathBuf::from("vantel:nueva-etiqueta"), detalle: String::new(), uso: None, bytes: None };
+        ly += fila(zonas, &l, ly, '\u{E710}', 0x8B8D98);
     }
     dc.PopAxisAlignedClip();
     // Alto total (para limitar el desplazamiento del panel lateral).
@@ -747,7 +838,7 @@ unsafe fn pildoras(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, marcas: &[u8],
     let mut x = x1;
     for m in marcas.iter().rev() {
         let i = *m as usize;
-        let Some((_, rgb)) = super::biblioteca::COLORES.get(i) else { continue };
+        let Some(rgb) = e.colores_etiquetas.get(i).filter(|c| **c != 0) else { continue };
         let nombre = e.nombres_etiquetas.get(i).cloned().unwrap_or_default();
         let w = (render::medir(&e.gpu.dwrite, f, &nombre) + px(22.0)).min(px(96.0));
         if x1 - (x - w) > max_ancho {
@@ -953,7 +1044,7 @@ unsafe fn panel(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zona
             // Etiquetas: puntos en la esquina de arriba.
             for (n, m) in marcas.iter().enumerate() {
                 let x = r.right - px(10.0) - n as f32 * px(11.0);
-                if let Some((_, rgb)) = super::biblioteca::COLORES.get(*m as usize) {
+                if let Some(rgb) = e.colores_etiquetas.get(*m as usize).filter(|c| **c != 0) {
                     caja(dc, rect(x - px(4.5), r.top + px(6.0), x + px(4.5), r.top + px(15.0)), px(4.5), iconos::color(*rgb, 1.0));
                 }
             }
@@ -1039,7 +1130,7 @@ unsafe fn panel_detalles(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colo
     let px = |v: f32| v * e.dpi;
     let t = |a: f32| con_a(c.tinta, a);
     let dw = &e.gpu.dwrite;
-    let area = rect(wf - ancho, px(TITULO + BARRA + HERR), wf, hf - px(ESTADO));
+    let area = rect(wf - ancho, px(TITULO + BARRA + HERR), wf, hf - px(super::alto_estado()));
     caja(dc, area, 0.0, t(0.025));
     caja(dc, rect(area.left, area.top, area.left + px(1.0), area.bottom), 0.0, t(0.07));
     dc.PushAxisAlignedClip(&area, D2D1_ANTIALIAS_MODE_ALIASED);
@@ -1155,7 +1246,7 @@ unsafe fn estado(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, wf:
     let px = |v: f32| v * e.dpi;
     let t = |a: f32| con_a(c.tinta, a);
     let lx = px(LATERAL);
-    let ye = hf - px(ESTADO);
+    let ye = hf - px(super::alto_estado());
     caja(dc, rect(lx, ye, wf, ye + px(1.0)), 0.0, t(0.07));
     let Some(f) = fs.peq.as_ref() else { return };
     let p = e.pest_ref();
@@ -1184,6 +1275,40 @@ unsafe fn estado(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, wf:
             render::draw_text(dc, f, m, rect(wf * 0.45, ye, wf - px(16.0), hf), if *error { c.peligro } else { c.acento }, DWRITE_TEXT_ALIGNMENT_TRAILING);
         }
     }
+}
+
+/// Barra de abajo del modo selector: nombre del archivo, Guardar/Abrir y Cancelar.
+fn barra_selector(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zonas: &mut Vec<(Zona, D2D_RECT_F)>, wf: f32, hf: f32) {
+    let Some(s) = super::selector() else { return };
+    let px = |v: f32| v * e.dpi;
+    let t = |a: f32| con_a(c.tinta, a);
+    let lx = px(LATERAL);
+    let ye = hf - px(super::alto_estado());
+    caja(dc, rect(lx, ye, wf, ye + px(1.0)), 0.0, t(0.10));
+    let Some(f) = fs.txt.as_ref() else { return };
+    let (y0, y1) = (ye + px(14.0), hf - px(14.0));
+    render::draw_text(dc, f, crate::i18n::tr("Nombre"), rect(lx + px(18.0), y0, lx + px(90.0), y1), t(0.7), DWRITE_TEXT_ALIGNMENT_LEADING);
+    let ancho_b = px(110.0);
+    let rc = rect(wf - px(16.0) - ancho_b, y0, wf - px(16.0), y1);
+    let ra = rect(rc.left - px(10.0) - ancho_b, y0, rc.left - px(10.0), y1);
+    let rn = rect(lx + px(90.0), y0, ra.left - px(16.0), y1);
+    let enfocado = e.foco == Foco::Nombre;
+    caja(dc, rn, px(6.0), if enfocado { con_a(c.acento, 0.9) } else { t(0.22) });
+    caja(dc, rect(rn.left + px(1.0), rn.top + px(1.0), rn.right - px(1.0), rn.bottom - px(1.0)), px(5.0), c.superficie);
+    if enfocado {
+        campo(dc, e, &fs.txt, rect(rn.left + px(4.0), rn.top, rn.right - px(4.0), rn.bottom), c.tinta, c.acento);
+    } else {
+        let (txt, al) = if e.nombre.is_empty() { (crate::i18n::tr(if s.guardar { "Escribe un nombre…" } else { "Elige un archivo…" }).to_string(), 0.4) } else { (e.nombre.clone(), 0.95) };
+        render::draw_text(dc, f, &txt, rect(rn.left + px(10.0), rn.top, rn.right - px(8.0), rn.bottom), t(al), DWRITE_TEXT_ALIGNMENT_LEADING);
+    }
+    zonas.push((Zona::SelNombre, rn));
+    let sobre = |z: &Zona| e.hover.as_ref() == Some(z);
+    caja(dc, ra, px(6.0), if sobre(&Zona::SelAceptar) { con_a(c.acento, 0.85) } else { c.acento });
+    render::draw_text(dc, f, crate::i18n::tr(if s.guardar { "Guardar" } else { "Abrir" }), ra, if c.claro { rgba(1.0, 1.0, 1.0, 1.0) } else { rgba(0.05, 0.05, 0.05, 1.0) }, DWRITE_TEXT_ALIGNMENT_CENTER);
+    zonas.push((Zona::SelAceptar, ra));
+    caja(dc, rc, px(6.0), if sobre(&Zona::SelCancelar) { t(0.14) } else { t(0.08) });
+    render::draw_text(dc, f, crate::i18n::tr("Cancelar"), rc, t(0.9), DWRITE_TEXT_ALIGNMENT_CENTER);
+    zonas.push((Zona::SelCancelar, rc));
 }
 
 /// Dibuja el campo de texto con su seleccion y el cursor.

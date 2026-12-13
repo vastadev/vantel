@@ -195,13 +195,18 @@ fn abrir(i: usize, ubicacion: bool) {
         cerrar();
         return;
     }
+    if crate::menu_inicio::es_suite(&e.ruta) {
+        cerrar();
+        crate::menu_inicio::abrir_suite(&e.ruta);
+        return;
+    }
     if !ubicacion && e.clase != Clase::Web {
         crate::menu_inicio::registrar_uso(&e.ruta);
     }
     let explorador = crate::con_app(|a| a.cfg.inicio.explorador.clone()).unwrap_or_default();
     cerrar();
     if ubicacion && matches!(e.clase, Clase::Archivo | Clase::Carpeta) {
-        crate::abrir("explorer.exe", &format!("/select,\"{}\"", e.ruta));
+        crate::abrir_ubicacion(&e.ruta);
     } else {
         crate::inicio::abrir(&e.ruta, &explorador);
     }
@@ -268,7 +273,7 @@ fn dibujar(app: &mut crate::App, b: &mut Buscador) {
     ICONOS.with(|c| {
         let mut c = c.borrow_mut();
         for e in &b.lista[b.desde.min(hasta)..hasta] {
-            if matches!(e.clase, Clase::Calculo | Clase::Web) || e.ruta.starts_with("ms-settings:") || c.contains_key(&e.ruta) {
+            if matches!(e.clase, Clase::Calculo | Clase::Web) || e.ruta.starts_with("ms-settings:") || crate::menu_inicio::es_suite(&e.ruta) || c.contains_key(&e.ruta) {
                 continue;
             }
             match crate::menu_inicio::precarga::tomar(&e.ruta) {
@@ -337,7 +342,9 @@ fn dibujar(app: &mut crate::App, b: &mut Buscador) {
                 let sobre = if i == b.sel { crate::tema::sobre_acento() } else { tinta };
                 let ts = |a: f32| D2D1_COLOR_F { a, ..sobre };
                 let iq = rect(px(22.0), y + (px(FILA) - px(ICONO)) / 2.0, px(22.0) + px(ICONO), y + (px(FILA) + px(ICONO)) / 2.0);
+                let suite_ok = crate::menu_inicio::es_suite(&e.ruta) && crate::menu_inicio::dibujar_icono_suite(&dc, &e.ruta, iq);
                 match iconos.get(&e.ruta).cloned().flatten() {
+                    _ if suite_ok => {}
                     Some(bm) => dc.DrawBitmap(&bm, Some(&iq), p, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None),
                     None => {
                         if let Ok(br) = render::pincel(&dc, &ts(0.16 * p)) {

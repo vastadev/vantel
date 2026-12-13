@@ -96,6 +96,8 @@ pub struct Estado {
     pub pagina: usize,
     /// Fuentes encontradas en el equipo (en la ultima revision).
     pub halladas: Vec<Fuente>,
+    /// Ignorados que tienen version nueva (para mostrarlos con nombre en el Actualizador).
+    pub ocultos: Vec<Paquete>,
     /// Cantidad que ya se aviso, para no repetir el mismo aviso.
     avisado: usize,
 }
@@ -134,7 +136,14 @@ pub fn configurar(c: &Cfg, activo: bool) {
     }
     // Lo recien ignorado sale de la lista al momento.
     cambiar(|e| {
-        e.lista.retain(|p| !c.ignorados.contains(&p.clave()));
+        // Lo recien ignorado pasa a ocultos; lo que se dejo de ignorar vuelve a la lista.
+        let (ign, resto): (Vec<Paquete>, Vec<Paquete>) = std::mem::take(&mut e.lista).into_iter().partition(|p| c.ignorados.contains(&p.clave()));
+        e.lista = resto;
+        e.ocultos.extend(ign);
+        let (volver, quedan): (Vec<Paquete>, Vec<Paquete>) = std::mem::take(&mut e.ocultos).into_iter().partition(|p| !c.ignorados.contains(&p.clave()));
+        e.ocultos = quedan;
+        e.lista.extend(volver);
+        e.lista.sort_by_key(|p| p.nombre.to_lowercase());
         let claves: HashSet<String> = e.lista.iter().map(|p| p.clave()).collect();
         e.elegidos.retain(|k| claves.contains(k));
     });
@@ -147,7 +156,9 @@ pub fn configurar(c: &Cfg, activo: bool) {
                     && c.cada_horas > 0
                     && e.ultima.map(|u| ahora().saturating_sub(u) >= c.cada_horas as u64 * 3600).unwrap_or(true)
             });
-            if activo && toca {
+            // El Actualizador (otro proceso) instalo algo: se revisa de nuevo para quedar al dia.
+            let marcado = leer(|e| !e.revisando && !e.instalando && marca().is_some_and(|m| e.ultima.is_none_or(|u| m > u)));
+            if activo && (toca || marcado) {
                 revisar();
             }
             std::thread::sleep(Duration::from_secs(30));
@@ -178,17 +189,19 @@ fn revisar() {
             Err(err) => crate::config::log(&format!("Paquetes: {} no respondio: {err}", f.nombre())),
         }
     }
-    lista.retain(|p| !c.ignorados.contains(&p.clave()));
+    let (ocultos, mut lista): (Vec<Paquete>, Vec<Paquete>) = lista.into_iter().partition(|p| c.ignorados.contains(&p.clave()));
     lista.sort_by_key(|p| p.nombre.to_lowercase());
     let n = lista.len();
     let avisar = cambiar(|e| {
         let antes: HashSet<String> = e.lista.iter().map(|p| p.clave()).collect();
         // Lo nuevo entra elegido; lo que ya estaba conserva lo que eligio el usuario.
-        let elegidos: HashSet<String> = lista.iter().map(|p| p.clave()).filter(|k| !antes.contains(k) || e.elegidos.contains(k)).collect();
+        // Las de version desconocida entran sin elegir (pueden ser avisos falsos), salvo que se pida.
+        let elegidos: HashSet<String> = lista.iter().filter(|p| if antes.contains(&p.clave()) { e.elegidos.contains(&p.clave()) } else { c.desconocidos || !version_desconocida(&p.actual) }).map(|p| p.clave()).collect();
         e.elegidos = elegidos;
         e.resultados.retain(|_, r| matches!(r, Resultado::Fallo(_)));
         e.lista = lista;
         e.halladas = halladas;
+        e.ocultos = ocultos;
         e.revisando = false;
         e.ultima = Some(ahora());
         e.pagina = 0;
@@ -201,8 +214,12 @@ fn revisar() {
         crate::notificaciones::notificar_propio(crate::i18n::tr("Actualizaciones de programas"), &cuerpo);
     }
     if c.auto && n > 0 {
-        let todas = leer(|e| e.lista.iter().map(|p| p.clave()).collect());
-        actualizar(todas);
+        // Las de version desconocida nunca se actualizan solas (sin opcion): seguirian "desconocidas"
+        // despues de actualizar y se reinstalarian en cada revision.
+        let todas: Vec<String> = leer(|e| e.lista.iter().filter(|p| c.desconocidos || !version_desconocida(&p.actual)).map(|p| p.clave()).collect());
+        if !todas.is_empty() {
+            actualizar(todas);
+        }
     }
 }
 
@@ -242,10 +259,24 @@ pub fn actualizar(claves: Vec<String>) {
             });
         }
         cambiar(|e| e.instalando = false);
+        marcar();
         let cuerpo = if mal == 0 { crate::i18n::fmt("{} programas actualizados.", &[&ok]) } else { crate::i18n::fmt("{} actualizados, {} con error.", &[&ok, &mal]) };
         crate::notificaciones::notificar_propio(crate::i18n::tr("Actualizaciones de programas"), &cuerpo);
         revisar();
     });
+}
+
+fn ruta_marca() -> std::path::PathBuf {
+    crate::config::carpeta().join("paquetes.cambio")
+}
+
+/// Deja la marca de "se instalo algo" (segundos Unix), para que la barra vuelva a revisar.
+fn marcar() {
+    let _ = std::fs::write(ruta_marca(), ahora().to_string());
+}
+
+fn marca() -> Option<u64> {
+    std::fs::read_to_string(ruta_marca()).ok()?.trim().parse().ok()
 }
 
 pub fn actualizar_elegidos() {
@@ -336,10 +367,10 @@ fn existe(f: Fuente) -> bool {
 fn buscar(f: Fuente, c: &Cfg) -> Result<Vec<Paquete>, String> {
     match f {
         Fuente::Winget => {
-            let mut args = vec!["upgrade", "--accept-source-agreements", "--disable-interactivity"];
-            if c.desconocidos {
-                args.push("--include-unknown");
-            }
+            // Siempre con versiones desconocidas (como UniGetUI): esas se listan, pero no entran
+            // elegidas ni se actualizan solas salvo que el usuario lo pida en Ajustes.
+            let _ = c;
+            let args = ["upgrade", "--include-unknown", "--accept-source-agreements", "--disable-interactivity"];
             let (_, salida) = correr("winget", &args, LIMITE_REVISAR)?;
             Ok(leer_winget(&salida))
         }

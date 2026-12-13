@@ -34,12 +34,15 @@ pub enum Pedido {
     Sistema { clave: String, ruta: PathBuf },
     /// Miniatura del tamano dado.
     Mini { clave: String, ruta: PathBuf, tam: i32 },
+    /// Icono del tipo de archivo (el del programa que lo abre: Excel, Word, WinRAR...). Uno por
+    /// extension y tamano; `ruta` es un archivo cualquiera de ese tipo.
+    Tipo { clave: String, ruta: PathBuf, ext: String, tam: i32 },
 }
 
 impl Pedido {
     fn clave(&self) -> &str {
         match self {
-            Pedido::Sistema { clave, .. } | Pedido::Mini { clave, .. } => clave,
+            Pedido::Sistema { clave, .. } | Pedido::Mini { clave, .. } | Pedido::Tipo { clave, .. } => clave,
         }
     }
 }
@@ -111,6 +114,7 @@ fn trabajar() {
         let r = match &p {
             Pedido::Sistema { ruta, .. } => icono_sistema(&f, ruta),
             Pedido::Mini { ruta, tam, .. } => miniatura(&f, ruta, *tam),
+            Pedido::Tipo { ruta, ext, tam, .. } => icono_tipo(&f, ruta, ext, *tam),
         };
         // Aunque falle se avisa (con 0x0), para no volver a pedirlo.
         let (w, h, px, util) = r.unwrap_or((0, 0, Vec::new(), rect(0.0, 0.0, 0.0, 0.0)));
@@ -196,6 +200,30 @@ pub fn icono_app(ruta: &str, tam: i32) -> Option<(u32, u32, Vec<u8>)> {
     }
 }
 
+/// Icono del programa que abre ese tipo de archivo. None si ningun programa lo abre (Windows
+/// daria una hoja en blanco: queda mejor el dibujo de Vantel).
+fn icono_tipo(f: &IWICImagingFactory, ruta: &Path, ext: &str, tam: i32) -> Option<(u32, u32, Vec<u8>, D2D_RECT_F)> {
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::Graphics::Gdi::{DeleteObject, HPALETTE};
+    use windows::Win32::System::Com::IBindCtx;
+    use windows::Win32::UI::Shell::{AssocQueryStringW, IShellItemImageFactory, SHCreateItemFromParsingName, ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_DEFAULTICON, ASSOCSTR_EXECUTABLE, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY};
+    unsafe {
+        let e = HSTRING::from(format!(".{ext}"));
+        let asociado = |que| {
+            let mut n = 0u32;
+            AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN, que, &e, None, windows::core::PWSTR::null(), &mut n).is_ok() && n > 1
+        };
+        if !asociado(ASSOCSTR_DEFAULTICON) && !asociado(ASSOCSTR_EXECUTABLE) {
+            return None;
+        }
+        let fac: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(ruta.as_os_str()), None::<&IBindCtx>).ok()?;
+        let hbm = fac.GetImage(SIZE { cx: tam, cy: tam }, SIIGBF(SIIGBF_ICONONLY.0 | SIIGBF_BIGGERSIZEOK.0)).ok()?;
+        let b = f.CreateBitmapFromHBITMAP(hbm, HPALETTE::default(), WICBitmapUsePremultipliedAlpha).ok();
+        let _ = DeleteObject(hbm);
+        pixeles(f, &b?.cast().ok()?)
+    }
+}
+
 fn miniatura(f: &IWICImagingFactory, ruta: &Path, tam: i32) -> Option<(u32, u32, Vec<u8>, D2D_RECT_F)> {
     use windows::Win32::Foundation::SIZE;
     use windows::Win32::Graphics::Gdi::{DeleteObject, HPALETTE};
@@ -214,9 +242,28 @@ fn miniatura(f: &IWICImagingFactory, ruta: &Path, tam: i32) -> Option<(u32, u32,
 // Que icono lleva cada cosa
 // ---------------------------------------------------------------------------------------------
 
-/// ¿El archivo tiene icono propio que hay que pedirle a Windows?
-pub fn usa_icono_sistema(it: &Item) -> bool {
+/// ¿El archivo tiene icono propio (distinto en cada archivo) que hay que pedirle a Windows?
+fn icono_propio(it: &Item) -> bool {
     !it.dir && matches!(it.ext.as_str(), "exe" | "lnk" | "ico" | "url" | "appref-ms" | "msc" | "cpl" | "scr")
+}
+
+/// ¿Se le pide a Windows el icono (el propio del archivo, o el de su tipo)?
+pub fn usa_icono_sistema(it: &Item) -> bool {
+    !it.dir && (icono_propio(it) || !it.ext.is_empty())
+}
+
+/// Clave y pedido del icono de Windows de un archivo. Los de tipo se piden una vez por
+/// extension y tamano (`tam` en pixeles reales: 64, 128 o 256).
+pub fn pedido_sistema(it: &Item, tam: i32) -> (String, Pedido) {
+    if icono_propio(it) {
+        let clave = format!("s:{}", it.ruta.display());
+        (clave.clone(), Pedido::Sistema { clave, ruta: it.ruta.clone() })
+    } else {
+        // Los iconos de Windows tienen dibujos distintos para chico: el de 32 se ve mejor en la lista.
+        let tam = if tam <= 64 { 32 } else { tam };
+        let clave = format!("t{tam}:{}", it.ext);
+        (clave.clone(), Pedido::Tipo { clave, ruta: it.ruta.clone(), ext: it.ext.clone(), tam })
+    }
 }
 
 /// ¿Vale la pena pedir una miniatura (en la vista de iconos y en el panel de detalles)?

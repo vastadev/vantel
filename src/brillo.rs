@@ -133,3 +133,97 @@ impl Monitor {
         100.0 * (self.valor.saturating_sub(self.min)) as f32 / (self.max - self.min).max(1) as f32
     }
 }
+
+/// Brillo de la pantalla del portatil (0 a 100), leido por WMI en un hilo propio cada 400 ms.
+/// -1 = no hay (equipo de escritorio, o WMI no responde). Sirve para mostrar en el notch cuando
+/// se cambia con las teclas del equipo.
+static INTERNO: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+static VIGILANDO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn interno() -> Option<u32> {
+    let v = INTERNO.load(std::sync::atomic::Ordering::Relaxed);
+    (v >= 0).then_some(v as u32)
+}
+
+/// Arranca la vigilancia (una vez). Si el equipo no tiene pantalla interna, el hilo termina solo.
+pub fn vigilar_interno() {
+    if VIGILANDO.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(|| unsafe {
+        use windows::core::{BSTR, VARIANT};
+        use windows::Win32::System::Com::*;
+        use windows::Win32::System::Wmi::*;
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Ok(loc) = CoCreateInstance::<_, IWbemLocator>(&WbemLocator, None, CLSCTX_INPROC_SERVER) else { return };
+        let Ok(svc) = loc.ConnectServer(&BSTR::from("ROOT\\WMI"), &BSTR::new(), &BSTR::new(), &BSTR::new(), 0, &BSTR::new(), None) else { return };
+        let _ = CoSetProxyBlanket(&svc, 10, 0, None, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, None, EOAC_NONE);
+        let mut fallos = 0;
+        loop {
+            let leido = (|| {
+                let e = svc.ExecQuery(&BSTR::from("WQL"), &BSTR::from("SELECT CurrentBrightness FROM WmiMonitorBrightness"), WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, None).ok()?;
+                let mut obj = [None];
+                let mut n = 0u32;
+                let _ = e.Next(WBEM_INFINITE, &mut obj, &mut n);
+                let o = obj[0].take()?;
+                let mut v = VARIANT::default();
+                o.Get(windows::core::w!("CurrentBrightness"), 0, &mut v, None, None).ok()?;
+                windows::Win32::System::Variant::VariantToUInt32(&v).ok()
+            })();
+            match leido {
+                Some(v) => {
+                    fallos = 0;
+                    INTERNO.store(v.min(100) as i32, std::sync::atomic::Ordering::Relaxed);
+                }
+                None => {
+                    fallos += 1;
+                    // Sin pantalla interna (o sin permiso): se deja de preguntar.
+                    if fallos > 3 {
+                        INTERNO.store(-1, std::sync::atomic::Ordering::Relaxed);
+                        return;
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(400));
+        }
+    });
+}
+
+/// Fija el brillo de la pantalla del portatil por WMI (0 a 100).
+pub fn fijar_interno(v: u32) {
+    INTERNO.store(v.min(100) as i32, std::sync::atomic::Ordering::Relaxed);
+    std::thread::spawn(move || unsafe {
+        use windows::core::{BSTR, VARIANT};
+        use windows::Win32::System::Com::*;
+        use windows::Win32::System::Wmi::*;
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Ok(loc) = CoCreateInstance::<_, IWbemLocator>(&WbemLocator, None, CLSCTX_INPROC_SERVER) else { return };
+        let Ok(svc) = loc.ConnectServer(&BSTR::from("ROOT\\WMI"), &BSTR::new(), &BSTR::new(), &BSTR::new(), 0, &BSTR::new(), None) else { return };
+        let _ = CoSetProxyBlanket(&svc, 10, 0, None, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, None, EOAC_NONE);
+        let Ok(e) = svc.ExecQuery(&BSTR::from("WQL"), &BSTR::from("SELECT * FROM WmiMonitorBrightnessMethods"), WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, None) else { return };
+        let mut obj = [None];
+        let mut n = 0u32;
+        let _ = e.Next(WBEM_INFINITE, &mut obj, &mut n);
+        let Some(o) = obj[0].take() else { return };
+        // Ruta del objeto y la clase del metodo, para pasarle Timeout y Brightness.
+        let mut ruta = VARIANT::default();
+        if o.Get(windows::core::w!("__PATH"), 0, &mut ruta, None, None).is_err() {
+            return;
+        }
+        let Ok(ruta) = BSTR::try_from(&ruta) else { return };
+        let mut clase = None;
+        if svc.GetObject(&BSTR::from("WmiMonitorBrightnessMethods"), WBEM_GENERIC_FLAG_TYPE(0), None, Some(&mut clase), None).is_err() {
+            return;
+        }
+        let Some(clase) = clase else { return };
+        let mut entrada = None;
+        if clase.GetMethod(windows::core::w!("WmiSetBrightness"), 0, &mut entrada, std::ptr::null_mut()).is_err() {
+            return;
+        }
+        let Some(entrada) = entrada else { return };
+        let Ok(args) = entrada.SpawnInstance(0) else { return };
+        let _ = args.Put(windows::core::w!("Timeout"), 0, &VARIANT::from(0u32), 0);
+        let _ = args.Put(windows::core::w!("Brightness"), 0, &VARIANT::from(v.min(100) as u8), 0);
+        let _ = svc.ExecMethod(&ruta, &BSTR::from("WmiSetBrightness"), WBEM_GENERIC_FLAG_TYPE(0), None, &args, None, None);
+    });
+}

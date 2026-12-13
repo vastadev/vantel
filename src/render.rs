@@ -85,7 +85,7 @@ impl Surface {
         }
     }
 
-    fn bind(&self) -> Result<()> {
+    pub fn bind(&self) -> Result<()> {
         unsafe {
             let surf: IDXGISurface = self.swap.GetBuffer(0)?;
             let props = D2D1_BITMAP_PROPERTIES1 {
@@ -177,11 +177,67 @@ pub fn text_format(dw: &IDWriteFactory, font: &str, size: f32, bold: bool) -> Re
     Ok(f)
 }
 
+/// Inter (OFL) viaja dentro del exe: se ve igual en todos los equipos, sin instalar nada.
+pub const INTER: &[u8] = include_bytes!("../assets/fonts/InterVariable.ttf");
+
+thread_local! {
+    static COLECCION_INTER: std::cell::RefCell<Option<Option<IDWriteFontCollection>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Coleccion con Inter, creada una vez por hilo (None si DirectWrite no la acepta).
+pub fn coleccion_inter(dw: &IDWriteFactory) -> Option<IDWriteFontCollection> {
+    COLECCION_INTER.with(|c| {
+        c.borrow_mut()
+            .get_or_insert_with(|| unsafe {
+                let f5: IDWriteFactory5 = dw.cast().ok()?;
+                let loader = f5.CreateInMemoryFontFileLoader().ok()?;
+                f5.RegisterFontFileLoader(&loader).ok()?;
+                let file = loader.CreateInMemoryFontFileReference(&f5, INTER.as_ptr() as *const _, INTER.len() as u32, None).ok()?;
+                let b = f5.CreateFontSetBuilder().ok()?;
+                b.AddFontFile(&file).ok()?;
+                let set = b.CreateFontSet().ok()?;
+                f5.CreateFontCollectionFromFontSet(&set).ok()?.cast().ok()
+            })
+            .clone()
+    })
+}
+
+/// Formato con peso exacto (100–900), para la tipografia del notch.
+pub fn text_format_peso(dw: &IDWriteFactory, font: &str, size: f32, peso: i32) -> Result<IDWriteTextFormat> {
+    thread_local! {
+        static CACHE: std::cell::RefCell<std::collections::HashMap<(String, u32, i32), IDWriteTextFormat>> = Default::default();
+    }
+    let clave = (font.to_string(), (size * 100.0).round() as u32, peso);
+    if let Some(f) = CACHE.with(|c| c.borrow().get(&clave).cloned()) {
+        return Ok(f);
+    }
+    let f = text_format_peso_nuevo(dw, font, size, peso)?;
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() > 120 {
+            c.clear();
+        }
+        c.insert(clave, f.clone());
+    });
+    Ok(f)
+}
+
+fn text_format_peso_nuevo(dw: &IDWriteFactory, font: &str, size: f32, peso: i32) -> Result<IDWriteTextFormat> {
+    unsafe {
+        let col = if font == "Inter" { coleccion_inter(dw) } else { None };
+        let f = dw.CreateTextFormat(&HSTRING::from(font), col.as_ref(), DWRITE_FONT_WEIGHT(peso), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &HSTRING::from("es-cl"))?;
+        f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        Ok(f)
+    }
+}
+
 fn text_format_nuevo(dw: &IDWriteFactory, font: &str, size: f32, bold: bool) -> Result<IDWriteTextFormat> {
     unsafe {
+        let col = if font == "Inter" { coleccion_inter(dw) } else { None };
         let f = dw.CreateTextFormat(
             &HSTRING::from(font),
-            None,
+            col.as_ref(),
             if bold { DWRITE_FONT_WEIGHT_SEMI_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL },
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,

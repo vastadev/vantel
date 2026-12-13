@@ -59,7 +59,7 @@ pub fn ejecutar() {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(crate::i18n::tr("Comprimir"))
-            .with_icon(egui::IconData { rgba: include_bytes!("../assets/logo/logo_96.rgba").to_vec(), width: 96, height: 96 })
+            .with_icon(egui::IconData { rgba: include_bytes!("../assets/logo/apps/rgba/vantel-vantel-96.rgba").to_vec(), width: 96, height: 96 })
             .with_inner_size([520.0, 560.0])
             .with_min_inner_size([440.0, 420.0]),
         ..Default::default()
@@ -240,8 +240,8 @@ impl eframe::App for App {
                                 ui.label(RichText::new(crate::i18n::fmt("{} archivos · {} ({} % menos)", &[n, &datos::tamano(tam), &(ahorro.max(0.0).round() as i64)])).color(tenue()));
                                 ui.horizontal(|ui| {
                                     if ui.button(tr("Mostrar en la carpeta")).clicked() {
-                                        if let Ok(exe) = std::env::current_exe() {
-                                            let _ = std::process::Command::new(exe).arg("--explorador").arg(&self.dir).spawn();
+                                        if std::env::current_exe().is_ok() {
+                                            let _ = std::process::Command::new(crate::asociaciones::exe_para("--explorador")).arg("--explorador").arg(&self.dir).spawn();
                                         }
                                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                                     }

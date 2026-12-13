@@ -36,6 +36,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const COPIA_ABRIR: usize = 0x564E;
 
 const PESTANAS: f32 = 42.0;
+const MENU: f32 = 36.0;
 const BUSCADOR: f32 = 44.0;
 const ESTADO: f32 = 28.0;
 const BOTON_VENTANA: f32 = 46.0;
@@ -69,6 +70,20 @@ enum Zona {
     Texto,
     Codif,
     Fin,
+    Comandos,
+    /// Menu desplegable de la barra (0 Archivo, 1 Editar, 2 Ver, 3 Formato, 4 Insertar).
+    Menu(u8),
+    /// Boton de formato rapido: id de accion de `accion_menu`.
+    Formato(i32),
+    Ajustes,
+    /// Cambia entre vista con formato y texto/codigo.
+    Visual,
+    /// Celda del selector de tabla (filas, columnas), desde 1.
+    Celda(usize, usize),
+    /// Abre un menu visual (0 tabla, 1 estilo, 2 lista).
+    Desplegar(u8),
+    /// Opcion de un menu visual (menu, indice).
+    Opcion(u8, usize),
 }
 
 struct Doc {
@@ -79,6 +94,8 @@ struct Doc {
     numero: usize,
     scroll: f32,
     scroll_x: f32,
+    /// Resaltado elegido a mano: None = segun la extension.
+    lengua: Option<super::color::Lenguaje>,
 }
 
 impl Doc {
@@ -108,11 +125,19 @@ struct App {
     mayus: bool,
     zonas: Vec<(Zona, D2D_RECT_F)>,
     hover: Option<Zona>,
+    /// Globo con el nombre del boton bajo el mouse.
+    globo: crate::globo::Estado,
     cursor_vis: bool,
     seleccionando: bool,
     /// Ultimo clic (momento, posicion) para doble y triple clic.
     ultimo_clic: Option<(Instant, Pos, u8)>,
     aviso: Option<(String, Instant)>,
+    /// Vista con formato: el Markdown se ve como negrita, titulos... (sin las marcas).
+    visual: bool,
+    /// Lineas que son codigo (bloques ``` o detectado solo): (es la linea de marca, lenguaje).
+    mapa_codigo: Vec<Option<(bool, super::color::Lenguaje)>>,
+    /// Menu visual abierto bajo la barra: 0 tabla, 1 estilo, 2 lista.
+    popup: Option<u8>,
 }
 
 thread_local! {
@@ -194,7 +219,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
             lpfnWndProc: Some(wndproc),
             hInstance: hinst.into(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            hIcon: LoadIconW(hinst, PCWSTR(1 as *const u16)).unwrap_or_default(),
+            hIcon: LoadIconW(hinst, PCWSTR(3 as *const u16)).unwrap_or_default(),
             lpszClassName: CLASE,
             ..Default::default()
         };
@@ -223,9 +248,9 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         let mut docs = Vec::new();
         for p in &ses.pestanas {
             let mut d = match (&p.texto, &p.ruta) {
-                (Some(t), r) => Doc { texto: Texto::desde(t), ruta: r.as_ref().map(PathBuf::from), codif: p.codif, crlf: p.crlf, numero: p.numero, scroll: 0.0, scroll_x: 0.0 },
+                (Some(t), r) => Doc { texto: Texto::desde(t), ruta: r.as_ref().map(PathBuf::from), codif: p.codif, crlf: p.crlf, numero: p.numero, scroll: 0.0, scroll_x: 0.0, lengua: None },
                 (None, Some(r)) => match archivo::leer(std::path::Path::new(r)) {
-                    Ok(l) => Doc { texto: Texto::desde(&l.texto), ruta: Some(PathBuf::from(r)), codif: l.codif, crlf: l.fin == "\r\n", numero: 0, scroll: 0.0, scroll_x: 0.0 },
+                    Ok(l) => Doc { texto: Texto::desde(&l.texto), ruta: Some(PathBuf::from(r)), codif: l.codif, crlf: l.fin == "\r\n", numero: 0, scroll: 0.0, scroll_x: 0.0, lengua: None },
                     Err(_) => continue,
                 },
                 _ => continue,
@@ -261,6 +286,10 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
                 seleccionando: false,
                 ultimo_clic: None,
                 aviso: None,
+                globo: Default::default(),
+                visual: true,
+                popup: None,
+                mapa_codigo: Vec::new(),
             })
         });
         match ruta {
@@ -325,7 +354,7 @@ fn titulo() {
 fn nueva() {
     con(|a| {
         let n = a.siguiente_numero();
-        a.docs.push(Doc { texto: Texto::default(), ruta: None, codif: Codif::Utf8, crlf: true, numero: n, scroll: 0.0, scroll_x: 0.0 });
+        a.docs.push(Doc { texto: Texto::default(), ruta: None, codif: Codif::Utf8, crlf: true, numero: n, scroll: 0.0, scroll_x: 0.0, lengua: None });
         a.activa = a.docs.len() - 1;
         a.foco = Foco::Texto;
     });
@@ -342,7 +371,7 @@ fn abrir(ruta: PathBuf) {
         match archivo::leer(&ruta) {
             Ok(l) => {
                 con(|a| {
-                    let d = Doc { texto: Texto::desde(&l.texto), ruta: Some(ruta.clone()), codif: l.codif, crlf: l.fin == "\r\n", numero: 0, scroll: 0.0, scroll_x: 0.0 };
+                    let d = Doc { texto: Texto::desde(&l.texto), ruta: Some(ruta.clone()), codif: l.codif, crlf: l.fin == "\r\n", numero: 0, scroll: 0.0, scroll_x: 0.0, lengua: None };
                     // Si la unica pestana es una nota vacia sin nombre, se reemplaza.
                     if a.docs.len() == 1 && a.docs[0].ruta.is_none() && !a.docs[0].texto.modificado() && a.docs[0].texto.letras() == 0 {
                         a.docs[0] = d;
@@ -362,12 +391,20 @@ fn abrir(ruta: PathBuf) {
     pintar();
 }
 
+fn dialogo_vantel(h: HWND, guardar: bool, sugerido: Option<String>) -> Option<Option<PathBuf>> {
+    let carpeta = con(|a| a.d().ruta.as_ref().and_then(|r| r.parent().map(|p| p.to_path_buf()))).flatten();
+    crate::explorador::elegir(h, guardar, carpeta, sugerido)
+}
+
 fn dialogo(guardar: bool, sugerido: Option<String>) -> Option<PathBuf> {
     use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{FileOpenDialog, FileSaveDialog, IFileDialog, IFileOpenDialog, IFileSaveDialog, SIGDN_FILESYSPATH};
     use windows::core::Interface;
     let h = con(|a| a.hwnd).unwrap_or_default();
+    if let Some(r) = dialogo_vantel(h, guardar, sugerido.clone()) {
+        return r;
+    }
     unsafe {
         let d: IFileDialog = if guardar {
             let s: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -395,7 +432,16 @@ fn dialogo(guardar: bool, sugerido: Option<String>) -> Option<PathBuf> {
 
 /// Guarda la pestana `i`. Devuelve false si el usuario cancelo o fallo.
 fn guardar(i: usize, como: bool) -> bool {
+    guardar_ext(i, como, None)
+}
+
+/// Como `guardar`, pero sugiriendo otra extension (p. ej. "md" para Markdown).
+fn guardar_ext(i: usize, como: bool, ext: Option<&str>) -> bool {
     let (ruta, sugerido) = con(|a| (a.docs[i].ruta.clone(), a.docs[i].nombre())).unwrap_or((None, String::new()));
+    let sugerido = match ext {
+        Some(e) => format!("{}.{e}", std::path::Path::new(&sugerido).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or(sugerido.clone())),
+        None => sugerido,
+    };
     let ruta = match ruta {
         Some(r) if !como => r,
         _ => {
@@ -457,7 +503,12 @@ fn cerrar_pestana(i: usize) -> bool {
     })
     .unwrap_or(0);
     if quedan == 0 {
+        // Era la ultima pestana: se cierra Notas (queda una vacia solo para no dibujar sin documento).
         nueva();
+        unsafe {
+            let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+        return true;
     }
     titulo();
     pintar();
@@ -479,7 +530,7 @@ fn tam(h: HWND) -> (f32, f32) {
 /// Zona del texto (sin el margen de numeros).
 fn area(a: &App) -> D2D_RECT_F {
     let (w, h) = tam(a.hwnd);
-    let top = a.px(PESTANAS) + if a.buscador.is_some() { a.px(BUSCADOR) } else { 0.0 };
+    let top = a.px(PESTANAS) + a.px(MENU) + if a.buscador.is_some() { a.px(BUSCADOR) } else { 0.0 };
     rect(margen_numeros(a), top, w, h - a.px(ESTADO))
 }
 
@@ -503,15 +554,166 @@ fn char_desde_utf16(s: &str, u: u32) -> usize {
     s.chars().count()
 }
 
-fn layout(a: &App, f: &IDWriteTextFormat, s: &str) -> Option<IDWriteTextLayout> {
+/// Lenguaje con que se colorea la pestana activa.
+fn lengua(d: &Doc) -> super::color::Lenguaje {
+    d.lengua.unwrap_or_else(|| super::color::por_extension(&d.ruta.as_ref().and_then(|r| r.extension()).map(|e| e.to_string_lossy().to_string()).unwrap_or_default()))
+}
+
+/// Si la linea `l` es codigo: (es la linea de marca ``` o el nombre del lenguaje, lenguaje).
+fn codigo_en(a: &App, l: usize) -> Option<(bool, super::color::Lenguaje)> {
+    a.mapa_codigo.get(l).copied().flatten()
+}
+
+const NOMBRES_LENGUAJE: &[&str] = &["html", "css", "js", "javascript", "ts", "typescript", "rust", "python", "py", "sql", "json", "bash", "sh", "shell", "powershell", "ps1", "c", "cpp", "c++", "c#", "csharp", "java", "go", "php", "xml", "yaml", "yml", "toml", "kotlin", "swift", "ruby"];
+
+fn parece_html(s: &str) -> bool {
+    let s = s.trim();
+    s.starts_with('<') && s.contains('>')
+}
+
+/// La linea tiene cara de codigo (para colorear sin que haga falta escribir ```).
+fn parece_codigo(s: &str) -> bool {
+    let s = s.trim();
+    if s.is_empty() {
+        return false;
+    }
+    const INICIOS: &[&str] = &["fn ", "pub fn ", "let ", "const ", "var ", "function ", "import ", "from ", "def ", "class ", "return ", "#include", "public ", "private ", "if (", "for (", "while (", "}", "{", "@media", "SELECT ", "select ", "use ", "impl ", "struct ", "async ", "await ", "export ", "$", "<?php", "package "];
+    parece_html(s) || s.ends_with(';') || s.ends_with('{') || s.ends_with('}') || s.ends_with("*/") || s.starts_with("//") || INICIOS.iter().any(|p| s.starts_with(p)) || s.contains(" => ") || s.contains("();") || s.contains(" = function")
+}
+
+/// Marca que lineas son codigo: bloques ``` y grupos de lineas con cara de codigo.
+fn calcular_mapa_codigo(lineas: &[String]) -> Vec<Option<(bool, super::color::Lenguaje)>> {
+    use super::color::{por_nombre, Lenguaje};
+    let n = lineas.len();
+    let mut m: Vec<Option<(bool, Lenguaje)>> = vec![None; n];
+    // 1) Bloques ```lenguaje.
+    let mut abierto: Option<Lenguaje> = None;
+    let mut en_bloque = vec![false; n];
+    for (i, s) in lineas.iter().enumerate() {
+        let s = s.trim_start();
+        if s.starts_with("```") {
+            let lg = abierto.unwrap_or_else(|| por_nombre(&s[3..]));
+            m[i] = Some((true, lg));
+            en_bloque[i] = true;
+            abierto = if abierto.is_some() { None } else { Some(lg) };
+        } else if let Some(lg) = abierto {
+            m[i] = Some((false, lg));
+            en_bloque[i] = true;
+        }
+    }
+    // 2) Grupos de lineas seguidas (sin lineas vacias) fuera de bloques y tablas.
+    let mut i = 0;
+    while i < n {
+        if en_bloque[i] || lineas[i].trim().is_empty() || super::md::es_tabla(&lineas[i]) {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j + 1 < n && !en_bloque[j + 1] && !lineas[j + 1].trim().is_empty() && !super::md::es_tabla(&lineas[j + 1]) && !NOMBRES_LENGUAJE.contains(&lineas[j + 1].trim().to_lowercase().as_str()) {
+            j += 1;
+        }
+        // Un nombre de lenguaje solo en su linea ("html") y codigo debajo: es su etiqueta.
+        let etiqueta = NOMBRES_LENGUAJE.contains(&lineas[i].trim().to_lowercase().as_str()) && i < j;
+        let desde = if etiqueta { i + 1 } else { i };
+        let grupo = &lineas[desde..=j];
+        let codigo = grupo.iter().filter(|s| parece_codigo(s)).count();
+        let html = grupo.iter().filter(|s| parece_html(s)).count();
+        if codigo > 0 && codigo * 2 >= grupo.len() {
+            let lg = if etiqueta {
+                por_nombre(lineas[i].trim())
+            } else if html * 2 >= codigo {
+                super::color::por_extension("html")
+            } else {
+                por_nombre("")
+            };
+            if etiqueta {
+                m[i] = Some((true, lg));
+            }
+            for k in desde..=j {
+                m[k] = Some((false, lg));
+            }
+        }
+        i = j + 1;
+    }
+    // Una linea en blanco entre dos lineas de codigo del mismo lenguaje tambien es codigo
+    // (asi un bloque de HTML con espacios queda con un solo fondo).
+    for k in 1..n.saturating_sub(1) {
+        if m[k].is_none() && lineas[k].trim().is_empty() {
+            if let (Some((_, a)), Some((_, b))) = (m[k - 1], m[k + 1]) {
+                if a == b {
+                    m[k] = Some((false, a));
+                }
+            }
+        }
+    }
+    m
+}
+
+/// La vista con formato esta activa en esta pestana (texto o Markdown).
+fn vista_formato(a: &App) -> bool {
+    a.visual && matches!(lengua(a.d()), super::color::Lenguaje::Plano | super::color::Lenguaje::Markdown)
+}
+
+/// La linea `l` se dibuja con formato (vista visual, texto o Markdown, y sin el cursor encima).
+fn con_formato(a: &App, l: usize) -> bool {
+    let d = a.d();
+    a.visual && matches!(lengua(d), super::color::Lenguaje::Plano | super::color::Lenguaje::Markdown) && codigo_en(a, l).is_none()
+}
+
+fn layout(a: &App, f: &IDWriteTextFormat, s: &str, l: usize) -> Option<IDWriteTextLayout> {
     let w: Vec<u16> = s.encode_utf16().collect();
     unsafe {
-        let l = a.gpu.dwrite.CreateTextLayout(&w, f, 100_000.0, a.alto_linea()).ok()?;
-        let _ = l.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-        let _ = l.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        let _ = l.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-        let _ = l.SetIncrementalTabStop(a.tam_letra() * 0.6 * a.cfg.notas.tab.clamp(1, 16) as f32);
-        Some(l)
+        let lay = a.gpu.dwrite.CreateTextLayout(&w, f, 100_000.0, a.alto_linea()).ok()?;
+        let _ = lay.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        let _ = lay.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        let _ = lay.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        let _ = lay.SetIncrementalTabStop(a.tam_letra() * 0.6 * a.cfg.notas.tab.clamp(1, 16) as f32);
+        if con_formato(a, l) {
+            use super::md::Md;
+            let todo = DWRITE_TEXT_RANGE { startPosition: 0, length: w.len() as u32 };
+            // Las tablas siguen en letra de ancho fijo: asi sus columnas quedan alineadas.
+            let tabla = super::md::es_tabla(s);
+            if !tabla {
+                let _ = lay.SetFontFamilyName(w!("Segoe UI Variable Text"), todo);
+            }
+            if tabla && a.d().texto.lineas.get(l + 1).is_some_and(|x| super::md::es_separador(x)) {
+                let _ = lay.SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, todo);
+            }
+            for (c0, c1, m) in super::md::tramos(s) {
+                let u0 = utf16_hasta(s, c0);
+                let r = DWRITE_TEXT_RANGE { startPosition: u0, length: utf16_hasta(s, c1).saturating_sub(u0) };
+                match m {
+                    Md::Oculto => {
+                        let _ = lay.SetFontSize(0.01, r);
+                    }
+                    Md::Negrita => {
+                        let _ = lay.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, r);
+                    }
+                    Md::Cursiva => {
+                        let _ = lay.SetFontStyle(DWRITE_FONT_STYLE_ITALIC, r);
+                    }
+                    Md::Tachado => {
+                        let _ = lay.SetStrikethrough(true, r);
+                    }
+                    Md::Subrayado | Md::Enlace => {
+                        let _ = lay.SetUnderline(true, r);
+                    }
+                    Md::Codigo => {
+                        let _ = lay.SetFontFamilyName(&HSTRING::from(a.fuente()), r);
+                    }
+                    Md::Titulo(n) => {
+                        let _ = lay.SetFontWeight(if n <= 2 { DWRITE_FONT_WEIGHT_BOLD } else { DWRITE_FONT_WEIGHT_SEMI_BOLD }, r);
+                        let _ = lay.SetFontSize(a.tam_letra() * [1.45, 1.25, 1.1, 1.0, 1.0, 1.0][(n as usize - 1).min(5)], r);
+                    }
+                    Md::Casilla(_) => {
+                        // La marca "- [ ] " se reemplaza por una casilla dibujada del mismo ancho.
+                        let _ = lay.SetFontFamilyName(&HSTRING::from(a.fuente()), r);
+                    }
+                    Md::Destacado | Md::Vineta | Md::Numero => {}
+                }
+            }
+        }
+        Some(lay)
     }
 }
 
@@ -520,7 +722,7 @@ fn x_de(a: &App, f: &IDWriteTextFormat, linea: &str, c: usize) -> f32 {
     if c == 0 {
         return 0.0;
     }
-    let Some(l) = layout(a, f, linea) else { return 0.0 };
+    let Some(l) = layout(a, f, linea, a.d().texto.cursor.l) else { return 0.0 };
     let (mut x, mut y) = (0.0f32, 0.0f32);
     let mut m = DWRITE_HIT_TEST_METRICS::default();
     unsafe {
@@ -537,7 +739,7 @@ fn pos_en(a: &App, x: f32, y: f32) -> Pos {
     let l = (((y - ar.top + d.scroll) / alto).floor().max(0.0) as usize).min(d.texto.lineas.len() - 1);
     let linea = &d.texto.lineas[l];
     let Some(f) = a.formato() else { return Pos::new(l, 0) };
-    let Some(lay) = layout(a, &f, linea) else { return Pos::new(l, 0) };
+    let Some(lay) = layout(a, &f, linea, l) else { return Pos::new(l, 0) };
     let mut trailing = BOOL(0);
     let mut dentro = BOOL(0);
     let mut m = DWRITE_HIT_TEST_METRICS::default();
@@ -622,6 +824,7 @@ fn pintar() {
 }
 
 fn dibujar(a: &mut App) {
+    a.mapa_codigo = if vista_formato(a) { calcular_mapa_codigo(&a.d().texto.lineas) } else { Vec::new() };
     let (wf, hf) = tam(a.hwnd);
     if a.surface.is_none() {
         a.surface = Surface::new(&a.gpu, a.hwnd, wf as u32, hf as u32).ok();
@@ -635,7 +838,7 @@ fn dibujar(a: &mut App) {
     };
     let tm = crate::tema::por_id(&a.cfg.barra.estilo);
     let claro = tm.claro;
-    let tinta = if claro { rgba(0.09, 0.10, 0.11, 1.0) } else { rgba(0.94, 0.95, 0.96, 1.0) };
+    let tinta = if claro { rgba(0.07, 0.08, 0.09, 1.0) } else { rgba(0.93, 0.94, 0.96, 1.0) };
     let barra = if claro { rgba(0.95, 0.955, 0.96, 0.80) } else { rgba(0.10, 0.11, 0.115, 0.80) };
     let papel = if claro { rgba(1.0, 1.0, 1.0, 0.92) } else { rgba(0.13, 0.14, 0.145, 0.94) };
     let acento = tm.acento;
@@ -657,11 +860,15 @@ fn dibujar(a: &mut App) {
     limitar_scroll(a);
     unsafe {
         dc.BeginDraw();
+        // Letras mas firmes (mas contraste) que el gris suave de siempre: se lee como un editor.
+        if let Ok(p) = a.gpu.dwrite.CreateCustomRenderingParams(1.8, 1.6, 0.0, DWRITE_PIXEL_GEOMETRY_FLAT, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC) {
+            dc.SetTextRenderingParams(&p);
+        }
         dc.Clear(Some(&rgba(0.0, 0.0, 0.0, 0.0)));
 
         // ---- Pestanas ----
         let alto_p = px(PESTANAS);
-        caja(&dc, rect(0.0, 0.0, wf, alto_p), 0.0, barra);
+        caja(&dc, rect(0.0, 0.0, wf, alto_p), 0.0, D2D1_COLOR_F { a: 1.0, ..barra });
         let bw = px(BOTON_VENTANA);
         let fin_pest = wf - bw * 3.0 - px(48.0);
         let n = a.docs.len().max(1) as f32;
@@ -716,8 +923,121 @@ fn dibujar(a: &mut App) {
 
         // ---- Papel ----
         let ar = area(a);
-        let top_papel = alto_p;
-        caja(&dc, rect(0.0, top_papel, wf, hf - px(ESTADO)), 0.0, papel);
+        caja(&dc, rect(0.0, alto_p, wf, hf - px(ESTADO)), 0.0, papel);
+
+        // ---- Barra de menus y formato ----
+        let rm = rect(0.0, alto_p, wf, alto_p + px(MENU));
+        caja(&dc, rect(0.0, rm.bottom - px(1.0), wf, rm.bottom), 0.0, t(0.08));
+        {
+            let mut x = px(8.0);
+            let boton = |dc: &ID2D1DeviceContext, zonas: &mut Vec<(Zona, D2D_RECT_F)>, z: Zona, w: f32, x: f32| -> D2D_RECT_F {
+                let r = rect(x, rm.top + px(5.0), x + w, rm.bottom - px(5.0));
+                if hover.as_ref() == Some(&z) {
+                    caja(dc, r, px(6.0), t(0.08));
+                }
+                zonas.push((z, r));
+                r
+            };
+            for (k, nombre) in ["Archivo", "Editar", "Ver", "Formato", "Insertar"].iter().enumerate() {
+                let s = crate::i18n::tr(nombre);
+                let w = f_ui.as_ref().map(|f| render::medir(&a.gpu.dwrite, f, s)).unwrap_or(50.0) + px(20.0);
+                let r = boton(&dc, &mut zonas, Zona::Menu(k as u8), w, x);
+                if let Some(f) = f_ui.as_ref() {
+                    render::draw_text(&dc, f, s, r, t(0.85), DWRITE_TEXT_ALIGNMENT_CENTER);
+                }
+                x = r.right + px(2.0);
+            }
+            x += px(8.0);
+            caja(&dc, rect(x, rm.top + px(10.0), x + px(1.0), rm.bottom - px(10.0)), 0.0, t(0.12));
+            x += px(9.0);
+            let f_neg = render::text_format(&a.gpu.dwrite, &fuente_ui, px(13.0), true).ok();
+            let f_ico = render::text_format(&a.gpu.dwrite, SIMBOLOS, px(14.0), false).ok();
+            let f_chev = render::text_format(&a.gpu.dwrite, SIMBOLOS, px(9.0), false).ok();
+            // Lo que hay bajo el cursor: los botones se marcan solos (como en Pages o Notas de Apple).
+            let (estilos, nivel) = {
+                let tx = &a.d().texto;
+                let lin = &tx.lineas[tx.cursor.l];
+                (super::md::estilos_en(lin, tx.cursor.c), super::md::nivel(lin))
+            };
+            let activo = |m: super::md::Md| estilos.contains(&m);
+            if a.visual {
+                // Estilo de parrafo: muestra el actual y abre la lista con vista previa.
+                let nombre_est = match nivel {
+                    1 => crate::i18n::tr("Título"),
+                    2 => crate::i18n::tr("Subtítulo"),
+                    3 => crate::i18n::tr("Encabezado"),
+                    0 => crate::i18n::tr("Cuerpo"),
+                    _ => crate::i18n::tr("Sección"),
+                };
+                let w = px(118.0);
+                let r = boton(&dc, &mut zonas, Zona::Desplegar(1), w, x);
+                caja(&dc, r, px(6.0), if a.popup == Some(1) { t(0.12) } else { t(0.05) });
+                if let Some(f) = f_ui.as_ref() {
+                    render::draw_text(&dc, f, nombre_est, rect(r.left + px(10.0), r.top, r.right - px(20.0), r.bottom), t(0.9), DWRITE_TEXT_ALIGNMENT_LEADING);
+                }
+                if let Some(f) = f_chev.as_ref() {
+                    render::draw_text(&dc, f, "\u{E70D}", rect(r.right - px(22.0), r.top, r.right - px(6.0), r.bottom), t(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
+                }
+                x = r.right + px(4.0);
+            }
+            // (zona, icono, texto, marcado, separador antes)
+            let lista_on = estilos.iter().any(|m| matches!(m, super::md::Md::Vineta | super::md::Md::Numero | super::md::Md::Casilla(_)));
+            let botones: Vec<(Zona, &str, bool, bool)> = vec![
+                (Zona::Desplegar(2), "\u{E8FD}", lista_on, false),
+                (Zona::Formato(30), "\u{E8DD}", activo(super::md::Md::Negrita), true),
+                (Zona::Formato(31), "\u{E8DB}", activo(super::md::Md::Cursiva), false),
+                (Zona::Formato(33), "\u{E8DC}", activo(super::md::Md::Subrayado), false),
+                (Zona::Formato(32), "\u{EDE0}", activo(super::md::Md::Tachado), false),
+                (Zona::Formato(34), "\u{E7E6}", activo(super::md::Md::Destacado), false),
+                (Zona::Formato(35), "\u{E71B}", activo(super::md::Md::Enlace), true),
+                (Zona::Desplegar(0), "\u{E80A}", false, false),
+            ];
+            for (z, ico, on, sep) in botones {
+                if sep {
+                    x += px(6.0);
+                    caja(&dc, rect(x, rm.top + px(10.0), x + px(1.0), rm.bottom - px(10.0)), 0.0, t(0.12));
+                    x += px(7.0);
+                }
+                let desplegable = matches!(z, Zona::Desplegar(_));
+                let w = if desplegable { px(44.0) } else { px(32.0) };
+                if x + w > wf - px(200.0) {
+                    break;
+                }
+                let abierto = matches!(z, Zona::Desplegar(k) if a.popup == Some(k));
+                let r = boton(&dc, &mut zonas, z, w, x);
+                if on || abierto {
+                    caja(&dc, r, px(6.0), if on { con_a(acento, 0.22) } else { t(0.12) });
+                }
+                let col = if on { acento } else { t(0.85) };
+                if let Some(f) = f_ico.as_ref() {
+                    render::draw_text(&dc, f, ico, rect(r.left, r.top, if desplegable { r.right - px(12.0) } else { r.right }, r.bottom), col, DWRITE_TEXT_ALIGNMENT_CENTER);
+                }
+                if desplegable {
+                    if let Some(f) = f_chev.as_ref() {
+                        render::draw_text(&dc, f, "\u{E70D}", rect(r.right - px(16.0), r.top, r.right - px(2.0), r.bottom), t(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
+                    }
+                }
+                x = r.right + px(2.0);
+            }
+            let _ = &f_neg;
+            // Vista: con formato o texto/codigo.
+            let s_vis = if a.visual { crate::i18n::tr("Vista: formato") } else { crate::i18n::tr("Vista: texto") };
+            let w_vis = f_ui.as_ref().map(|f| render::medir(&a.gpu.dwrite, f, s_vis)).unwrap_or(90.0) + px(40.0);
+            let rv = boton(&dc, &mut zonas, Zona::Visual, w_vis, wf - px(48.0) - w_vis);
+            caja(&dc, rv, px(6.0), if a.visual { con_a(acento, 0.22) } else { t(0.06) });
+            if let Some(f) = render::text_format(&a.gpu.dwrite, SIMBOLOS, px(13.0), false).ok() {
+                render::draw_text(&dc, &f, if a.visual { "\u{E8D2}" } else { "\u{E943}" }, rect(rv.left + px(4.0), rv.top, rv.left + px(28.0), rv.bottom), t(0.85), DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+            if let Some(f) = f_ui.as_ref() {
+                render::draw_text(&dc, f, s_vis, rect(rv.left + px(28.0), rv.top, rv.right - px(6.0), rv.bottom), t(0.9), DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+            // Ajustes de Notas, a la derecha.
+            let r = boton(&dc, &mut zonas, Zona::Ajustes, px(32.0), wf - px(42.0));
+            if let Some(f) = render::text_format(&a.gpu.dwrite, SIMBOLOS, px(14.0), false).ok() {
+                render::draw_text(&dc, &f, "\u{E713}", r, t(0.85), DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+        }
+        let top_papel = rm.bottom;
 
         // ---- Buscador ----
         if let Some(con_reemp) = a.buscador {
@@ -803,17 +1123,100 @@ fn dibujar(a: &mut App) {
             }
         }
         if let (Some(f), Some(fnum)) = (f_txt.as_ref(), f_num.as_ref()) {
-            let br_txt = render::pincel(&dc, &tinta).ok();
+            let br_txt = dc.CreateSolidColorBrush(&tinta, None).ok();
+            // Colores de sintaxis segun la extension del archivo.
+            let lg = lengua(d);
+            let transparente = dc.CreateSolidColorBrush(&rgba(0.0, 0.0, 0.0, 0.0), None).ok();
+            let br_acento = dc.CreateSolidColorBrush(&acento, None).ok();
+            let clases = [
+                super::color::Clase::Clave,
+                super::color::Clase::Tipo,
+                super::color::Clase::Texto,
+                super::color::Clase::Numero,
+                super::color::Clase::Comentario,
+                super::color::Clase::Funcion,
+                super::color::Clase::Simbolo,
+                super::color::Clase::Titulo,
+                super::color::Clase::Enlace,
+            ];
+            let pinceles: Vec<Option<ID2D1SolidColorBrush>> = clases.iter().map(|cl| dc.CreateSolidColorBrush(&crate::explorador::iconos::color(super::color::rgb(*cl, claro), 1.0), None).ok()).collect();
+            let ancho_tab = a.tam_letra() * 0.6 * a.cfg.notas.tab.clamp(1, 16) as f32;
             for l in primera..ultima {
                 let y = ar.top + l as f32 * alto - d.scroll;
                 let linea = &d.texto.lineas[l];
                 // Linea del cursor marcada apenas.
                 if l == cursor.l && sel.is_none() && a.foco == Foco::Texto {
-                    caja(&dc, rect(ar.left, y, ar.right, y + alto), 0.0, t(0.04));
+                    caja(&dc, rect(ar.left, y, ar.right, y + alto), 0.0, t(0.06));
                 }
                 // Numero de linea.
-                render::draw_text(&dc, fnum, &(l + 1).to_string(), rect(0.0, y, ar.left - px(12.0), y + alto), t(if l == cursor.l { 0.75 } else { 0.32 }), DWRITE_TEXT_ALIGNMENT_TRAILING);
-                let lay = layout(a, f, linea);
+                let col_num = if l == cursor.l { acento } else { t(0.30) };
+                render::draw_text(&dc, fnum, &(l + 1).to_string(), rect(0.0, y, ar.left - px(14.0), y + alto), col_num, DWRITE_TEXT_ALIGNMENT_TRAILING);
+                // Guias de sangria (una raya fina por nivel).
+                let sangria: f32 = linea.chars().take_while(|c| *c == ' ' || *c == '\t').map(|c| if c == '\t' { ancho_tab } else { a.tam_letra() * 0.6 }).sum();
+                let mut gx = ancho_tab;
+                while gx < sangria - 1.0 {
+                    caja(&dc, rect((x_txt + gx).round(), y, (x_txt + gx).round() + px(1.0), y + alto), 0.0, t(0.07));
+                    gx += ancho_tab;
+                }
+                let lay = layout(a, f, linea, l);
+                let formato = con_formato(a, l);
+                if let (true, Some(lay)) = (formato, lay.as_ref()) {
+                    for (c0, c1, m) in super::md::tramos(linea) {
+                        let u0 = utf16_hasta(linea, c0);
+                        let r = DWRITE_TEXT_RANGE { startPosition: u0, length: utf16_hasta(linea, c1).saturating_sub(u0) };
+                        let b = match m {
+                            super::md::Md::Oculto => transparente.as_ref(),
+                            super::md::Md::Vineta | super::md::Md::Casilla(_) => transparente.as_ref(),
+                            super::md::Md::Numero => br_acento.as_ref(),
+                            super::md::Md::Enlace => pinceles.get(8).and_then(|p| p.as_ref()),
+                            _ => None,
+                        };
+                        if let Some(b) = b {
+                            let _ = lay.SetDrawingEffect(b, r);
+                        }
+                        // `codigo` en linea: con colores de sintaxis por dentro.
+                        if m == super::md::Md::Codigo {
+                            let sub: String = linea.chars().skip(c0).take(c1 - c0).collect();
+                            for (k0, k1, cl) in super::color::colorear(&sub, super::color::por_nombre("")) {
+                                let k = clases.iter().position(|x| *x == cl).unwrap_or(0);
+                                if let Some(Some(bb)) = pinceles.get(k) {
+                                    let u0 = utf16_hasta(linea, c0 + k0);
+                                    let _ = lay.SetDrawingEffect(bb, DWRITE_TEXT_RANGE { startPosition: u0, length: utf16_hasta(linea, c0 + k1).saturating_sub(u0) });
+                                }
+                            }
+                        }
+                    }
+                } else if let Some(lay) = lay.as_ref() {
+                    let bloque = if vista_formato(a) { codigo_en(a, l) } else { None };
+                    let lg_l = match bloque {
+                        Some((true, _)) => super::color::Lenguaje::Plano,
+                        Some((false, x)) => x,
+                        None => lg,
+                    };
+                    if bloque.is_some() {
+                        // Fondo del bloque de codigo; la linea ``` va tenue.
+                        caja(&dc, rect(ar.left - px(2.0), y, ar.right - px(12.0), y + alto), 0.0, t(0.045));
+                        if let (Some((true, _)), Some(b)) = (bloque, pinceles.get(4).and_then(|p| p.as_ref())) {
+                            let _ = lay.SetDrawingEffect(b, DWRITE_TEXT_RANGE { startPosition: 0, length: linea.encode_utf16().count() as u32 });
+                        }
+                    }
+                    for (c0, c1, cl) in super::color::colorear(linea, lg_l) {
+                        let k = clases.iter().position(|x| *x == cl).unwrap_or(0);
+                        if let Some(Some(b)) = pinceles.get(k) {
+                            let u0 = utf16_hasta(linea, c0);
+                            let u1 = utf16_hasta(linea, c1);
+                            if u1 > u0 {
+                                let _ = lay.SetDrawingEffect(b, DWRITE_TEXT_RANGE { startPosition: u0, length: u1 - u0 });
+                                if cl == super::color::Clase::Comentario {
+                                    let _ = lay.SetFontStyle(DWRITE_FONT_STYLE_ITALIC, DWRITE_TEXT_RANGE { startPosition: u0, length: u1 - u0 });
+                                }
+                                if cl == super::color::Clase::Titulo {
+                                    let _ = lay.SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_RANGE { startPosition: u0, length: u1 - u0 });
+                                }
+                            }
+                        }
+                    }
+                }
                 let xpos = |c: usize| -> f32 {
                     let Some(lay) = lay.as_ref() else { return 0.0 };
                     if c == 0 {
@@ -824,6 +1227,93 @@ fn dibujar(a: &mut App) {
                     let _ = lay.HitTestTextPosition(utf16_hasta(linea, c), BOOL(0), &mut x, &mut yy, &mut m);
                     x
                 };
+                if formato && super::md::es_tabla(linea) {
+                    // Tabla: las barras y la linea "| --- |" no se ven; se dibuja la cuadricula.
+                    if let Some(lay) = lay.as_ref() {
+                        if let Some(b) = transparente.as_ref() {
+                            let sep = super::md::es_separador(linea);
+                            for (k, ch) in linea.chars().enumerate() {
+                                if ch == '|' || sep {
+                                    let u = utf16_hasta(linea, k);
+                                    let _ = lay.SetDrawingEffect(b, DWRITE_TEXT_RANGE { startPosition: u, length: 1 });
+                                }
+                            }
+                        }
+                    }
+                    // Las columnas salen del encabezado: asi filas viejas o vacias quedan en la grilla.
+                    let lineas_t = &d.texto.lineas;
+                    let mut l0 = l;
+                    while l0 > 0 && super::md::es_tabla(&lineas_t[l0 - 1]) {
+                        l0 -= 1;
+                    }
+                    let cab = &lineas_t[l0];
+                    let lay_cab = if l0 == l { None } else { layout(a, f, cab, l0) };
+                    let xs: Vec<f32> = cab
+                        .chars()
+                        .enumerate()
+                        .filter(|(_, c)| *c == '|')
+                        .map(|(k, _)| {
+                            let px_de = |c: usize| -> f32 {
+                                match lay_cab.as_ref() {
+                                    None => xpos(c),
+                                    Some(lc) => {
+                                        let (mut x, mut yy) = (0.0f32, 0.0f32);
+                                        let mut mm = DWRITE_HIT_TEST_METRICS::default();
+                                        let _ = lc.HitTestTextPosition(utf16_hasta(cab, c), BOOL(0), &mut x, &mut yy, &mut mm);
+                                        x
+                                    }
+                                }
+                            };
+                            x_txt + (px_de(k) + px_de(k + 1)) / 2.0
+                        })
+                        .collect();
+                    if let (Some(&x0), Some(&x1)) = (xs.first(), xs.last()) {
+                        let prev_t = l > 0 && super::md::es_tabla(&lineas_t[l - 1]);
+                        let sig_sep = lineas_t.get(l + 1).is_some_and(|x| super::md::es_separador(x));
+                        let es_sep = super::md::es_separador(linea);
+                        let borde = t(0.28);
+                        if sig_sep || es_sep {
+                            // Encabezado: fondo suave (abarca tambien la linea separadora).
+                            caja(&dc, rect(x0, y, x1, y + alto), 0.0, t(0.06));
+                        }
+                        if !prev_t {
+                            caja(&dc, rect(x0, y, x1, y + px(1.0)), 0.0, borde);
+                        }
+                        if !sig_sep {
+                            caja(&dc, rect(x0, y + alto - px(1.0), x1, y + alto), 0.0, if es_sep { t(0.45) } else { borde });
+                        }
+                        for &xb in &xs {
+                            let xb = xb.round();
+                            caja(&dc, rect(xb, y, xb + px(1.0), y + alto), 0.0, borde);
+                        }
+                    }
+                } else if formato {
+                    for (c0, c1, m) in super::md::tramos(linea) {
+                        match m {
+                            super::md::Md::Vineta => {
+                                let (cx, cy, r) = (x_txt + (xpos(c0) + xpos(c1)) / 2.0, y + alto / 2.0, px(3.0));
+                                caja(&dc, rect(cx - r, cy - r, cx + r, cy + r), r, acento);
+                            }
+                            super::md::Md::Casilla(on) => {
+                                let lado = (alto * 0.52).round();
+                                let (cx, cy) = (x_txt + xpos(c0) + lado / 2.0 + px(1.0), y + alto / 2.0);
+                                let r = rect(cx - lado / 2.0, cy - lado / 2.0, cx + lado / 2.0, cy + lado / 2.0);
+                                if on {
+                                    caja(&dc, r, px(4.0), acento);
+                                    if let Some(fs) = render::text_format(&a.gpu.dwrite, SIMBOLOS, lado * 0.7, false).ok() {
+                                        render::draw_text(&dc, &fs, "\u{E73E}", r, rgba(0.05, 0.05, 0.05, 1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
+                                    }
+                                } else {
+                                    caja(&dc, r, px(4.0), t(0.45));
+                                    caja(&dc, rect(r.left + px(1.5), r.top + px(1.5), r.right - px(1.5), r.bottom - px(1.5)), px(3.0), papel);
+                                }
+                            }
+                            super::md::Md::Destacado => caja(&dc, rect(x_txt + xpos(c0), y + px(3.0), x_txt + xpos(c1), y + alto - px(3.0)), px(3.0), rgba(1.0, 0.82, 0.1, 0.35)),
+                            super::md::Md::Codigo => caja(&dc, rect(x_txt + xpos(c0) - px(2.0), y + px(3.0), x_txt + xpos(c1) + px(2.0), y + alto - px(3.0)), px(4.0), t(0.08)),
+                            _ => {}
+                        }
+                    }
+                }
                 for (cl, c0, c1) in &coincidencias {
                     if *cl == l {
                         caja(&dc, rect(x_txt + xpos(*c0), y + px(2.0), x_txt + xpos(*c1), y + alto - px(2.0)), px(2.0), rgba(1.0, 0.8, 0.0, 0.30));
@@ -863,6 +1353,96 @@ fn dibujar(a: &mut App) {
             caja(&dc, rect(wf - px(7.0), y, wf - px(3.0), y + h), px(2.0), t(0.25));
         }
 
+        // ---- Menus visuales bajo la barra (tabla, estilo, lista) ----
+        let f_ico = render::text_format(&a.gpu.dwrite, SIMBOLOS, px(14.0), false).ok();
+        if let Some(k) = a.popup {
+            let rb = zonas.iter().find(|(z, _)| *z == Zona::Desplegar(k)).map(|(_, r)| *r).unwrap_or(rect(px(300.0), 0.0, px(340.0), px(PESTANAS + MENU)));
+            let fondo_p = if claro { rgba(0.99, 0.99, 0.995, 1.0) } else { rgba(0.17, 0.18, 0.19, 1.0) };
+            let marco = |dc: &ID2D1DeviceContext, p: D2D_RECT_F| {
+                caja(dc, rect(p.left + px(2.0), p.top + px(4.0), p.right + px(2.0), p.bottom + px(6.0)), px(12.0), rgba(0.0, 0.0, 0.0, 0.25));
+                caja(dc, rect(p.left - px(1.0), p.top - px(1.0), p.right + px(1.0), p.bottom + px(1.0)), px(12.0), t(0.14));
+                caja(dc, p, px(11.0), fondo_p);
+            };
+            if k == 0 {
+                const N: usize = 8;
+                let celda = px(24.0);
+                let paso = celda + px(4.0);
+                let (w, h) = (px(16.0) * 2.0 + paso * N as f32 - px(4.0), px(52.0) + paso * N as f32 + px(10.0));
+                let x0 = rb.left.min(wf - w - px(8.0));
+                let panel = rect(x0, rb.bottom + px(6.0), x0 + w, rb.bottom + px(6.0) + h);
+                marco(&dc, panel);
+                let (hf_, hc_) = match hover {
+                    Some(Zona::Celda(f, c)) => (f, c),
+                    _ => (0, 0),
+                };
+                if let Some(f) = f_ui.as_ref() {
+                    let s = if hf_ > 0 { crate::i18n::fmt("{} columnas × {} filas", &[&hc_.to_string(), &hf_.to_string()]) } else { crate::i18n::tr("Elige el tamaño de la tabla").to_string() };
+                    render::draw_text(&dc, f, &s, rect(panel.left + px(16.0), panel.top + px(10.0), panel.right - px(16.0), panel.top + px(42.0)), t(0.9), DWRITE_TEXT_ALIGNMENT_LEADING);
+                }
+                for fi in 1..=N {
+                    for ci in 1..=N {
+                        let cx = panel.left + px(16.0) + (ci - 1) as f32 * paso;
+                        let cy = panel.top + px(46.0) + (fi - 1) as f32 * paso;
+                        let r = rect(cx, cy, cx + celda, cy + celda);
+                        let on = fi <= hf_ && ci <= hc_;
+                        caja(&dc, r, px(5.0), if on { acento } else { t(0.30) });
+                        caja(&dc, rect(r.left + px(1.5), r.top + px(1.5), r.right - px(1.5), r.bottom - px(1.5)), px(4.0), if on { con_a(acento, 0.6) } else { fondo_p });
+                        zonas.push((Zona::Celda(fi, ci), rect(r.left - px(2.0), r.top - px(2.0), r.right + px(2.0), r.bottom + px(2.0))));
+                    }
+                }
+            } else {
+                // (texto, tamano de la vista previa, en negrita, nivel/opcion marcada)
+                let lin_cur = { let tx = &a.d().texto; tx.lineas[tx.cursor.l].clone() };
+                let opciones: Vec<(String, f32, bool, bool)> = if k == 1 {
+                    let nv = super::md::nivel(&lin_cur);
+                    vec![
+                        (crate::i18n::tr("Título").into(), 26.0, true, nv == 1),
+                        (crate::i18n::tr("Subtítulo").into(), 20.0, true, nv == 2),
+                        (crate::i18n::tr("Encabezado").into(), 16.0, true, nv == 3),
+                        (crate::i18n::tr("Cuerpo").into(), 13.5, false, nv == 0),
+                    ]
+                } else {
+                    let tr_ = super::md::tramos(&lin_cur);
+                    let tiene = |f: &dyn Fn(&super::md::Md) -> bool| tr_.iter().any(|(_, _, m)| f(m));
+                    let v = tiene(&|m| *m == super::md::Md::Vineta);
+                    let nu = tiene(&|m| *m == super::md::Md::Numero);
+                    let ca = tiene(&|m| matches!(m, super::md::Md::Casilla(_)));
+                    vec![
+                        (format!("•   {}", crate::i18n::tr("Viñetas")), 14.0, false, v),
+                        (format!("1.  {}", crate::i18n::tr("Lista numerada")), 14.0, false, nu),
+                        (format!("☐   {}", crate::i18n::tr("Lista de tareas")), 14.0, false, ca),
+                        (crate::i18n::tr("Sin lista").into(), 14.0, false, !(v || nu || ca)),
+                    ]
+                };
+                let alto_op: Vec<f32> = opciones.iter().map(|o| px(o.1 * 1.6 + 14.0)).collect();
+                let w = px(250.0);
+                let h: f32 = alto_op.iter().sum::<f32>() + px(12.0);
+                let x0 = rb.left.min(wf - w - px(8.0));
+                let panel = rect(x0, rb.bottom + px(6.0), x0 + w, rb.bottom + px(6.0) + h);
+                marco(&dc, panel);
+                let mut yy = panel.top + px(6.0);
+                for (i, ((s, tam, neg, on), ah)) in opciones.iter().zip(alto_op.iter()).enumerate() {
+                    let r = rect(panel.left + px(6.0), yy, panel.right - px(6.0), yy + ah);
+                    if hover == Some(Zona::Opcion(k, i)) {
+                        caja(&dc, r, px(7.0), t(0.08));
+                    }
+                    if *on {
+                        caja(&dc, rect(r.left + px(4.0), r.top + ah * 0.3, r.left + px(7.0), r.bottom - ah * 0.3), px(1.5), acento);
+                    }
+                    if let Some(f) = render::text_format(&a.gpu.dwrite, &fuente_ui, px(*tam), *neg).ok() {
+                        render::draw_text(&dc, &f, s, rect(r.left + px(18.0), r.top, r.right - px(30.0), r.bottom), t(0.92), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    }
+                    if *on {
+                        if let Some(f) = f_ico.as_ref() {
+                            render::draw_text(&dc, f, "\u{E73E}", rect(r.right - px(30.0), r.top, r.right - px(6.0), r.bottom), acento, DWRITE_TEXT_ALIGNMENT_CENTER);
+                        }
+                    }
+                    zonas.push((Zona::Opcion(k, i), r));
+                    yy += ah;
+                }
+            }
+        }
+
         // ---- Barra de estado ----
         let re = rect(0.0, hf - px(ESTADO), wf, hf);
         caja(&dc, re, 0.0, barra);
@@ -888,7 +1468,7 @@ fn dibujar(a: &mut App) {
             }
             // Derecha: zoom, fin de linea y codificacion (clic para cambiarlos).
             let mut xr = wf - px(14.0);
-            for (z, s) in [(Some(Zona::Codif), d.codif.nombre().to_string()), (Some(Zona::Fin), if d.crlf { "Windows (CRLF)".into() } else { "Unix (LF)".into() }), (None, format!("{} %", (a.zoom * 100.0).round()))] {
+            for (z, s) in [(Some(Zona::Comandos), crate::i18n::tr("Comandos (F1)").to_string()), (Some(Zona::Codif), d.codif.nombre().to_string()), (Some(Zona::Fin), if d.crlf { "Windows (CRLF)".into() } else { "Unix (LF)".into() }), (None, format!("{} %", (a.zoom * 100.0).round()))] {
                 let w = render::medir(&a.gpu.dwrite, f, &s) + px(16.0);
                 let r = rect(xr - w, re.top + px(3.0), xr, re.bottom - px(3.0));
                 if z.is_some() && hover == z {
@@ -912,6 +1492,15 @@ fn dibujar(a: &mut App) {
                     render::draw_text(&dc, f, m, r, rgba(1.0, 1.0, 1.0, 0.95), DWRITE_TEXT_ALIGNMENT_CENTER);
                 }
                 SetTimer(a.hwnd, 9, 500, None);
+            }
+        }
+        // Globo con el nombre del boton bajo el mouse (tras un momento quieto).
+        let gz = a.hover.clone().filter(|z| texto_globo(z).is_some());
+        if a.globo.listo(a.hwnd, gz.as_ref().map(|z| format!("{z:?}"))) {
+            if let (Some(z), Some(f)) = (gz, f_ui.as_ref()) {
+                if let (Some(r), Some(s)) = (zonas.iter().find(|(x, _)| *x == z).map(|x| x.1), texto_globo(&z)) {
+                    crate::globo::dibujar(&dc, &a.gpu.dwrite, f, crate::i18n::tr(s), r, wf, hf, dpi, claro);
+                }
             }
         }
         let _ = dc.EndDraw(None, None);
@@ -951,6 +1540,11 @@ fn campo_ui(dc: &ID2D1DeviceContext, a: &App, f: &Option<IDWriteTextFormat>, r: 
 
 /// Despues de cambiar el texto: cursor a la vista, titulo y redibujo.
 fn tras_cambio() {
+    con(|a| {
+        if vista_formato(a) {
+            alinear_tabla(a);
+        }
+    });
     con(asegurar_cursor);
     titulo();
     pintar();
@@ -1125,6 +1719,11 @@ fn menu(hwnd: HWND, pt: POINT) {
         let item = |id: usize, t: &str, activo: bool| {
             let _ = AppendMenuW(m, if activo { MF_STRING } else { MF_STRING | MF_GRAYED }, id, &HSTRING::from(t));
         };
+        item(20, tr("Nuevo\tCtrl+N"), true);
+        item(21, tr("Abrir…\tCtrl+O"), true);
+        item(22, tr("Guardar\tCtrl+S"), true);
+        item(23, tr("Guardar como…\tCtrl+Shift+S"), true);
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         item(1, tr("Deshacer\tCtrl+Z"), true);
         item(2, tr("Rehacer\tCtrl+Y"), true);
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
@@ -1138,7 +1737,240 @@ fn menu(hwnd: HWND, pt: POINT) {
         item(9, tr("Reemplazar…\tCtrl+H"), true);
         item(10, tr("Ir a la línea…\tCtrl+G"), true);
         item(11, tr("Insertar fecha y hora\tF5"), true);
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        item(24, tr("Acercar\tCtrl++"), true);
+        item(25, tr("Alejar\tCtrl+-"), true);
         let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, None);
+        let _ = DestroyMenu(m);
+        accion_menu(r.0);
+    }
+}
+
+/// Rehace la tabla donde esta el cursor con las columnas alineadas (rellena con espacios),
+/// dejando el cursor en la misma celda y el mismo lugar dentro de ella.
+fn alinear_tabla(a: &mut App) {
+    let tx = &a.d().texto;
+    let cl = tx.cursor.l;
+    if !super::md::es_tabla(&tx.lineas[cl]) || tx.seleccion().is_some() {
+        return;
+    }
+    let mut l0 = cl;
+    while l0 > 0 && super::md::es_tabla(&tx.lineas[l0 - 1]) {
+        l0 -= 1;
+    }
+    let mut l1 = cl;
+    while l1 + 1 < tx.lineas.len() && super::md::es_tabla(&tx.lineas[l1 + 1]) {
+        l1 += 1;
+    }
+    let celdas = |s: &str| -> Vec<String> {
+        let s = s.trim();
+        let s = s.strip_prefix('|').unwrap_or(s);
+        let s = s.strip_suffix('|').unwrap_or(s);
+        s.split('|').map(|c| c.trim().to_string()).collect()
+    };
+    let filas: Vec<Vec<String>> = (l0..=l1).map(|l| celdas(&tx.lineas[l])).collect();
+    let ncol = filas.iter().map(|f| f.len()).max().unwrap_or(1);
+    let mut ancho = vec![3usize; ncol];
+    for (i, f) in filas.iter().enumerate() {
+        if super::md::es_separador(&tx.lineas[l0 + i]) {
+            continue;
+        }
+        for (k, c) in f.iter().enumerate() {
+            ancho[k] = ancho[k].max(c.chars().count());
+        }
+    }
+    // Celda y desplazamiento del cursor dentro de ella (sin contar espacios de relleno).
+    let lin = &tx.lineas[cl];
+    let antes: String = lin.chars().take(tx.cursor.c).collect();
+    let celda_k = antes.matches('|').count().saturating_sub(1);
+    let dentro = antes.rsplit('|').next().unwrap_or("");
+    let off = dentro.trim_start().chars().count().min(filas[cl - l0].get(celda_k).map(|c| c.chars().count()).unwrap_or(0));
+    let nuevas: Vec<String> = filas
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let sep = super::md::es_separador(&tx.lineas[l0 + i]);
+            let partes: Vec<String> = (0..ncol)
+                .map(|k| {
+                    if sep {
+                        format!(" {} ", "-".repeat(ancho[k]))
+                    } else {
+                        let c = f.get(k).cloned().unwrap_or_default();
+                        let pad = ancho[k] - c.chars().count();
+                        format!(" {c}{} ", " ".repeat(pad))
+                    }
+                })
+                .collect();
+            format!("|{}|", partes.join("|"))
+        })
+        .collect();
+    let nuevo = nuevas.join("\n");
+    let viejo = (l0..=l1).map(|l| tx.lineas[l].clone()).collect::<Vec<_>>().join("\n");
+    if nuevo == viejo {
+        return;
+    }
+    let col_cursor = 1 + (0..celda_k.min(ncol - 1)).map(|k| ancho[k] + 3).sum::<usize>() + 1 + off;
+    let fin = Pos::new(l1, tx.largo(l1));
+    let t = &mut a.doc().texto;
+    t.reemplazar(Pos::new(l0, 0), fin, &nuevo, true);
+    t.ir(Pos::new(cl, col_cursor), false);
+}
+
+/// Inserta una tabla Markdown de `filas` (la primera es el encabezado) por `cols`.
+fn insertar_tabla(filas: usize, cols: usize) {
+    let cols = cols.max(1);
+    let ancho = 10;
+    let fila = |celdas: Vec<String>| format!("|{}|", celdas.iter().map(|c| format!(" {c:<ancho$} ")).collect::<Vec<_>>().join("|"));
+    let mut s = fila((1..=cols).map(|c| format!("{} {c}", crate::i18n::tr("Columna"))).collect());
+    s.push('\n');
+    s.push_str(&fila((0..cols).map(|_| "-".repeat(ancho)).collect()));
+    for _ in 1..filas.max(2) {
+        s.push('\n');
+        s.push_str(&fila((0..cols).map(|_| String::new()).collect()));
+    }
+    s.push('\n');
+    con(|a| {
+        let t = &mut a.doc().texto;
+        let antes = if t.cursor.c > 0 { "\n" } else { "" };
+        t.escribir(&format!("{antes}{s}"));
+    });
+    tras_cambio();
+}
+
+/// Pone `izq` y `der` alrededor de lo seleccionado (o deja el cursor entre ambos).
+fn envolver(izq: &str, der: &str) {
+    con(|a| {
+        let t = &mut a.doc().texto;
+        if let Some((p0, p1)) = t.seleccion() {
+            let s = t.texto_entre(p0, p1);
+            t.reemplazar(p0, p1, &format!("{izq}{s}{der}"), false);
+        } else {
+            let c = t.cursor;
+            t.reemplazar(c, c, &format!("{izq}{der}"), false);
+            let (l, col) = match izq.rfind('\n') {
+                Some(b) => (c.l + izq.matches('\n').count(), izq[b + 1..].chars().count()),
+                None => (c.l, c.c + izq.chars().count()),
+            };
+            t.ir(Pos::new(l, col), false);
+        }
+    });
+    tras_cambio();
+}
+
+/// Cambia el encabezado de las lineas seleccionadas: "# ", "## ", "- " o "" (parrafo).
+fn prefijo_lineas(p: &str) {
+    con(|a| {
+        let t = &mut a.doc().texto;
+        let (p0, p1) = t.seleccion().unwrap_or((t.cursor, t.cursor));
+        let mut nuevas = Vec::new();
+        for l in p0.l..=p1.l {
+            let s = t.lineas[l].as_str();
+            let sangria: String = s.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+            let resto = s[sangria.len()..].trim_start_matches('#');
+            let resto = if resto.len() != s.len() - sangria.len() { resto.trim_start() } else { resto };
+            let resto = ["- [ ] ", "- [x] ", "- [X] ", "- ", "* "].iter().find_map(|m| resto.strip_prefix(m)).unwrap_or(resto);
+            let digitos = resto.chars().take_while(|c| c.is_ascii_digit()).count();
+            let resto = if digitos > 0 && resto[digitos..].starts_with(". ") { &resto[digitos + 2..] } else { resto };
+            let p = if p == "1. " { format!("{}. ", l - p0.l + 1) } else { p.to_string() };
+            nuevas.push(format!("{sangria}{p}{resto}"));
+        }
+        let fin = Pos::new(p1.l, t.largo(p1.l));
+        t.reemplazar(Pos::new(p0.l, 0), fin, &nuevas.join("\n"), false);
+    });
+    tras_cambio();
+}
+
+/// Imprime la pestana con la aplicacion predeterminada de Windows.
+fn imprimir() {
+    let Some((nombre, txt)) = con(|a| {
+        let d = a.d();
+        (d.nombre(), d.texto.a_string("\r\n"))
+    }) else { return };
+    let ruta = std::env::temp_dir().join(format!("Vantel-{}", if nombre.contains('.') { nombre } else { format!("{nombre}.txt") }));
+    if std::fs::write(&ruta, txt).is_err() {
+        return;
+    }
+    unsafe {
+        let _ = windows::Win32::UI::Shell::ShellExecuteW(None, w!("print"), &HSTRING::from(ruta.as_os_str()), PCWSTR::null(), PCWSTR::null(), SW_HIDE);
+    }
+}
+
+/// Menu desplegable de la barra de arriba.
+fn menu_barra(hwnd: HWND, k: u8, pt: POINT) {
+    let tr = crate::i18n::tr;
+    let (hay_sel, lengua, visual) = con(|a| (a.d().texto.seleccion().is_some(), a.d().lengua, a.visual)).unwrap_or((false, None, true));
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return };
+        let item = |id: usize, t: &str, activo: bool| {
+            let _ = AppendMenuW(m, if activo { MF_STRING } else { MF_STRING | MF_GRAYED }, id, &HSTRING::from(t));
+        };
+        let marca = |id: usize, t: &str, on: bool| {
+            let _ = AppendMenuW(m, if on { MF_STRING | MF_CHECKED } else { MF_STRING }, id, &HSTRING::from(t));
+        };
+        let sep = || {
+            let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        };
+        match k {
+            0 => {
+                item(20, tr("Nuevo\tCtrl+N"), true);
+                item(21, tr("Abrir…\tCtrl+O"), true);
+                sep();
+                item(22, tr("Guardar\tCtrl+S"), true);
+                item(23, tr("Guardar como…\tCtrl+Shift+S"), true);
+                item(51, tr("Guardar como Markdown…"), true);
+                sep();
+                item(50, tr("Imprimir…\tCtrl+P"), true);
+                sep();
+                item(70, tr("Ajustes de Notas"), true);
+            }
+            1 => {
+                item(1, tr("Deshacer\tCtrl+Z"), true);
+                item(2, tr("Rehacer\tCtrl+Y"), true);
+                sep();
+                item(3, tr("Cortar\tCtrl+X"), true);
+                item(4, tr("Copiar\tCtrl+C"), true);
+                item(5, tr("Pegar\tCtrl+V"), true);
+                item(6, tr("Eliminar\tSupr"), hay_sel);
+                sep();
+                item(7, tr("Seleccionar todo\tCtrl+A"), true);
+                item(8, tr("Buscar…\tCtrl+F"), true);
+                item(9, tr("Reemplazar…\tCtrl+H"), true);
+                item(10, tr("Ir a la línea…\tCtrl+G"), true);
+            }
+            2 => {
+                item(24, tr("Acercar\tCtrl++"), true);
+                item(25, tr("Alejar\tCtrl+-"), true);
+                item(26, tr("Restablecer zoom\tCtrl+0"), true);
+                sep();
+                marca(60, tr("Resaltado automático (según el archivo)"), lengua.is_none());
+                marca(61, tr("Texto plano"), lengua == Some(super::color::Lenguaje::Plano));
+                marca(62, tr("Markdown"), lengua == Some(super::color::Lenguaje::Markdown));
+                sep();
+                marca(63, tr("Vista con formato"), visual);
+            }
+            3 => {
+                item(40, tr("Título\tCtrl+1"), true);
+                item(41, tr("Subtítulo\tCtrl+2"), true);
+                item(42, tr("Encabezado\tCtrl+3"), true);
+                item(43, tr("Párrafo"), true);
+                item(45, tr("Lista"), true);
+                sep();
+                item(30, tr("Negrita\tCtrl+B"), true);
+                item(31, tr("Cursiva\tCtrl+I"), true);
+                item(33, tr("Subrayado\tCtrl+U"), true);
+                item(32, tr("Tachado"), true);
+                item(34, tr("Destacar"), true);
+                sep();
+                item(36, tr("Código en línea"), true);
+                item(37, tr("Bloque de código"), true);
+            }
+            _ => {
+                item(35, tr("Enlace…\tCtrl+K"), true);
+                item(44, tr("Tabla 3 × 3"), true);
+                item(11, tr("Fecha y hora\tF5"), true);
+            }
+        }
+        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, 0, hwnd, None);
         let _ = DestroyMenu(m);
         accion_menu(r.0);
     }
@@ -1146,6 +1978,64 @@ fn menu(hwnd: HWND, pt: POINT) {
 
 fn accion_menu(id: i32) {
     match id {
+        20 => nueva(),
+        21 => {
+            if let Some(r) = dialogo(false, None) {
+                crate::explorador::biblioteca::registrar(&r);
+                abrir(r);
+            }
+        }
+        22 | 23 => {
+            let i = con(|a| a.activa).unwrap_or(0);
+            guardar(i, id == 23);
+        }
+        24 => zoom(0.1),
+        25 => zoom(-0.1),
+        26 => {
+            con(|a| a.zoom = 1.0);
+            pintar();
+        }
+        30 => envolver("**", "**"),
+        31 => envolver("*", "*"),
+        32 => envolver("~~", "~~"),
+        33 => envolver("<u>", "</u>"),
+        34 => envolver("==", "=="),
+        35 => {
+            let hay = con(|a| a.d().texto.seleccion().is_some()).unwrap_or(false);
+            if hay { envolver("[", "](https://)") } else { envolver("[texto](", ")") }
+        }
+        36 => envolver("`", "`"),
+        37 => envolver("```\n", "\n```"),
+        40 => prefijo_lineas("# "),
+        41 => prefijo_lineas("## "),
+        42 => prefijo_lineas("### "),
+        43 => prefijo_lineas(""),
+        45 => prefijo_lineas("- "),
+        44 => insertar_tabla(3, 3),
+        63 => {
+            con(|a| a.visual = !a.visual);
+            pintar();
+        }
+        50 => imprimir(),
+        51 => {
+            let i = con(|a| a.activa).unwrap_or(0);
+            guardar_ext(i, true, Some("md"));
+        }
+        60 | 61 | 62 => {
+            con(|a| {
+                a.doc().lengua = match id {
+                    61 => Some(super::color::Lenguaje::Plano),
+                    62 => Some(super::color::Lenguaje::Markdown),
+                    _ => None,
+                }
+            });
+            pintar();
+        }
+        70 => {
+            if let Some(exe) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("vantel.exe"))) {
+                let _ = std::process::Command::new(exe).args(["--configurar", "--seccion", "notas"]).spawn();
+            }
+        }
         1 => {
             con(|a| a.doc().texto.deshacer());
             tras_cambio();
@@ -1179,6 +2069,38 @@ fn accion_menu(id: i32) {
         }
         _ => {}
     }
+}
+
+/// Nombre (y atajo) de cada boton, para el globo de ayuda.
+fn texto_globo(z: &Zona) -> Option<&'static str> {
+    Some(match z {
+        Zona::CerrarPestana(_) => "Cerrar pestaña (Ctrl+W)",
+        Zona::Nueva => "Nueva pestaña (Ctrl+N)",
+        Zona::Min => "Minimizar",
+        Zona::Max => "Maximizar",
+        Zona::Cerrar => "Cerrar",
+        Zona::Mayus => "Distinguir mayúsculas",
+        Zona::Anterior => "Anterior (Shift+F3)",
+        Zona::Siguiente => "Siguiente (F3)",
+        Zona::UnoReemplazo => "Reemplazar esta",
+        Zona::TodoReemplazo => "Reemplazar todas",
+        Zona::CerrarBuscador => "Cerrar búsqueda (Esc)",
+        Zona::Codif => "Codificación del archivo (clic para cambiarla)",
+        Zona::Fin => "Fin de línea (clic para cambiarlo)",
+        Zona::Comandos => "Todos los comandos (F1)",
+        Zona::Formato(30) => "Negrita (Ctrl+B)",
+        Zona::Formato(31) => "Cursiva (Ctrl+I)",
+        Zona::Formato(32) => "Tachado",
+        Zona::Formato(33) => "Subrayado (Ctrl+U)",
+        Zona::Formato(34) => "Destacar",
+        Zona::Formato(35) => "Enlace (Ctrl+K)",
+        Zona::Desplegar(0) => "Insertar tabla",
+        Zona::Desplegar(1) => "Estilo del texto",
+        Zona::Desplegar(2) => "Listas",
+        Zona::Visual => "Ver con formato o como texto",
+        Zona::Ajustes => "Ajustes de Notas",
+        _ => return None,
+    })
 }
 
 fn zona_en(x: f32, y: f32) -> Option<Zona> {
@@ -1234,6 +2156,13 @@ fn clic(z: Zona, hwnd: HWND, x: f32, y: f32) {
                 a.foco = Foco::Texto;
             });
         }
+        Zona::Comandos => {
+            let mut pt = POINT { x: x as i32, y: y as i32 };
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut pt);
+            }
+            menu(hwnd, pt);
+        }
         Zona::Codif => {
             let mut pt = POINT { x: x as i32, y: y as i32 };
             unsafe {
@@ -1249,6 +2178,37 @@ fn clic(z: Zona, hwnd: HWND, x: f32, y: f32) {
             });
             titulo();
         }
+        Zona::Menu(k) => {
+            let r = con(|a| a.zonas.iter().find(|(z, _)| *z == Zona::Menu(k)).map(|(_, r)| *r)).flatten();
+            let mut pt = POINT { x: r.map(|r| r.left).unwrap_or(x) as i32, y: r.map(|r| r.bottom).unwrap_or(y) as i32 };
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut pt);
+            }
+            menu_barra(hwnd, k, pt);
+        }
+        Zona::Desplegar(k) => {
+            con(|a| a.popup = if a.popup == Some(k) { None } else { Some(k) });
+        }
+        Zona::Opcion(k, i) => {
+            con(|a| a.popup = None);
+            match (k, i) {
+                (1, 0) => prefijo_lineas("# "),
+                (1, 1) => prefijo_lineas("## "),
+                (1, 2) => prefijo_lineas("### "),
+                (1, _) => prefijo_lineas(""),
+                (_, 0) => prefijo_lineas("- "),
+                (_, 1) => prefijo_lineas("1. "),
+                (_, 2) => prefijo_lineas("- [ ] "),
+                _ => prefijo_lineas(""),
+            }
+        }
+        Zona::Formato(id) => accion_menu(id),
+        Zona::Visual => accion_menu(63),
+        Zona::Celda(f, c) => {
+            con(|a| a.popup = None);
+            insertar_tabla(f, c);
+        }
+        Zona::Ajustes => accion_menu(70),
         Zona::Texto => {}
     }
     pintar();
@@ -1299,11 +2259,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     return LRESULT(ht as isize);
                 }
             }
-            if y < PESTANAS * d {
+            if y < (PESTANAS + MENU) * d {
                 return match zona_en(x, y) {
                     Some(Zona::Max) => LRESULT(HTMAXBUTTON as isize),
                     Some(_) => LRESULT(HTCLIENT as isize),
-                    None => LRESULT(HTCAPTION as isize),
+                    None if y < PESTANAS * d => LRESULT(HTCAPTION as isize),
+                    None => LRESULT(HTCLIENT as isize),
                 };
             }
             LRESULT(HTCLIENT as isize)
@@ -1373,6 +2334,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_TIMER => {
             match wp.0 {
+                crate::globo::TIMER => {
+                    crate::globo::timer(hwnd);
+                    pintar();
+                }
                 TIMER_CURSOR => {
                     con(|a| a.cursor_vis = !a.cursor_vis);
                     pintar();
@@ -1420,7 +2385,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             let (x, y) = punto(lp);
             let _ = SetFocus(hwnd);
-            match zona_en(x, y) {
+            let z = zona_en(x, y);
+            if con(|a| a.popup.is_some()).unwrap_or(false) && !matches!(z, Some(Zona::Celda(..)) | Some(Zona::Opcion(..)) | Some(Zona::Desplegar(_))) {
+                con(|a| a.popup = None);
+                pintar();
+                return LRESULT(0);
+            }
+            match z {
                 Some(Zona::Texto) => {
                     let shift = abajo(VK_SHIFT);
                     con(|a| {
@@ -1433,6 +2404,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                             _ => 1,
                         };
                         a.ultimo_clic = Some((Instant::now(), p, veces));
+                        // Clic en una casilla de tareas: se marca o desmarca.
+                        if con_formato(a, p.l) && veces == 1 {
+                            let lin = a.d().texto.lineas[p.l].clone();
+                            if let Some((c0, c1, super::md::Md::Casilla(on))) = super::md::tramos(&lin).into_iter().find(|(_, _, m)| matches!(m, super::md::Md::Casilla(_))) {
+                                if p.c >= c0 && p.c <= c1 {
+                                    let k = c0 + 3;
+                                    a.doc().texto.reemplazar(Pos::new(p.l, k), Pos::new(p.l, k + 1), if on { " " } else { "x" }, false);
+                                    a.doc().texto.ir(Pos::new(p.l, lin.chars().count()), false);
+                                    return;
+                                }
+                            }
+                        }
                         let d = a.doc();
                         match veces {
                             2 => {
@@ -1545,6 +2528,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     nueva();
                     return LRESULT(0);
                 }
+                VK_P if ctrl => {
+                    accion_menu(50);
+                    return LRESULT(0);
+                }
+                VK_B | VK_I | VK_U | VK_K | VK_1 | VK_2 | VK_3 if ctrl && con(|a| a.foco == Foco::Texto).unwrap_or(false) => {
+                    accion_menu(match vk { VK_B => 30, VK_I => 31, VK_U => 33, VK_K => 35, VK_1 => 40, VK_2 => 41, _ => 42 });
+                    pintar();
+                    return LRESULT(0);
+                }
                 VK_O if ctrl => {
                     if let Some(r) = dialogo(false, None) {
                         crate::explorador::biblioteca::registrar(&r);
@@ -1583,6 +2575,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 VK_G if ctrl => {
                     con(|a| enfocar(a, Foco::IrA));
                     pintar();
+                    return LRESULT(0);
+                }
+                VK_F1 => {
+                    let mut pt = POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    menu(hwnd, pt);
                     return LRESULT(0);
                 }
                 VK_F3 => {
@@ -1660,7 +2658,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             let filas = con(|a| lineas_visibles(a) as i32).unwrap_or(20);
             let mover = |m: Mov| {
-                con(|a| a.doc().texto.mover(m, shift, ctrl));
+                let der = matches!(m, Mov::Der);
+                con(|a| {
+                    a.doc().texto.mover(m, shift, ctrl);
+                    // En la vista con formato el cursor salta las marcas escondidas (** ~~ #...).
+                    if vista_formato(a) {
+                        let c = a.d().texto.cursor;
+                        if let Some((r0, r1)) = super::md::oculto_en(&a.d().texto.lineas[c.l], c.c) {
+                            a.doc().texto.ir(Pos::new(c.l, if der { r1 } else { r0 }), shift);
+                        }
+                    }
+                });
                 tras_cambio();
             };
             match vk {
@@ -1708,8 +2716,36 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     con(|a| a.doc().texto.borrar(false, ctrl));
                     tras_cambio();
                 }
+                VK_RETURN if con(|a| vista_formato(a) && super::md::es_tabla(&a.d().texto.lineas[a.d().texto.cursor.l])).unwrap_or(false) => {
+                    // Enter en una tabla agrega una fila debajo.
+                    con(|a| {
+                        let c = a.d().texto.cursor;
+                        let n = a.d().texto.lineas[c.l].matches('|').count().saturating_sub(1).max(1);
+                        let fila = format!("|{}", "  |".repeat(n));
+                        let fin = Pos::new(c.l, a.d().texto.largo(c.l));
+                        a.doc().texto.reemplazar(fin, fin, &format!("\n{fila}"), false);
+                        a.doc().texto.ir(Pos::new(c.l + 1, 2), false);
+                    });
+                    tras_cambio();
+                }
                 VK_RETURN => {
                     con(|a| a.doc().texto.nueva_linea());
+                    tras_cambio();
+                }
+                VK_TAB if con(|a| vista_formato(a) && super::md::es_tabla(&a.d().texto.lineas[a.d().texto.cursor.l])).unwrap_or(false) => {
+                    con(|a| {
+                        let tx = &a.d().texto;
+                        let c = tx.cursor;
+                        let lin: Vec<char> = tx.lineas[c.l].chars().collect();
+                        let sig = (c.c..lin.len()).find(|&k| lin[k] == '|').filter(|&k| k + 1 < lin.len()).map(|k| Pos::new(c.l, k + 2));
+                        let destino = sig.or_else(|| {
+                            let l = (c.l + 1..tx.lineas.len()).find(|&l| super::md::es_tabla(&tx.lineas[l]) && !super::md::es_separador(&tx.lineas[l]))?;
+                            Some(Pos::new(l, 2))
+                        });
+                        if let Some(p) = destino {
+                            a.doc().texto.ir(p, false);
+                        }
+                    });
                     tras_cambio();
                 }
                 VK_TAB => {

@@ -9,6 +9,12 @@ fn main() {
     let rc = format!(
         r#"#include <winver.h>
 1 ICON DISCARDABLE "{raiz}\\assets\\logo\\vantel.ico"
+2 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-explorador.ico"
+3 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-notas.ico"
+4 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-pdf.ico"
+5 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-tareas.ico"
+6 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-desinstalador.ico"
+7 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-actualizador.ico"
 1 VERSIONINFO
 FILEVERSION {a},{b},{c},0
 PRODUCTVERSION {a},{b},{c},0
@@ -42,6 +48,7 @@ END
     let ruta = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("vantel.rc");
     std::fs::write(&ruta, rc).unwrap();
     println!("cargo:rerun-if-changed=assets/logo/vantel.ico");
+    println!("cargo:rerun-if-changed=assets/logo/apps/ico");
     println!("cargo:rerun-if-changed=build.rs");
     embed_resource::compile(&ruta, embed_resource::NONE);
 }

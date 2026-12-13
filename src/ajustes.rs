@@ -76,7 +76,7 @@ const PESTANAS: [(&str, &str, Seccion); 9] = [
 fn pestana_de(s: Seccion) -> usize {
     match s {
         Seccion::Bienvenida | Seccion::Estilo | Seccion::Apariencia => 0,
-        Seccion::Widgets | Seccion::Iconos | Seccion::Tamano | Seccion::Comportamiento | Seccion::Notificaciones | Seccion::Clima | Seccion::Multimedia | Seccion::Inicio | Seccion::Alarmas | Seccion::Portapapeles | Seccion::CuentaRegresiva | Seccion::Energia => 1,
+        Seccion::Widgets | Seccion::Notch | Seccion::Iconos | Seccion::Tamano | Seccion::Comportamiento | Seccion::Notificaciones | Seccion::Clima | Seccion::Multimedia | Seccion::Inicio | Seccion::Alarmas | Seccion::Portapapeles | Seccion::CuentaRegresiva | Seccion::Energia => 1,
         Seccion::Fondos => 2,
         Seccion::Tareas => 3,
         Seccion::Paquetes => 4,
@@ -94,6 +94,7 @@ enum Seccion {
     Estilo,
     Apariencia,
     Widgets,
+    Notch,
     Tamano,
     Comportamiento,
     Tareas,
@@ -153,7 +154,7 @@ pub fn ejecutar() {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(crate::i18n::tr("Configuración de Vantel"))
-            .with_icon(egui::IconData { rgba: include_bytes!("../assets/logo/logo_96.rgba").to_vec(), width: 96, height: 96 })
+            .with_icon(egui::IconData { rgba: include_bytes!("../assets/logo/apps/rgba/vantel-ajustes-96.rgba").to_vec(), width: 96, height: 96 })
             .with_inner_size([1000.0, 740.0])
             .with_min_inner_size([880.0, 620.0]),
         ..Default::default()
@@ -191,10 +192,20 @@ pub fn ejecutar() {
                         Some("notificaciones") => Seccion::Notificaciones,
                         Some("alarmas") => Seccion::Alarmas,
                         Some("tamano") => Seccion::Tamano,
+                        Some("notas") => Seccion::Notas,
+                        Some("paquetes") | Some("actualizador") => Seccion::Paquetes,
+                        Some("notch") => Seccion::Notch,
                         _ => Seccion::Bienvenida,
                     }
                 },
-                fuentes: fuentes_del_sistema(),
+                fuentes: {
+                    // Inter viene incluida en Vantel (no hace falta tenerla instalada).
+                    let mut f = fuentes_del_sistema();
+                    if !f.iter().any(|x| x == "Inter") {
+                        f.insert(0, "Inter".to_string());
+                    }
+                    f
+                },
                 filtro: String::new(),
                 planes: crate::sistema::planes().into_iter().map(|p| p.nombre).collect(),
                 busqueda: String::new(),
@@ -2553,8 +2564,8 @@ impl Ajustes {
         titulo_seccion(ui, "Vantel Notas", crate::i18n::tr("Un bloc de notas rápido, con pestañas y el estilo de tu tema."));
         ui.add_space(4.0);
         if ui.button(crate::i18n::tr("Abrir Vantel Notas")).clicked() {
-            if let Ok(exe) = std::env::current_exe() {
-                let _ = std::process::Command::new(exe).arg("--notas").spawn();
+            if std::env::current_exe().is_ok() {
+                let _ = std::process::Command::new(crate::asociaciones::exe_para("--notas")).arg("--notas").spawn();
             }
         }
         subtitulo(ui, crate::i18n::tr("TEXTO"));
@@ -2572,8 +2583,8 @@ impl Ajustes {
         titulo_seccion(ui, "Vantel PDF", crate::i18n::tr("Un visor de PDF liviano, con modo oscuro e índice."));
         ui.add_space(4.0);
         if ui.button(crate::i18n::tr("Abrir Vantel PDF")).clicked() {
-            if let Ok(exe) = std::env::current_exe() {
-                let _ = std::process::Command::new(exe).arg("--pdf").spawn();
+            if std::env::current_exe().is_ok() {
+                let _ = std::process::Command::new(crate::asociaciones::exe_para("--pdf")).arg("--pdf").spawn();
             }
         }
         subtitulo(ui, crate::i18n::tr("LECTURA"));
@@ -2594,8 +2605,8 @@ impl Ajustes {
             return false;
         }
         if ui.button(crate::i18n::tr("Abrir el explorador")).clicked() {
-            if let Ok(exe) = std::env::current_exe() {
-                let _ = std::process::Command::new(exe).arg("--explorador").spawn();
+            if std::env::current_exe().is_ok() {
+                let _ = std::process::Command::new(crate::asociaciones::exe_para("--explorador")).arg("--explorador").spawn();
             }
         }
         ui.add_space(6.0);
@@ -2655,9 +2666,11 @@ impl Ajustes {
         let id = egui::Id::new("nombres_etiquetas");
         let mut nombres: Vec<String> = ui.data_mut(|d| d.get_temp::<Vec<String>>(id)).unwrap_or_else(|| {
             let d = crate::explorador::biblioteca::cargar();
-            (0..crate::explorador::biblioteca::COLORES.len()).map(|i| crate::explorador::biblioteca::nombre_etiqueta(&d, i)).collect()
+            (0..crate::explorador::biblioteca::colores_etiquetas(&d).len()).map(|i| crate::explorador::biblioteca::nombre_etiqueta(&d, i)).collect()
         });
-        for (i, (_, rgb)) in crate::explorador::biblioteca::COLORES.iter().enumerate() {
+        let cols = crate::explorador::biblioteca::colores_etiquetas(&crate::explorador::biblioteca::cargar());
+        nombres.resize(cols.len().max(nombres.len()), String::new());
+        for (i, rgb) in cols.iter().enumerate().filter(|(_, c)| **c != 0) {
             ui.horizontal(|ui| {
                 let col = egui::Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, *rgb as u8);
                 let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
@@ -2692,9 +2705,108 @@ impl Ajustes {
         c
     }
 
+    fn notch(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut c = false;
+        titulo_seccion(ui, "Notch", crate::i18n::tr("Una isla negra arriba al centro: la hora en reposo, se estira para avisos, volumen o música, y al abrirla tiene adentro los widgets que elijas."));
+        ui.add_space(4.0);
+        let fuentes = self.fuentes.clone();
+        let n = &mut self.cfg.notch;
+        c |= fila(ui, crate::i18n::tr("Activado"), crate::i18n::tr("Lo del centro de la barra pasa a vivir dentro del notch."), |ui| interruptor(ui, &mut n.activo));
+        let combo = |ui: &mut egui::Ui, id: &str, v: &mut String, ops: &[(&'static str, &'static str)]| -> bool {
+            let mut ch = false;
+            let actual = ops.iter().find(|o| o.0 == v.as_str()).map(|o| crate::i18n::tr(o.1)).unwrap_or_default();
+            egui::ComboBox::from_id_salt(id).selected_text(actual).width(220.0).show_ui(ui, |ui| {
+                for (k, nombre) in ops {
+                    if ui.selectable_label(v.as_str() == *k, crate::i18n::tr(nombre)).clicked() {
+                        *v = k.to_string();
+                        ch = true;
+                    }
+                }
+            });
+            ch
+        };
+        c |= fila(ui, crate::i18n::tr("La barra"), crate::i18n::tr("Burbujas: tu barra queda en dos islas, a la izquierda y a la derecha, con el notch al centro. Solo notch: sin barra."), |ui| combo(ui, "notch_barra", &mut n.barra, &[("barra", "Barra y notch"), ("burbujas", "Burbujas y notch"), ("solo", "Solo el notch")]));
+        c |= fila(ui, crate::i18n::tr("Cómo se abre"), crate::i18n::tr("Con clic, al pasar el mouse por encima, o al dejar el mouse encima un momento (no se abre sin querer)."), |ui| combo(ui, "notch_abrir", &mut n.abrir, &[("clic", "Con clic"), ("hover", "Al pasar el mouse"), ("espera", "Pasar el mouse y esperar")]));
+
+        subtitulo(ui, crate::i18n::tr("EN REPOSO"));
+        c |= fila(ui, crate::i18n::tr("Hora"), "", |ui| interruptor(ui, &mut n.hora));
+        c |= fila(ui, crate::i18n::tr("Segundos"), "", |ui| interruptor(ui, &mut n.segundos));
+        c |= fila(ui, crate::i18n::tr("Día y fecha"), "", |ui| interruptor(ui, &mut n.fecha));
+        c |= fila(ui, crate::i18n::tr("Carátula de la música"), crate::i18n::tr("Si suena algo, la carátula aparece a la izquierda."), |ui| interruptor(ui, &mut n.caratula));
+        c |= fila(ui, crate::i18n::tr("Ondas de música"), crate::i18n::tr("Barras que se mueven a la derecha mientras suena algo."), |ui| interruptor(ui, &mut n.ondas));
+
+        subtitulo(ui, crate::i18n::tr("POR UN MOMENTO"));
+        c |= fila(ui, crate::i18n::tr("Notificaciones"), crate::i18n::tr("El notch se estira con la app, el título y el texto (reemplaza al aviso flotante)."), |ui| interruptor(ui, &mut n.avisos));
+        c |= fila(ui, crate::i18n::tr("Volumen"), crate::i18n::tr("Al cambiar el volumen se ve su barra dentro del notch."), |ui| interruptor(ui, &mut n.volumen));
+        c |= fila(ui, crate::i18n::tr("Cambio de canción"), crate::i18n::tr("Carátula grande, título y artista."), |ui| interruptor(ui, &mut n.cancion));
+        c |= fila(ui, crate::i18n::tr("Brillo"), crate::i18n::tr("Al cambiar el brillo con las teclas del portátil, se ve su barra."), |ui| interruptor(ui, &mut n.brillo));
+        c |= fila(ui, crate::i18n::tr("Dispositivos"), crate::i18n::tr("Al conectar o desconectar audífonos Bluetooth o un pendrive USB."), |ui| interruptor(ui, &mut n.dispositivos));
+        c |= fila(ui, crate::i18n::tr("Cuánto se queda a la vista"), crate::i18n::tr("Segundos que el notch muestra el volumen, el brillo, la canción o el dispositivo antes de volver a la hora. Los avisos se quedan un poco más."), |ui| ui.add(egui::Slider::new(&mut n.duracion, 1.0..=8.0).step_by(0.5).suffix(" s")).changed());
+
+        subtitulo(ui, crate::i18n::tr("ABIERTO"));
+        ui.label(RichText::new(crate::i18n::tr("Widgets que viven dentro del notch, como pestañas. El orden es el de la lista.")).small().color(tenue()));
+        ui.add_space(4.0);
+        let mut quitar = None;
+        let mut subir = None;
+        for (i, id) in n.widgets.iter().enumerate() {
+            let nombre = crate::notch_vistas::nombre(id);
+            fila(ui, &nombre, "", |ui| {
+                if ui.button("✕").on_hover_text(crate::i18n::tr("Quitar")).clicked() {
+                    quitar = Some(i);
+                }
+                if i > 0 && ui.button("↑").on_hover_text(crate::i18n::tr("Subir")).clicked() {
+                    subir = Some(i);
+                }
+                false
+            });
+        }
+        if let Some(i) = quitar {
+            n.widgets.remove(i);
+            c = true;
+        }
+        if let Some(i) = subir {
+            n.widgets.swap(i, i - 1);
+            c = true;
+        }
+        // Primero las vistas propias del notch y despues los widgets de Vantel que tienen panel.
+        let disponibles: Vec<&'static str> = crate::notch_vistas::ESPECIALES
+            .iter()
+            .map(|e| e.0)
+            .chain(crate::config::CATALOGO.iter().filter(|d| crate::desplegables::tiene(d.id)).map(|d| d.id))
+            .filter(|id| !n.widgets.iter().any(|w| w == id))
+            .collect();
+        if !disponibles.is_empty() {
+            egui::ComboBox::from_id_salt("notch_agregar").selected_text(crate::i18n::tr("Agregar…")).width(260.0).show_ui(ui, |ui| {
+                for id in disponibles {
+                    if ui.selectable_label(false, crate::notch_vistas::nombre(id)).clicked() {
+                        n.widgets.push(id.to_string());
+                        c = true;
+                    }
+                }
+            });
+        }
+
+        subtitulo(ui, crate::i18n::tr("ASPECTO"));
+        c |= fila(ui, crate::i18n::tr("Letra"), crate::i18n::tr("Inter viene incluida en Vantel."), |ui| {
+            let mut ch = false;
+            egui::ComboBox::from_id_salt("notch_fuente").width(220.0).height(320.0).selected_text(n.fuente.clone()).show_ui(ui, |ui| {
+                for f in &fuentes {
+                    if ui.selectable_label(&n.fuente == f, f.as_str()).clicked() {
+                        n.fuente = f.clone();
+                        ch = true;
+                    }
+                }
+            });
+            ch
+        });
+        c |= fila(ui, crate::i18n::tr("Opacidad del negro"), "", |ui| ui.add(egui::Slider::new(&mut n.opacidad, 0.5..=1.0).step_by(0.01)).changed());
+        c |= fila(ui, crate::i18n::tr("Efecto líquido"), crate::i18n::tr("Cuánto se deforma y se desenfoca al cambiar. 0 es sobrio."), |ui| ui.add(egui::Slider::new(&mut n.liquido, 0.0..=2.0).step_by(0.1)).changed());
+        c
+    }
+
     fn paquetes(&mut self, ui: &mut egui::Ui) -> bool {
         let mut c = false;
-        titulo_seccion(ui, crate::i18n::tr("Actualizar programas"), crate::i18n::tr("Revisa si tus programas tienen versión nueva con winget, Scoop, Chocolatey y pip (Python). Tú eliges qué actualizar desde el panel de la barra; las fuentes que no tengas instaladas se saltan solas."));
+        titulo_seccion(ui, crate::i18n::tr("Actualizar programas"), crate::i18n::tr("Revisa si tus programas tienen versión nueva con winget, Scoop, Chocolatey y pip (Python). Tú eliges qué actualizar desde la app Actualizador; las fuentes que no tengas instaladas se saltan solas."));
         ui.add_space(4.0);
         if let Some(w) = self.cfg.widgets.iter_mut().find(|w| w.id == "paquetes") {
             c |= fila(ui, crate::i18n::tr("Activado"), crate::i18n::tr("Muestra el widget en la barra y revisa en segundo plano. Apagado, no revisa nada."), |ui| interruptor(ui, &mut w.activo));
@@ -2715,14 +2827,14 @@ impl Ajustes {
 
         subtitulo(ui, crate::i18n::tr("FUENTES"));
         c |= fila(ui, "winget", crate::i18n::tr("El gestor de paquetes de Windows. Viene instalado en Windows 10 y 11."), |ui| interruptor(ui, &mut p.winget));
-        c |= fila(ui, crate::i18n::tr("winget: versiones desconocidas"), crate::i18n::tr("Incluye programas cuya versión instalada winget no sabe leer. Puede ofrecer actualizaciones que ya tienes."), |ui| interruptor(ui, &mut p.desconocidos));
+        c |= fila(ui, crate::i18n::tr("winget: elegir versiones desconocidas"), crate::i18n::tr("Los programas cuya versión winget no sabe leer (como Roblox) siempre aparecen en la lista. Con esto activado también entran elegidos y se actualizan solos; puede reinstalar algo que ya está al día."), |ui| interruptor(ui, &mut p.desconocidos));
         c |= fila(ui, "Scoop", crate::i18n::tr("Gestor de paquetes de línea de comandos, sin administrador."), |ui| interruptor(ui, &mut p.scoop));
         c |= fila(ui, "Chocolatey", crate::i18n::tr("Pide permiso de administrador (UAC) por cada programa que actualiza."), |ui| interruptor(ui, &mut p.choco));
         c |= fila(ui, "pip (Python)", crate::i18n::tr("Paquetes de Python instalados con pip."), |ui| interruptor(ui, &mut p.pip));
 
         subtitulo(ui, crate::i18n::tr("IGNORADOS"));
         if p.ignorados.is_empty() {
-            ui.label(RichText::new(crate::i18n::tr("Ninguno. En el panel, pasa el mouse sobre un programa y toca Ignorar.")).small().color(tenue()));
+            ui.label(RichText::new(crate::i18n::tr("Ninguno. En el Actualizador, toca Ignorar en un programa.")).small().color(tenue()));
         } else {
             let mut quitar = None;
             for (i, k) in p.ignorados.iter().enumerate() {
@@ -2899,7 +3011,7 @@ impl eframe::App for Ajustes {
             let grupos: [(usize, &str, &str, &str, &[(Seccion, &str)]); 11] = [
                 (0, "", "", "", &[(Seccion::Bienvenida, crate::i18n::tr("Empezar aquí"))]),
                 (0, "General", crate::i18n::tr("Para las dos barras"), "ajustes", &[(Seccion::Estilo, "Tema"), (Seccion::Apariencia, crate::i18n::tr("Letra y efectos"))]),
-                (1, crate::i18n::tr("Barra superior"), crate::i18n::tr("Arriba de la pantalla"), "monitor", &[(Seccion::Widgets, "Widgets"), (Seccion::Iconos, "Íconos"), (Seccion::Tamano, crate::i18n::tr("Tamaño y forma")), (Seccion::Comportamiento, "Comportamiento")]),
+                (1, crate::i18n::tr("Barra superior"), crate::i18n::tr("Arriba de la pantalla"), "monitor", &[(Seccion::Widgets, "Widgets"), (Seccion::Notch, "Notch"), (Seccion::Iconos, "Íconos"), (Seccion::Tamano, crate::i18n::tr("Tamaño y forma")), (Seccion::Comportamiento, "Comportamiento")]),
                 (3, crate::i18n::tr("Barra de tareas"), crate::i18n::tr("Abajo, estilo dock"), "ventana", &[(Seccion::Tareas, "Dock")]),
                 (2, "Escritorio", crate::i18n::tr("Tu fondo de pantalla"), "imagen", &[(Seccion::Fondos, crate::i18n::tr("Fondo de escritorio"))]),
                 (
@@ -3014,6 +3126,7 @@ impl eframe::App for Ajustes {
                     Seccion::Alarmas => self.alarmas(ui),
                     Seccion::Portapapeles => self.portapapeles(ui),
                     Seccion::Paquetes => self.paquetes(ui),
+                    Seccion::Notch => self.notch(ui),
                     Seccion::Explorador => self.explorador(ui),
                     Seccion::Notas => self.notas(ui),
                     Seccion::Pdf => self.pdf(ui),

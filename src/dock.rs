@@ -47,7 +47,7 @@ const TIMER_VISTA: usize = 4;
 const TIMER_OCULTO: usize = 5;
 /// Alto de la franja que queda en el borde con el dock oculto (px).
 const FRANJA: i32 = 2;
-const LOGO: &[u8] = include_bytes!("../assets/logo/logo_1024.png");
+const LOGO: &[u8] = include_bytes!("../assets/logo/apps/png/vantel-vantel-1024.png");
 const PAPELERA: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
 
 // Menu contextual
@@ -1211,8 +1211,12 @@ fn cargar_icono(dc: &ID2D1DeviceContext, e: &Elem, tam: i32, propio: Option<&str
         Tipo::App => {
             let primera = e.ventanas.first().copied();
             let exe = primera.and_then(crate::apps::ruta_ventana).or_else(|| e.grupo.ends_with(".exe").then(|| e.grupo.clone()));
-            if exe.as_deref().is_some_and(|r| r.to_lowercase().ends_with("\\vantel.exe")) {
-                return render::bitmap_bytes(dc, LOGO).map(completo);
+            // Vantel y cada app de su suite (Archivos, Notas, PDF, Tareas…) con su propio icono.
+            if let Some(px) = exe.as_deref().and_then(crate::asociaciones::rgba_de_exe) {
+                if exe.as_deref().is_some_and(|r| r.to_lowercase().ends_with("\\vantel.exe")) {
+                    return render::bitmap_bytes(dc, LOGO).map(completo);
+                }
+                return render::bitmap_bgra(dc, 96, 96, &crate::asociaciones::rgba_premultiplicado(px, true)).map(completo);
             }
             // Apps de la Store y empaquetadas (WhatsApp, Configuracion...): su icono va por el AUMID.
             if let Some(id) = primera.and_then(|h| crate::apps::aumid(crate::apps::pid_ventana(h))) {

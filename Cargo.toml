@@ -1,6 +1,6 @@
 [package]
 name = "vantel"
-version = "1.0.12"
+version = "2.0.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
@@ -66,11 +66,14 @@ features = [
   "Win32_Devices_Display",
   "Win32_Devices_FunctionDiscovery",
   "Win32_System_Variant",
+  "Win32_System_Wmi",
   "Foundation",
   "Foundation_Collections",
   "Win32_Security",
   "Win32_Security_Cryptography",
   "Win32_System_Com",
+  "Win32_UI_Controls_Dialogs",
+  "Win32_Storage_Xps",
   "Win32_System_DataExchange",
   "Win32_System_Memory",
   "Win32_System_Ole",

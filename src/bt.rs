@@ -114,7 +114,17 @@ impl Bluetooth {
             unsafe {
                 let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
             }
+            // Volumen de antes de conectar: el audifono no debe llegar con el suyo (a menudo 100 %).
+            let previo = if objetivo { crate::audio::leer(false).map(|(v, _)| (crate::audio::id_salida(), v)) } else { None };
             cambiar(d.direccion, objetivo);
+            if let Some((antes, vol)) = previo.clone() {
+                std::thread::spawn(move || {
+                    unsafe {
+                        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+                    }
+                    crate::audio::mantener_volumen(antes, vol, 25);
+                });
+            }
             // Revisa cada segundo hasta que Windows confirme el cambio (maximo 20 s).
             for _ in 0..20 {
                 std::thread::sleep(Duration::from_secs(1));

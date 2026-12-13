@@ -63,11 +63,7 @@ pub fn nombre(p: &Path) -> Option<String> {
         Que::Frecuentes => crate::i18n::tr("Frecuentes").into(),
         Que::Etiqueta(i) => {
             let d = biblioteca::cargar();
-            if i < biblioteca::COLORES.len() {
-                biblioteca::nombre_etiqueta(&d, i)
-            } else {
-                "?".into()
-            }
+            biblioteca::nombre_etiqueta(&d, i)
         }
         Que::Buscar(t) => crate::i18n::fmt("Buscar «{}»", &[&t]),
         Que::Equipo => crate::i18n::tr("Este equipo").into(),

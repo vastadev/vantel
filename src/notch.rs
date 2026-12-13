@@ -1,0 +1,1617 @@
+//! Notch: una isla negra pegada al borde de arriba, al centro de cada pantalla.
+//!
+//! En reposo muestra la hora (y la caratula y ondas si suena musica). Por un momento se estira
+//! para avisos, volumen o cambio de cancion. Abierto, adentro viven los widgets de Vantel que la
+//! persona eligio, en pestañas.
+//!
+//! Cada medida (ancho, alto, radio de abajo, orejas) es un resorte fisico propio con su rigidez:
+//! como no llegan al mismo tiempo, la forma se deforma un poco mientras cambia y se lee como un
+//! liquido. El contenido entra y sale con fundido y desenfoque. Todo se dibuja un cuadro por
+//! refresco de pantalla y solo mientras algo se mueve: quieto no gasta nada.
+//!
+//! La ventana es fija y grande (cabe el widget mas grande); la region de Windows se recorta a la
+//! forma, asi fuera de ella los clics pasan a lo que este debajo.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use windows::core::{w, Interface, PCWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_OR};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_LBUTTON};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::anim::Resorte;
+use crate::render::{self, rect, rgba, Surface};
+use crate::App;
+
+const CLASE: PCWSTR = w!("Vantel_Notch");
+const T_ESPERA: usize = 1;
+const T_FUERA: usize = 2;
+const T_CERRAR: usize = 3;
+const T_CURSOR: usize = 4;
+/// Ventana (logica): cabe el widget mas grande con su escala.
+const VENTANA_W: f32 = 820.0;
+const VENTANA_H: f32 = 960.0;
+const PESTANAS: f32 = 46.0;
+
+static SOLO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn fijar_solo(s: bool) {
+    SOLO.store(s, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Con "solo notch" no hay barra: ni se ve ni reserva espacio.
+pub fn solo() -> bool {
+    SOLO.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[derive(Clone, PartialEq, Debug)]
+enum Vista {
+    Reposo,
+    Volumen,
+    Cancion,
+    Aviso,
+    Brillo,
+    Dispositivo,
+    Abierto,
+}
+
+struct Isla {
+    hwnd: HWND,
+    monitor: RECT,
+    d: f32,
+    surface: Option<Surface>,
+    // La forma: cada medida con su propio resorte.
+    w: Resorte,
+    h: Resorte,
+    rb: Resorte,
+    oreja: Resorte,
+    /// 0 a 1: hover (crece un poco).
+    sobre_k: Resorte,
+    /// Contenido: la vista actual entra (0 a 1) y la anterior se va.
+    vista: Vista,
+    anterior: Option<Vista>,
+    mezcla: Resorte,
+    /// Indicador de la pestaña elegida (x del centro).
+    tab_x: Resorte,
+    abierto: bool,
+    pestana: String,
+    sobre: bool,
+    zona: Option<String>,
+    zonas: Vec<(String, D2D_RECT_F)>,
+    imagenes: HashMap<String, ID2D1Bitmap1>,
+    lienzo: Option<(ID2D1Bitmap1, u32, u32)>,
+    zonas_widget: Vec<(String, D2D_RECT_F)>,
+    blur: Option<ID2D1Effect>,
+    sombra: Option<ID2D1Effect>,
+    region: (i32, i32, i32, i32),
+    ultimo: Instant,
+    sucio: bool,
+    /// Slider que se esta arrastrando y donde va.
+    arrastre: crate::notch_vistas::Arrastre,
+    vistas: crate::notch_vistas::Cache,
+    /// Hay miniaturas de ventanas puestas por Windows sobre esta ventana.
+    minis: bool,
+}
+
+/// Lo momentaneo es igual en todas las pantallas.
+#[derive(Default)]
+struct Sondeo {
+    volumen: Option<(f32, bool)>,
+    vol_hasta: Option<Instant>,
+    cancion: String,
+    can_hasta: Option<Instant>,
+    aviso: u32,
+    aviso_hasta: Option<Instant>,
+    brillo: Option<u32>,
+    bri_hasta: Option<Instant>,
+    /// Dispositivo que se conecto o desconecto: (icono, titulo, detalle).
+    disp: (String, String, String),
+    disp_hasta: Option<Instant>,
+    bt: Vec<String>,
+    usb: Vec<String>,
+    hora: String,
+    iniciado: bool,
+}
+
+thread_local! {
+    static ISLAS: RefCell<Vec<Isla>> = const { RefCell::new(Vec::new()) };
+    static SONDEO: RefCell<Sondeo> = RefCell::new(Sondeo::default());
+}
+
+fn con_islas<R>(f: impl FnOnce(&mut Vec<Isla>) -> R) -> Option<R> {
+    ISLAS.with(|i| i.try_borrow_mut().ok().map(|mut g| f(&mut g)))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Crear y quitar
+
+fn registrar() {
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(wndproc),
+            hInstance: hinst.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            lpszClassName: CLASE,
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+    }
+}
+
+/// Crea o quita los notch segun la config (al iniciar y cada vez que cambia).
+pub fn sincronizar() {
+    let Some((activo, solo_cfg, monitores)) = crate::con_app(|a| {
+        let mons: Vec<RECT> = a.bars.iter().filter(|b| b.panel.is_none()).map(|b| b.monitor).collect();
+        (a.cfg.notch.activo, a.cfg.notch.barra == "solo", mons)
+    }) else {
+        return;
+    };
+    SOLO.store(activo && solo_cfg, std::sync::atomic::Ordering::Relaxed);
+    if activo {
+        migrar();
+        crate::brillo::vigilar_interno();
+    }
+    let actuales: Vec<RECT> = con_islas(|v| v.iter().map(|i| i.monitor).collect()).unwrap_or_default();
+    let objetivo: Vec<RECT> = if activo { monitores } else { Vec::new() };
+    if actuales == objetivo {
+        pintar_todo();
+        return;
+    }
+    quitar();
+    if objetivo.is_empty() {
+        return;
+    }
+    registrar();
+    for m in objetivo {
+        crear(m);
+    }
+    actualizar_vistas();
+    pintar_todo();
+}
+
+/// Una sola vez: las listas guardadas antes suman las pestañas nuevas (centro de control, musica,
+/// ventanas y "todo lo de la barra"); "media" pasa a ser el reproductor propio del notch.
+fn migrar() {
+    crate::con_app(|a| {
+        let n = &mut a.cfg.notch;
+        if n.widgets_v >= 1 {
+            return;
+        }
+        for w in n.widgets.iter_mut() {
+            if w == "media" {
+                *w = "musica".into();
+            }
+        }
+        if !n.widgets.iter().any(|w| w == "control") {
+            n.widgets.insert(0, "control".into());
+        }
+        if !n.widgets.iter().any(|w| w == "musica") {
+            n.widgets.insert(1.min(n.widgets.len()), "musica".into());
+        }
+        if !n.widgets.iter().any(|w| w == "selector") {
+            n.widgets.insert(2.min(n.widgets.len()), "selector".into());
+        }
+        if !n.widgets.iter().any(|w| w == "mas") {
+            n.widgets.push("mas".into());
+        }
+        n.widgets_v = 1;
+        crate::guardar_cfg(a);
+    });
+}
+
+/// Siempre encima de la barra (la barra se reordena sola y podria taparlo) y escondido junto con
+/// ella cuando hay una app en pantalla completa en ese monitor.
+fn ordenar() {
+    let ocultos: Vec<RECT> = crate::con_app(|a| a.bars.iter().filter(|b| b.panel.is_none() && b.oculta).map(|b| b.monitor).collect()).unwrap_or_default();
+    let v: Vec<(HWND, bool)> = con_islas(|v| v.iter().map(|i| (i.hwnd, ocultos.contains(&i.monitor))).collect()).unwrap_or_default();
+    for (h, oculto) in v {
+        unsafe {
+            let visible = IsWindowVisible(h).as_bool();
+            if oculto && visible {
+                let _ = ShowWindow(h, SW_HIDE);
+            } else if !oculto {
+                if !visible {
+                    let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+                }
+                let _ = SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+    }
+}
+
+fn crear(m: RECT) {
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+        let Ok(hwnd) = CreateWindowExW(ex, CLASE, w!("Vantel notch"), WS_POPUP, m.left, m.top, 10, 10, None, None, hinst, None) else { return };
+        let d = GetDpiForWindow(hwnd) as f32 / 96.0;
+        let ww = (VENTANA_W * d) as i32;
+        let wh = ((VENTANA_H * d) as i32).min(m.bottom - m.top);
+        let x = (m.left + m.right) / 2 - ww / 2;
+        let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, m.top, ww, wh, SWP_NOACTIVATE);
+        let alto = crate::con_app(|a| alto_barra(a, d)).unwrap_or(32.0 * d);
+        let ancho = 110.0 * d;
+        let isla = Isla {
+            hwnd,
+            monitor: m,
+            d,
+            surface: None,
+            // Aparece desde un punto chico, como una gota que cae del borde.
+            // El alto llega primero y con firmeza; el ancho lo sigue mas blando y se pasa un poco:
+            // esa diferencia es lo que se lee como liquido.
+            w: Resorte::en(ancho * 0.3, 230.0, 19.0),
+            h: Resorte::en(alto * 0.2, 380.0, 26.0),
+            rb: Resorte::en(alto / 2.0, 520.0, 30.0),
+            oreja: Resorte::en(0.0, 260.0, 18.0),
+            sobre_k: Resorte::en(0.0, 500.0, 30.0),
+            vista: Vista::Reposo,
+            anterior: None,
+            // Arranca en 0 y va a 1: el contenido (la hora) aparece al nacer, sin esperar al mouse.
+            mezcla: {
+                let mut m = Resorte::en(0.0, 260.0, 26.0);
+                m.ir(1.0);
+                m
+            },
+            tab_x: Resorte::en(0.0, 600.0, 38.0),
+            abierto: false,
+            pestana: String::new(),
+            sobre: false,
+            zona: None,
+            zonas: Vec::new(),
+            imagenes: HashMap::new(),
+            lienzo: None,
+            zonas_widget: Vec::new(),
+            blur: None,
+            sombra: None,
+            region: (0, 0, 0, 0),
+            ultimo: Instant::now(),
+            sucio: true,
+            arrastre: Default::default(),
+            vistas: Default::default(),
+            minis: false,
+        };
+        con_islas(|v| v.push(isla));
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+    pintar_todo();
+}
+
+/// Quita todos los notch (al apagarlo o al salir).
+pub fn quitar() {
+    let hs: Vec<HWND> = con_islas(|v| v.drain(..).map(|i| i.hwnd).collect()).unwrap_or_default();
+    for h in hs {
+        unsafe {
+            let _ = DestroyWindow(h);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Medidas
+
+/// Alto de la franja de la barra (el notch en reposo calza con ella).
+fn alto_barra(a: &App, d: f32) -> f32 {
+    ((a.cfg.barra.margen_arriba + a.cfg.barra.alto) as f32 * d).max(24.0 * d)
+}
+
+fn escala_panel(a: &App, d: f32) -> f32 {
+    d * a.cfg.barra.escala_paneles.clamp(0.8, 1.6)
+}
+
+fn texto_hora(a: &App) -> String {
+    let mut r = a.cfg.reloj.clone();
+    r.mostrar_segundos = a.cfg.notch.segundos;
+    r.fecha = a.cfg.notch.fecha;
+    r.dia_semana = a.cfg.notch.fecha;
+    r.anio = false;
+    // Actividad en vivo (como Atoll): la cuenta atras del temporizador, pomodoro o cronometro.
+    let rl = &a.reloj;
+    let vivo = if let Some(t) = rl.temporizador.as_ref() {
+        Some(crate::alarmas::reloj_mm_ss(t.restante()))
+    } else if let Some((_, c, _)) = rl.pomodoro.as_ref().filter(|p| !p.1.pausada()) {
+        Some(format!("{} {}", crate::i18n::tr("Foco"), crate::alarmas::reloj_mm_ss(c.restante())))
+    } else if rl.crono_corriendo() {
+        Some(crate::alarmas::crono_txt(rl.crono()))
+    } else if let Some((p, true)) = a.sis.d.bateria {
+        // Cargando: el porcentaje junto a la hora, hasta que se llena.
+        (p < 100).then(|| format!("{} {p} %", crate::i18n::tr("Cargando")))
+    } else {
+        None
+    };
+    match vivo {
+        Some(v) => format!("{v}  ·  {}", crate::hora(&r)),
+        None => crate::hora(&r),
+    }
+}
+
+pub(crate) fn fmt(a: &App, tam: f32, peso: i32) -> Option<IDWriteTextFormat> {
+    let f = if a.cfg.notch.fuente.trim().is_empty() { "Inter" } else { a.cfg.notch.fuente.trim() };
+    render::text_format_peso(&a.gpu.dwrite, f, tam, peso).ok()
+}
+
+fn sonando(a: &App) -> Option<crate::media::Media> {
+    a.media.leer().filter(|m| m.reproduciendo)
+}
+
+/// Ancho y alto que debe tener la forma en cada vista.
+fn objetivo(a: &App, isla: &Isla) -> (f32, f32) {
+    let d = isla.d;
+    let h0 = alto_barra(a, d);
+    let n = &a.cfg.notch;
+    let reposo_w = {
+        let mut w = 0.0;
+        if n.hora {
+            if let Some(f) = fmt(a, 14.0 * d, 600) {
+                let t = texto_hora(a);
+                let plantilla: String = t.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+                w += render::medir(&a.gpu.dwrite, &f, &plantilla);
+            }
+        }
+        if sonando(a).is_some() {
+            let lado = h0 - 12.0 * d;
+            if n.caratula {
+                w += lado + 12.0 * d;
+            }
+            if n.ondas {
+                w += 22.0 * d + 12.0 * d;
+            }
+        }
+        (w + 36.0 * d).max(96.0 * d)
+    };
+    match isla.vista {
+        Vista::Reposo => {
+            let s = if isla.sobre { 1.0 } else { 0.0 };
+            (reposo_w + 18.0 * d * s, h0 + 5.0 * d * s)
+        }
+        Vista::Volumen | Vista::Brillo => (reposo_w.max(270.0 * d), h0),
+        Vista::Dispositivo => (reposo_w.max(330.0 * d), h0),
+        Vista::Cancion => (380.0 * d, h0 + 74.0 * d),
+        Vista::Aviso => (400.0 * d, h0 + 62.0 * d),
+        Vista::Abierto => {
+            let (ww, wh) = tamano_tab(a, &isla.pestana, d);
+            let tabs = n.widgets.len().max(1) as f32 * 46.0 * d + 28.0 * d;
+            (ww.max(tabs).min(VENTANA_W * d - 60.0 * d), (h0 + PESTANAS * d + wh).min(VENTANA_H * d - 20.0 * d))
+        }
+    }
+}
+
+/// Tamaño del contenido de una pestaña: las vistas propias del notch o el widget de Vantel.
+fn tamano_tab(a: &App, id: &str, d: f32) -> (f32, f32) {
+    crate::notch_vistas::tamano(a, id, d).unwrap_or_else(|| crate::desplegables::tamano(a, id, escala_panel(a, d)))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Estado: que vista toca
+
+fn vista_global(a: &App) -> Vista {
+    let ahora = Instant::now();
+    let vivo = |t: Option<Instant>| t.is_some_and(|t| t > ahora);
+    SONDEO.with(|s| {
+        let s = s.borrow();
+        if vivo(s.aviso_hasta) && a.cfg.notch.avisos {
+            Vista::Aviso
+        } else if vivo(s.vol_hasta) && a.cfg.notch.volumen {
+            Vista::Volumen
+        } else if vivo(s.bri_hasta) && a.cfg.notch.brillo {
+            Vista::Brillo
+        } else if vivo(s.disp_hasta) && a.cfg.notch.dispositivos {
+            Vista::Dispositivo
+        } else if vivo(s.can_hasta) && a.cfg.notch.cancion {
+            Vista::Cancion
+        } else {
+            Vista::Reposo
+        }
+    })
+}
+
+/// Revisa (cada ~150 ms) volumen, cancion, avisos y la hora. Cambia de vista o repinta si hace falta.
+pub fn tic() {
+    if con_islas(|v| v.is_empty()).unwrap_or(true) {
+        return;
+    }
+    let Some((n, media, hora, bt, usb)) = crate::con_app(|a| {
+        let bt: Vec<String> = a.bt.leer().into_iter().filter(|d| d.conectado).map(|d| d.nombre).collect();
+        let usb: Vec<String> = a.sis.d.discos.iter().filter(|k| k.tipo == 2).map(|k| format!("{}|{}", k.letra, k.nombre)).collect();
+        (a.cfg.notch.clone(), a.media.leer(), texto_hora(a), bt, usb)
+    }) else {
+        return;
+    };
+    let dur = Duration::from_secs_f32(n.duracion.clamp(1.0, 10.0));
+    thread_local! { static VUELTAS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+    if VUELTAS.with(|c| {
+        let v = c.get().wrapping_add(1);
+        c.set(v);
+        v % 8 == 0
+    }) {
+        ordenar();
+    }
+    let mut repintar = false;
+    SONDEO.with(|s| {
+        let mut g = s.borrow_mut();
+        let s = &mut *g;
+        let ahora = Instant::now();
+        if n.volumen {
+            let v = crate::audio::leer(false);
+            if s.iniciado && v.is_some() && v != s.volumen {
+                s.vol_hasta = Some(ahora + dur);
+                repintar = true;
+            }
+            s.volumen = v;
+        }
+        let clave = media.as_ref().map(|m| format!("{}|{}", m.titulo, m.artista)).unwrap_or_default();
+        if clave != s.cancion {
+            if s.iniciado && !clave.is_empty() && n.cancion {
+                s.can_hasta = Some(ahora + dur + Duration::from_millis(600));
+            }
+            s.cancion = clave;
+            repintar = true;
+        }
+        if n.avisos {
+            let segs = crate::con_app(|a| a.cfg.notificaciones.segundos).unwrap_or(6);
+            if let Some((noti, _)) = crate::notificaciones::capsula(segs) {
+                if noti.id != s.aviso {
+                    s.aviso = noti.id;
+                    s.aviso_hasta = Some(ahora + dur + Duration::from_millis(1500));
+                    repintar = true;
+                }
+            }
+        }
+        if n.brillo {
+            let b = crate::brillo::interno();
+            if s.iniciado && b.is_some() && s.brillo.is_some() && b != s.brillo {
+                s.bri_hasta = Some(ahora + dur);
+                repintar = true;
+            }
+            s.brillo = b;
+        }
+        if n.dispositivos {
+            // Bluetooth: alguno se conecto o se desconecto.
+            if s.iniciado {
+                if let Some(nuevo) = bt.iter().find(|x| !s.bt.contains(x)) {
+                    s.disp = ("bluetooth".into(), nuevo.clone(), crate::i18n::tr("Conectado").into());
+                    s.disp_hasta = Some(ahora + dur + Duration::from_millis(500));
+                    repintar = true;
+                } else if let Some(ido) = s.bt.iter().find(|x| !bt.contains(x)) {
+                    s.disp = ("bluetooth".into(), ido.clone(), crate::i18n::tr("Desconectado").into());
+                    s.disp_hasta = Some(ahora + dur);
+                    repintar = true;
+                }
+                if let Some(nuevo) = usb.iter().find(|x| !s.usb.contains(x)) {
+                    let (letra, nombre) = nuevo.split_once('|').unwrap_or((nuevo.as_str(), ""));
+                    let titulo = if nombre.is_empty() { format!("USB ({letra})") } else { format!("{nombre} ({letra})") };
+                    s.disp = ("usb".into(), titulo, crate::i18n::tr("Conectado").into());
+                    s.disp_hasta = Some(ahora + dur + Duration::from_millis(500));
+                    repintar = true;
+                }
+            }
+            s.bt = bt;
+            s.usb = usb;
+        }
+        if hora != s.hora {
+            s.hora = hora;
+            repintar = true;
+        }
+        // Lo momentaneo que vencio vuelve a reposo.
+        for t in [&mut s.vol_hasta, &mut s.can_hasta, &mut s.aviso_hasta, &mut s.bri_hasta, &mut s.disp_hasta] {
+            if t.is_some_and(|x| x <= ahora) {
+                *t = None;
+                repintar = true;
+            }
+        }
+        s.iniciado = true;
+    });
+    if repintar {
+        actualizar_vistas();
+        pintar_todo();
+        return;
+    }
+    // Abierto: el widget de adentro se refresca (sus datos cambian) sin mover la forma.
+    let abiertos: Vec<HWND> = con_islas(|v| {
+        v.iter_mut()
+            .filter(|i| i.abierto)
+            .map(|i| {
+                i.sucio = true;
+                i.hwnd
+            })
+            .collect()
+    })
+    .unwrap_or_default();
+    for h in abiertos {
+        pintar(h);
+    }
+}
+
+/// Pone a cada isla su vista y el objetivo de sus resortes.
+fn actualizar_vistas() {
+    let Some(()) = crate::con_app(|a| {
+        let global = vista_global(a);
+        con_islas(|v| {
+            for isla in v.iter_mut() {
+                let nueva = if isla.abierto { Vista::Abierto } else { global.clone() };
+                if nueva != isla.vista {
+                    isla.anterior = Some(std::mem::replace(&mut isla.vista, nueva));
+                    isla.mezcla.fijar(0.0);
+                    isla.mezcla.ir(1.0);
+                }
+                let (w, h) = objetivo(a, isla);
+                isla.w.ir(w);
+                isla.h.ir(h);
+                // Mas liquido = menos amortiguacion (se pasa y rebota mas); 0 = sin rebote.
+                let lq = a.cfg.notch.liquido.clamp(0.0, 2.0);
+                let am = |critico: f32| critico * (1.25 - 0.42 * lq).max(0.42);
+                isla.w.amort = am(2.0 * isla.w.rigidez.sqrt());
+                isla.h.amort = am(2.0 * isla.h.rigidez.sqrt()) * 1.15;
+                isla.rb.amort = am(2.0 * isla.rb.rigidez.sqrt());
+                let d = isla.d;
+                let abierto = isla.vista == Vista::Abierto;
+                let grande = matches!(isla.vista, Vista::Abierto | Vista::Aviso | Vista::Cancion);
+                isla.rb.ir(if abierto { 26.0 * d } else if grande { 22.0 * d } else { alto_barra(a, d) / 2.0 });
+                isla.oreja.ir(if grande { 16.0 * d } else { 10.0 * d });
+                isla.sucio = true;
+            }
+        });
+    }) else {
+        return;
+    };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cuadros
+
+/// Hay algo moviendose (el ciclo principal sigue dibujando a ritmo de pantalla).
+pub fn animando() -> bool {
+    let musica = crate::con_app(|a| a.cfg.notch.ondas && sonando(a).is_some()).unwrap_or(false);
+    con_islas(|v| {
+        v.iter().any(|i| {
+            !(i.w.quieto() && i.h.quieto() && i.rb.quieto() && i.oreja.quieto() && i.mezcla.quieto() && i.sobre_k.quieto() && i.tab_x.quieto())
+                || (musica && i.vista == Vista::Reposo)
+        })
+    })
+    .unwrap_or(false)
+}
+
+/// Un cuadro: avanza los resortes y dibuja lo que se mueve. Devuelve true si dibujo algo.
+pub fn cuadro() -> bool {
+    if !animando() {
+        return false;
+    }
+    let hs: Vec<HWND> = con_islas(|v| {
+        let liquido = crate::con_app(|a| a.cfg.notch.liquido).unwrap_or(1.0);
+        let _ = liquido;
+        v.iter_mut()
+            .map(|i| {
+                let dt = i.ultimo.elapsed().as_secs_f32();
+                i.ultimo = Instant::now();
+                for r in [&mut i.w, &mut i.h, &mut i.rb, &mut i.oreja] {
+                    r.paso(dt, 0.05);
+                }
+                for r in [&mut i.mezcla, &mut i.sobre_k] {
+                    r.paso(dt, 0.002);
+                }
+                i.tab_x.paso(dt, 0.05);
+                if i.mezcla.quieto() {
+                    i.anterior = None;
+                }
+                i.hwnd
+            })
+            .collect()
+    })
+    .unwrap_or_default();
+    for h in &hs {
+        pintar(*h);
+    }
+    !hs.is_empty()
+}
+
+fn actualizar_objetivos() {
+    crate::con_app(|a| {
+        con_islas(|v| {
+            for isla in v.iter_mut() {
+                let (w, h) = objetivo(a, isla);
+                isla.w.ir(w);
+                isla.h.ir(h);
+            }
+        })
+    });
+}
+
+pub fn pintar_todo() {
+    let hs: Vec<HWND> = con_islas(|v| {
+        for i in v.iter_mut() {
+            i.ultimo = Instant::now();
+        }
+        v.iter().map(|i| i.hwnd).collect()
+    })
+    .unwrap_or_default();
+    actualizar_objetivos();
+    for h in hs {
+        pintar(h);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dibujo
+
+const ID: windows::Foundation::Numerics::Matrix3x2 = windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 };
+
+fn mover(x: f32, y: f32) -> windows::Foundation::Numerics::Matrix3x2 {
+    windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: x, M32: y }
+}
+
+fn escalar_en(s: f32, cx: f32, cy: f32) -> windows::Foundation::Numerics::Matrix3x2 {
+    windows::Foundation::Numerics::Matrix3x2 { M11: s, M12: 0.0, M21: 0.0, M22: s, M31: cx * (1.0 - s), M32: cy * (1.0 - s) }
+}
+
+fn capa(dc: &ID2D1DeviceContext, mascara: Option<&ID2D1Geometry>, opacidad: f32) {
+    unsafe {
+        let p = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: rect(-10000.0, -10000.0, 10000.0, 10000.0),
+            geometricMask: std::mem::ManuallyDrop::new(mascara.cloned()),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: ID,
+            opacity: opacidad,
+            opacityBrush: std::mem::ManuallyDrop::new(None),
+            layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+        };
+        dc.PushLayer(&p, None::<&ID2D1Layer>);
+        drop(std::mem::ManuallyDrop::into_inner(p.geometricMask));
+    }
+}
+
+/// Dibuja `f` con opacidad y desenfoque (el desenfoque pasa por una lista de comandos y un
+/// efecto de Direct2D; solo se usa durante las transiciones).
+fn con_efecto(dc: &ID2D1DeviceContext, efecto: &mut Option<ID2D1Effect>, alfa: f32, sd: f32, f: impl FnOnce(&ID2D1DeviceContext)) {
+    if alfa <= 0.004 {
+        return;
+    }
+    unsafe {
+        if sd < 0.35 {
+            capa(dc, None, alfa.min(1.0));
+            f(dc);
+            dc.PopLayer();
+            return;
+        }
+        let (Ok(cl), Ok(prev)) = (dc.CreateCommandList(), dc.GetTarget()) else {
+            f(dc);
+            return;
+        };
+        let t = {
+            let mut m = ID;
+            dc.GetTransform(&mut m);
+            m
+        };
+        dc.SetTarget(&cl);
+        f(dc);
+        dc.SetTransform(&t);
+        let _ = cl.Close();
+        dc.SetTarget(&prev);
+        if efecto.is_none() {
+            *efecto = dc.CreateEffect(&CLSID_D2D1GaussianBlur).ok();
+        }
+        if let Some(e) = efecto.as_ref() {
+            e.SetInput(0, &cl, true);
+            let _ = e.SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &sd.to_le_bytes());
+            if let Ok(img) = e.GetOutput() {
+                dc.SetTransform(&ID);
+                capa(dc, None, alfa.min(1.0));
+                dc.DrawImage(&img, None, None, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+                dc.PopLayer();
+                dc.SetTransform(&t);
+            }
+        }
+    }
+}
+
+fn texto(dc: &ID2D1DeviceContext, f: &IDWriteTextFormat, s: &str, r: D2D_RECT_F, c: D2D1_COLOR_F, alin: DWRITE_TEXT_ALIGNMENT) {
+    unsafe {
+        let _ = f.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 }, None);
+    }
+    render::draw_text(dc, f, s, r, c, alin);
+}
+
+fn pintar(hwnd: HWND) {
+    let Some(()) = crate::con_app(|a| {
+        con_islas(|v| {
+            if let Some(isla) = v.iter_mut().find(|i| i.hwnd == hwnd) {
+                pintar_isla(a, isla);
+                // Ventanas: Windows pone las miniaturas en vivo encima, recien cuando el notch
+                // termino de abrirse (no se pueden recortar con la forma mientras se mueve).
+                let mostrar = isla.vista == Vista::Abierto && isla.pestana == "selector" && isla.mezcla.x > 0.7 && (isla.w.x - isla.w.objetivo).abs() < 6.0 * isla.d && (isla.h.x - isla.h.objetivo).abs() < 6.0 * isla.d;
+                if mostrar {
+                    let minis: Vec<(String, D2D_RECT_F)> = isla.zonas.iter().filter(|(k, _)| k.starts_with("mini:")).cloned().collect();
+                    a.apps.miniaturas(isla.hwnd, &minis);
+                    isla.minis = true;
+                } else if isla.minis {
+                    a.apps.miniaturas(isla.hwnd, &[]);
+                    isla.minis = false;
+                }
+            }
+        })
+    })
+    .flatten() else {
+        return;
+    };
+}
+
+fn pintar_isla(a: &App, isla: &mut Isla) {
+    let mut rc = RECT::default();
+    unsafe {
+        let _ = GetClientRect(isla.hwnd, &mut rc);
+    }
+    let (ww, wh) = ((rc.right - rc.left).max(1) as u32, (rc.bottom - rc.top).max(1) as u32);
+    if isla.surface.is_none() {
+        isla.surface = Surface::new(&a.gpu, isla.hwnd, ww, wh).ok();
+    }
+    let Some(mut surf) = isla.surface.take() else { return };
+    if surf.resize(ww, wh).is_err() {
+        return;
+    }
+    pintar_en(a, isla, &mut surf, ww, wh);
+    isla.surface = Some(surf);
+}
+
+fn pintar_en(a: &App, isla: &mut Isla, surf: &mut Surface, ww: u32, wh: u32) {
+    let _ = wh;
+    let dc = surf.dc.clone();
+    let d = isla.d;
+    let n = &a.cfg.notch;
+    let h0 = alto_barra(a, d);
+    let liquido = n.liquido.clamp(0.0, 2.0);
+    // Forma: el ancho se estira un poco con la velocidad del alto (la gota se aplasta al caer).
+    let estira = (isla.h.v.abs() * 0.035 * liquido).min(40.0 * d);
+    let bw = (isla.w.x + estira).max(20.0 * d);
+    let bh = isla.h.x.max(4.0 * d);
+    let bx = ww as f32 / 2.0 - bw / 2.0;
+    let rb = isla.rb.x.clamp(0.0, bw.min(bh) / 2.0);
+    let er = isla.oreja.x.max(0.0);
+
+    // 1) El widget abierto se dibuja primero en su propio lienzo (fuera del cuadro principal).
+    let mut zonas: Vec<(String, D2D_RECT_F)> = Vec::new();
+    let en_abierto = isla.vista == Vista::Abierto || isla.anterior == Some(Vista::Abierto);
+    let dp = escala_panel(a, d);
+    let (cw, ch) = tamano_tab(a, &isla.pestana, d);
+    let redibujar = isla.sucio || isla.lienzo.is_none();
+    if en_abierto && !isla.pestana.is_empty() && !redibujar {
+        // El widget no cambio: se reusa su lienzo y sus zonas (no se redibuja en cada cuadro).
+        let ox = ww as f32 / 2.0 - cw / 2.0;
+        let oy = h0 + PESTANAS * d;
+        zonas.extend(isla.zonas_widget.iter().map(|(k, r)| (k.clone(), rect(r.left + ox, r.top + oy, r.right + ox, r.bottom + oy))));
+    }
+    if en_abierto && !isla.pestana.is_empty() && redibujar {
+        let (pw, ph) = (cw.max(1.0) as u32, ch.max(1.0) as u32);
+        if isla.lienzo.as_ref().is_none_or(|l| l.1 != pw || l.2 != ph) {
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+                colorContext: std::mem::ManuallyDrop::new(None),
+            };
+            isla.lienzo = unsafe { dc.CreateBitmap(D2D_SIZE_U { width: pw, height: ph }, None, 0, &props).ok() }.map(|b| (b, pw, ph));
+        }
+        if let Some((bmp, _, _)) = isla.lienzo.as_ref() {
+            unsafe { dc.SetTarget(bmp) };
+            let z = if crate::notch_vistas::es_especial(&isla.pestana) {
+                crate::notch_vistas::dibujar(a, &dc, &isla.pestana, cw, ch, d, isla.zona.as_deref(), &isla.arrastre.clone(), &mut isla.vistas)
+            } else {
+                crate::desplegables::dibujar_incrustado(a, &dc, &isla.pestana, cw, ch, dp, isla.zona.as_deref())
+            };
+            isla.zonas_widget = z.clone();
+            let ox = ww as f32 / 2.0 - cw / 2.0;
+            let oy = h0 + PESTANAS * d;
+            zonas.extend(z.into_iter().map(|(k, r)| (k, rect(r.left + ox, r.top + oy, r.right + ox, r.bottom + oy))));
+            let _ = surf.bind();
+        }
+    }
+
+    unsafe {
+        dc.BeginDraw();
+        dc.Clear(Some(&rgba(0.0, 0.0, 0.0, 0.0)));
+        dc.SetTransform(&ID);
+        // Al bajar rapido el borde de abajo se combea como una gota; al subir, se recoge hacia adentro.
+        let comba = (isla.h.v * 0.018 * liquido).clamp(-10.0 * d, 16.0 * d);
+        let Some(geo) = forma(&dc, bx, bw, bh, er, rb, comba) else {
+            let _ = dc.EndDraw(None, None);
+            return;
+        };
+        // Sombra suave debajo cuando esta grande (desenfoque de la misma forma).
+        let grande = ((bh - h0) / (40.0 * d)).clamp(0.0, 1.0);
+        if grande > 0.02 {
+            if let Ok(cl) = dc.CreateCommandList() {
+                if let Ok(prev) = dc.GetTarget() {
+                    dc.SetTarget(&cl);
+                    if let Ok(b) = render::pincel(&dc, &rgba(0.0, 0.0, 0.0, 0.55 * grande)) {
+                        dc.SetTransform(&mover(0.0, 6.0 * d));
+                        dc.FillGeometry(&geo, &b, None);
+                        dc.SetTransform(&ID);
+                    }
+                    let _ = cl.Close();
+                    dc.SetTarget(&prev);
+                    if isla.sombra.is_none() {
+                        isla.sombra = dc.CreateEffect(&CLSID_D2D1GaussianBlur).ok();
+                    }
+                    if let Some(e) = isla.sombra.as_ref() {
+                        e.SetInput(0, &cl, true);
+                        let sd = 14.0 * d;
+                        let _ = e.SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &sd.to_le_bytes());
+                        if let Ok(img) = e.GetOutput() {
+                            dc.DrawImage(&img, None, None, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+                        }
+                    }
+                }
+            }
+        }
+        // La forma negra.
+        let op = n.opacidad.clamp(0.5, 1.0);
+        if let Ok(b) = render::pincel(&dc, &rgba(0.0, 0.0, 0.0, op)) {
+            dc.FillGeometry(&geo, &b, None);
+        }
+        // Borde de luz muy sutil (se nota al estar abierto).
+        if let Ok(b) = render::pincel(&dc, &rgba(1.0, 1.0, 1.0, 0.035 + 0.05 * grande)) {
+            dc.DrawGeometry(&geo, &b, 1.0, None);
+        }
+
+        // 2) El contenido, recortado por la forma: lo de antes se va y lo nuevo llega.
+        capa(&dc, Some(&geo), 1.0);
+        let m = isla.mezcla.x.clamp(0.0, 1.0);
+        let sd_max = 9.0 * d * liquido.max(0.2);
+        let mut blur = isla.blur.take();
+        if let Some(ant) = isla.anterior.clone() {
+            let k = 1.0 - m;
+            con_efecto(&dc, &mut blur, k * k, sd_max * m, |dc| {
+                dc.SetTransform(&escalar_en(0.96 + 0.04 * k, ww as f32 / 2.0, 0.0));
+                contenido(a, isla, dc, &ant, bx, bw, bh, h0, ww as f32, &mut Vec::new(), cw, ch);
+                dc.SetTransform(&ID);
+            });
+        }
+        let vista = isla.vista.clone();
+        let mut zs = Vec::new();
+        con_efecto(&dc, &mut blur, m, sd_max * (1.0 - m), |dc| {
+            let e = 0.94 + 0.06 * m;
+            dc.SetTransform(&escalar_en(e, ww as f32 / 2.0, 0.0));
+            contenido(a, isla, dc, &vista, bx, bw, bh, h0, ww as f32, &mut zs, cw, ch);
+            dc.SetTransform(&ID);
+        });
+        isla.blur = blur;
+        dc.PopLayer();
+        let _ = dc.EndDraw(None, None);
+        let _ = surf.present();
+        // Zonas: el cuerpo entero (abre) y lo que dibujo la vista.
+        zonas.extend(zs);
+        zonas.push(("nt:cuerpo".into(), rect(bx, 0.0, bx + bw, bh)));
+        isla.zonas = zonas;
+        // Region: la caja de la forma (con orejas), asi fuera de ella los clics pasan.
+        // Recortar la ventana es lento (Windows recompone todo): se recorta a la caja mas grande entre
+        // la forma actual y la de destino, redondeada a pasos de 48 px. Asi durante una animacion
+        // cambia una o dos veces, no en cada cuadro.
+        let paso = 48;
+        let wmax = bw.max(isla.w.objetivo) + 2.0 * er.max(isla.oreja.objetivo) + 60.0 * d;
+        let hmax = bh.max(isla.h.objetivo) + 30.0 * d;
+        let medio = ww as i32 / 2;
+        let mitad = ((wmax / 2.0).ceil() as i32 + paso - 1) / paso * paso;
+        let alto_r = ((hmax.ceil() as i32 + paso - 1) / paso * paso).min(wh as i32);
+        // Quieto: la region es la forma misma (cuerpo redondeado + franja de las orejas), asi los
+        // clics cerca del borde llegan a la ventana de atras.
+        let quieto = (isla.w.x - isla.w.objetivo).abs() < 0.5 && (isla.h.x - isla.h.objetivo).abs() < 0.5 && isla.w.v.abs() < 1.0 && isla.h.v.abs() < 1.0;
+        let reg = if quieto {
+            let (l, r) = ((bx - er).floor() as i32, (bx + bw + er).ceil() as i32);
+            (l.max(0), 0, r.min(ww as i32), (bh.ceil() as i32 + 1).min(wh as i32))
+        } else {
+            ((medio - mitad).max(0), 0, (medio + mitad).min(ww as i32), alto_r)
+        };
+        if reg != isla.region {
+            isla.region = reg;
+            let rgn = if quieto {
+                let (x0, x1) = (bx.floor() as i32, (bx + bw).ceil() as i32);
+                let cuerpo = CreateRoundRectRgn(x0, -(2.0 * rb) as i32, x1 + 1, reg.3 + 1, (2.0 * rb) as i32, (2.0 * rb) as i32);
+                let orejas = CreateRectRgn(reg.0, 0, reg.2, er.ceil() as i32);
+                let _ = CombineRgn(cuerpo, cuerpo, orejas, RGN_OR);
+                let _ = DeleteObject(orejas);
+                cuerpo
+            } else {
+                CreateRectRgn(reg.0, reg.1, reg.2, reg.3)
+            };
+            let _ = SetWindowRgn(isla.hwnd, rgn, false);
+        }
+    }
+    isla.sucio = false;
+}
+
+/// La forma del notch: orejas concavas que lo unen al borde, costados, esquinas de abajo y un
+/// borde inferior que puede combearse (`comba`, en pixeles, positivo hacia abajo).
+fn forma(dc: &ID2D1DeviceContext, x0: f32, w: f32, h: f32, r: f32, rb: f32, comba: f32) -> Option<ID2D1Geometry> {
+    unsafe {
+        let fab = dc.GetFactory().ok()?;
+        let geo = fab.CreatePathGeometry().ok()?;
+        let s = geo.Open().ok()?;
+        let p = |x: f32, y: f32| D2D_POINT_2F { x, y };
+        let k = 0.5523;
+        let (izq, der) = (x0, x0 + w);
+        s.BeginFigure(p(izq - r, 0.0), D2D1_FIGURE_BEGIN_FILLED);
+        // Oreja izquierda (concava).
+        s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(izq - r + r * k, 0.0), point2: p(izq, r - r * k), point3: p(izq, r) });
+        s.AddLine(p(izq, (h - rb).max(r)));
+        s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(izq, h - rb + rb * k), point2: p(izq + rb - rb * k, h), point3: p(izq + rb, h) });
+        // Borde de abajo: curva suave con la comba al centro.
+        let (a, b) = (izq + rb, der - rb);
+        s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(a + (b - a) * 0.3, h + comba), point2: p(a + (b - a) * 0.7, h + comba), point3: p(b, h) });
+        s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(der - rb + rb * k, h), point2: p(der, h - rb + rb * k), point3: p(der, (h - rb).max(r)) });
+        s.AddLine(p(der, r));
+        // Oreja derecha.
+        s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(der, r - r * k), point2: p(der + r - r * k, 0.0), point3: p(der + r, 0.0) });
+        s.EndFigure(D2D1_FIGURE_END_CLOSED);
+        s.Close().ok()?;
+        geo.cast().ok()
+    }
+}
+
+/// Lo que va dentro de la forma en cada vista.
+#[allow(clippy::too_many_arguments)]
+fn contenido(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, vista: &Vista, bx: f32, bw: f32, bh: f32, h0: f32, ancho_v: f32, zonas: &mut Vec<(String, D2D_RECT_F)>, cw: f32, ch: f32) {
+    let d = isla.d;
+    let n = &a.cfg.notch;
+    let blanco = |al: f32| rgba(1.0, 1.0, 1.0, al);
+    let y_barra = a.cfg.barra.margen_arriba as f32 * d;
+    let fila = rect(bx, y_barra, bx + bw, h0);
+    let cx = bx + bw / 2.0;
+    let estilo = a.cfg.iconos.estilo.clone();
+    let icono = |tam: f32| render::icon_format(&a.gpu, &estilo, tam).ok();
+    let media = a.media.leer();
+    match vista {
+        Vista::Reposo | Vista::Abierto => {
+            // Fila: [caratula] hora [ondas], centrada.
+            let mut piezas = 0.0;
+            let f = fmt(a, 14.0 * d, 600);
+            let hora = texto_hora(a);
+            let hw = if n.hora { f.as_ref().map(|f| render::medir(&a.gpu.dwrite, f, &hora)).unwrap_or(0.0) } else { 0.0 };
+            piezas += hw;
+            let suena = media.as_ref().filter(|m| m.reproduciendo);
+            let lado = (h0 - y_barra - 12.0 * d).max(12.0 * d);
+            let con_art = suena.is_some() && n.caratula;
+            let con_ondas = suena.is_some() && n.ondas;
+            if con_art {
+                piezas += lado + 12.0 * d;
+            }
+            if con_ondas {
+                piezas += 22.0 * d + 12.0 * d;
+            }
+            // En reposo la caratula y las ondas van a los extremos (como un notch de verdad).
+            let extremos = *vista == Vista::Reposo && piezas > 0.0;
+            let mut x = if extremos && (con_art || con_ondas) { bx + 14.0 * d } else { cx - piezas / 2.0 };
+            let ym = (fila.top + fila.bottom) / 2.0;
+            if con_art {
+                if let Some((k, datos)) = suena.and_then(|m| m.portada.clone()) {
+                    if !isla.imagenes.contains_key(&k) {
+                        if isla.imagenes.len() > 8 {
+                            isla.imagenes.clear();
+                        }
+                        if let Some(b) = render::bitmap_bytes(dc, &datos) {
+                            isla.imagenes.insert(k.clone(), b);
+                        }
+                    }
+                    if let Some(b) = isla.imagenes.get(&k) {
+                        render::dibujar_imagen(dc, b, rect(x, ym - lado / 2.0, x + lado, ym + lado / 2.0), 6.0 * d);
+                    }
+                } else if let Some(fi) = icono(lado * 0.7) {
+                    render::draw_icono(dc, &a.gpu.dwrite, &fi, &crate::iconos::glifo(&estilo, "musica").to_string(), rect(x, ym - lado / 2.0, x + lado, ym + lado / 2.0), blanco(0.8));
+                }
+                x += lado + 12.0 * d;
+            }
+            if n.hora {
+                if let Some(f) = f.as_ref() {
+                    let hx = if extremos && (con_art || con_ondas) { cx - hw / 2.0 } else { x };
+                    texto(dc, f, &hora, rect(hx - 2.0, fila.top, hx + hw + 2.0, fila.bottom), blanco(0.96), DWRITE_TEXT_ALIGNMENT_CENTER);
+                    x = hx + hw + 12.0 * d;
+                }
+            }
+            if con_ondas {
+                let ox = if extremos { bx + bw - 14.0 * d - 22.0 * d } else { x };
+                ondas(a, dc, ox, ym, 22.0 * d, lado * 0.7, d);
+            }
+            if *vista == Vista::Abierto {
+                pestanas(a, isla, dc, bx, bw, h0, ancho_v, zonas);
+                // El widget elegido, ya dibujado en su lienzo.
+                if let Some((bmp, _, _)) = isla.lienzo.as_ref() {
+                    let ox = ancho_v / 2.0 - cw / 2.0;
+                    let oy = h0 + PESTANAS * d;
+                    let r = rect(ox, oy, ox + cw, oy + ch);
+                    unsafe {
+                        dc.DrawBitmap(bmp, Some(&r), 1.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None);
+                    }
+                }
+                // Tooltip: el nombre de la pestaña bajo el mouse, en una pastilla clara (como en el Mac).
+                if let Some(id) = isla.zona.as_deref().and_then(|z| z.strip_prefix("nt:tab:")) {
+                    let clave = format!("nt:tab:{id}");
+                    if let (Some(rt), Some(f)) = (zonas.iter().find(|(k, _)| *k == clave).map(|(_, r)| *r), fmt(a, 11.5 * d, 600)) {
+                        let nombre = crate::notch_vistas::nombre(id);
+                        let tw = 16.0 * d + nombre.chars().count() as f32 * 6.6 * d;
+                        let cx = (rt.left + rt.right) / 2.0;
+                        let tt = rect(cx - tw / 2.0, rt.bottom + 4.0 * d, cx + tw / 2.0, rt.bottom + 26.0 * d);
+                        if let Ok(b) = render::pincel(dc, &rgba(0.93, 0.93, 0.95, 0.97)) {
+                            unsafe { dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: tt, radiusX: 7.0 * d, radiusY: 7.0 * d }, &b) };
+                        }
+                        texto(dc, &f, &nombre, tt, rgba(0.1, 0.1, 0.12, 1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
+                    }
+                }
+            }
+        }
+        Vista::Dispositivo => {
+            let (ic, titulo, detalle) = SONDEO.with(|s| s.borrow().disp.clone());
+            let ym = (fila.top + fila.bottom) / 2.0;
+            if let Some(fi) = icono(16.0 * d) {
+                render::draw_icono(dc, &a.gpu.dwrite, &fi, &crate::iconos::glifo(&estilo, &ic).to_string(), rect(bx + 14.0 * d, ym - 10.0 * d, bx + 36.0 * d, ym + 10.0 * d), crate::tema::acento_a(1.0));
+            }
+            if let Some(f) = fmt(a, 13.0 * d, 650) {
+                texto(dc, &f, &titulo, rect(bx + 44.0 * d, fila.top, bx + bw - 110.0 * d, fila.bottom), blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+            if let Some(f) = fmt(a, 12.0 * d, 500) {
+                texto(dc, &f, &detalle, rect(bx + bw - 110.0 * d, fila.top, bx + bw - 16.0 * d, fila.bottom), blanco(0.55), DWRITE_TEXT_ALIGNMENT_TRAILING);
+            }
+        }
+        Vista::Volumen | Vista::Brillo => {
+            let (v, mudo) = if *vista == Vista::Brillo {
+                (SONDEO.with(|s| s.borrow().brillo).unwrap_or(0) as f32 / 100.0, false)
+            } else {
+                SONDEO.with(|s| s.borrow().volumen).map(|(v, m)| (v / 100.0, m)).unwrap_or((0.0, false))
+            };
+            let ym = (fila.top + fila.bottom) / 2.0;
+            let ic = if *vista == Vista::Brillo { "brillo" } else if mudo { "volumen_mute" } else { "volumen" };
+            if let Some(fi) = icono(16.0 * d) {
+                render::draw_icono(dc, &a.gpu.dwrite, &fi, &crate::iconos::glifo(&estilo, ic).to_string(), rect(bx + 14.0 * d, ym - 10.0 * d, bx + 36.0 * d, ym + 10.0 * d), blanco(0.95));
+            }
+            let (x0, x1) = (bx + 46.0 * d, bx + bw - 54.0 * d);
+            let alto = 5.0 * d;
+            if let (Ok(fondo), Ok(lleno)) = (render::pincel(dc, &blanco(0.16)), render::pincel(dc, &if mudo { blanco(0.35) } else { blanco(0.95) })) {
+                let r = |x1: f32| D2D1_ROUNDED_RECT { rect: rect(x0, ym - alto / 2.0, x1, ym + alto / 2.0), radiusX: alto / 2.0, radiusY: alto / 2.0 };
+                unsafe {
+                    dc.FillRoundedRectangle(&r(x1), &fondo);
+                    dc.FillRoundedRectangle(&r(x0 + (x1 - x0) * v.clamp(0.0, 1.0)), &lleno);
+                }
+            }
+            if let Some(f) = fmt(a, 12.5 * d, 600) {
+                texto(dc, &f, &format!("{} %", (v.clamp(0.0, 1.0) * 100.0).round()), rect(x1 + 2.0 * d, fila.top, bx + bw - 12.0 * d, fila.bottom), blanco(0.8), DWRITE_TEXT_ALIGNMENT_TRAILING);
+            }
+        }
+        Vista::Cancion => {
+            let Some(m) = media.as_ref() else { return };
+            let lado = 56.0 * d;
+            let (x, y) = (bx + 16.0 * d, h0 + 4.0 * d);
+            if let Some((k, datos)) = m.portada.clone() {
+                if !isla.imagenes.contains_key(&k) {
+                    if let Some(b) = render::bitmap_bytes(dc, &datos) {
+                        isla.imagenes.insert(k.clone(), b);
+                    }
+                }
+                if let Some(b) = isla.imagenes.get(&k) {
+                    render::dibujar_imagen(dc, b, rect(x, y, x + lado, y + lado), 10.0 * d);
+                }
+            }
+            let tx = x + lado + 14.0 * d;
+            if let Some(f) = fmt(a, 15.0 * d, 650) {
+                texto(dc, &f, &m.titulo, rect(tx, y + 4.0 * d, bx + bw - 16.0 * d, y + 26.0 * d), blanco(0.97), DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+            if let Some(f) = fmt(a, 12.5 * d, 450) {
+                texto(dc, &f, &m.artista, rect(tx, y + 28.0 * d, bx + bw - 16.0 * d, y + 48.0 * d), blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+            // Fila de arriba: de que app viene, y la hora.
+            if let Some(f) = fmt(a, 12.0 * d, 600) {
+                texto(dc, &f, &m.app, rect(bx + 18.0 * d, fila.top, cx, fila.bottom), blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+                texto(dc, &f, &texto_hora(a), rect(cx, fila.top, bx + bw - 18.0 * d, fila.bottom), blanco(0.55), DWRITE_TEXT_ALIGNMENT_TRAILING);
+            }
+        }
+        Vista::Aviso => {
+            let Some(noti) = crate::notificaciones::ultima_capsula() else { return };
+            if let Some(f) = fmt(a, 12.0 * d, 600) {
+                texto(dc, &f, &noti.app, rect(bx + 18.0 * d, fila.top, cx, fila.bottom), blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+                texto(dc, &f, crate::i18n::tr("ahora"), rect(cx, fila.top, bx + bw - 18.0 * d, fila.bottom), blanco(0.45), DWRITE_TEXT_ALIGNMENT_TRAILING);
+            }
+            let y = h0 + 4.0 * d;
+            if let Some(fi) = icono(18.0 * d) {
+                render::draw_icono(dc, &a.gpu.dwrite, &fi, &crate::iconos::glifo(&estilo, "campana").to_string(), rect(bx + 16.0 * d, y + 4.0 * d, bx + 44.0 * d, y + 32.0 * d), crate::tema::acento_a(1.0));
+            }
+            let tx = bx + 54.0 * d;
+            if let Some(f) = fmt(a, 14.5 * d, 650) {
+                texto(dc, &f, &noti.titulo, rect(tx, y, bx + bw - 18.0 * d, y + 24.0 * d), blanco(0.97), DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+            if let Some(f) = fmt(a, 12.5 * d, 450) {
+                texto(dc, &f, &noti.cuerpo.replace('\n', " "), rect(tx, y + 24.0 * d, bx + bw - 18.0 * d, y + 46.0 * d), blanco(0.65), DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+            let _ = bh;
+        }
+    }
+}
+
+/// Ondas de musica: cuatro barras que respiran, cada una a su ritmo.
+fn ondas(a: &App, dc: &ID2D1DeviceContext, x: f32, ym: f32, ancho: f32, alto: f32, d: f32) {
+    static T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let t = T0.get_or_init(Instant::now).elapsed().as_secs_f32();
+    let n = 4;
+    let paso = ancho / n as f32;
+    let gw = (paso * 0.55).max(2.0 * d);
+    let color = crate::tema::acento_a(1.0);
+    let _ = a;
+    let Ok(b) = render::pincel(dc, &color) else { return };
+    for i in 0..n {
+        let f = i as f32;
+        let k = 0.5 + 0.5 * ((t * (5.1 + f * 1.7)) + f * 1.3).sin() * ((t * (2.3 + f * 0.9)) + f).cos().abs();
+        let hb = (alto * (0.25 + 0.75 * k)).max(gw);
+        let xx = x + f * paso + (paso - gw) / 2.0;
+        unsafe {
+            dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(xx, ym - hb / 2.0, xx + gw, ym + hb / 2.0), radiusX: gw / 2.0, radiusY: gw / 2.0 }, &b);
+        }
+    }
+}
+
+/// Fila de pestañas del notch abierto: el indicador se desliza como una gota entre ellas.
+#[allow(clippy::too_many_arguments)]
+fn pestanas(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, bx: f32, bw: f32, h0: f32, ancho_v: f32, zonas: &mut Vec<(String, D2D_RECT_F)>) {
+    let d = isla.d;
+    let lista = &a.cfg.notch.widgets;
+    if lista.is_empty() {
+        return;
+    }
+    let paso = 46.0 * d;
+    let total = paso * lista.len() as f32;
+    let x0 = ancho_v / 2.0 - total / 2.0;
+    let y = h0 + 4.0 * d;
+    let alto = PESTANAS * d - 10.0 * d;
+    let _ = (bx, bw);
+    let estilo = a.cfg.iconos.estilo.clone();
+    let Ok(fi) = render::icon_format(&a.gpu, &estilo, 17.0 * d) else { return };
+    // El indicador (pastilla) va al centro de la pestaña elegida, con su resorte.
+    if let Some(i) = lista.iter().position(|w| *w == isla.pestana) {
+        let objetivo = x0 + paso * i as f32 + paso / 2.0;
+        if isla.tab_x.x == 0.0 {
+            isla.tab_x.fijar(objetivo);
+        }
+        isla.tab_x.ir(objetivo);
+        let v = isla.tab_x.v.abs();
+        // Mientras viaja se alarga y se afina un poco: se lee como liquido.
+        let ancho_ind = (paso - 8.0 * d) + (v * 0.025).min(26.0 * d);
+        let alto_ind = alto - (v * 0.004).min(6.0 * d);
+        let cxi = isla.tab_x.x;
+        let yi = y + (alto - alto_ind) / 2.0;
+        if let Ok(b) = render::pincel(dc, &rgba(1.0, 1.0, 1.0, 0.12)) {
+            unsafe {
+                dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(cxi - ancho_ind / 2.0, yi, cxi + ancho_ind / 2.0, yi + alto_ind), radiusX: alto_ind / 2.0, radiusY: alto_ind / 2.0 }, &b);
+            }
+        }
+    }
+    for (i, id) in lista.iter().enumerate() {
+        let x = x0 + paso * i as f32;
+        let r = rect(x, y, x + paso, y + alto);
+        let clave = crate::notch_vistas::icono(id);
+        let elegida = *id == isla.pestana;
+        let sobre = isla.zona.as_deref() == Some(format!("nt:tab:{id}").as_str());
+        let al = if elegida { 1.0 } else if sobre { 0.85 } else { 0.55 };
+        render::draw_icono(dc, &a.gpu.dwrite, &fi, &crate::iconos::glifo(&estilo, clave).to_string(), r, rgba(1.0, 1.0, 1.0, al));
+        zonas.push((format!("nt:tab:{id}"), r));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Mouse
+
+fn zona_en(isla: &Isla, x: f32, y: f32) -> Option<String> {
+    // Como en la barra: gana la primera que calza. El cuerpo (fondo) y las miniaturas no toman clics.
+    let dentro = |r: &D2D_RECT_F| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+    isla.zonas
+        .iter()
+        .find(|(k, r)| k != "nt:cuerpo" && !k.starts_with("mini:") && dentro(r))
+        .map(|(k, _)| k.clone())
+        .or_else(|| isla.zonas.iter().find(|(k, r)| k == "nt:cuerpo" && dentro(r)).map(|(k, _)| k.clone()))
+}
+
+fn rect_zona(hwnd: HWND, zona: &str) -> Option<D2D_RECT_F> {
+    con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).and_then(|i| i.zonas.iter().find(|(k, _)| k == zona).map(|(_, r)| *r))).flatten()
+}
+
+/// Redibuja ya (el contenido cambio por algo que hizo la persona).
+fn refrescar(hwnd: HWND) {
+    con_islas(|v| {
+        if let Some(i) = v.iter_mut().find(|i| i.hwnd == hwnd) {
+            i.sucio = true;
+        }
+    });
+    pintar(hwnd);
+}
+
+/// Aplica el slider que se arrastra. `fin`: se solto (lo que se aplica solo al final, como saltar
+/// en la cancion, va recien ahi).
+fn aplicar_arrastre(hwnd: HWND, x: f32, fin: bool) {
+    let Some(zona) = con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).and_then(|i| i.arrastre.zona.clone())).flatten() else { return };
+    let Some(r) = rect_zona(hwnd, &zona) else { return };
+    let frac = ((x - r.left) / (r.right - r.left).max(1.0)).clamp(0.0, 1.0);
+    con_islas(|v| {
+        if let Some(i) = v.iter_mut().find(|i| i.hwnd == hwnd) {
+            i.arrastre.frac = frac;
+        }
+    });
+    thread_local! { static ULTIMO_BRILLO: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) }; }
+    match zona.as_str() {
+        "slider:nt:vol" => crate::audio::fijar(false, frac * 100.0),
+        "slider:nt:bri" => {
+            // El brillo por WMI o DDC es lento: mientras se arrastra se manda cada 120 ms y al soltar.
+            let toca = fin || ULTIMO_BRILLO.with(|u| u.get().is_none_or(|t| t.elapsed() > Duration::from_millis(120)));
+            if toca {
+                ULTIMO_BRILLO.with(|u| u.set(Some(Instant::now())));
+                if crate::brillo::interno().is_some() {
+                    crate::brillo::fijar_interno((frac * 100.0).round() as u32);
+                } else {
+                    crate::con_app(|a| {
+                        for n in 0..a.brillo.leer().len() {
+                            a.brillo.fijar(n, frac * 100.0);
+                        }
+                    });
+                }
+            }
+        }
+        "slider:nt:seek" => {
+            if fin {
+                crate::con_app(|a| {
+                    if let Some(m) = a.media.leer() {
+                        a.media.orden(crate::media::Orden::Ir(m.duracion * frac as f64));
+                    }
+                });
+            }
+        }
+        // Sliders de los widgets de Vantel: los atiende su propio codigo en cada movimiento.
+        _ => {
+            crate::con_app(|a| crate::desplegables::clic(a, &zona, frac));
+        }
+    }
+    refrescar(hwnd);
+}
+
+/// Si quedo un campo de texto activo (notas, tareas), el notch toma el teclado.
+fn tomar_teclado(hwnd: HWND) {
+    if crate::con_app(|a| a.campo.is_some()).unwrap_or(false) {
+        unsafe {
+            let _ = SetForegroundWindow(hwnd);
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(hwnd);
+            SetTimer(hwnd, T_CURSOR, 265, None);
+        }
+    }
+}
+
+fn abrir(hwnd: HWND) {
+    let primera = crate::con_app(|a| a.cfg.notch.widgets.first().cloned()).flatten();
+    // Sin widgets elegidos no hay nada que abrir.
+    if primera.is_none() {
+        return;
+    }
+    con_islas(|v| {
+        if let Some(i) = v.iter_mut().find(|i| i.hwnd == hwnd) {
+            if i.abierto {
+                return;
+            }
+            i.abierto = true;
+            if i.pestana.is_empty() || !crate::con_app(|a| a.cfg.notch.widgets.contains(&i.pestana)).unwrap_or(false) {
+                i.pestana = primera.clone().unwrap_or_default();
+            }
+            i.tab_x.fijar(0.0);
+        }
+    });
+    unsafe {
+        SetTimer(hwnd, T_FUERA, 60, None);
+    }
+    actualizar_vistas();
+    pintar(hwnd);
+}
+
+fn cerrar(hwnd: HWND) {
+    con_islas(|v| {
+        if let Some(i) = v.iter_mut().find(|i| i.hwnd == hwnd) {
+            i.abierto = false;
+        }
+    });
+    unsafe {
+        let _ = KillTimer(hwnd, T_FUERA);
+    }
+    actualizar_vistas();
+    pintar(hwnd);
+}
+
+fn arrastrando(hwnd: HWND) -> bool {
+    con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).is_some_and(|i| i.arrastre.zona.is_some())).unwrap_or(false)
+}
+
+fn cursor_dentro(hwnd: HWND) -> bool {
+    if arrastrando(hwnd) {
+        return true;
+    }
+    let mut p = POINT::default();
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut p);
+        let _ = GetWindowRect(hwnd, &mut r);
+    }
+    let reg = con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).map(|i| i.region)).flatten().unwrap_or((0, 0, 0, 0));
+    let (x, y) = (p.x - r.left, p.y - r.top);
+    x >= reg.0 && x < reg.2 && y >= reg.1 && y < reg.3
+}
+
+fn clic(hwnd: HWND, zona: &str, x: f32) {
+    if let Some(id) = zona.strip_prefix("nt:tab:") {
+        con_islas(|v| {
+            if let Some(i) = v.iter_mut().find(|i| i.hwnd == hwnd) {
+                i.pestana = id.to_string();
+            }
+        });
+        actualizar_vistas();
+        pintar(hwnd);
+        return;
+    }
+    if zona == "nt:cuerpo" {
+        let (abierto, modo) = (con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).map(|i| i.abierto)).flatten().unwrap_or(false), crate::con_app(|a| a.cfg.notch.abrir.clone()).unwrap_or_default());
+        if !abierto {
+            abrir(hwnd);
+        } else if modo == "clic" {
+            // Clic en la franja de arriba (la hora) lo recoge.
+            cerrar(hwnd);
+        }
+        return;
+    }
+    // Interruptores rapidos.
+    if let Some(k) = zona.strip_prefix("nt:sw:") {
+        let cerrar_pedido = crate::con_app(|a| crate::interruptores::alternar(a, k)).unwrap_or(false);
+        if cerrar_pedido {
+            cerrar(hwnd);
+        } else {
+            refrescar(hwnd);
+        }
+        return;
+    }
+    // Centro de control.
+    if let Some(k) = zona.strip_prefix("nt:cc:") {
+        match k {
+            "wifi" => {
+                crate::con_app(|a| {
+                    let on = a.radios.leer().wifi;
+                    a.radios.wifi(!on);
+                });
+            }
+            "bt" => {
+                crate::con_app(|a| {
+                    let on = a.radios.leer().bt;
+                    a.radios.bt(!on);
+                });
+            }
+            "mic" => crate::audio::alternar_silencio(true),
+            "nomolestar" => crate::clic_widget("nomolestar"),
+            "activo" => crate::alternar_activo(),
+            "captura" => {
+                cerrar(hwnd);
+                crate::abrir("ms-screenclip:", "");
+                return;
+            }
+            "lanzador" => {
+                cerrar(hwnd);
+                crate::clic_widget("lanzador");
+                return;
+            }
+            "ajustes" => {
+                cerrar(hwnd);
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::process::Command::new(exe).args(["--configurar", "--seccion", "notch"]).spawn();
+                }
+                return;
+            }
+            _ => {}
+        }
+        // Las radios cambian en otro hilo: se vuelve a mirar un poco despues.
+        crate::con_app(|a| a.radios.actualizar());
+        refrescar(hwnd);
+        return;
+    }
+    // "Todo lo de la barra": un widget con panel se abre aqui mismo; el resto hace lo de la barra.
+    if let Some(id) = zona.strip_prefix("nt:item:") {
+        if let Some(k) = id.strip_prefix("bandeja:") {
+            crate::bandeja::clic(k, false);
+            return;
+        }
+        if crate::desplegables::tiene(id) {
+            con_islas(|v| {
+                if let Some(i) = v.iter_mut().find(|i| i.hwnd == hwnd) {
+                    i.pestana = id.to_string();
+                }
+            });
+            actualizar_vistas();
+            pintar(hwnd);
+        } else {
+            crate::clic_widget(id);
+            refrescar(hwnd);
+        }
+        return;
+    }
+    // Un widget de Vantel: lo atiende su propio codigo, igual que en su desplegable.
+    let r = con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).and_then(|i| i.zonas.iter().find(|(k, _)| k == zona).map(|(_, r)| *r))).flatten();
+    let frac = r.map(|r| ((x - r.left) / (r.right - r.left).max(1.0)).clamp(0.0, 1.0)).unwrap_or(0.0);
+    let (_, cerrar_pedido) = crate::con_app(|a| crate::desplegables::clic(a, zona, frac)).unwrap_or((false, false));
+    if cerrar_pedido {
+        cerrar(hwnd);
+    } else {
+        actualizar_vistas();
+        pintar(hwnd);
+        tomar_teclado(hwnd);
+    }
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let xy = || ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+    match msg {
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_LBUTTONDOWN => {
+            let (x, y) = xy();
+            let z = con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).and_then(|i| zona_en(i, x, y))).flatten();
+            if let Some(z) = z.filter(|z| z.starts_with("slider:")) {
+                con_islas(|v| {
+                    if let Some(i) = v.iter_mut().find(|i| i.hwnd == hwnd) {
+                        i.arrastre.zona = Some(z.clone());
+                    }
+                });
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(hwnd);
+                aplicar_arrastre(hwnd, x, false);
+            }
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            let (x, y) = xy();
+            match con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).and_then(|i| zona_en(i, x, y))).flatten() {
+                Some(z) if z.starts_with("nt:item:bandeja:") => crate::bandeja::clic(&z["nt:item:bandeja:".len()..], true),
+                _ => crate::abrir_menu_barra(),
+            }
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            if crate::con_app(|a| a.campo.is_some()).unwrap_or(false) {
+                crate::tecla_campo(wp.0 as u16);
+                refrescar(hwnd);
+            } else if wp.0 as u16 == windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.0 {
+                cerrar(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_CHAR => {
+            let u = wp.0 as u16;
+            let usado = crate::con_app(|a| {
+                if let Some(c) = a.campo.as_mut() {
+                    c.caracter(u);
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
+            if usado {
+                refrescar(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = xy();
+            // Arrastrando un slider: sigue al mouse aunque salga del notch, y se ve al instante.
+            if con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).is_some_and(|i| i.arrastre.zona.is_some())).unwrap_or(false) {
+                aplicar_arrastre(hwnd, x, false);
+                return LRESULT(0);
+            }
+            let modo = crate::con_app(|a| a.cfg.notch.abrir.clone()).unwrap_or_default();
+            let (entro, cambio) = con_islas(|v| {
+                let Some(i) = v.iter_mut().find(|i| i.hwnd == hwnd) else { return (false, false) };
+                let z = zona_en(i, x, y);
+                let entro = !i.sobre && z.is_some();
+                if z.is_some() {
+                    i.sobre = true;
+                    i.sobre_k.ir(1.0);
+                }
+                let cambio = z != i.zona;
+                if cambio {
+                    // El hover del widget de adentro cambia: hay que redibujarlo.
+                    i.sucio = true;
+                }
+                i.zona = z;
+                (entro, cambio)
+            })
+            .unwrap_or((false, false));
+            let _ = KillTimer(hwnd, T_CERRAR);
+            if entro {
+                match modo.as_str() {
+                    "hover" => abrir(hwnd),
+                    "espera" => {
+                        SetTimer(hwnd, T_ESPERA, 260, None);
+                    }
+                    _ => {}
+                }
+            }
+            if cambio || entro {
+                actualizar_objetivos();
+                pintar(hwnd);
+            }
+            let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+            let _ = TrackMouseEvent(&mut tme);
+            LRESULT(0)
+        }
+        0x02A3 /* WM_MOUSELEAVE */ => {
+            con_islas(|v| {
+                if let Some(i) = v.iter_mut().find(|i| i.hwnd == hwnd) {
+                    i.sobre = false;
+                    i.zona = None;
+                    i.sobre_k.ir(0.0);
+                }
+            });
+            let _ = KillTimer(hwnd, T_ESPERA);
+            let modo = crate::con_app(|a| a.cfg.notch.abrir.clone()).unwrap_or_default();
+            if modo != "clic" {
+                SetTimer(hwnd, T_CERRAR, 380, None);
+            }
+            actualizar_objetivos();
+            pintar(hwnd);
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let (x, y) = xy();
+            if con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).is_some_and(|i| i.arrastre.zona.is_some())).unwrap_or(false) {
+                aplicar_arrastre(hwnd, x, true);
+                con_islas(|v| {
+                    if let Some(i) = v.iter_mut().find(|i| i.hwnd == hwnd) {
+                        i.arrastre = Default::default();
+                    }
+                });
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+                refrescar(hwnd);
+                return LRESULT(0);
+            }
+            if let Some(z) = con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).and_then(|i| zona_en(i, x, y))).flatten() {
+                clic(hwnd, &z, x);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            match wp.0 {
+                T_ESPERA => {
+                    let _ = KillTimer(hwnd, T_ESPERA);
+                    if cursor_dentro(hwnd) {
+                        abrir(hwnd);
+                    }
+                }
+                T_CERRAR => {
+                    let _ = KillTimer(hwnd, T_CERRAR);
+                    if !cursor_dentro(hwnd) {
+                        cerrar(hwnd);
+                    }
+                }
+                T_CURSOR => {
+                    if crate::con_app(|a| a.campo.is_some()).unwrap_or(false) {
+                        refrescar(hwnd);
+                    } else {
+                        let _ = KillTimer(hwnd, T_CURSOR);
+                    }
+                }
+                T_FUERA => {
+                    // Abierto: un clic fuera de la forma lo recoge.
+                    if (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 && !cursor_dentro(hwnd) {
+                        cerrar(hwnd);
+                    }
+                }
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_DPICHANGED | WM_DISPLAYCHANGE => {
+            crate::pedir_recrear_barras();
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}

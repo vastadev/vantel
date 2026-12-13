@@ -35,6 +35,9 @@ pub struct Datos {
     /// Nombre propio de cada etiqueta (por indice de color); vacio = el nombre del color.
     #[serde(default)]
     pub nombres: Vec<String>,
+    /// Color de cada etiqueta (por indice); 0 = borrada. Vacio = las de fabrica.
+    #[serde(default)]
+    pub colores: Vec<u32>,
     /// Ruta (en minusculas) -> (ruta original, indices de etiquetas).
     #[serde(default)]
     pub marcas: HashMap<String, (String, Vec<u8>)>,
@@ -218,18 +221,84 @@ pub fn mover_favorito(p: &Path, arriba: bool) {
 // Etiquetas
 // ---------------------------------------------------------------------------------------------
 
+/// Colores de las etiquetas por indice (0 = borrada). Las de fabrica son Rojo, Verde, Azul y
+/// Morado; Naranja, Amarillo y Gris solo siguen si alguien ya las usaba.
+pub fn colores_etiquetas(d: &Datos) -> Vec<u32> {
+    if !d.colores.is_empty() {
+        return d.colores.clone();
+    }
+    COLORES
+        .iter()
+        .enumerate()
+        .map(|(i, (n, c))| {
+            let usada = d.marcas.values().any(|(_, v)| v.contains(&(i as u8)));
+            if matches!(*n, "Naranja" | "Amarillo" | "Gris") && !usada { 0 } else { *c }
+        })
+        .collect()
+}
+
 pub fn nombre_etiqueta(d: &Datos, i: usize) -> String {
-    d.nombres.get(i).filter(|s| !s.trim().is_empty()).cloned().unwrap_or_else(|| crate::i18n::tr(COLORES[i].0).to_string())
+    d.nombres
+        .get(i)
+        .filter(|s| !s.trim().is_empty())
+        .cloned()
+        .unwrap_or_else(|| COLORES.get(i).map(|c| crate::i18n::tr(c.0).to_string()).unwrap_or_else(|| crate::i18n::fmt("Etiqueta {}", &[&(i + 1).to_string()])))
+}
+
+/// Deja `nombres` y `colores` del mismo largo (al menos `n`), fijando las de fabrica.
+fn preparar(d: &mut Datos, n: usize) {
+    if d.colores.is_empty() {
+        d.colores = colores_etiquetas(d);
+    }
+    let n = n.max(d.colores.len());
+    d.colores.resize(n, 0);
+    d.nombres.resize(n.max(d.nombres.len()), String::new());
 }
 
 pub fn renombrar_etiqueta(i: usize, nombre: &str) {
     cambiar(|d| {
-        if d.nombres.len() < COLORES.len() {
-            d.nombres.resize(COLORES.len(), String::new());
-        }
+        preparar(d, i + 1);
         d.nombres[i] = nombre.trim().to_string();
     });
 }
+
+pub fn color_etiqueta(i: usize, color: u32) {
+    cambiar(|d| {
+        preparar(d, i + 1);
+        d.colores[i] = color.max(1);
+    });
+}
+
+/// Crea una etiqueta nueva y devuelve su indice (reusa el hueco de una borrada).
+pub fn nueva_etiqueta(nombre: &str, color: u32) -> usize {
+    cambiar(|d| {
+        preparar(d, 0);
+        let i = d.colores.iter().position(|c| *c == 0).filter(|i| !d.marcas.values().any(|(_, v)| v.contains(&(*i as u8)))).unwrap_or(d.colores.len()).min(250);
+        preparar(d, i + 1);
+        d.colores[i] = color.max(1);
+        d.nombres[i] = if nombre.trim().is_empty() { crate::i18n::tr("Nueva etiqueta").to_string() } else { nombre.trim().to_string() };
+        i
+    })
+}
+
+/// Borra una etiqueta y la saca de todo lo que la tenia.
+pub fn borrar_etiqueta(i: usize) {
+    cambiar(|d| {
+        preparar(d, i + 1);
+        d.colores[i] = 0;
+        d.nombres[i] = String::new();
+        for (_, v) in d.marcas.values_mut() {
+            v.retain(|x| *x as usize != i);
+        }
+        d.marcas.retain(|_, (_, v)| !v.is_empty());
+    });
+}
+
+/// Colores que se ofrecen para una etiqueta: (nombre, RGB).
+pub const PALETA: [(&str, u32); 12] = [
+    ("Rojo", 0xE5484D), ("Coral", 0xFF7A6B), ("Naranja", 0xF76B15), ("Amarillo", 0xF5C211), ("Lima", 0x9BCB3C), ("Verde", 0x30A46C),
+    ("Turquesa", 0x12A594), ("Celeste", 0x3EB7E8), ("Azul", 0x0090FF), ("Índigo", 0x6E7CFF), ("Morado", 0x8E4EC6), ("Rosado", 0xE54DA0),
+];
 
 pub fn etiquetas_de(mapa: &HashMap<String, Vec<u8>>, p: &Path) -> Vec<u8> {
     mapa.get(&clave(p)).cloned().unwrap_or_default()

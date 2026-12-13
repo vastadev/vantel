@@ -2,6 +2,8 @@
 
 pub mod archivo;
 pub mod texto;
+mod color;
+mod md;
 mod ventana;
 
 pub use ventana::ejecutar;

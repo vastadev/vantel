@@ -1,6 +1,31 @@
 # Cambios
 
-## 1.0.13 (en desarrollo) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
+## 2.0.0 (en desarrollo) - 2026-12-13 - Vantel 2: estilo Mac, interruptores y barra viva
+
+Ideas de SketchyBar, Thaw, boring.notch, Atoll y OnlySwitch, reimplementadas en Rust para Windows.
+
+### Diseño
+- **Tema Vantel renovado:** vidrio esmerilado, acento azul suave en vez de verde saturado, paneles más claros y texto de la barra sin negrita.
+- **Barra y notch:** nuevo modo con una barra continua de borde a borde y el notch al centro (antes, dos burbujas).
+- **Tinte adaptativo (Thaw):** la barra toma un tinte suave del color del fondo de pantalla.
+- **Centro de control estilo Mac:** filas con nombre y estado (Wi-Fi, Bluetooth, Micrófono, No molestar); Sonido y Pantalla como tarjetas con título, porcentaje y barra con perilla.
+- **Mini-gráficos (SketchyBar)** del historial de CPU, GPU y RAM junto a su porcentaje en la barra.
+
+### Notch
+- **Interruptores (OnlySwitch):** pestaña nueva con mantener despierto, no molestar, silenciar micrófono, modo oscuro, ocultar escritorio, archivos ocultos, extensiones, autoocultar barra de tareas, captura, vaciar portapapeles y papelera, y bloquear.
+- **Actividad en vivo (Atoll):** la cuenta atrás del temporizador, pomodoro o cronómetro aparece junto a la hora con el notch cerrado.
+- **Tooltips** con el nombre de cada pestaña al pasar el mouse.
+- **Aviso de volumen propio (boring.notch):** las teclas de volumen las atiende Vantel en pasos de 2 %, así no aparece el aviso de Windows y el notch muestra el suyo.
+- **Carga de batería:** mientras carga, el porcentaje aparece junto a la hora.
+- El botón de modo avión pasa a ser silenciar micrófono.
+
+### Arreglos
+- **Volumen:** el slider del notch y el aviso de volumen usaban otra escala (mostraban «1800» y bajaban el sonido al 0–1 % al tocarlos). Ahora van de 0 a 100 %.
+- **Clics:** fuera de la forma del notch los clics llegan a la ventana de atrás.
+- **Ventanas:** las miniaturas aparecen apenas el notch termina de abrirse.
+- **Íconos ocultos (Thaw):** la flecha de la bandeja se abre sola al pasar el mouse.
+
+## 1.0.13 (incluido en 2.0.0) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
 ### Propiedades: alto de la ventana (2026-12-11)
 - La ventana crecía mucho más que su contenido: la cabecera se medía con el rectángulo de todo el panel. Ahora se mide hasta donde llega el cursor, y el desplazamiento usa el alto real del contenido. El pie queda siempre abajo. Lo mismo en Comprimir.

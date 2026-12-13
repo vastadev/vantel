@@ -98,7 +98,7 @@ pub fn ejecutar() {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(titulo)
-            .with_icon(egui::IconData { rgba: include_bytes!("../assets/logo/logo_96.rgba").to_vec(), width: 96, height: 96 })
+            .with_icon(egui::IconData { rgba: include_bytes!("../assets/logo/apps/rgba/vantel-vantel-96.rgba").to_vec(), width: 96, height: 96 })
             .with_inner_size(if compacto { [560.0, 360.0] } else { [560.0, 680.0] })
             .with_min_inner_size([460.0, 300.0]),
         ..Default::default()
@@ -719,8 +719,8 @@ impl App {
                     }
                 }
                 if herramienta(ui, ancho, tr("Abrir en el explorador"), tr("Ver el contenido de la unidad")) {
-                    if let Ok(exe) = std::env::current_exe() {
-                        let _ = std::process::Command::new(exe).arg("--explorador").arg(&raiz).spawn();
+                    if std::env::current_exe().is_ok() {
+                        let _ = std::process::Command::new(crate::asociaciones::exe_para("--explorador")).arg("--explorador").arg(&raiz).spawn();
                     }
                 }
                 ui.end_row();

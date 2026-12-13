@@ -105,6 +105,36 @@ struct Receptor {
     ayuda: Option<IDropTargetHelper>,
     /// Lo que trae el arrastre en curso.
     origen: std::cell::RefCell<Vec<PathBuf>>,
+    /// Zona sobre la que esta detenido el arrastre y desde cuando (para abrirla si se queda).
+    sobre: std::cell::RefCell<Option<(Zona, std::time::Instant)>>,
+}
+
+/// Abre lo que quedo bajo el arrastre: la pestaña pasa al frente y la carpeta se abre en su panel.
+fn abrir_bajo_arrastre(z: Zona) {
+    match z {
+        Zona::Tab(i) => {
+            let cambia = con(|e| {
+                let c = e.activa != i && i < e.pestanas.len();
+                if c {
+                    e.activa = i;
+                    e.lado = 0;
+                }
+                c
+            })
+            .unwrap_or(false);
+            if cambia {
+                pintar();
+            }
+        }
+        Zona::Fila(lado, _) => {
+            if let Some(Destino::Carpeta(dir)) = destino_de(&z) {
+                con(|e| e.lado = lado);
+                ir(dir);
+            }
+        }
+        Zona::Lugar(r) | Zona::Segmento(r) => ir(r),
+        _ => {}
+    }
 }
 
 impl Receptor {
@@ -117,6 +147,37 @@ impl Receptor {
         let origen = self.origen.borrow();
         let z = if origen.is_empty() { None } else { zona_soltar(self.h(), pt) };
         let destino = z.as_ref().and_then(destino_de);
+        // Quedarse encima un momento abre: la pestaña enseguida, una carpeta un poco despues.
+        // Asi se puede bajar carpeta por carpeta sin soltar.
+        let abrir = {
+            let mut s = self.sobre.borrow_mut();
+            match z.as_ref().filter(|z| matches!(z, Zona::Fila(..) | Zona::Tab(_) | Zona::Lugar(_) | Zona::Segmento(_))) {
+                Some(z) => match s.as_ref() {
+                    Some((a, t)) if a == z => {
+                        let espera = if matches!(z, Zona::Tab(_)) { 450 } else { 800 };
+                        if t.elapsed().as_millis() >= espera {
+                            *s = None;
+                            Some(z.clone())
+                        } else {
+                            None
+                        }
+                    }
+                    _ => {
+                        *s = Some((z.clone(), std::time::Instant::now()));
+                        None
+                    }
+                },
+                None => {
+                    *s = None;
+                    None
+                }
+            }
+        };
+        if let Some(z) = abrir {
+            drop(origen);
+            abrir_bajo_arrastre(z);
+            return self.efecto(teclas, pt, permitido);
+        }
         let cambio = con(|e| {
             let n = z.clone();
             std::mem::replace(&mut e.soltar_en, n.clone()) != n
@@ -158,6 +219,7 @@ impl Receptor {
 
     fn limpiar(&self) {
         self.origen.borrow_mut().clear();
+        *self.sobre.borrow_mut() = None;
         if con(|e| e.soltar_en.take().is_some()).unwrap_or(false) {
             pintar();
         }
@@ -242,7 +304,7 @@ impl IDropTarget_Impl for Receptor_Impl {
 /// Registra la ventana como destino de arrastre.
 pub fn registrar(hwnd: HWND) {
     let ayuda: Option<IDropTargetHelper> = unsafe { CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok() };
-    let r: IDropTarget = Receptor { hwnd: hwnd.0 as isize, ayuda, origen: Default::default() }.into();
+    let r: IDropTarget = Receptor { hwnd: hwnd.0 as isize, ayuda, origen: Default::default(), sobre: Default::default() }.into();
     unsafe {
         let _ = windows::Win32::System::Ole::RegisterDragDrop(hwnd, &r);
     }
@@ -263,8 +325,24 @@ pub fn arrastrar(hwnd: HWND, archivos: &[PathBuf]) -> DROPEFFECT {
         if pidls.is_empty() {
             return DROPEFFECT_NONE;
         }
-        let consts: Vec<_> = pidls.iter().map(|p| *p as *const _).collect();
-        let datos = SHCreateDataObject::<_, IDataObject>(None, Some(&consts), None).ok();
+        // Como el Explorador de Windows: la carpeta de origen y cada archivo relativo a ella.
+        // Con rutas absolutas sueltas, muchos programas (navegadores, Discord) no lo aceptan.
+        let padre_w = archivos[0].parent().map(|p| p.as_os_str().encode_wide_z());
+        let padre = padre_w.as_ref().map(|w| ILCreateFromPathW(windows::core::PCWSTR(w.as_ptr()))).filter(|p| !p.is_null());
+        let mismo_padre = archivos.iter().all(|a| a.parent() == archivos[0].parent());
+        let datos = match (padre, mismo_padre) {
+            (Some(pp), true) => {
+                let hijos: Vec<_> = pidls.iter().map(|p| windows::Win32::UI::Shell::ILFindLastID(*p as *const _) as *const _).collect();
+                SHCreateDataObject::<_, IDataObject>(Some(pp as *const _), Some(&hijos), None).ok()
+            }
+            _ => {
+                let consts: Vec<_> = pidls.iter().map(|p| *p as *const _).collect();
+                SHCreateDataObject::<_, IDataObject>(None, Some(&consts), None).ok()
+            }
+        };
+        if let Some(pp) = padre {
+            ILFree(Some(pp));
+        }
         for p in pidls {
             ILFree(Some(p));
         }

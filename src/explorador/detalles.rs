@@ -97,8 +97,7 @@ pub(super) fn preparar(e: &mut Ex) -> Option<(String, iconos::Pedido)> {
         } else if !it.dir && TEXTO.contains(&it.ext.as_str()) {
             texto = leer_inicio(&it.ruta);
         } else if iconos::usa_icono_sistema(it) {
-            let clave = format!("s:{}", it.ruta.display());
-            pedido = Some((clave.clone(), iconos::Pedido::Sistema { clave, ruta: it.ruta.clone() }));
+            pedido = Some(iconos::pedido_sistema(it, 256));
         }
     } else {
         nombre = datos::nombre_de(&ruta);

@@ -270,6 +270,8 @@ unsafe fn mostrar(h: HWND, pt: POINT) {
     let exe = std::env::current_exe().ok();
     let lanzar = |args: &[&str]| {
         if let Some(e) = &exe {
+            // Las apps de la suite van con su propio lanzador (icono y nombre propios).
+            let e = if args.first() == Some(&"--explorador") { crate::asociaciones::exe_para("--explorador") } else { e.clone() };
             let _ = std::process::Command::new(e).args(args).spawn();
         }
     };

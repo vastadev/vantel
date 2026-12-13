@@ -68,6 +68,39 @@ pub struct Lib {
     pub ActionGetDest: unsafe extern "C" fn(Doc, *mut c_void) -> *mut c_void,
     pub DestGetDestPageIndex: unsafe extern "C" fn(Doc, *mut c_void) -> i32,
     pub GetMetaText: unsafe extern "C" fn(Doc, *const i8, *mut c_void, u32) -> u32,
+    // Opcionales (exportar, editar paginas, imprimir): si faltan, solo esas opciones no andan.
+    pub TextCountChars: Option<unsafe extern "C" fn(TextoPag) -> i32>,
+    pub TextGetText: Option<unsafe extern "C" fn(TextoPag, i32, i32, *mut u16) -> i32>,
+    pub CreateNewDocument: Option<unsafe extern "C" fn() -> Doc>,
+    pub ImportPages: Option<unsafe extern "C" fn(Doc, Doc, *const i8, i32) -> i32>,
+    pub SaveAsCopy: Option<unsafe extern "C" fn(Doc, *mut Escritor, u32) -> i32>,
+    pub PageSetRotation: Option<unsafe extern "C" fn(Pagina, i32)>,
+    pub PageGetRotation: Option<unsafe extern "C" fn(Pagina) -> i32>,
+    pub PageDelete: Option<unsafe extern "C" fn(Doc, i32)>,
+    pub RenderPage: Option<unsafe extern "C" fn(*mut c_void, Pagina, i32, i32, i32, i32, i32, i32)>,
+}
+
+/// FPDF_FILEWRITE: PDFium llama a `escribir` con cada pedazo del archivo.
+#[repr(C)]
+pub struct Escritor {
+    version: i32,
+    escribir: unsafe extern "C" fn(*mut Escritor, *const c_void, u32) -> i32,
+    datos: Vec<u8>,
+}
+
+unsafe extern "C" fn escribir_pedazo(w: *mut Escritor, d: *const c_void, n: u32) -> i32 {
+    (*w).datos.extend_from_slice(std::slice::from_raw_parts(d as *const u8, n as usize));
+    1
+}
+
+/// Guarda un documento en `destino`.
+unsafe fn guardar_doc(l: &Lib, doc: Doc, destino: &std::path::Path) -> Result<(), String> {
+    let f = l.SaveAsCopy.ok_or("PDFium no puede guardar")?;
+    let mut w = Escritor { version: 1, escribir: escribir_pedazo, datos: Vec::new() };
+    if f(doc, &mut w, 0) == 0 {
+        return Err("PDFium no pudo guardar el documento".into());
+    }
+    std::fs::write(destino, &w.datos).map_err(|e| e.to_string())
 }
 
 // Los punteros de funcion y el modulo se pueden compartir: el uso real pasa por el candado.
@@ -93,6 +126,11 @@ fn cargar() -> Option<Lib> {
                         return None;
                     }
                 }
+            }};
+        }
+        macro_rules! opc {
+            ($n:literal) => {{
+                GetProcAddress(dll, PCSTR(concat!($n, "\0").as_ptr())).map(|p| std::mem::transmute::<unsafe extern "system" fn() -> isize, _>(p))
             }};
         }
         let lib = Lib {
@@ -128,6 +166,15 @@ fn cargar() -> Option<Lib> {
             ActionGetDest: f!("FPDFAction_GetDest"),
             DestGetDestPageIndex: f!("FPDFDest_GetDestPageIndex"),
             GetMetaText: f!("FPDF_GetMetaText"),
+            TextCountChars: opc!("FPDFText_CountChars"),
+            TextGetText: opc!("FPDFText_GetText"),
+            CreateNewDocument: opc!("FPDF_CreateNewDocument"),
+            ImportPages: opc!("FPDF_ImportPages"),
+            SaveAsCopy: opc!("FPDF_SaveAsCopy"),
+            PageSetRotation: opc!("FPDFPage_SetRotation"),
+            PageGetRotation: opc!("FPDFPage_GetRotation"),
+            PageDelete: opc!("FPDFPage_Delete"),
+            RenderPage: opc!("FPDF_RenderPage"),
         };
         (lib.InitLibrary)();
         Some(lib)
@@ -240,6 +287,103 @@ impl Documento {
             Some(v)
         })
         .flatten()
+    }
+
+    /// Texto de una pagina (sin formato).
+    pub fn texto_pagina(&self, pagina: i32) -> String {
+        usar(|l| unsafe {
+            let (Some(contar), Some(leer)) = (l.TextCountChars, l.TextGetText) else { return String::new() };
+            let p = (l.LoadPage)(self.doc, pagina);
+            if p.is_null() {
+                return String::new();
+            }
+            let tp = (l.TextLoadPage)(p);
+            let mut s = String::new();
+            if !tp.is_null() {
+                let n = contar(tp).max(0);
+                let mut buf = vec![0u16; n as usize + 1];
+                let k = leer(tp, 0, n, buf.as_mut_ptr()).max(1) as usize - 1;
+                s = String::from_utf16_lossy(&buf[..k.min(buf.len())]).replace('\r', "");
+                (l.TextClosePage)(tp);
+            }
+            (l.ClosePage)(p);
+            s
+        })
+        .unwrap_or_default()
+    }
+
+    /// Guarda el documento (con lo que se le haya cambiado) en `destino`.
+    pub fn guardar(&self, destino: &std::path::Path) -> Result<(), String> {
+        usar(|l| unsafe { guardar_doc(l, self.doc, destino) }).unwrap_or(Err("Falta PDFium".into()))
+    }
+
+    /// Paginas nuevas (rango "1,3,5-7"; None = todas) de este documento y, si se da, de otro.
+    pub fn exportar(&self, rango: Option<&str>, otro: Option<&Documento>, destino: &std::path::Path) -> Result<(), String> {
+        let r = rango.map(|s| std::ffi::CString::new(s).unwrap_or_default());
+        usar(|l| unsafe {
+            let (Some(nuevo), Some(importar)) = (l.CreateNewDocument, l.ImportPages) else { return Err("PDFium no puede crear documentos".to_string()) };
+            let d = nuevo();
+            if d.is_null() {
+                return Err("No se pudo crear el documento".into());
+            }
+            let mut ok = importar(d, self.doc, r.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()), 0) != 0;
+            if let (true, Some(o)) = (ok, otro) {
+                ok = importar(d, o.doc, std::ptr::null(), (l.GetPageCount)(d)) != 0;
+            }
+            let res = if ok { guardar_doc(l, d, destino) } else { Err("No se pudieron copiar las páginas".into()) };
+            (l.CloseDocument)(d);
+            res
+        })
+        .unwrap_or(Err("Falta PDFium".into()))
+    }
+
+    /// Gira paginas (None = todas) un cuarto de vuelta a la derecha, en memoria.
+    pub fn girar(&self, pagina: Option<i32>) -> Result<(), String> {
+        usar(|l| unsafe {
+            let (Some(poner), Some(leer)) = (l.PageSetRotation, l.PageGetRotation) else { return Err("PDFium no puede girar páginas".to_string()) };
+            let n = (l.GetPageCount)(self.doc);
+            for i in 0..n {
+                if pagina.is_some_and(|p| p != i) {
+                    continue;
+                }
+                let p = (l.LoadPage)(self.doc, i);
+                if !p.is_null() {
+                    poner(p, (leer(p) + 1) % 4);
+                    (l.ClosePage)(p);
+                }
+            }
+            Ok(())
+        })
+        .unwrap_or(Err("Falta PDFium".into()))
+    }
+
+    /// Quita una pagina, en memoria.
+    pub fn eliminar(&self, pagina: i32) -> Result<(), String> {
+        usar(|l| unsafe {
+            let f = l.PageDelete.ok_or("PDFium no puede eliminar páginas")?;
+            if (l.GetPageCount)(self.doc) <= 1 {
+                return Err("No se puede eliminar la única página".into());
+            }
+            f(self.doc, pagina);
+            Ok(())
+        })
+        .unwrap_or(Err("Falta PDFium".into()))
+    }
+
+    /// Imprime paginas [desde, hasta] en un HDC de impresora (ya con StartDoc hecho por quien llama).
+    pub fn imprimir_pagina(&self, hdc: *mut c_void, pagina: i32, x: i32, y: i32, w: i32, h: i32) -> bool {
+        usar(|l| unsafe {
+            let Some(f) = l.RenderPage else { return false };
+            let p = (l.LoadPage)(self.doc, pagina);
+            if p.is_null() {
+                return false;
+            }
+            // 0x800 = FPDF_PRINTING
+            f(hdc, p, x, y, w, h, 0, ANOTACIONES | 0x800);
+            (l.ClosePage)(p);
+            true
+        })
+        .unwrap_or(false)
     }
 
     /// Busca `texto` en una pagina. Devuelve, por cada coincidencia, sus rectangulos en

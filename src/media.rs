@@ -18,6 +18,26 @@ pub struct Media {
     pub duracion: f64,
     /// Clave de la cancion y bytes de la caratula (si la app entrega una).
     pub portada: Option<(String, Arc<Vec<u8>>)>,
+    /// Cuando se leyo `posicion` (para seguir avanzandola mientras suena).
+    pub leido: Option<std::time::Instant>,
+}
+
+impl Media {
+    /// Posicion real ahora: los navegadores (YouTube) solo avisan la posicion al pausar o saltar,
+    /// asi que mientras suena se le suma el tiempo que paso desde la ultima lectura.
+    pub fn posicion_ahora(&self) -> f64 {
+        let extra = if self.reproduciendo { self.leido.map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.0) } else { 0.0 };
+        let p = self.posicion + extra;
+        if self.duracion > 0.0 { p.clamp(0.0, self.duracion) } else { p.max(0.0) }
+    }
+}
+
+/// Segundos que pasaron desde un DateTime de WinRT (centenas de ns desde 1601).
+fn desde_winrt(t: i64) -> Option<f64> {
+    let ahora = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64();
+    let unix = t as f64 / 1e7 - 11_644_473_600.0;
+    let s = ahora - unix;
+    (t > 0 && (0.0..86_400.0).contains(&s)).then_some(s)
 }
 
 pub enum Orden {
@@ -91,7 +111,16 @@ fn ciclo(estado: Arc<Mutex<Option<Media>>>, rx: Receiver<Orden>) {
             let reproduciendo = s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).map(|e| e == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing).unwrap_or(false);
             let (posicion, duracion) = s
                 .GetTimelineProperties()
-                .map(|t| (t.Position().map(|x| x.Duration as f64 / 1e7).unwrap_or(0.0), t.EndTime().map(|x| x.Duration as f64 / 1e7).unwrap_or(0.0)))
+                .map(|t| {
+                    let mut p = t.Position().map(|x| x.Duration as f64 / 1e7).unwrap_or(0.0);
+                    // La posicion es la de la ultima vez que la app aviso: se adelanta lo que paso desde entonces.
+                    if reproduciendo {
+                        if let Some(s) = t.LastUpdatedTime().ok().and_then(|u| desde_winrt(u.UniversalTime)) {
+                            p += s;
+                        }
+                    }
+                    (p, t.EndTime().map(|x| x.Duration as f64 / 1e7).unwrap_or(0.0))
+                })
                 .unwrap_or((0.0, 0.0));
             Some(Media {
                 titulo,
@@ -101,10 +130,28 @@ fn ciclo(estado: Arc<Mutex<Option<Media>>>, rx: Receiver<Orden>) {
                 posicion,
                 duracion,
                 portada: portada.clone().map(|b| (clave, b)),
+                leido: Some(std::time::Instant::now()),
             })
         });
         *estado.lock().unwrap_or_else(|e| e.into_inner()) = nuevo;
-        std::thread::sleep(Duration::from_millis(800));
+        // Espera la proxima vuelta, pero una orden (play, siguiente…) despierta al tiro: antes
+        // esperaba hasta 0,8 s en hacerla y otro tanto en mostrar el cambio.
+        match rx.recv_timeout(Duration::from_millis(800)) {
+            Ok(o) => {
+                if let Some(s) = gestor.as_ref().and_then(|g| g.GetCurrentSession().ok()) {
+                    let _ = match o {
+                        Orden::PlayPausa => s.TryTogglePlayPauseAsync().and_then(|a| a.get()),
+                        Orden::Siguiente => s.TrySkipNextAsync().and_then(|a| a.get()),
+                        Orden::Anterior => s.TrySkipPreviousAsync().and_then(|a| a.get()),
+                        Orden::Ir(seg) => s.TryChangePlaybackPositionAsync((seg * 10_000_000.0) as i64).and_then(|a| a.get()),
+                    };
+                }
+                // La app tarda un poco en reflejar el cambio.
+                std::thread::sleep(Duration::from_millis(120));
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+            Err(_) => {}
+        }
     }
 }
 
