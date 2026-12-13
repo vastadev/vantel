@@ -1282,6 +1282,11 @@ pub(crate) fn items(app: &App, zona: &str) -> Vec<Item> {
             }
             continue;
         }
+        if w.id == "separador" {
+            // Linea fina que agrupa los widgets (como los separadores de Thaw).
+            v.push(Item { id: "separador".into(), icono: None, texto: String::new(), color: D2D1_COLOR_F { a: 0.22, ..blanco }, imagen: None, visual: false, estilo: String::new() });
+            continue;
+        }
         if w.id == "bandeja" {
             // Un icono por cada icono de la bandeja del sistema.
             for ic in bandeja::iconos() {
@@ -1877,6 +1882,9 @@ fn pintar(hwnd: HWND) {
         };
         let ancho = |it: &Item| -> f32 {
             let mut a = 0.0;
+            if it.id == "separador" {
+                return 9.0 * d;
+            }
             if it.visual {
                 return vis_barras * 5.0 * d + pad * 2.0;
             }
@@ -2364,6 +2372,14 @@ fn pintar(hwnd: HWND) {
                             dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(pr.left + 0.5, pr.top + 0.5, pr.right - 0.5, pr.bottom - 0.5), radiusX: rh, radiusY: rh }, &hb, 1.0, None);
                         }
                     }
+                }
+                if it.id == "separador" {
+                    if let Ok(lb) = crate::render::pincel(dc, &it.color) {
+                        let cx = ((rr.left + rr.right) / 2.0).round() + 0.5;
+                        let alto = (rr.bottom - rr.top) * 0.28;
+                        dc.DrawLine(windows::Win32::Graphics::Direct2D::Common::D2D_POINT_2F { x: cx, y: rr.top + alto }, windows::Win32::Graphics::Direct2D::Common::D2D_POINT_2F { x: cx, y: rr.bottom - alto }, &lb, 1.0, None);
+                    }
+                    continue;
                 }
                 let mut x = rr.left + pad;
                 if matches!(it.id.as_str(), "cpu" | "gpu" | "ram") {

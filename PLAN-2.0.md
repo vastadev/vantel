@@ -17,8 +17,9 @@ Ideas tomadas de SketchyBar, Thaw, boring.notch, Atoll y OnlySwitch, reimplement
 - Tinte adaptativo del fondo de pantalla en la barra (Thaw).
 - Teclas de volumen atendidas por Vantel: no sale el aviso de Windows, el notch muestra el suyo.
 - Carga de batería junto a la hora en el notch cerrado.
+- Widget «Separador» para agrupar la barra (Thaw).
 - Versión 2.0.0 (Cargo.toml, instalador y CHANGELOG).
 - Calendario y temporizadores con preajustes: ya existían (pestañas «reloj» y «alarmas» del notch).
 
 ## Pendiente
-1. Bandeja: búsqueda de íconos y separadores (Thaw).
+1. Bandeja: búsqueda de íconos (Thaw). Poco útil con pocos íconos; opcional.

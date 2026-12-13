@@ -165,7 +165,7 @@ const fn def(id: &'static str, nombre: &'static str, icono: &'static str, zona: 
 }
 
 /// Widgets disponibles.
-pub const CATALOGO: [Def; 38] = [
+pub const CATALOGO: [Def; 39] = [
     def("reloj", "Reloj y calendario", "reloj", "centro", false, true, true),
     def("cpu", "Procesador (CPU)", "cpu", "derecha", true, true, true),
     def("gpu", "Tarjeta gráfica (GPU)", "gpu", "derecha", true, true, true),
@@ -204,6 +204,7 @@ pub const CATALOGO: [Def; 38] = [
     def("paquetes", "Actualizar programas (winget, Scoop, Chocolatey, pip)", "subida", "derecha", true, true, false),
     def("fondos", "Fondo de pantalla (cambiar)", "imagen", "derecha", true, false, false),
     def("estante", "Estante de arrastre", "carpeta", "derecha", true, true, false),
+    def("separador", "Separador (línea fina entre grupos)", "menu", "derecha", false, false, false),
 ];
 
 /// Opciones de lo que puede mostrar el texto de cada widget: (clave, nombre visible). La primera es la de fabrica.

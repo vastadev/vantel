@@ -24,6 +24,7 @@ Ideas de SketchyBar, Thaw, boring.notch, Atoll y OnlySwitch, reimplementadas en 
 - **Clics:** fuera de la forma del notch los clics llegan a la ventana de atrás.
 - **Ventanas:** las miniaturas aparecen apenas el notch termina de abrirse.
 - **Íconos ocultos (Thaw):** la flecha de la bandeja se abre sola al pasar el mouse.
+- **Separador (Thaw):** widget nuevo, una línea fina para agrupar los widgets de la barra.
 
 ## 1.0.13 (incluido en 2.0.0) - 2026-12-09 - Actualizador, calendario editable y arranque rápido
 
