@@ -1,6 +1,6 @@
 # Cambios
 
-## 2.0.0 (en desarrollo) - 2026-12-13 - Vantel 2: estilo Mac, interruptores y barra viva
+## 2.0.0 - 2026-12-16 - Vantel 2: estilo Mac, interruptores y barra viva
 
 Ideas de SketchyBar, Thaw, boring.notch, Atoll y OnlySwitch, reimplementadas en Rust para Windows.
 
