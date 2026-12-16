@@ -585,7 +585,7 @@ fn menu_contextual(hwnd: HWND, zona: &str) {
         let item = |id: usize, t: &str| {
             let _ = AppendMenuW(menu, MF_STRING, id, &windows::core::HSTRING::from(t));
         };
-        item(ABRIR, "Abrir");
+        item(ABRIR, crate::i18n::tr("Abrir"));
         if es_archivo {
             item(UBICACION, crate::i18n::tr("Abrir ubicación"));
         }
@@ -650,7 +650,7 @@ fn hace(s: u64) -> String {
         0..=59 => crate::i18n::tr("Hace un momento").into(),
         60..=3599 => crate::i18n::fmt("Hace {} min", &[&(s / 60)]),
         3600..=86399 => crate::i18n::fmt("Hace {} h", &[&(s / 3600)]),
-        86400..=172799 => "Ayer".into(),
+        86400..=172799 => crate::i18n::tr("Ayer").into(),
         _ => crate::i18n::fmt("Hace {} días", &[&(s / 86400)]),
     }
 }
@@ -1279,9 +1279,9 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
                     bx = r.left - px(8.0);
                 };
                 boton("res:0", match e.clase {
-                    Clase::Calculo => "Copiar",
-                    Clase::Web => "Buscar",
-                    _ => "Abrir",
+                    Clase::Calculo => crate::i18n::tr("Copiar"),
+                    Clase::Web => crate::i18n::tr("Buscar"),
+                    _ => crate::i18n::tr("Abrir"),
                 }, true, &mut zonas);
                 if matches!(e.clase, Clase::Archivo | Clase::Carpeta) {
                     boton("ubicacion:0", crate::i18n::tr("Abrir ubicación"), false, &mut zonas);
@@ -1291,8 +1291,8 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
             }
             // El resto, agrupado.
             let grupos: [(&str, &dyn Fn(Clase) -> bool); 4] = [
-                ("Apps", &|c: Clase| c == Clase::App),
-                ("Ajustes", &|c: Clase| c == Clase::Ajuste),
+                (crate::i18n::tr("Apps"), &|c: Clase| c == Clase::App),
+                (crate::i18n::tr("Ajustes"), &|c: Clase| c == Clase::Ajuste),
                 (crate::i18n::tr("Archivos y carpetas"), &|c: Clase| matches!(c, Clase::Archivo | Clase::Carpeta)),
                 (crate::i18n::tr("En la web"), &|c: Clase| c == Clase::Web),
             ];
@@ -1358,7 +1358,7 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
                 y += px(SUITE_H) + px(18.0);
             }
             // Ancladas (las demas), en tarjetas.
-            encabezado(y, "Ancladas", if suite.is_empty() { Some(("ver:todas", crate::i18n::tr("Todas las apps  ›"))) } else { None }, &mut zonas);
+            encabezado(y, crate::i18n::tr("Ancladas"), if suite.is_empty() { Some(("ver:todas", crate::i18n::tr("Todas las apps  ›"))) } else { None }, &mut zonas);
             y += px(40.0);
             if otras.is_empty() {
                 l.texto(&f_chico, crate::i18n::tr("Clic derecho en una app de «Todas las apps» para anclarla aquí."), rect(area.left + px(4.0), y, area.right, y + px(20.0)), t(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -1378,7 +1378,7 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
             }
             y += otras.len().div_ceil(COLUMNAS) as f32 * px(BALDOSA_H) + px(14.0);
             // Recientes
-            encabezado(y, "Recientes", None, &mut zonas);
+            encabezado(y, crate::i18n::tr("Recientes"), None, &mut zonas);
             y += px(40.0);
             if m.recientes.is_empty() {
                 l.texto(&f_chico, crate::i18n::tr("Los archivos que abras van a aparecer aquí."), rect(area.left + px(4.0), y, area.right, y + px(20.0)), t(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -1460,7 +1460,7 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
             ("sis:activo", "sol", crate::i18n::tr("Mantener activo")),
             ("sis:vantel", "estrella", crate::i18n::tr("Configurar Vantel")),
             ("sis:ajustes", "ajustes", crate::i18n::tr("Configuración")),
-            ("sis:archivos", "carpeta", "Archivos"),
+            ("sis:archivos", "carpeta", crate::i18n::tr("Archivos")),
             ("energia", "apagar", crate::i18n::tr("Energía")),
         ];
         let lado = px(40.0);
@@ -1495,14 +1495,14 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
             // Apagado con temporizador (el mismo de la barra superior): si ya hay uno, se puede cancelar.
             let programado = crate::con_app(|a| a.apagado_en.as_ref().map(|x| x.1.clone())).flatten();
             let mut opciones: Vec<(&str, &str, String)> = vec![
-                ("ener:bloquear", "candado", "Bloquear".into()),
-                ("ener:suspender", "luna", "Suspender".into()),
+                ("ener:bloquear", "candado", crate::i18n::tr("Bloquear").into()),
+                ("ener:suspender", "luna", crate::i18n::tr("Suspender").into()),
                 ("ener:salir", "salir", crate::i18n::tr("Cerrar sesión").into()),
-                ("ener:reiniciar", "reiniciar", "Reiniciar".into()),
-                ("ener:apagar", "apagar", "Apagar".into()),
+                ("ener:reiniciar", "reiniciar", crate::i18n::tr("Reiniciar").into()),
+                ("ener:apagar", "apagar", crate::i18n::tr("Apagar").into()),
             ];
             match &programado {
-                Some(hora) => opciones.push(("ener:cancelar", "reloj_arena", format!("Cancelar apagado de las {hora}"))),
+                Some(hora) => opciones.push(("ener:cancelar", "reloj_arena", crate::i18n::fmt("Cancelar apagado de las {}", &[hora]))),
                 None => {
                     opciones.push(("ener:t30", "reloj_arena", crate::i18n::tr("Apagar en 30 minutos").into()));
                     opciones.push(("ener:t60", "reloj_arena", crate::i18n::tr("Apagar en 1 hora").into()));

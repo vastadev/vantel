@@ -240,9 +240,9 @@ pub fn comprimir(hwnd: HWND, rutas: Vec<PathBuf>, dir: PathBuf) -> bool {
     }
     let base = if rutas.len() == 1 {
         let r = &rutas[0];
-        if r.is_dir() { r.file_name() } else { r.file_stem() }.map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Archivo".into())
+        if r.is_dir() { r.file_name() } else { r.file_stem() }.map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| crate::i18n::tr("Archivo").into())
     } else {
-        dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Archivo".into())
+        dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| crate::i18n::tr("Archivo").into())
     };
     let destino = libre(&dir, &base, "zip");
     let h = hwnd.0 as isize;
@@ -320,7 +320,7 @@ pub fn base_de(archivo: &Path) -> String {
             }
         }
     }
-    if base.is_empty() { "Extraído".into() } else { base }
+    if base.is_empty() { crate::i18n::tr("Extraído").into() } else { base }
 }
 
 /// Extrae `archivo` junto a el, en una carpeta con su nombre.

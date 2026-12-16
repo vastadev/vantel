@@ -271,7 +271,7 @@ pub fn menu(hwnd: HWND, pt: POINT) {
         if !v.is_empty() {
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         }
-        for (id, t) in [(1, "Dibujar una firma…"), (2, "Usar una foto de mi firma…"), (3, "Escribir una firma…")] {
+        for (id, t) in [(1, crate::i18n::tr("Dibujar una firma…")), (2, crate::i18n::tr("Usar una foto de mi firma…")), (3, crate::i18n::tr("Escribir una firma…"))] {
             let _ = AppendMenuW(m, MF_STRING, id, &HSTRING::from(tr(t)));
         }
         if let (false, Ok(b)) = (v.is_empty(), CreatePopupMenu()) {
@@ -508,9 +508,9 @@ pub fn aceptar() {
     let Some(f) = con(|v| v.lienzo.as_ref().and_then(|l| componer(v, l))).flatten() else {
         con(|v| {
             let t = match v.lienzo.as_ref().map(|l| l.modo) {
-                Some(Modo::Foto) => "Primero elige la foto de tu firma",
-                Some(Modo::Texto) => "Primero escribe tu firma",
-                _ => "Primero dibuja tu firma en el recuadro",
+                Some(Modo::Foto) => crate::i18n::tr("Primero elige la foto de tu firma"),
+                Some(Modo::Texto) => crate::i18n::tr("Primero escribe tu firma"),
+                _ => crate::i18n::tr("Primero dibuja tu firma en el recuadro"),
             };
             avisar(v, crate::i18n::tr(t).into());
         });
@@ -626,7 +626,7 @@ pub fn dibujar(dc: &ID2D1DeviceContext, v: &Visor, f: &Option<IDWriteTextFormat>
     caja(dc, rect(r.left - px(16.0), r.top - px(56.0), r.right + px(16.0), r.bottom + px(106.0)), px(14.0), rgba(0.13, 0.13, 0.15, 1.0));
     // Arriba, las tres formas de hacerla.
     let an = (r.right - r.left - px(16.0)) / 3.0;
-    for (i, t) in ["Dibujar", "Usar una foto", "Escribir"].iter().enumerate() {
+    for (i, t) in [crate::i18n::tr("Dibujar"), crate::i18n::tr("Usar una foto"), crate::i18n::tr("Escribir")].iter().enumerate() {
         let x = r.left + i as f32 * (an + px(8.0));
         let este = l.modo as usize == i;
         boton(Zona::FirmaModo(i as u8), tr(t), rect(x, r.top - px(44.0), x + an, r.top - px(12.0)), if este { con_a(acento, 0.55) } else { gris });

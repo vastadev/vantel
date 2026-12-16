@@ -719,6 +719,13 @@ pub fn paleta(colores: &[String], p: f32) -> (f32, f32, f32) {
     (a.0 + (b.0 - a.0) * fr, a.1 + (b.1 - a.1) * fr, a.2 + (b.2 - a.2) * fr)
 }
 
+/// Color de las capas de olas. En oscuro, el cielo queda casi negro y cada ola se aclara de a poco.
+pub fn paleta_olas(f: &Fondos, p: f32) -> (f32, f32, f32) {
+    let (r, g, b) = paleta(&f.colores, p);
+    let k = if f.olas_oscuras { 0.14 + 0.36 * p } else { 1.0 };
+    (r * k, g * k, b * k)
+}
+
 /// Altura (0 a 1) de la ola de la capa `i` de `k` en la posicion horizontal `u` (0 a 1).
 /// Suma de dos curvas suaves para que no se vea como una onda perfecta.
 pub fn onda_capa(i: u32, k: u32, u: f32, t: f32, tam: f32) -> f32 {
@@ -772,8 +779,8 @@ unsafe fn formas(dc: &ID2D1DeviceContext, f: &Fondos, t: f32, w: f32, h: f32) {
             // Capas de olas apiladas, de la mas lejana (arriba, oscura) a la mas cercana (abajo, clara).
             let Ok(fab) = dc.GetFactory() else { return };
             let k = n.clamp(2, 10);
-            let (r0, g0, b0) = paleta(&f.colores, 0.0);
-            let (r1, g1, b1) = paleta(&f.colores, 0.18);
+            let (r0, g0, b0) = paleta_olas(f, 0.0);
+            let (r1, g1, b1) = paleta_olas(f, 0.18);
             let paradas = [
                 D2D1_GRADIENT_STOP { position: 0.0, color: D2D1_COLOR_F { r: r0, g: g0, b: b0, a: 1.0 } },
                 D2D1_GRADIENT_STOP { position: 1.0, color: D2D1_COLOR_F { r: r1, g: g1, b: b1, a: 1.0 } },
@@ -796,7 +803,7 @@ unsafe fn formas(dc: &ID2D1DeviceContext, f: &Fondos, t: f32, w: f32, h: f32) {
                 s.AddLine(D2D_POINT_2F { x: w, y: h });
                 s.EndFigure(D2D1_FIGURE_END_CLOSED);
                 let _ = s.Close();
-                let (r, g, b) = paleta(&f.colores, (i + 1) as f32 / k as f32);
+                let (r, g, b) = paleta_olas(f, (i + 1) as f32 / k as f32);
                 if let Ok(br) = dc.CreateSolidColorBrush(&D2D1_COLOR_F { r, g, b, a: op.max(0.35) }, None) {
                     dc.FillGeometry(&geo, &br, None);
                 }

@@ -315,11 +315,11 @@ impl eframe::App for App {
                     ui.ctx(),
                     &mut a,
                     &[
-                        ("Pendientes", "Programas con versión nueva según winget, Scoop, Chocolatey y pip."),
-                        ("Marcar", "Marca los que quieras y toca Actualizar. También puedes actualizar uno solo con su botón."),
-                        ("Ignorar", "Ese programa no se vuelve a ofrecer ni se actualiza solo."),
-                        ("Ignorados", "La lista de lo que ignoraste. «Volver a ofrecer» lo deshace."),
-                        ("Opciones", "Fuentes, cada cuánto revisar, avisos y actualizar solo (en la configuración de Vantel)."),
+                        (crate::i18n::tr("Pendientes"), crate::i18n::tr("Programas con versión nueva según winget, Scoop, Chocolatey y pip.")),
+                        (crate::i18n::tr("Marcar"), crate::i18n::tr("Marca los que quieras y toca Actualizar. También puedes actualizar uno solo con su botón.")),
+                        (crate::i18n::tr("Ignorar"), crate::i18n::tr("Ese programa no se vuelve a ofrecer ni se actualiza solo.")),
+                        (crate::i18n::tr("Ignorados"), crate::i18n::tr("La lista de lo que ignoraste. «Volver a ofrecer» lo deshace.")),
+                        (crate::i18n::tr("Opciones"), crate::i18n::tr("Fuentes, cada cuánto revisar, avisos y actualizar solo (en la configuración de Vantel).")),
                     ],
                 );
                 self.ayuda = a;

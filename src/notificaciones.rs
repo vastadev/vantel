@@ -211,8 +211,8 @@ pub fn hace(llegada: i64) -> String {
     let ahora = ((ahora.dwHighDateTime as i64) << 32) | ahora.dwLowDateTime as i64;
     let min = ((ahora - llegada).max(0) / 10_000_000 / 60) as u64;
     match min {
-        0 => "ahora".into(),
-        1..=59 => format!("hace {min} min"),
+        0 => crate::i18n::tr("ahora").into(),
+        1..=59 => crate::i18n::fmt("hace {} min", &[&min]),
         60..=1439 => crate::i18n::fmt("hace {} h", &[&(min / 60)]),
         1440..=2879 => "ayer".into(),
         _ => crate::i18n::fmt("hace {} días", &[&(min / 1440)]),

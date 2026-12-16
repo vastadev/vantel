@@ -47,7 +47,7 @@ fn grupos() -> Vec<(&'static str, Vec<(String, &'static str)>)> {
             ],
         ),
         (
-            "Recorte",
+            crate::i18n::tr("Recorte"),
             vec![
                 (tr("Arrastrar").into(), tr("Elegir una zona")),
                 (tr("Clic").into(), tr("Tomar la ventana bajo el mouse")),

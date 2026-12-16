@@ -129,7 +129,7 @@ impl Prog {
             (&["antivirus", "defender", "malwarebytes", "avast", "avg", "kaspersky", "norton", "mcafee", "eset", "bitdefender", "avira", "sophos", "panda", "webroot", "trend micro", "comodo", "glasswire", "bitwarden", "1password", "keepass", "lastpass", "dashlane", "proton pass", "vpn", "nordvpn", "expressvpn", "surfshark", "protonvpn", "mullvad", "wireguard", "openvpn", "cloudflare warp", "veracrypt"], &["malwarebytes", "avast", "kaspersky", "nortonlifelock", "mcafee", "eset", "bitdefender", "bitwarden", "agilebits", "proton"], "Seguridad", "Antivirus, contraseñas, VPN o cifrado."),
             (&["teamviewer", "anydesk", "ultraviewer", "rustdesk", "parsec", "chrome remote", "remote desktop", "vnc", "splashtop", "tailscale", "zerotier", "hamachi", "radmin", "moonlight", "sunshine", "teamspeak", "mremoteng"], &["teamviewer", "anydesk", "tailscale", "parsec"], "Acceso remoto", "Controla o conecta equipos a distancia, o crea redes privadas."),
             (&["7-zip", "winrar", "peazip", "bandizip", "nanazip", "ccleaner", "bleachbit", "revo", "bcuninstaller", "bulk crap", "geek uninstaller", "iobit", "everything", "wiztree", "windirstat", "treesize", "powertoys", "autohotkey", "rufus", "ventoy", "balena", "cpu-z", "gpu-z", "hwinfo", "hwmonitor", "crystaldisk", "speccy", "msi afterburner", "rivatuner", "process explorer", "sysinternals", "unigetui", "wingetui", "chocolatey", "scoop", "ninite", "qbittorrent", "utorrent", "bittorrent", "jdownloader", "internet download manager", "free download manager", "backup", "macrium", "acronis", "hasleo", "easeus", "aomei", "minitool", "partition", "recuva", "teracopy", "fastcopy", "files", "rustyfiles", "explorer", "flow launcher", "wox", "keypirinha", "rainmeter", "translucenttb", "startallback", "open-shell", "fancontrol", "hardwaremonitor", "hardware monitor", "libre hardware", "openhardwaremonitor", "f.lux", "lively", "wallpaper engine", "vantel"], &["igor pavlov", "win.rar", "piriform", "voidtools", "marcin szeniak", "hasleo"], "Utilidad", "Herramienta del sistema: compresión, limpieza, discos, copias de seguridad, descargas…"),
-            (&["chatgpt", "copilot", "gemini", "perplexity", "grok", "claude", "lm studio", "ollama", "jan ai"], &["openai", "anysphere", "xai"], "IA", "Asistente de inteligencia artificial."),
+            (&["chatgpt", "copilot", "gemini", "perplexity", "grok", "lm studio", "ollama", "jan ai"], &["openai", "anysphere", "xai"], "IA", "Asistente de inteligencia artificial."),
         ];
         for (nombres, editores, et, ex) in TABLA {
             if tiene(nombres) || de(editores) {
@@ -201,9 +201,9 @@ struct Resto {
 fn nivel_conf(c: i32) -> (&'static str, egui::Color32) {
     match c {
         x if x >= 5 => ("Muy segura", egui::Color32::from_rgb(0x4C, 0xD9, 0x64)),
-        2..=4 => ("Segura", egui::Color32::from_rgb(0x8E, 0xD9, 0x6A)),
-        0..=1 => ("Dudosa", egui::Color32::from_rgb(0xFF, 0xB3, 0x40)),
-        _ => ("Riesgosa", egui::Color32::from_rgb(0xFF, 0x5F, 0x57)),
+        2..=4 => (crate::i18n::tr("Segura"), egui::Color32::from_rgb(0x8E, 0xD9, 0x6A)),
+        0..=1 => (crate::i18n::tr("Dudosa"), egui::Color32::from_rgb(0xFF, 0xB3, 0x40)),
+        _ => (crate::i18n::tr("Riesgosa"), egui::Color32::from_rgb(0xFF, 0x5F, 0x57)),
     }
 }
 
@@ -1510,15 +1510,15 @@ impl eframe::App for App {
                     ui.ctx(),
                     &mut a,
                     &[
-                        ("Buscar", "Escribe parte del nombre o del editor del programa."),
-                        ("Todos / Escritorio / Tienda / Rotos", "Filtra la lista. «Rotos» son programas cuyo desinstalador ya no existe."),
-                        ("Marcar", "Clic en una fila. Ctrl+clic o Shift+clic para marcar varios."),
-                        ("Desinstalar", "Abre el desinstalador de cada programa marcado, uno tras otro. Al terminar busca los restos."),
-                        ("Silencioso", "Si el programa lo permite, se desinstala sin preguntar nada."),
-                        ("Restos", "Carpetas y claves del registro que quedaron. Desmarca lo que quieras conservar: las carpetas van a la papelera y el registro se respalda antes."),
-                        ("Quitar entrada", "Borra de la lista un programa roto (no toca archivos)."),
-                        ("Etiqueta naranja", "Sistema, componente o controlador: mejor no tocarlo."),
-                        ("Clic derecho", "Abrir la carpeta en el Explorador de Vantel, copiar el nombre o desinstalar."),
+                        (crate::i18n::tr("Buscar"), crate::i18n::tr("Escribe parte del nombre o del editor del programa.")),
+                        ("Todos / Escritorio / Tienda / Rotos", crate::i18n::tr("Filtra la lista. «Rotos» son programas cuyo desinstalador ya no existe.")),
+                        (crate::i18n::tr("Marcar"), crate::i18n::tr("Clic en una fila. Ctrl+clic o Shift+clic para marcar varios.")),
+                        (crate::i18n::tr("Desinstalar"), crate::i18n::tr("Abre el desinstalador de cada programa marcado, uno tras otro. Al terminar busca los restos.")),
+                        (crate::i18n::tr("Silencioso"), crate::i18n::tr("Si el programa lo permite, se desinstala sin preguntar nada.")),
+                        (crate::i18n::tr("Restos"), crate::i18n::tr("Carpetas y claves del registro que quedaron. Desmarca lo que quieras conservar: las carpetas van a la papelera y el registro se respalda antes.")),
+                        (crate::i18n::tr("Quitar entrada"), crate::i18n::tr("Borra de la lista un programa roto (no toca archivos).")),
+                        (crate::i18n::tr("Etiqueta naranja"), crate::i18n::tr("Sistema, componente o controlador: mejor no tocarlo.")),
+                        (crate::i18n::tr("Clic derecho"), crate::i18n::tr("Abrir la carpeta en el Explorador de Vantel, copiar el nombre o desinstalar.")),
                     ],
                 );
                 self.ayuda = a;

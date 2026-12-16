@@ -61,7 +61,7 @@ pub struct Nota {
 
 impl Nota {
     pub fn titulo(&self) -> String {
-        self.texto.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| crate::portapapeles::vista(l, 60)).unwrap_or_else(|| "Nota vacía".into())
+        self.texto.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| crate::portapapeles::vista(l, 60)).unwrap_or_else(|| crate::i18n::tr("Nota vacía").into())
     }
 
     /// Lo que sigue despues del titulo, en una linea.

@@ -31,7 +31,7 @@ impl Documento {
     /// Achica las imagenes a `ppp` puntos por pulgada. Devuelve cuantas cambio.
     pub fn aligerar(&self, ppp: f32, calidad: u32) -> Result<usize, String> {
         usar(|l| unsafe {
-            let x = l.extra.as_ref().ok_or("Esta versión de PDFium no puede editar.")?;
+            let x = l.extra.as_ref().ok_or(crate::i18n::tr("Esta versión de PDFium no puede editar."))?;
             let mut hechas = 0;
             for i in 0..(l.GetPageCount)(self.doc) {
                 let mut p = (l.LoadPage)(self.doc, i);
@@ -75,7 +75,7 @@ impl Documento {
             }
             Ok(hechas)
         })
-        .unwrap_or(Err("Falta PDFium".into()))
+        .unwrap_or(Err(crate::i18n::tr("Falta PDFium").into()))
     }
 }
 

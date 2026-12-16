@@ -456,11 +456,11 @@ fn dibujar(app: &mut crate::App, l: &mut Lanzador) {
                 *x -= ancho + px(10.0);
             };
             if editando {
-                boton("listo", "Listo", true, &mut x);
+                boton("listo", crate::i18n::tr("Listo"), true, &mut x);
             }
             if n_ocultas > 0 {
                 let n = n_ocultas;
-                let texto = if n == 1 { crate::i18n::tr("Mostrar 1 oculta").to_string() } else { format!("Mostrar {n} ocultas") };
+                let texto = if n == 1 { crate::i18n::tr("Mostrar 1 oculta").to_string() } else { crate::i18n::fmt("Mostrar {} ocultas", &[&n]) };
                 boton("restaurar", &texto, false, &mut x);
             }
         }

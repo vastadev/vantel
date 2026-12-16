@@ -98,10 +98,10 @@ unsafe extern "C" fn escribir_pedazo(w: *mut Escritor, d: *const c_void, n: u32)
 
 /// El documento completo como archivo.
 pub(super) unsafe fn bytes_doc(l: &Lib, doc: Doc) -> Result<Vec<u8>, String> {
-    let f = l.SaveAsCopy.ok_or("PDFium no puede guardar")?;
+    let f = l.SaveAsCopy.ok_or(crate::i18n::tr("PDFium no puede guardar"))?;
     let mut w = Escritor { version: 1, escribir: escribir_pedazo, datos: Vec::new() };
     if f(doc, &mut w, 0) == 0 {
-        return Err("PDFium no pudo guardar el documento".into());
+        return Err(crate::i18n::tr("PDFium no pudo guardar el documento").into());
     }
     Ok(w.datos)
 }
@@ -351,26 +351,26 @@ impl Documento {
     pub fn exportar(&self, rango: Option<&str>, otro: Option<&Documento>, destino: &std::path::Path) -> Result<(), String> {
         let r = rango.map(|s| std::ffi::CString::new(s).unwrap_or_default());
         usar(|l| unsafe {
-            let (Some(nuevo), Some(importar)) = (l.CreateNewDocument, l.ImportPages) else { return Err("PDFium no puede crear documentos".to_string()) };
+            let (Some(nuevo), Some(importar)) = (l.CreateNewDocument, l.ImportPages) else { return Err(crate::i18n::tr("PDFium no puede crear documentos").to_string()) };
             let d = nuevo();
             if d.is_null() {
-                return Err("No se pudo crear el documento".into());
+                return Err(crate::i18n::tr("No se pudo crear el documento").into());
             }
             let mut ok = importar(d, self.doc, r.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()), 0) != 0;
             if let (true, Some(o)) = (ok, otro) {
                 ok = importar(d, o.doc, std::ptr::null(), (l.GetPageCount)(d)) != 0;
             }
-            let res = if ok { guardar_doc(l, d, destino) } else { Err("No se pudieron copiar las páginas".into()) };
+            let res = if ok { guardar_doc(l, d, destino) } else { Err(crate::i18n::tr("No se pudieron copiar las páginas").into()) };
             (l.CloseDocument)(d);
             res
         })
-        .unwrap_or(Err("Falta PDFium".into()))
+        .unwrap_or(Err(crate::i18n::tr("Falta PDFium").into()))
     }
 
     /// Gira paginas (None = todas) un cuarto de vuelta a la derecha, en memoria.
     pub fn girar(&self, pagina: Option<i32>) -> Result<(), String> {
         usar(|l| unsafe {
-            let (Some(poner), Some(leer)) = (l.PageSetRotation, l.PageGetRotation) else { return Err("PDFium no puede girar páginas".to_string()) };
+            let (Some(poner), Some(leer)) = (l.PageSetRotation, l.PageGetRotation) else { return Err(crate::i18n::tr("PDFium no puede girar páginas").to_string()) };
             let n = (l.GetPageCount)(self.doc);
             for i in 0..n {
                 if pagina.is_some_and(|p| p != i) {
@@ -384,20 +384,20 @@ impl Documento {
             }
             Ok(())
         })
-        .unwrap_or(Err("Falta PDFium".into()))
+        .unwrap_or(Err(crate::i18n::tr("Falta PDFium").into()))
     }
 
     /// Quita una pagina, en memoria.
     pub fn eliminar(&self, pagina: i32) -> Result<(), String> {
         usar(|l| unsafe {
-            let f = l.PageDelete.ok_or("PDFium no puede eliminar páginas")?;
+            let f = l.PageDelete.ok_or(crate::i18n::tr("PDFium no puede eliminar páginas"))?;
             if (l.GetPageCount)(self.doc) <= 1 {
-                return Err("No se puede eliminar la única página".into());
+                return Err(crate::i18n::tr("No se puede eliminar la única página").into());
             }
             f(self.doc, pagina);
             Ok(())
         })
-        .unwrap_or(Err("Falta PDFium".into()))
+        .unwrap_or(Err(crate::i18n::tr("Falta PDFium").into()))
     }
 
     /// Imprime paginas [desde, hasta] en un HDC de impresora (ya con StartDoc hecho por quien llama).

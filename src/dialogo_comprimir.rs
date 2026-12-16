@@ -97,12 +97,12 @@ fn tam_de(p: &std::path::Path) -> u64 {
 
 fn ayuda_formato(f: Formato) -> &'static str {
     match f {
-        Formato::Zip => "Se abre en cualquier equipo sin instalar nada.",
-        Formato::SieteZ => "El que más achica. Windows 11 lo abre; en otros equipos, 7-Zip.",
-        Formato::TarZst => "Muy rápido y achica casi como 7z. Lo abren Vantel, Linux y Windows 11.",
-        Formato::TarGz => "El más común en Linux y servidores.",
-        Formato::Tar => "Solo junta los archivos, sin comprimir.",
-        Formato::Rar => "Lo crea WinRAR, que tienes instalado.",
+        Formato::Zip => crate::i18n::tr("Se abre en cualquier equipo sin instalar nada."),
+        Formato::SieteZ => crate::i18n::tr("El que más achica. Windows 11 lo abre; en otros equipos, 7-Zip."),
+        Formato::TarZst => crate::i18n::tr("Muy rápido y achica casi como 7z. Lo abren Vantel, Linux y Windows 11."),
+        Formato::TarGz => crate::i18n::tr("El más común en Linux y servidores."),
+        Formato::Tar => crate::i18n::tr("Solo junta los archivos, sin comprimir."),
+        Formato::Rar => crate::i18n::tr("Lo crea WinRAR, que tienes instalado."),
     }
 }
 
@@ -122,7 +122,7 @@ fn mostrar(p: &std::path::Path) {
 
 impl App {
     fn nueva(dir: PathBuf, rutas: Vec<PathBuf>) -> App {
-        let nombre = if let [r] = &rutas[..] { if r.is_dir() { r.file_name() } else { r.file_stem() } } else { dir.file_name() }.map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Archivo".into());
+        let nombre = if let [r] = &rutas[..] { if r.is_dir() { r.file_name() } else { r.file_stem() } } else { dir.file_name() }.map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| crate::i18n::tr("Archivo").into());
         let tam = rutas.iter().map(|r| tam_de(r)).sum();
         App { alto: 0.0, dir, rutas, tam, nombre, formato: Formato::Zip, nivel: Nivel::Normal, con_clave: false, clave: String::new(), clave2: String::new(), ver_clave: false, partes: Partes::No, otro: "100".into(), en_gb: false, dic: 0, con_rar: empaque::rar().is_some(), estado: Arc::new(Mutex::new(Estado::Editando)) }
     }
@@ -168,21 +168,21 @@ impl App {
     fn problema(&self) -> Option<&'static str> {
         let n = self.nombre.trim();
         if n.is_empty() {
-            return Some("Escribe un nombre.");
+            return Some(crate::i18n::tr("Escribe un nombre."));
         }
         if n.chars().any(|c| "\\/:*?\"<>|".contains(c)) {
-            return Some("El nombre no puede tener estos caracteres: \\ / : * ? \" < > |");
+            return Some(crate::i18n::tr("El nombre no puede tener estos caracteres: \\ / : * ? \" < > |"));
         }
         if self.formato.admite_clave() && self.con_clave {
             if self.clave.is_empty() {
-                return Some("Escribe la contraseña.");
+                return Some(crate::i18n::tr("Escribe la contraseña."));
             }
             if self.clave != self.clave2 {
-                return Some("Las contraseñas no coinciden.");
+                return Some(crate::i18n::tr("Las contraseñas no coinciden."));
             }
         }
         if self.partes != Partes::No && self.tam_parte().is_none_or(|t| t < MB) {
-            return Some("Cada parte tiene que ser de 1 MB o más.");
+            return Some(crate::i18n::tr("Cada parte tiene que ser de 1 MB o más."));
         }
         None
     }

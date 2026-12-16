@@ -69,7 +69,7 @@ impl Entrada {
                 let primero = self.archivos.first().map(|a| nombre(a)).unwrap_or_default();
                 match self.archivos.len() {
                     0 | 1 => primero,
-                    n => format!("{primero} y {} más", n - 1),
+                    n => crate::i18n::fmt("{} y {} más", &[&primero, &(n - 1)]),
                 }
             }
         }
@@ -86,7 +86,7 @@ impl Entrada {
             Tipo::Enlace => crate::i18n::fmt("Enlace · {}", &[&dominio(&self.texto)]),
             Tipo::Archivos => {
                 let n = self.archivos.len();
-                format!("{} · {}", if n == 1 { crate::i18n::tr("1 archivo").to_string() } else { format!("{n} archivos") }, carpeta())
+                format!("{} · {}", if n == 1 { crate::i18n::tr("1 archivo").to_string() } else { crate::i18n::fmt("{} archivos", &[&n]) }, carpeta())
             }
             Tipo::Imagen => {
                 if self.archivos.first().map(|a| Path::new(a).starts_with(carpeta_propia())).unwrap_or(false) {

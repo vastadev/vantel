@@ -825,14 +825,14 @@ impl App {
         let mut abierta = self.ayuda;
         egui::Window::new(crate::i18n::tr("Comandos y ayuda")).open(&mut abierta).collapsible(false).resizable(false).default_width(420.0).show(ctx, |ui| {
             let filas = [
-                ("Uso del disco", "Muestra qué ocupa más espacio. Elige una unidad o escribe una ruta y presiona Analizar."),
-                ("Clic en el mapa", "Entra a la carpeta. Los rectángulos más grandes son lo que más pesa."),
-                ("Doble clic en la lista", "Entra a la carpeta."),
-                ("Clic derecho", "Abrir, abrir la ubicación en el Explorador de Vantel, copiar la ruta o mandar a la papelera."),
-                ("↑ y la ruta de arriba", "Vuelven a una carpeta anterior."),
-                ("Duplicados", "Busca archivos con el mismo contenido. Marca los que sobran y muévelos a la papelera."),
-                ("Colores", "Rojo video · celeste imágenes · rosado música · amarillo comprimidos · índigo programas · verde documentos."),
-                ("Seguridad", "Nada se borra sin confirmar y todo va a la papelera (se puede recuperar)."),
+                (crate::i18n::tr("Uso del disco"), crate::i18n::tr("Muestra qué ocupa más espacio. Elige una unidad o escribe una ruta y presiona Analizar.")),
+                (crate::i18n::tr("Clic en el mapa"), crate::i18n::tr("Entra a la carpeta. Los rectángulos más grandes son lo que más pesa.")),
+                (crate::i18n::tr("Doble clic en la lista"), crate::i18n::tr("Entra a la carpeta.")),
+                (crate::i18n::tr("Clic derecho"), crate::i18n::tr("Abrir, abrir la ubicación en el Explorador de Vantel, copiar la ruta o mandar a la papelera.")),
+                (crate::i18n::tr("↑ y la ruta de arriba"), crate::i18n::tr("Vuelven a una carpeta anterior.")),
+                (crate::i18n::tr("Duplicados"), crate::i18n::tr("Busca archivos con el mismo contenido. Marca los que sobran y muévelos a la papelera.")),
+                (crate::i18n::tr("Colores"), crate::i18n::tr("Rojo video · celeste imágenes · rosado música · amarillo comprimidos · índigo programas · verde documentos.")),
+                (crate::i18n::tr("Seguridad"), crate::i18n::tr("Nada se borra sin confirmar y todo va a la papelera (se puede recuperar).")),
             ];
             egui::Grid::new("ayuda").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                 for (a, b) in filas {

@@ -938,7 +938,7 @@ fn dibujar(a: &mut App) {
                 zonas.push((z, r));
                 r
             };
-            for (k, nombre) in ["Archivo", "Editar", "Ver", "Formato", "Insertar"].iter().enumerate() {
+            for (k, nombre) in [crate::i18n::tr("Archivo"), crate::i18n::tr("Editar"), crate::i18n::tr("Ver"), crate::i18n::tr("Formato"), crate::i18n::tr("Insertar")].iter().enumerate() {
                 let s = crate::i18n::tr(nombre);
                 let w = f_ui.as_ref().map(|f| render::medir(&a.gpu.dwrite, f, s)).unwrap_or(50.0) + px(20.0);
                 let r = boton(&dc, &mut zonas, Zona::Menu(k as u8), w, x);
@@ -1046,7 +1046,7 @@ fn dibujar(a: &mut App) {
             caja(&dc, rect(0.0, rb.bottom - px(1.0), wf, rb.bottom), 0.0, t(0.08));
             let mut x = px(12.0);
             let ancho_c = px(240.0);
-            for (z, f, texto, ph) in [(Zona::Buscar, Foco::Buscar, a.busq.clone(), "Buscar"), (Zona::Reemplazar, Foco::Reemplazar, a.reemp.clone(), "Reemplazar por")] {
+            for (z, f, texto, ph) in [(Zona::Buscar, Foco::Buscar, a.busq.clone(), crate::i18n::tr("Buscar")), (Zona::Reemplazar, Foco::Reemplazar, a.reemp.clone(), crate::i18n::tr("Reemplazar por"))] {
                 if z == Zona::Reemplazar && !con_reemp {
                     continue;
                 }
@@ -2074,31 +2074,31 @@ fn accion_menu(id: i32) {
 /// Nombre (y atajo) de cada boton, para el globo de ayuda.
 fn texto_globo(z: &Zona) -> Option<&'static str> {
     Some(match z {
-        Zona::CerrarPestana(_) => "Cerrar pestaña (Ctrl+W)",
-        Zona::Nueva => "Nueva pestaña (Ctrl+N)",
-        Zona::Min => "Minimizar",
-        Zona::Max => "Maximizar",
-        Zona::Cerrar => "Cerrar",
-        Zona::Mayus => "Distinguir mayúsculas",
+        Zona::CerrarPestana(_) => crate::i18n::tr("Cerrar pestaña (Ctrl+W)"),
+        Zona::Nueva => crate::i18n::tr("Nueva pestaña (Ctrl+N)"),
+        Zona::Min => crate::i18n::tr("Minimizar"),
+        Zona::Max => crate::i18n::tr("Maximizar"),
+        Zona::Cerrar => crate::i18n::tr("Cerrar"),
+        Zona::Mayus => crate::i18n::tr("Distinguir mayúsculas"),
         Zona::Anterior => "Anterior (Shift+F3)",
         Zona::Siguiente => "Siguiente (F3)",
-        Zona::UnoReemplazo => "Reemplazar esta",
-        Zona::TodoReemplazo => "Reemplazar todas",
-        Zona::CerrarBuscador => "Cerrar búsqueda (Esc)",
-        Zona::Codif => "Codificación del archivo (clic para cambiarla)",
-        Zona::Fin => "Fin de línea (clic para cambiarlo)",
-        Zona::Comandos => "Todos los comandos (F1)",
+        Zona::UnoReemplazo => crate::i18n::tr("Reemplazar esta"),
+        Zona::TodoReemplazo => crate::i18n::tr("Reemplazar todas"),
+        Zona::CerrarBuscador => crate::i18n::tr("Cerrar búsqueda (Esc)"),
+        Zona::Codif => crate::i18n::tr("Codificación del archivo (clic para cambiarla)"),
+        Zona::Fin => crate::i18n::tr("Fin de línea (clic para cambiarlo)"),
+        Zona::Comandos => crate::i18n::tr("Todos los comandos (F1)"),
         Zona::Formato(30) => "Negrita (Ctrl+B)",
         Zona::Formato(31) => "Cursiva (Ctrl+I)",
-        Zona::Formato(32) => "Tachado",
+        Zona::Formato(32) => crate::i18n::tr("Tachado"),
         Zona::Formato(33) => "Subrayado (Ctrl+U)",
-        Zona::Formato(34) => "Destacar",
+        Zona::Formato(34) => crate::i18n::tr("Destacar"),
         Zona::Formato(35) => "Enlace (Ctrl+K)",
-        Zona::Desplegar(0) => "Insertar tabla",
-        Zona::Desplegar(1) => "Estilo del texto",
-        Zona::Desplegar(2) => "Listas",
-        Zona::Visual => "Ver con formato o como texto",
-        Zona::Ajustes => "Ajustes de Notas",
+        Zona::Desplegar(0) => crate::i18n::tr("Insertar tabla"),
+        Zona::Desplegar(1) => crate::i18n::tr("Estilo del texto"),
+        Zona::Desplegar(2) => crate::i18n::tr("Listas"),
+        Zona::Visual => crate::i18n::tr("Ver con formato o como texto"),
+        Zona::Ajustes => crate::i18n::tr("Ajustes de Notas"),
         _ => return None,
     })
 }

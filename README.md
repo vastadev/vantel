@@ -4,8 +4,8 @@
 
 # Vantel
 
-**Top bar, dock, Start menu and live wallpapers for Windows 10 and 11.**<br>
-Free, with the source code in plain sight.
+**A bar, a dock and nine apps for Windows 10 and 11, in a single lightweight install.**<br>
+Free and open source.
 
 <br>
 
@@ -30,22 +30,32 @@ Free, with the source code in plain sight.
 
 | | |
 |---|---|
-| **Top bar** | Clock and calendar, CPU, GPU, RAM, disks, network, Wi-Fi, battery, volume, Bluetooth, brightness, media, weather, tray and more. |
-| **Dock** | Its own dock that replaces the Windows taskbar. |
-| **Start menu and launcher** | Search and pinned apps. |
-| **Live wallpapers** | 10 animated styles, a video, an image or a rotating folder. |
-| **Themes** | Full themes, icons per widget and your own colors. |
-| **Productivity** | Notes, tasks, alarms, pomodoro, a process viewer and Google Calendar. |
-| **Clipboard** | History with images, files and pinned items. |
-| **And also** | Virtual desktops, its own notifications and startup profiles. |
+| **Notch** | Wi-Fi, sound, brightness, agenda, windows and music in a panel at the top center. |
+| **Bar and dock** | Widgets, themes, icons and live wallpapers. The dock can replace the taskbar. |
+| **Start menu and search** | Apps, files, math and unit conversion with Alt + Space. |
+| **Vantel Files** | Tabs, dual panes, preview, tags, and archives that open like folders. |
+| **Screenshots and recording** | Area, window or screen: annotate, copy text, or record MP4 with sound and microphone. |
+| **Vantel Downloads** | Multiple connections, torrents, magnet links and cloud folders. |
+| **Vantel Video and Music** | Subtitles, synced lyrics, playlists and radio. |
+| **Vantel PDF and Notes** | Read, edit, sign, merge and compress PDFs. Tabbed notepad. |
+| **Convert and compress** | Images, video, audio, spreadsheets and documents, with nothing uploaded. ZIP, 7z and more. |
+| **Your PC** | Task manager, program updater, uninstaller and disk usage. |
+| **Productivity** | Alarms, pomodoro, tasks, clipboard history and Google Calendar. |
 
 Everything is available to everyone.
+
+## Why a single install
+
+- **One program of about 22 MB** instead of a dozen, each with its own installer and updater.
+- **Rust and the graphics card.** Its windows do not embed a browser.
+- **Each app runs only while you use it.** When you close it, it gives back its memory. No Windows services installed.
+- **Your files are processed on your PC**: converting, signing or compressing uploads nothing.
 
 ## Your data stays with you
 
 No accounts and no cloud: your data lives on your PC, and you can export your settings to a `.vantel` file to move them to another computer.
 
-Vantel only connects to the internet to check for updates, for support when you ask for it, for the weather and, if you turn it on, for Google Calendar (directly between your PC and Google).
+Vantel sends no usage data. It connects to the internet only for what each feature does: checking for updates (Vantel and your programs), the weather, support when you ask for it, what you download in Downloads, lyrics, radio and free music in Music and, if you turn it on, Google Calendar (directly between your PC and Google).
 
 ## Install
 
@@ -58,11 +68,7 @@ Updates are checked against an Ed25519 signature before they are installed.
 
 - **"Windows protected your PC" (SmartScreen):** click **More info**, then **Run anyway**.
 - **"Smart App Control" (Windows 11)** blocks the installer and has **no exception button**. The only way through is to turn it off: Windows Security > App & browser control > Smart App Control settings > Off. It is your decision. On recent Windows 11 updates you can turn it back on later; on older versions, turning it back on means reinstalling Windows.
-- **Why it happens:** the installer does not have a paid publisher signature yet, so Windows does not know it. The code is public so you can review it, and you can check your download against the SHA256 of `Vantel-Setup.exe` 1.0.0 (PowerShell: `Get-FileHash .\Vantel-Setup.exe`):
-
-```
-bbc793c842cb12ed093b0d5597a4e9354176fd479d2069db51c599546849c976
-```
+- **Why it happens:** the installer does not have a paid publisher signature yet, so Windows does not know it. The code is public so you can review it, and every release ships a `Vantel-Setup.exe.sig` file next to the installer with its SHA256 so you can check your download (PowerShell: `Get-FileHash .\Vantel-Setup.exe`).
 
 ## Support
 

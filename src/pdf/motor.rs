@@ -257,7 +257,7 @@ fn bucle(rx: Receiver<Pedido>, h: isize) {
                     responder(h, r);
                 }
                 (Some(Pedido::Guardar { ruta, padres, aviso }), d) => {
-                    let r = d.ok_or_else(|| "No hay documento".to_string()).and_then(|d| guardar(d, &ruta, &padres));
+                    let r = d.ok_or_else(|| crate::i18n::tr("No hay documento").to_string()).and_then(|d| guardar(d, &ruta, &padres));
                     if r.is_ok() {
                         historia.se_guardo();
                     }
@@ -324,12 +324,12 @@ fn operar(d: &Documento, tams: &[Tam], op: Op) -> Respuesta {
             }
         }
         Op::Imagen { pag, destino } => {
-            let Some(t) = tams.get(pag as usize) else { return hecho(Err("Página inválida".into())) };
+            let Some(t) = tams.get(pag as usize) else { return hecho(Err(crate::i18n::tr("Página inválida").into())) };
             // 2x (144 ppp): nitida para compartir sin pesar demasiado.
             let (w, h) = ((t.w * 2.0) as i32, (t.h * 2.0) as i32);
             match d.dibujar(pag, w, h, 0, false) {
                 Some(bgra) => hecho(std::fs::write(&destino, png(w as u32, h as u32, &bgra)).map(|_| crate::i18n::tr("Imagen guardada").to_string()).map_err(|e| e.to_string())),
-                None => hecho(Err("No se pudo dibujar la página".into())),
+                None => hecho(Err(crate::i18n::tr("No se pudo dibujar la página").into())),
             }
         }
         Op::Extraer { rango, destino } => hecho(d.exportar(Some(&rango), None, &destino).map(|_| crate::i18n::tr("Páginas extraídas").to_string())),
@@ -351,7 +351,7 @@ fn operar(d: &Documento, tams: &[Tam], op: Op) -> Respuesta {
         }
         Op::Firmar { pag, x, y, ancho, firma } => match tams.get(pag as usize) {
             Some(t) => elegir_ultimo(d, pag, editado(d, d.firmar(pag, x, y, ancho, *t, &firma), Some(pag))),
-            None => hecho(Err("Página inválida".into())),
+            None => hecho(Err(crate::i18n::tr("Página inválida").into())),
         },
         Op::Transformar { pag, objeto, rect, dx, dy, escala } => editado(d, d.transformar(pag, objeto, rect, dx, dy, escala), Some(pag)),
         Op::Quitar { pag, objeto } => editado(d, d.quitar(pag, objeto), Some(pag)),

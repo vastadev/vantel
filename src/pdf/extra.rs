@@ -391,10 +391,10 @@ impl Documento {
     /// Cambia una pagina: `f` recibe la pagina y dice si lo logro.
     fn en_pagina(&self, pagina: i32, f: impl FnOnce(&Lib, &Extra, Pagina) -> bool) -> Result<(), String> {
         usar(|l| unsafe {
-            let x = l.extra.as_ref().ok_or(SIN_EDICION)?;
+            let x = l.extra.as_ref().ok_or(crate::i18n::tr(SIN_EDICION))?;
             let p = (l.LoadPage)(self.doc, pagina);
             if p.is_null() {
-                return Err("No se pudo abrir la página".to_string());
+                return Err(crate::i18n::tr("No se pudo abrir la página").to_string());
             }
             let ok = f(l, x, p) && (x.GenerateContent)(p) != 0;
             (l.ClosePage)(p);
@@ -404,7 +404,7 @@ impl Documento {
                 Err(crate::i18n::tr("No se pudo cambiar la página").to_string())
             }
         })
-        .unwrap_or(Err("Falta PDFium".into()))
+        .unwrap_or(Err(crate::i18n::tr("Falta PDFium").into()))
     }
 
     /// Mueve (en fracciones de la pagina) y agranda desde su esquina de arriba a la izquierda.
@@ -536,18 +536,18 @@ impl Documento {
     /// Cambia el contenido de un archivo incrustado, en memoria.
     pub fn meter(&self, o: Origen, datos: &[u8]) -> Result<(), String> {
         usar(|l| unsafe {
-            let x = l.extra.as_ref().ok_or(SIN_EDICION)?;
+            let x = l.extra.as_ref().ok_or(crate::i18n::tr(SIN_EDICION))?;
             match con_origen(l, x, self.doc, o, |a| (x.AttachmentSetFile)(a, self.doc, datos.as_ptr() as *const c_void, datos.len() as u32) != 0) {
                 Some(true) => Ok(()),
-                _ => Err("No se pudo actualizar el documento que lo contiene".to_string()),
+                _ => Err(crate::i18n::tr("No se pudo actualizar el documento que lo contiene").to_string()),
             }
         })
-        .unwrap_or(Err("Falta PDFium".into()))
+        .unwrap_or(Err(crate::i18n::tr("Falta PDFium").into()))
     }
 
     /// El documento, con sus cambios, como archivo.
     pub fn bytes(&self) -> Result<Vec<u8>, String> {
-        usar(|l| unsafe { bytes_doc(l, self.doc) }).unwrap_or(Err("Falta PDFium".into()))
+        usar(|l| unsafe { bytes_doc(l, self.doc) }).unwrap_or(Err(crate::i18n::tr("Falta PDFium").into()))
     }
 
     /// Lleva firma digital (cualquier cambio la invalida).
@@ -558,10 +558,10 @@ impl Documento {
     /// El texto que hay en un punto (0..1) de la pagina. Err si hay texto pero no se puede editar.
     pub fn texto_en(&self, pagina: i32, u: f32, v: f32) -> Result<TextoEn, String> {
         usar(|l| unsafe {
-            let x = l.extra.as_ref().ok_or(SIN_EDICION)?;
+            let x = l.extra.as_ref().ok_or(crate::i18n::tr(SIN_EDICION))?;
             let p = (l.LoadPage)(self.doc, pagina);
             if p.is_null() {
-                return Err("No se pudo abrir la página".to_string());
+                return Err(crate::i18n::tr("No se pudo abrir la página").to_string());
             }
             let tp = (l.TextLoadPage)(p);
             let (px, py) = de_norma(x, p, u, v);
@@ -592,17 +592,17 @@ impl Documento {
             (l.ClosePage)(p);
             r
         })
-        .unwrap_or(Err("Falta PDFium".into()))
+        .unwrap_or(Err(crate::i18n::tr("Falta PDFium").into()))
     }
 
     /// Cambia el texto de un objeto (vacio = lo quita) o, sin objeto, escribe texto nuevo en el punto.
     pub fn poner_texto(&self, pagina: i32, objeto: Option<i32>, texto: &str, u: f32, v: f32) -> Result<(), String> {
         let t16: Vec<u16> = texto.encode_utf16().chain(Some(0)).collect();
         usar(|l| unsafe {
-            let x = l.extra.as_ref().ok_or(SIN_EDICION)?;
+            let x = l.extra.as_ref().ok_or(crate::i18n::tr(SIN_EDICION))?;
             let p = (l.LoadPage)(self.doc, pagina);
             if p.is_null() {
-                return Err("No se pudo abrir la página".to_string());
+                return Err(crate::i18n::tr("No se pudo abrir la página").to_string());
             }
             let nuevo = |letra: &[u8], tam: f32, m: [f32; 6], c: [u32; 4], propio: bool| {
                 let o = (x.NewText)(self.doc, letra.as_ptr() as *const i8, tam);
@@ -678,6 +678,6 @@ impl Documento {
                 Err(crate::i18n::tr("No se pudo cambiar el texto").to_string())
             }
         })
-        .unwrap_or(Err("Falta PDFium".into()))
+        .unwrap_or(Err(crate::i18n::tr("Falta PDFium").into()))
     }
 }

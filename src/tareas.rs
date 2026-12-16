@@ -544,13 +544,13 @@ fn descendientes(procs: &[Proc], raiz: u32) -> Vec<u32> {
 
 fn nombre_prioridad(p: u32) -> &'static str {
     match p {
-        0x100 => "Tiempo real",
-        0x80 => "Alta",
-        0x8000 => "Superior a la normal",
-        0x4000 => "Inferior a la normal",
-        0x40 => "Baja",
+        0x100 => crate::i18n::tr("Tiempo real"),
+        0x80 => crate::i18n::tr("Alta"),
+        0x8000 => crate::i18n::tr("Superior a la normal"),
+        0x4000 => crate::i18n::tr("Inferior a la normal"),
+        0x40 => crate::i18n::tr("Baja"),
         0 => "",
-        _ => "Normal",
+        _ => crate::i18n::tr("Normal"),
     }
 }
 
@@ -713,15 +713,15 @@ impl eframe::App for App {
                 ui.ctx(),
                 &mut a,
                 &[
-                    ("Buscar", "Escribe parte del nombre, la descripción o el editor de un proceso."),
-                    ("Pausar", "Congela la lista y los gráficos para revisarlos con calma. Reanudar vuelve a los datos al día."),
-                    ("Por programa / Todos / Árbol", "Agrupa los procesos por programa, los muestra uno por uno, o según quién abrió a quién."),
-                    ("Ordenar", "Clic en el título de una columna. Otro clic invierte el orden."),
-                    ("Clic en un proceso", "Muestra abajo sus detalles: ruta, editor, versión, memoria, hilos y más."),
-                    ("Clic derecho", "Finalizar, abrir la ubicación en el Explorador de Vantel, copiar la ruta o cambiar la prioridad."),
-                    ("Finalizar tarea", "Cierra el proceso marcado (pide confirmación)."),
-                    ("Rendimiento", "Gráficos de CPU, memoria, disco y red."),
-                    ("Registro", "Anota qué procesos se abren y cierran mientras está grabando."),
+                    (crate::i18n::tr("Buscar"), crate::i18n::tr("Escribe parte del nombre, la descripción o el editor de un proceso.")),
+                    (crate::i18n::tr("Pausar"), crate::i18n::tr("Congela la lista y los gráficos para revisarlos con calma. Reanudar vuelve a los datos al día.")),
+                    (crate::i18n::tr("Por programa / Todos / Árbol"), crate::i18n::tr("Agrupa los procesos por programa, los muestra uno por uno, o según quién abrió a quién.")),
+                    (crate::i18n::tr("Ordenar"), crate::i18n::tr("Clic en el título de una columna. Otro clic invierte el orden.")),
+                    (crate::i18n::tr("Clic en un proceso"), crate::i18n::tr("Muestra abajo sus detalles: ruta, editor, versión, memoria, hilos y más.")),
+                    (crate::i18n::tr("Clic derecho"), crate::i18n::tr("Finalizar, abrir la ubicación en el Explorador de Vantel, copiar la ruta o cambiar la prioridad.")),
+                    (crate::i18n::tr("Finalizar tarea"), crate::i18n::tr("Cierra el proceso marcado (pide confirmación).")),
+                    (crate::i18n::tr("Rendimiento"), crate::i18n::tr("Gráficos de CPU, memoria, disco y red.")),
+                    (crate::i18n::tr("Registro"), crate::i18n::tr("Anota qué procesos se abren y cierran mientras está grabando.")),
                 ],
             );
             self.ayuda = a;
@@ -971,7 +971,7 @@ impl App {
                         ui.close();
                     }
                     ui.menu_button(tr("Prioridad"), |ui| {
-                        for (n, c) in [("Alta", HIGH_PRIORITY_CLASS), ("Superior a la normal", ABOVE_NORMAL_PRIORITY_CLASS), ("Normal", NORMAL_PRIORITY_CLASS), ("Inferior a la normal", BELOW_NORMAL_PRIORITY_CLASS), ("Baja", IDLE_PRIORITY_CLASS)] {
+                        for (n, c) in [(crate::i18n::tr("Alta"), HIGH_PRIORITY_CLASS), (crate::i18n::tr("Superior a la normal"), ABOVE_NORMAL_PRIORITY_CLASS), (crate::i18n::tr("Normal"), NORMAL_PRIORITY_CLASS), (crate::i18n::tr("Inferior a la normal"), BELOW_NORMAL_PRIORITY_CLASS), (crate::i18n::tr("Baja"), IDLE_PRIORITY_CLASS)] {
                             if ui.button(tr(n)).clicked() {
                                 let ok = pids.iter().all(|p| poner_prioridad(*p, c));
                                 self.aviso = Some(if ok { crate::i18n::fmt("Prioridad de {}: {}", &[&exe, &tr(n)]) } else { tr("No se pudo cambiar la prioridad (puede necesitar permisos de administrador).").into() });

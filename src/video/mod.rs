@@ -1347,20 +1347,20 @@ fn menu() {
 
 fn atajos(h: HWND) {
     let l = [
-        ("Espacio", "Reproducir o pausar"),
+        ("Espacio", crate::i18n::tr("Reproducir o pausar")),
         ("← →", "5 segundos atrás o adelante (con Ctrl, 1 minuto)"),
-        ("↑ ↓", "Volumen"),
-        ("F", "Pantalla completa (Esc para salir)"),
-        ("M", "Silenciar"),
-        ("[ ]", "Velocidad (Retroceso: normal)"),
-        (", .", "Cuadro anterior o siguiente"),
-        ("C", "Cambiar o quitar subtítulos"),
-        ("Z X", "Atrasar o adelantar los subtítulos"),
-        ("P N", "Video anterior o siguiente"),
-        ("S", "Guardar la imagen"),
-        ("A", "Llenar la ventana"),
-        ("L", "Repetir"),
-        ("T", "Siempre encima"),
+        ("↑ ↓", crate::i18n::tr("Volumen")),
+        ("F", crate::i18n::tr("Pantalla completa (Esc para salir)")),
+        ("M", crate::i18n::tr("Silenciar")),
+        ("[ ]", crate::i18n::tr("Velocidad (Retroceso: normal)")),
+        (", .", crate::i18n::tr("Cuadro anterior o siguiente")),
+        ("C", crate::i18n::tr("Cambiar o quitar subtítulos")),
+        ("Z X", crate::i18n::tr("Atrasar o adelantar los subtítulos")),
+        ("P N", crate::i18n::tr("Video anterior o siguiente")),
+        ("S", crate::i18n::tr("Guardar la imagen")),
+        ("A", crate::i18n::tr("Llenar la ventana")),
+        ("L", crate::i18n::tr("Repetir")),
+        ("T", crate::i18n::tr("Siempre encima")),
     ];
     let t = l.map(|(a, b)| format!("{}\t{}", tr(a), tr(b))).join("\n");
     unsafe {

@@ -111,7 +111,7 @@ pub fn hay_algo() -> bool {
 /// Texto del widget en la barra.
 pub fn texto() -> String {
     if reinicio() {
-        return "Reiniciar".into();
+        return crate::i18n::tr("Reiniciar").into();
     }
     match pendientes() {
         None => "…".into(),

@@ -35,16 +35,16 @@ pub fn exportar(destino: &std::path::Path, con_datos: bool) -> Result<String, St
         return Err(crate::i18n::tr("Todavía no hay nada que exportar.").into());
     }
     let texto = serde_json::to_string_pretty(&serde_json::Value::Object(paquete))
-        .map_err(|_| "No se pudo armar el archivo.".to_string())?;
-    std::fs::write(destino, texto).map_err(|e| format!("No se pudo guardar el archivo: {e}"))?;
+        .map_err(|_| crate::i18n::tr("No se pudo armar el archivo.").to_string())?;
+    std::fs::write(destino, texto).map_err(|e| crate::i18n::fmt("No se pudo guardar el archivo: {}", &[&e]))?;
     Ok(crate::i18n::fmt("Exportado: {}.", &[&incluidos.join(", ")]))
 }
 
 /// Lee un archivo .vantel y reemplaza los datos locales (deja copia .bak-importar de cada uno).
 pub fn importar(origen: &std::path::Path) -> Result<String, String> {
-    let texto = std::fs::read_to_string(origen).map_err(|e| format!("No se pudo leer el archivo: {e}"))?;
+    let texto = std::fs::read_to_string(origen).map_err(|e| crate::i18n::fmt("No se pudo leer el archivo: {}", &[&e]))?;
     let paquete: serde_json::Value = serde_json::from_str(&texto)
-        .map_err(|_| "Ese archivo no es una exportación de Vantel.".to_string())?;
+        .map_err(|_| crate::i18n::tr("Ese archivo no es una exportación de Vantel.").to_string())?;
     let Some(obj) = paquete.as_object().filter(|o| o.contains_key("vantel")) else {
         return Err(crate::i18n::tr("Ese archivo no es una exportación de Vantel.").into());
     };

@@ -257,7 +257,7 @@ fn dibujar_panel(e: &Ex, p: &mut Panel, dc: &ID2D1DeviceContext, tinta: D2D1_COL
     zonas.push((Elem::Ayuda, ra));
 
     // Campos: dos columnas.
-    let etiquetas = ["Nombre", "Extensión", "Buscar", "Reemplazar por", "Contador desde"];
+    let etiquetas = [crate::i18n::tr("Nombre"), crate::i18n::tr("Extensión"), crate::i18n::tr("Buscar"), crate::i18n::tr("Reemplazar por"), crate::i18n::tr("Contador desde")];
     let col_w = (x1 - x0 - px(16.0)) / 2.0;
     let alto_c = px(34.0);
     let mut y = r.top + px(58.0);
@@ -310,12 +310,12 @@ fn dibujar_panel(e: &Ex, p: &mut Panel, dc: &ID2D1DeviceContext, tinta: D2D1_COL
     }
     if p.ayuda {
         let lineas = [
-            "[N] nombre sin extensión   ·   [N1-4] letras 1 a 4   ·   [N-3] las 3 últimas",
-            "[E] extensión   ·   [P] carpeta que lo contiene",
-            "[C] contador   ·   [C:3] con 3 dígitos (001, 002…)",
-            "[A] [M] [D] año, mes y día de modificación   ·   [h] [m] hora y minutos",
-            "Buscar acepta * (cualquier cosa) y ? (una letra). Ctrl+U cambia las mayúsculas.",
-            "Enter renombra · Esc cancela · Ctrl+Z en la lista deshace el último renombrado.",
+            crate::i18n::tr("[N] nombre sin extensión   ·   [N1-4] letras 1 a 4   ·   [N-3] las 3 últimas"),
+            crate::i18n::tr("[E] extensión   ·   [P] carpeta que lo contiene"),
+            crate::i18n::tr("[C] contador   ·   [C:3] con 3 dígitos (001, 002…)"),
+            crate::i18n::tr("[A] [M] [D] año, mes y día de modificación   ·   [h] [m] hora y minutos"),
+            crate::i18n::tr("Buscar acepta * (cualquier cosa) y ? (una letra). Ctrl+U cambia las mayúsculas."),
+            crate::i18n::tr("Enter renombra · Esc cancela · Ctrl+Z en la lista deshace el último renombrado."),
         ];
         for (k, l) in lineas.iter().enumerate() {
             if let Some(f) = f.as_ref() {

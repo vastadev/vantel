@@ -579,7 +579,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         let dpi = GetDpiForWindow(hwnd) as f32 / 96.0;
         SELECTOR_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
         if let Some(s) = selector() {
-            let _ = SetWindowTextW(hwnd, crate::i18n::w(if s.guardar { "Guardar como" } else { "Abrir" }));
+            let _ = SetWindowTextW(hwnd, crate::i18n::w(if s.guardar { crate::i18n::tr("Guardar como") } else { crate::i18n::tr("Abrir") }));
         }
         let tm = crate::tema::por_id(&cfg.barra.estilo);
         // Fondo Mica, tema oscuro o claro, esquinas redondas.

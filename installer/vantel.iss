@@ -32,6 +32,13 @@ UninstallDisplayIcon={app}\vantel.exe
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+; Las imagenes salen de generar_imagenes.py (una por escala de pantalla).
+WizardImageFile=img\lado-164.bmp,img\lado-246.bmp,img\lado-328.bmp,img\lado-410.bmp
+WizardSmallImageFile=img\logo-55.bmp,img\logo-83.bmp,img\logo-110.bmp,img\logo-138.bmp
+; Bienvenida con lo que trae; la pagina "Listo para instalar" sobra. El recorrido completo lo abre
+; Vantel la primera vez que corre (src/recorrido.rs): asi sale tambien al actualizar, que es silencioso.
+DisableWelcomePage=no
+DisableReadyPage=yes
 CloseApplications=yes
 RestartApplications=no
 ; 1.0.0: el instalador pregunta el idioma (en, es, pt-BR, zh-CN, ru, de, fr, ja) y lo deja
@@ -97,10 +104,29 @@ Type: files; Name: "{group}\Desinstalar Vantel.lnk"
 ; La config del usuario (%APPDATA%\Vantel) NO se borra: al reinstalar recupera todo.
 Type: filesandordirs; Name: "{app}"
 
+[Messages]
+; La bienvenida cuenta lo que trae. En cada version grande se cambia junto con el recorrido.
+english.WelcomeLabel1=Vantel 2 for Windows
+english.WelcomeLabel2=A top bar, a dock and nine apps that work together:%n%n•  Notch with controls, agenda and music%n•  File explorer with tabs and instant search%n•  Screenshots and screen recording%n•  Downloads, video and music%n•  PDF, notes and file conversion%n•  Task manager, updater and uninstaller%n%nWhen it finishes, Vantel opens with a short tour.
+spanish.WelcomeLabel1=Vantel 2 para Windows
+spanish.WelcomeLabel2=Una barra, un dock y nueve apps que trabajan juntas:%n%n•  Notch con controles, agenda y música%n•  Explorador con pestañas y búsqueda al instante%n•  Captura y grabación de pantalla%n•  Descargas, video y música%n•  PDF, notas y conversión de archivos%n•  Tareas, actualizador y desinstalador%n%nAl terminar, Vantel se abre con un recorrido corto.
+brazilianportuguese.WelcomeLabel1=Vantel 2 para Windows
+brazilianportuguese.WelcomeLabel2=Uma barra, um dock e nove apps que trabalham juntos:%n%n•  Notch com controles, agenda e música%n•  Explorador com abas e busca instantânea%n•  Captura e gravação de tela%n•  Downloads, vídeo e música%n•  PDF, notas e conversão de arquivos%n•  Tarefas, atualizador e desinstalador%n%nAo terminar, o Vantel abre com um tour rápido.
+chinesesimplified.WelcomeLabel1=适用于 Windows 的 Vantel 2
+chinesesimplified.WelcomeLabel2=一个顶栏、一个程序坞和九个协同工作的应用：%n%n•  刘海：控制、日程和音乐%n•  带标签页和即时搜索的文件管理器%n•  截图和录屏%n•  下载、视频和音乐%n•  PDF、笔记和文件转换%n•  任务管理、更新和卸载%n%n安装完成后，Vantel 会打开一个简短导览。
+russian.WelcomeLabel1=Vantel 2 для Windows
+russian.WelcomeLabel2=Панель, док и девять приложений, которые работают вместе:%n%n•  Нотч с управлением, планами и музыкой%n•  Проводник с вкладками и мгновенным поиском%n•  Снимки и запись экрана%n•  Загрузки, видео и музыка%n•  PDF, заметки и преобразование файлов%n•  Задачи, обновление и удаление программ%n%nПосле установки Vantel откроется с коротким обзором.
+german.WelcomeLabel1=Vantel 2 für Windows
+german.WelcomeLabel2=Eine Leiste, ein Dock und neun Apps, die zusammenarbeiten:%n%n•  Notch mit Steuerung, Agenda und Musik%n•  Explorer mit Tabs und Sofortsuche%n•  Bildschirmfotos und -aufnahmen%n•  Downloads, Video und Musik%n•  PDF, Notizen und Dateiumwandlung%n•  Task-Manager, Updater und Deinstaller%n%nDanach öffnet sich Vantel mit einem kurzen Rundgang.
+french.WelcomeLabel1=Vantel 2 pour Windows
+french.WelcomeLabel2=Une barre, un dock et neuf applications qui travaillent ensemble :%n%n•  Notch avec contrôles, agenda et musique%n•  Explorateur à onglets et recherche instantanée%n•  Captures et enregistrement d'écran%n•  Téléchargements, vidéo et musique%n•  PDF, notes et conversion de fichiers%n•  Tâches, mises à jour et désinstallation%n%nÀ la fin, Vantel s'ouvre avec une courte visite.
+japanese.WelcomeLabel1=Windows 用 Vantel 2
+japanese.WelcomeLabel2=バー、ドック、そして連携する 9 つのアプリ：%n%n•  操作、予定、音楽をまとめたノッチ%n•  タブと瞬時検索のエクスプローラー%n•  画面の撮影と録画%n•  ダウンロード、動画、音楽%n•  PDF、メモ、ファイル変換%n•  タスク管理、更新、アンインストール%n%n完了すると、Vantel が短いツアーとともに開きます。
+
 [CustomMessages]
 english.TareaAuto=Open Vantel when Windows starts (recommended)
 english.GrupoAuto=Start with Windows:
-english.AbrirAhora=Open Vantel now
+english.AbrirAhora=Open Vantel and take the tour
 english.AccesoConfigurar=Vantel Settings
 english.AccesoDesinstalar=Uninstall Vantel
 english.TareaEscritorio=Create a desktop shortcut
@@ -108,7 +134,7 @@ english.TareaAutoAct=Turn on automatic updates (recommended)
 english.GrupoAccesos=Shortcuts:
 spanish.TareaAuto=Abrir Vantel al iniciar Windows (recomendado)
 spanish.GrupoAuto=Inicio con Windows:
-spanish.AbrirAhora=Abrir Vantel ahora
+spanish.AbrirAhora=Abrir Vantel y ver el recorrido
 spanish.AccesoConfigurar=Configurar Vantel
 spanish.AccesoDesinstalar=Desinstalar Vantel
 spanish.TareaEscritorio=Crear un acceso directo en el escritorio
@@ -116,7 +142,7 @@ spanish.TareaAutoAct=Activar actualizaciones automáticas (recomendado)
 spanish.GrupoAccesos=Accesos directos:
 brazilianportuguese.TareaAuto=Abrir o Vantel ao iniciar o Windows (recomendado)
 brazilianportuguese.GrupoAuto=Início com o Windows:
-brazilianportuguese.AbrirAhora=Abrir o Vantel agora
+brazilianportuguese.AbrirAhora=Abrir o Vantel e ver o tour
 brazilianportuguese.AccesoConfigurar=Configurações do Vantel
 brazilianportuguese.AccesoDesinstalar=Desinstalar o Vantel
 brazilianportuguese.TareaEscritorio=Criar um atalho na área de trabalho
@@ -124,7 +150,7 @@ brazilianportuguese.TareaAutoAct=Ativar atualizações automáticas (recomendado
 brazilianportuguese.GrupoAccesos=Atalhos:
 chinesesimplified.TareaAuto=Windows 启动时打开 Vantel（推荐）
 chinesesimplified.GrupoAuto=随 Windows 启动：
-chinesesimplified.AbrirAhora=立即打开 Vantel
+chinesesimplified.AbrirAhora=打开 Vantel 并查看导览
 chinesesimplified.AccesoConfigurar=Vantel 设置
 chinesesimplified.AccesoDesinstalar=卸载 Vantel
 chinesesimplified.TareaEscritorio=创建桌面快捷方式
@@ -132,7 +158,7 @@ chinesesimplified.TareaAutoAct=启用自动更新（推荐）
 chinesesimplified.GrupoAccesos=快捷方式：
 russian.TareaAuto=Запускать Vantel при старте Windows (рекомендуется)
 russian.GrupoAuto=Автозапуск с Windows:
-russian.AbrirAhora=Открыть Vantel сейчас
+russian.AbrirAhora=Открыть Vantel и посмотреть обзор
 russian.AccesoConfigurar=Параметры Vantel
 russian.AccesoDesinstalar=Удалить Vantel
 russian.TareaEscritorio=Создать ярлык на рабочем столе
@@ -140,7 +166,7 @@ russian.TareaAutoAct=Включить автоматические обновл�
 russian.GrupoAccesos=Ярлыки:
 german.TareaAuto=Vantel beim Start von Windows öffnen (empfohlen)
 german.GrupoAuto=Mit Windows starten:
-german.AbrirAhora=Vantel jetzt öffnen
+german.AbrirAhora=Vantel öffnen und Rundgang ansehen
 german.AccesoConfigurar=Vantel-Einstellungen
 german.AccesoDesinstalar=Vantel deinstallieren
 german.TareaEscritorio=Verknüpfung auf dem Desktop erstellen
@@ -148,7 +174,7 @@ german.TareaAutoAct=Automatische Updates aktivieren (empfohlen)
 german.GrupoAccesos=Verknüpfungen:
 french.TareaAuto=Ouvrir Vantel au démarrage de Windows (recommandé)
 french.GrupoAuto=Démarrage avec Windows :
-french.AbrirAhora=Ouvrir Vantel maintenant
+french.AbrirAhora=Ouvrir Vantel et voir la visite
 french.AccesoConfigurar=Paramètres de Vantel
 french.AccesoDesinstalar=Désinstaller Vantel
 french.TareaEscritorio=Créer un raccourci sur le Bureau
@@ -156,7 +182,7 @@ french.TareaAutoAct=Activer les mises à jour automatiques (recommandé)
 french.GrupoAccesos=Raccourcis :
 japanese.TareaAuto=Windows の起動時に Vantel を開く（推奨）
 japanese.GrupoAuto=Windows と同時に起動：
-japanese.AbrirAhora=今すぐ Vantel を開く
+japanese.AbrirAhora=Vantel を開いてツアーを見る
 japanese.AccesoConfigurar=Vantel の設定
 japanese.AccesoDesinstalar=Vantel をアンインストール
 japanese.TareaEscritorio=デスクトップにショートカットを作成

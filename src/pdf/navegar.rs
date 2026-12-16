@@ -162,7 +162,7 @@ pub fn ir(d: Destino) {
                 v.lateral = v.lateral || !v.adjuntos.is_empty();
                 reajustar(v);
             });
-            aviso("No se pudo saber a qué documento apunta. Búscalo en el índice.");
+            aviso(crate::i18n::tr("No se pudo saber a qué documento apunta. Búscalo en el índice."));
         }
         Destino::Nada => {}
     }
@@ -262,7 +262,7 @@ fn ir_a_archivo(s: &str) {
 fn ir_a_web(u: &str) {
     let m = u.trim().to_lowercase();
     if !["http://", "https://", "mailto:"].iter().any(|p| m.starts_with(p)) {
-        aviso("Ese tipo de enlace no se abre desde Vantel PDF.");
+        aviso(crate::i18n::tr("Ese tipo de enlace no se abre desde Vantel PDF."));
         return;
     }
     let h = con(|v| v.hwnd).unwrap_or_default();
@@ -289,7 +289,7 @@ pub fn guardar() -> bool {
     };
     let Some(ruta) = ruta else { return false };
     if !cambios {
-        aviso("No hay cambios por guardar");
+        aviso(crate::i18n::tr("No hay cambios por guardar"));
         return true;
     }
     if firmado {
@@ -302,7 +302,7 @@ pub fn guardar() -> bool {
     con(|v| {
         let _ = v.tx.send(Pedido::Guardar { ruta, padres, aviso: aviso_tx });
     });
-    let r = aviso_rx.recv().unwrap_or_else(|_| Err("El motor de PDF no respondió".into()));
+    let r = aviso_rx.recv().unwrap_or_else(|_| Err(crate::i18n::tr("El motor de PDF no respondió").into()));
     let ok = r.is_ok();
     con(|v| {
         if ok {
@@ -401,7 +401,7 @@ pub fn alternar_edicion() {
     })
     .unwrap_or(false);
     if si {
-        aviso("Clic en un texto para cambiarlo, o en un lugar vacío para escribir. Lo que agregas se puede arrastrar.");
+        aviso(crate::i18n::tr("Clic en un texto para cambiarlo, o en un lugar vacío para escribir. Lo que agregas se puede arrastrar."));
     } else {
         pintar();
     }

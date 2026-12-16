@@ -419,7 +419,7 @@ pub fn idioma_actual() -> (String, String) {
         let mut nombre = [0u16; 85];
         let n = LCIDToLocaleName(lang, Some(&mut nombre), 0);
         if n == 0 {
-            return ("--".into(), "Desconocido".into());
+            return ("--".into(), crate::i18n::tr("Desconocido").into());
         }
         let codigo = String::from_utf16_lossy(&nombre[..(n as usize).saturating_sub(1)]);
         let corto = codigo.split('-').next().unwrap_or("").to_uppercase();
@@ -462,7 +462,7 @@ fn nombre_cpu() -> String {
             Some(&mut tam),
         );
         if r != ERROR_SUCCESS {
-            return "Procesador".into();
+            return crate::i18n::tr("Procesador").into();
         }
         let fin = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         String::from_utf16_lossy(&buf[..fin]).trim().to_string()

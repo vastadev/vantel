@@ -1291,7 +1291,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
     let ancho = l.w - M * 2.0;
     match id {
         "cpu" => {
-            let y = l.encabezado("cpu", "Procesador", &sd.cpu_nombre);
+            let y = l.encabezado("cpu", crate::i18n::tr("Procesador"), &sd.cpu_nombre);
             cifra(&l, y, &sd.cpu.round().to_string(), "%", crate::i18n::tr("en uso"));
             temperatura_panel(&l, y, sd.cpu_temp);
             l.grafico(y + 48.0, &sd.hist_cpu, acento(sd.cpu));
@@ -1308,7 +1308,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             if sd.l3_mb > 0.0 {
                 l.dato(y + 228.0, crate::i18n::tr("Caché L3"), &format!("{} MB", sd.l3_mb.round()));
             }
-            l.dato(y + 252.0, "Procesos", &crate::i18n::fmt("{} · {} subprocesos", &[&sd.procesos, &sd.subprocesos]));
+            l.dato(y + 252.0, crate::i18n::tr("Procesos"), &crate::i18n::fmt("{} · {} subprocesos", &[&sd.procesos, &sd.subprocesos]));
             let e = sd.encendido_s;
             l.dato(y + 276.0, crate::i18n::tr("Tiempo encendido"), &crate::i18n::fmt("{} d {} h {} min", &[&(e / 86400), &((e % 86400) / 3600), &((e % 3600) / 60)]));
         }
@@ -1325,19 +1325,19 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             l.resumen_grafico(y + 130.0, &sd.hist_gpu);
             let fab = [sd.gpu_fabricante.clone(), if sd.gpu_driver.is_empty() { String::new() } else { crate::i18n::fmt("driver {}", &[&sd.gpu_driver]) }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
             l.tarjeta(M - 10.0, y + 148.0, ancho + 20.0, 102.0);
-            l.dato(y + 156.0, "Fabricante", if fab.is_empty() { "--" } else { &fab });
+            l.dato(y + 156.0, crate::i18n::tr("Fabricante"), if fab.is_empty() { "--" } else { &fab });
             let barra = |yy: f32, usado: f32, total: f32| {
                 if total > 0.0 {
                     let p = (usado / total * 100.0).clamp(0.0, 100.0);
                     l.progreso(M, yy, ancho, 6.0, p, acento(p));
                 }
             };
-            l.dato(y + 182.0, crate::i18n::tr("Memoria dedicada"), &format!("{} de {} GB", num(sd.vram_usada_gb, 1), num(sd.vram_gb, 1)));
+            l.dato(y + 182.0, crate::i18n::tr("Memoria dedicada"), &crate::i18n::fmt("{} de {} GB", &[&num(sd.vram_usada_gb, 1), &num(sd.vram_gb, 1)]));
             barra(y + 206.0, sd.vram_usada_gb, sd.vram_gb);
-            l.dato(y + 216.0, crate::i18n::tr("Memoria compartida"), &format!("{} de {} GB", num(sd.vram_compartida_usada_gb, 1), num(sd.vram_compartida_gb, 1)));
+            l.dato(y + 216.0, crate::i18n::tr("Memoria compartida"), &crate::i18n::fmt("{} de {} GB", &[&num(sd.vram_compartida_usada_gb, 1), &num(sd.vram_compartida_gb, 1)]));
             barra(y + 240.0, sd.vram_compartida_usada_gb, sd.vram_compartida_gb);
-            l.seccion("MOTORES", y + 256.0);
-            for (k, (n, v)) in [("3D", sd.gpu.unwrap_or(0.0)), (crate::i18n::tr("Decodificar video"), sd.gpu_decodif), (crate::i18n::tr("Codificar video"), sd.gpu_codif), ("Copia", sd.gpu_copia)].iter().enumerate() {
+            l.seccion(crate::i18n::tr("MOTORES"), y + 256.0);
+            for (k, (n, v)) in [("3D", sd.gpu.unwrap_or(0.0)), (crate::i18n::tr("Decodificar video"), sd.gpu_decodif), (crate::i18n::tr("Codificar video"), sd.gpu_codif), (crate::i18n::tr("Copia"), sd.gpu_copia)].iter().enumerate() {
                 let yy = y + 278.0 + k as f32 * 24.0;
                 l.texto(n, M, yy, 140.0, 20.0, 11.5, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
                 l.progreso(M + 140.0, yy + 7.0, ancho - 190.0, 6.0, *v, acento(*v));
@@ -1345,7 +1345,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             }
         }
         "ram" => {
-            let y = l.encabezado("ram", "Memoria", &crate::i18n::fmt("{} GB instalados", &[&num(sd.ram_total_gb, 1)]));
+            let y = l.encabezado("ram", crate::i18n::tr("Memoria"), &crate::i18n::fmt("{} GB instalados", &[&num(sd.ram_total_gb, 1)]));
             cifra(&l, y, &num(sd.ram_usada_gb, 1), "GB", &crate::i18n::fmt("en uso de {}", &[&num(sd.ram_total_gb, 0)]));
             l.ficha("ram", &format!("{} %", sd.ram_pct.round()), M + ancho, y + 6.0, acento(sd.ram_pct));
             l.grafico(y + 48.0, &sd.hist_ram, acento(sd.ram_pct));
@@ -1358,28 +1358,28 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 322.0
             };
             l.tarjeta(M - 10.0, y + 148.0, ancho + 20.0, fin_ram - 148.0 + 8.0);
-            l.dato(y + 156.0, "Disponible", &format!("{} GB", num((sd.ram_total_gb - sd.ram_usada_gb).max(0.0), 1)));
+            l.dato(y + 156.0, crate::i18n::tr("Disponible"), &format!("{} GB", num((sd.ram_total_gb - sd.ram_usada_gb).max(0.0), 1)));
             l.dato(y + 180.0, crate::i18n::tr("En caché"), &format!("{} GB", num(sd.ram_cache_gb, 1)));
-            l.dato(y + 204.0, "Comprometida", &format!("{} de {} GB", num(sd.comprometida_gb, 1), num(sd.comprometida_max_gb, 1)));
+            l.dato(y + 204.0, crate::i18n::tr("Comprometida"), &crate::i18n::fmt("{} de {} GB", &[&num(sd.comprometida_gb, 1), &num(sd.comprometida_max_gb, 1)]));
             l.dato(y + 228.0, crate::i18n::tr("Archivo de paginación"), &format!("{} GB", num((sd.comprometida_max_gb - sd.ram_total_gb).max(0.0), 1)));
             l.dato(y + 252.0, crate::i18n::tr("Procesos abiertos"), &sd.procesos.to_string());
             let tipo = if sd.ram_tipo.is_empty() { "--".to_string() } else { sd.ram_tipo.clone() };
             let vel = match (sd.ram_mts_config, sd.ram_mts) {
                 (0, 0) => "--".to_string(),
-                (c, m) if c > 0 && c != m && m > 0 => format!("{c} MT/s (máx. {m})"),
+                (c, m) if c > 0 && c != m && m > 0 => crate::i18n::fmt("{} MT/s (máx. {})", &[&c, &m]),
                 (c, m) => format!("{} MT/s", c.max(m)),
             };
             l.dato(y + 276.0, "Tipo", &tipo);
-            l.dato(y + 300.0, "Velocidad", &vel);
+            l.dato(y + 300.0, crate::i18n::tr("Velocidad"), &vel);
             if sd.ram_ranuras > 0 {
-                l.dato(y + 324.0, "Ranuras", &crate::i18n::fmt("{} de {} en uso", &[&sd.ram_modulos.len(), &sd.ram_ranuras]));
+                l.dato(y + 324.0, crate::i18n::tr("Ranuras"), &crate::i18n::fmt("{} de {} en uso", &[&sd.ram_modulos.len(), &sd.ram_ranuras]));
             }
             for (k, m) in sd.ram_modulos.iter().enumerate() {
-                l.texto(&format!("Módulo {} · {m}", k + 1), M, y + 350.0 + k as f32 * 24.0, ancho, 20.0, 11.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto(&crate::i18n::fmt("Módulo {} · {}", &[&(k + 1), m]), M, y + 350.0 + k as f32 * 24.0, ancho, 20.0, 11.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
             }
         }
         "discos" => {
-            let mut y = l.encabezado("disco", "Discos", "");
+            let mut y = l.encabezado("disco", crate::i18n::tr("Discos"), "");
             for dk in &sd.discos {
                 let id = format!("disco:{}", dk.letra);
                 {
@@ -1406,17 +1406,17 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             let (n, bytes) = papelera_info();
             l.icono("basura", M, y, 18.0, blanco(0.85));
             l.texto(crate::i18n::tr("Papelera de reciclaje"), M + 30.0, y - 2.0, ancho - 30.0, 22.0, 13.0, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
-            let detalle = if n == 0 { crate::i18n::tr("Vacía").to_string() } else { format!("{n} {} · {}", if n == 1 { "elemento" } else { "elementos" }, tamano_legible(bytes)) };
+            let detalle = if n == 0 { crate::i18n::tr("Vacía").to_string() } else { format!("{} · {}", if n == 1 { crate::i18n::tr("1 elemento").to_string() } else { crate::i18n::fmt("{} elementos", &[&n]) }, tamano_legible(bytes)) };
             l.texto(&detalle, M + 30.0, y - 2.0, ancho - 30.0, 22.0, 12.0, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_TRAILING);
             y += 30.0;
             let bw = (ancho - 10.0) / 2.0;
             let confirmar = app.inicio_confirmar.as_deref() == Some("papelera:vaciar");
-            l.boton("papelera:abrir", "Abrir", M, y, bw, false, hover, &mut zonas);
+            l.boton("papelera:abrir", crate::i18n::tr("Abrir"), M, y, bw, false, hover, &mut zonas);
             if n > 0 || confirmar {
                 if confirmar {
                     l.caja(M + bw + 10.0, y, bw, 32.0, 8.0, crate::tema::estado_a(crate::tema::Estado::Peligro, 0.35));
                 }
-                l.boton("papelera:vaciar", if confirmar { crate::i18n::tr("¿Seguro? Clic para vaciar") } else { "Vaciar" }, M + bw + 10.0, y, bw, false, hover, &mut zonas);
+                l.boton("papelera:vaciar", if confirmar { crate::i18n::tr("¿Seguro? Clic para vaciar") } else { crate::i18n::tr("Vaciar") }, M + bw + 10.0, y, bw, false, hover, &mut zonas);
             }
         }
         "energia" => {
@@ -1446,7 +1446,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                     l.caja(M, y + 46.0, ancho, 8.0, 4.0, blanco(0.1));
                     l.caja(M, y + 46.0, ancho * p as f32 / 100.0, 8.0, 4.0, if consumo { por_consumo(100.0 - p as f32) } else { verde() });
                     let estado = if cargando { crate::i18n::tr("Conectado y cargando").to_string() } else { crate::i18n::tr("Usando la batería").to_string() };
-                    l.dato(y + 64.0, "Estado", &estado);
+                    l.dato(y + 64.0, crate::i18n::tr("Estado"), &estado);
                     if let (Some(m), false) = (sd.bateria_min, cargando) {
                         l.dato(y + 88.0, crate::i18n::tr("Tiempo restante"), &crate::i18n::fmt("{} h {} min", &[&(m / 60), &(m % 60)]));
                     }
@@ -1458,7 +1458,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
         "sonido" | "microfono" => {
             let mic = id == "microfono";
             let estado = if mic { app.sis.mic } else { app.sis.volumen };
-            let (clave, titulo) = if mic { ("microfono", crate::i18n::tr("Micrófono")) } else { ("volumen", "Volumen") };
+            let (clave, titulo) = if mic { ("microfono", crate::i18n::tr("Micrófono")) } else { ("volumen", crate::i18n::tr("Volumen")) };
             let y = l.encabezado(clave, titulo, "");
             match estado {
                 Some((v, mudo)) => {
@@ -1531,7 +1531,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             };
             let y = l.encabezado(clave, "Internet", &sub);
             let mitad = ancho / 2.0;
-            for (i, (cl, nombre, v)) in [("bajada", "Bajada", r.bajada), ("subida", "Subida", r.subida)].iter().enumerate() {
+            for (i, (cl, nombre, v)) in [("bajada", crate::i18n::tr("Bajada"), r.bajada), ("subida", crate::i18n::tr("Subida"), r.subida)].iter().enumerate() {
                 let x = M + i as f32 * mitad;
                 let color = if i == 0 { verde() } else { crate::tema::contraste() };
                 l.icono(cl, x, y + 4.0, 14.0, color);
@@ -1561,7 +1561,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                         }
                         l.icono("wifi", M, y + 4.0, 16.0, blanco(0.35 + 0.65 * w.senal as f32 / 100.0));
                         l.texto(&w.ssid, M + 28.0, y + 3.0, ancho - 110.0, 24.0, 13.0, w.conectada, blanco(0.92), DWRITE_TEXT_ALIGNMENT_LEADING);
-                        let estado = if w.conectada { "Conectado" } else if w.segura { "Segura" } else { "Abierta" };
+                        let estado = if w.conectada { crate::i18n::tr("Conectado") } else if w.segura { crate::i18n::tr("Segura") } else { crate::i18n::tr("Abierta") };
                         l.texto(estado, M, y + 3.0, ancho, 24.0, 11.5, false, blanco(0.45), DWRITE_TEXT_ALIGNMENT_TRAILING);
                         zonas.push((zid, l.zona(M - 8.0, y - 4.0, ancho + 16.0, 38.0)));
                         y += 44.0;
@@ -1575,7 +1575,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             let bw = (ancho - 8.0) / 2.0;
             l.boton("wifi:ajustes", crate::i18n::tr("Configuración de red"), M, y + 4.0, if r.wifi.is_some() { bw } else { ancho }, false, hover, &mut zonas);
             if r.wifi.is_some() {
-                l.boton("wifi:desconectar", "Desconectar", M + bw + 8.0, y + 4.0, bw, false, hover, &mut zonas);
+                l.boton("wifi:desconectar", crate::i18n::tr("Desconectar"), M + bw + 8.0, y + 4.0, bw, false, hover, &mut zonas);
             }
         }
         "usb" => {
@@ -1591,26 +1591,26 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 l.texto(&crate::i18n::fmt("{} GB libres", &[&num(dk.libre_gb, 1)]), M + 30.0, y + 20.0, ancho - 140.0, 18.0, 11.0, false, blanco(0.45), DWRITE_TEXT_ALIGNMENT_LEADING);
                 let k = format!("expulsar:{}", dk.letra);
                 let bx = M + ancho - 96.0;
-                l.boton(&k, "Expulsar", bx, y + 2.0, 96.0, true, hover, &mut zonas);
+                l.boton(&k, crate::i18n::tr("Expulsar"), bx, y + 2.0, 96.0, true, hover, &mut zonas);
                 y += 56.0;
             }
         }
         "clima" => match app.clima.leer() {
             Some(c) => {
                 let (desc, clave) = clima::estado(c.codigo, c.es_dia);
-                let y = l.encabezado("nube", "Clima", &c.ciudad);
+                let y = l.encabezado("nube", crate::i18n::tr("Clima"), &c.ciudad);
                 l.icono_centrado(clave, M, y - 4.0, 56.0, 56.0, 36.0, blanco(1.0));
                 l.texto(&format!("{}°", c.temp.round()), M + 64.0, y - 4.0, 110.0, 54.0, 36.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
                 l.texto(desc, M + 170.0, y + 2.0, ancho - 170.0, 22.0, 13.5, true, blanco(0.92), DWRITE_TEXT_ALIGNMENT_LEADING);
                 l.texto(&crate::i18n::fmt("Sensación térmica {}°", &[&c.sensacion.round()]), M + 170.0, y + 24.0, ancho - 170.0, 20.0, 11.5, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
                 let hoy = c.dias.first().cloned().unwrap_or_default();
                 let fichas = [
-                    ("Humedad", format!("{} %", c.humedad)),
-                    ("Viento", format!("{} km/h", c.viento.round())),
+                    (crate::i18n::tr("Humedad"), format!("{} %", c.humedad)),
+                    (crate::i18n::tr("Viento"), format!("{} km/h", c.viento.round())),
                     (crate::i18n::tr("Índice UV"), format!("{}", hoy.uv.round())),
                     (crate::i18n::tr("Lluvia hoy"), format!("{} mm", num(hoy.mm as f32, 1))),
-                    ("Amanecer", hoy.amanecer.clone()),
-                    ("Atardecer", hoy.atardecer.clone()),
+                    (crate::i18n::tr("Amanecer"), hoy.amanecer.clone()),
+                    (crate::i18n::tr("Atardecer"), hoy.atardecer.clone()),
                 ];
                 let fw = (ancho - 12.0) / 3.0;
                 for (i, (n, v)) in fichas.iter().enumerate() {
@@ -1625,7 +1625,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 l.texto(crate::i18n::tr("Máx / mín"), M, yy, ancho, 18.0, 10.5, true, blanco(0.4), DWRITE_TEXT_ALIGNMENT_TRAILING);
                 yy += 22.0;
                 for (i, dia) in c.dias.iter().enumerate() {
-                    let nombre = if i == 0 { "Hoy".to_string() } else { nombre_dia(&dia.fecha) };
+                    let nombre = if i == 0 { crate::i18n::tr("Hoy").to_string() } else { nombre_dia(&dia.fecha) };
                     let (_, ic) = clima::estado(dia.codigo, true);
                     l.texto(&nombre, M, yy, 100.0, 22.0, 12.5, i == 0, blanco(0.88), DWRITE_TEXT_ALIGNMENT_LEADING);
                     l.icono_centrado(ic, M + 100.0, yy, 30.0, 22.0, 15.0, blanco(0.88));
@@ -1635,7 +1635,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 }
             }
             None => {
-                let y = l.encabezado("nube", "Clima", "");
+                let y = l.encabezado("nube", crate::i18n::tr("Clima"), "");
                 l.texto(crate::i18n::tr("Obteniendo el clima…"), M, y, ancho, 24.0, 12.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
             }
         },
@@ -1699,7 +1699,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 }
             }
             None => {
-                let y = l.encabezado("musica", "Multimedia", "");
+                let y = l.encabezado("musica", crate::i18n::tr("Multimedia"), "");
                 l.texto(crate::i18n::tr("No se está reproduciendo nada."), M, y, ancho, 24.0, 12.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
             }
         },
@@ -1707,7 +1707,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             let ra = app.radios.leer();
             let lista = app.bt.leer();
             let con = lista.iter().filter(|d| d.conectado).count();
-            let y = l.encabezado("bluetooth", "Bluetooth", &if ra.bt { format!("{con} conectado(s)") } else { "Apagado".into() });
+            let y = l.encabezado("bluetooth", "Bluetooth", &if ra.bt { crate::i18n::fmt("{} conectado(s)", &[&con]) } else { crate::i18n::tr("Apagado").into() });
             let bw = (ancho - 8.0) / 2.0;
             l.boton("bt:radio", if ra.bt { crate::i18n::tr("Bluetooth: encendido") } else { crate::i18n::tr("Bluetooth: apagado") }, M, y, bw, ra.bt, hover, &mut zonas);
             l.boton("bt:agregar", crate::i18n::tr("Agregar dispositivo"), M + bw + 8.0, y, bw, false, hover, &mut zonas);
@@ -1731,10 +1731,10 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 l.texto(&dv.nombre, M + 24.0, yy + 3.0, ancho - 146.0, 24.0, 12.5, dv.conectado, blanco(0.9), DWRITE_TEXT_ALIGNMENT_LEADING);
                 let puntos = ".".repeat((unsafe { GetLocalTime() }.wSecond % 3 + 1) as usize);
                 let accion = match dv.pendiente {
-                    Some(true) => format!("Conectando{puntos}"),
-                    Some(false) => format!("Desconectando{puntos}"),
-                    None if dv.conectado => "Desconectar".into(),
-                    None => "Conectar".into(),
+                    Some(true) => format!("{}{puntos}", crate::i18n::tr("Conectando")),
+                    Some(false) => format!("{}{puntos}", crate::i18n::tr("Desconectando")),
+                    None if dv.conectado => crate::i18n::tr("Desconectar").into(),
+                    None => crate::i18n::tr("Conectar").into(),
                 };
                 let bw = 112.0;
                 let principal = dv.pendiente == Some(true);
@@ -1751,7 +1751,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
         }
         "brillo" => {
             let mons = app.brillo.leer();
-            let mut y = l.encabezado("brillo", "Brillo", "");
+            let mut y = l.encabezado("brillo", crate::i18n::tr("Brillo"), "");
             if mons.is_empty() {
                 l.texto(crate::i18n::tr("Tu pantalla no permite cambiar el brillo desde Windows (DDC/CI desactivado en el menú del monitor, o pantalla de notebook)."), M, y, ancho, 60.0, 12.0, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
             }
@@ -1800,7 +1800,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 y += 44.0;
                 l.boton("upd:ahora", crate::i18n::tr("Reiniciar ahora"), M, y, ancho, true, hover, &mut zonas);
                 y += 34.0;
-                l.boton("upd:posponer", "Posponer", M, y, ancho, false, hover, &mut zonas);
+                l.boton("upd:posponer", crate::i18n::tr("Posponer"), M, y, ancho, false, hover, &mut zonas);
             } else if est.descargando {
                 l.texto(crate::i18n::tr("Descargando e instalando. Vantel se reinicia solo…"), M, y, ancho, 40.0, 12.0, false, blanco(0.7), DWRITE_TEXT_ALIGNMENT_LEADING);
             } else {
@@ -1822,9 +1822,9 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
         "selector" => {
             let v = ventanas_selector(app);
             let sub = match v.len() {
-                0 => "Ninguna".to_string(),
+                0 => crate::i18n::tr("Ninguna").to_string(),
                 1 => crate::i18n::tr("1 ventana").to_string(),
-                n => format!("{n} ventanas"),
+                n => crate::i18n::fmt("{} ventanas", &[&n]),
             };
             let mut y = l.encabezado("ventana", crate::i18n::tr("Ventanas abiertas"), &sub);
             if v.is_empty() {
@@ -1953,12 +1953,12 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 y += 12.0;
                 titulo(&l, y, crate::i18n::tr("ENERGÍA"));
                 y += 22.0;
-                for (k, ic, t, p) in [("en:bloquear", "candado", "Bloquear", false), ("en:suspender", "luna", "Suspender", false), ("en:sesion", "salir", crate::i18n::tr("Cerrar sesión"), true), ("en:reiniciar", "reiniciar", "Reiniciar", true), ("en:apagar", "apagar", "Apagar", true)] {
+                for (k, ic, t, p) in [("en:bloquear", "candado", crate::i18n::tr("Bloquear"), false), ("en:suspender", "luna", crate::i18n::tr("Suspender"), false), ("en:sesion", "salir", crate::i18n::tr("Cerrar sesión"), true), ("en:reiniciar", "reiniciar", crate::i18n::tr("Reiniciar"), true), ("en:apagar", "apagar", crate::i18n::tr("Apagar"), true)] {
                     fila(&l, &mut zonas, y, k.into(), ic, t, p);
                     y += FILA;
                 }
                 let texto = match &app.apagado_en {
-                    Some((_, hora)) => format!("Apagado a las {hora} · Cancelar"),
+                    Some((_, hora)) => crate::i18n::fmt("Apagado a las {} · Cancelar", &[hora]),
                     None => crate::i18n::tr("Apagar con temporizador").into(),
                 };
                 fila(&l, &mut zonas, y, "en:temporizador".into(), "reloj_arena", &texto, false);
@@ -1975,14 +1975,14 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                     }
                     let sw = ancho * 0.6;
                     l.paso("apg", &duracion_min(app.ajuste_apagado), M, y + 42.0, sw, hover, &mut zonas);
-                    l.boton("apg:elegido", "Programar", M + sw + 8.0, y + 42.0, ancho - sw - 8.0, true, hover, &mut zonas);
+                    l.boton("apg:elegido", crate::i18n::tr("Programar"), M + sw + 8.0, y + 42.0, ancho - sw - 8.0, true, hover, &mut zonas);
                 }
             }
         }
         "alarmas" => {
             let r = &app.reloj;
             let pw = (ancho - 18.0) / 4.0;
-            for (i, t) in ["Temporizador", crate::i18n::tr("Cronómetro"), "Pomodoro", "Alarmas"].iter().enumerate() {
+            for (i, t) in [crate::i18n::tr("Temporizador"), crate::i18n::tr("Cronómetro"), "Pomodoro", crate::i18n::tr("Alarmas")].iter().enumerate() {
                 let k = format!("tab:{i}");
                 let x = M + i as f32 * (pw + 6.0);
                 let sel = r.pestana as usize == i;
@@ -2026,17 +2026,17 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                         zonas.push((k, l.zona(x, y + 86.0, bw, 32.0)));
                     }
                     if let Some(t) = t {
-                        botones(&l, &mut zonas, y + 134.0, &[("tmr:pausa", if t.pausada() { "Reanudar".into() } else { "Pausar".into() }, true), ("tmr:cancelar", "Cancelar".into(), false)]);
+                        botones(&l, &mut zonas, y + 134.0, &[("tmr:pausa", if t.pausada() { crate::i18n::tr("Reanudar").into() } else { crate::i18n::tr("Pausar").into() }, true), ("tmr:cancelar", crate::i18n::tr("Cancelar").into(), false)]);
                     } else {
                         let sw = ancho * 0.6;
                         l.paso("tmr", &duracion_min(r.ajuste_tmr), M, y + 134.0, sw, hover, &mut zonas);
-                        l.boton("tmr:iniciar", "Iniciar", M + sw + 8.0, y + 134.0, ancho - sw - 8.0, true, hover, &mut zonas);
+                        l.boton("tmr:iniciar", crate::i18n::tr("Iniciar"), M + sw + 8.0, y + 134.0, ancho - sw - 8.0, true, hover, &mut zonas);
                     }
                 }
                 1 => {
                     l.texto(&crate::alarmas::crono_txt(r.crono()), M, y, ancho, 60.0, 40.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
                     let corre = r.crono_corriendo();
-                    botones(&l, &mut zonas, y + 76.0, &[("cr:alternar", if corre { "Pausar".into() } else { "Iniciar".into() }, true), ("cr:vuelta", "Vuelta".into(), false), ("cr:reiniciar", "Reiniciar".into(), false)]);
+                    botones(&l, &mut zonas, y + 76.0, &[("cr:alternar", if corre { crate::i18n::tr("Pausar").into() } else { crate::i18n::tr("Iniciar").into() }, true), ("cr:vuelta", crate::i18n::tr("Vuelta").into(), false), ("cr:reiniciar", crate::i18n::tr("Reiniciar").into(), false)]);
                     for (i, v) in r.vueltas.iter().enumerate() {
                         let yy = y + 122.0 + i as f32 * 22.0;
                         l.texto(&crate::i18n::fmt("Vuelta {}", &[&(r.vueltas.len() - i)]), M, yy, ancho, 20.0, 11.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -2047,8 +2047,8 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                     Some((fase, c, ciclos)) => {
                         l.texto(fase.nombre(), M, y, ancho, 22.0, 13.0, true, if fase == crate::alarmas::Fase::Trabajo { crate::tema::estado(crate::tema::Estado::Peligro) } else { verde() }, DWRITE_TEXT_ALIGNMENT_CENTER);
                         l.texto(&crate::alarmas::reloj_mm_ss(c.restante()), M, y + 22.0, ancho, 56.0, 42.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
-                        l.texto(&format!("{ciclos} pomodoros completados"), M, y + 84.0, ancho, 20.0, 11.5, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_CENTER);
-                        botones(&l, &mut zonas, y + 118.0, &[("pom:pausa", if c.pausada() { "Reanudar".into() } else { "Pausar".into() }, true), ("pom:saltar", "Saltar".into(), false), ("pom:detener", "Detener".into(), false)]);
+                        l.texto(&crate::i18n::fmt("{} pomodoros completados", &[&ciclos]), M, y + 84.0, ancho, 20.0, 11.5, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_CENTER);
+                        botones(&l, &mut zonas, y + 118.0, &[("pom:pausa", if c.pausada() { crate::i18n::tr("Reanudar").into() } else { crate::i18n::tr("Pausar").into() }, true), ("pom:saltar", crate::i18n::tr("Saltar").into(), false), ("pom:detener", crate::i18n::tr("Detener").into(), false)]);
                     }
                     None => {
                         let a = &app.cfg.alarmas;
@@ -2058,7 +2058,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                             l.texto(t, M, yy + 6.0, ancho - sw - 8.0, 22.0, 12.5, false, blanco(0.8), DWRITE_TEXT_ALIGNMENT_LEADING);
                             l.paso(k, &format!("{v} min"), M + ancho - sw, yy, sw, hover, &mut zonas);
                         }
-                        botones(&l, &mut zonas, y + 126.0, &[("pom:iniciar", "Empezar".into(), true)]);
+                        botones(&l, &mut zonas, y + 126.0, &[("pom:iniciar", crate::i18n::tr("Empezar").into(), true)]);
                     }
                 },
                 _ => {
@@ -2069,7 +2069,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                     l.texto(":", M + sw, y + 3.0, 14.0, 26.0, 16.0, true, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
                     l.paso("almm", &format!("{am:02} min"), M + sw + 14.0, y, sw, hover, &mut zonas);
                     let bx = M + sw * 2.0 + 22.0;
-                    l.boton("alm:nueva", "Agregar", bx, y, M + ancho - bx, true, hover, &mut zonas);
+                    l.boton("alm:nueva", crate::i18n::tr("Agregar"), bx, y, M + ancho - bx, true, hover, &mut zonas);
                     l.texto(crate::i18n::tr("Suena una vez a esa hora. Las que se repiten por día se editan abajo."), M, y + 38.0, ancho, 18.0, 10.5, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_LEADING);
                     let mut yy = y + 64.0;
                     if a.is_empty() {
@@ -2105,9 +2105,9 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             let sub = match n {
                 0 => crate::i18n::tr("Vacío").to_string(),
                 1 => crate::i18n::tr("1 elemento").into(),
-                _ => format!("{n} elementos"),
+                _ => crate::i18n::fmt("{} elementos", &[&n]),
             };
-            let mut y = l.encabezado("portapapeles", "Portapapeles", &sub);
+            let mut y = l.encabezado("portapapeles", crate::i18n::tr("Portapapeles"), &sub);
             if n == 0 {
                 l.texto(crate::i18n::tr("Copia un texto y aparecerá aquí."), M, y, ancho, 24.0, 12.5, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
                 y += PP_FILA;
@@ -2165,9 +2165,9 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             y += 4.0;
             if h.paginas() > 1 {
                 let bw = (ancho - 16.0) / 3.0;
-                l.boton("pp:ant", "Anterior", M, y, bw, false, hover, &mut zonas);
-                l.texto(&format!("{} de {}", h.pagina + 1, h.paginas()), M + bw + 8.0, y + 4.0, bw, 24.0, 12.0, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
-                l.boton("pp:sig", "Siguiente", M + (bw + 8.0) * 2.0, y, bw, false, hover, &mut zonas);
+                l.boton("pp:ant", crate::i18n::tr("Anterior"), M, y, bw, false, hover, &mut zonas);
+                l.texto(&crate::i18n::fmt("{} de {}", &[&(h.pagina + 1), &h.paginas()]), M + bw + 8.0, y + 4.0, bw, 24.0, 12.0, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
+                l.boton("pp:sig", crate::i18n::tr("Siguiente"), M + (bw + 8.0) * 2.0, y, bw, false, hover, &mut zonas);
                 y += 40.0;
             }
             if n > 0 {
@@ -2246,9 +2246,9 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             let sub = match n {
                 0 => crate::i18n::tr("Sin notas").to_string(),
                 1 => crate::i18n::tr("1 nota").into(),
-                _ => format!("{n} notas"),
+                _ => crate::i18n::fmt("{} notas", &[&n]),
             };
-            let mut y = l.encabezado("nota", "Notas", &sub);
+            let mut y = l.encabezado("nota", crate::i18n::tr("Notas"), &sub);
             let editando = app.campo.as_ref().filter(|c| c.destino.panel() == "notas");
             if let Some(c) = editando {
                 let ch = alto_campo(app, c, ancho);
@@ -2257,7 +2257,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 y += ch + 8.0;
                 let bw = (ancho - 8.0) / 2.0;
                 l.boton("campo:cancelar", crate::i18n::tr("Cancelar"), M, y, bw, false, hover, &mut zonas);
-                l.boton("campo:guardar", "Guardar", M + bw + 8.0, y, bw, true, hover, &mut zonas);
+                l.boton("campo:guardar", crate::i18n::tr("Guardar"), M + bw + 8.0, y, bw, true, hover, &mut zonas);
                 y += 38.0;
                 l.texto(crate::i18n::tr("Enter: nueva línea · Ctrl+Enter: guardar · Esc: cancelar"), M, y, ancho, 18.0, 10.5, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_CENTER);
                 y += 26.0;
@@ -2298,9 +2298,9 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             y += 4.0;
             if h.paginas() > 1 {
                 let bw = (ancho - 16.0) / 3.0;
-                l.boton("nt:ant", "Anterior", M, y, bw, false, hover, &mut zonas);
-                l.texto(&format!("{} de {}", h.pagina + 1, h.paginas()), M + bw + 8.0, y + 4.0, bw, 24.0, 12.0, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
-                l.boton("nt:sig", "Siguiente", M + (bw + 8.0) * 2.0, y, bw, false, hover, &mut zonas);
+                l.boton("nt:ant", crate::i18n::tr("Anterior"), M, y, bw, false, hover, &mut zonas);
+                l.texto(&crate::i18n::fmt("{} de {}", &[&(h.pagina + 1), &h.paginas()]), M + bw + 8.0, y + 4.0, bw, 24.0, 12.0, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
+                l.boton("nt:sig", crate::i18n::tr("Siguiente"), M + (bw + 8.0) * 2.0, y, bw, false, hover, &mut zonas);
                 y += 40.0;
             }
             if editando.is_none() {
@@ -2314,9 +2314,9 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 (0, _) => crate::i18n::tr("Sin tareas").to_string(),
                 (_, 0) => crate::i18n::tr("Todo listo").into(),
                 (_, 1) => crate::i18n::tr("1 pendiente").into(),
-                (_, p) => format!("{p} pendientes"),
+                (_, p) => crate::i18n::fmt("{} pendientes", &[&p]),
             };
-            let mut y = l.encabezado("tareas", "Tareas", &sub);
+            let mut y = l.encabezado("tareas", crate::i18n::tr("Tareas"), &sub);
             let editando = app.campo.as_ref().filter(|c| c.destino.panel() == "tareas");
             let abierta = editando.and_then(|c| if let crate::campo::Destino::Tarea(id) = c.destino { Some(id) } else { None });
             if let Some(c) = editando.filter(|c| c.destino == crate::campo::Destino::NuevaTarea) {
@@ -2371,9 +2371,9 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             y += 4.0;
             if h.paginas() > 1 {
                 let bw = (ancho - 16.0) / 3.0;
-                l.boton("td:ant", "Anterior", M, y, bw, false, hover, &mut zonas);
-                l.texto(&format!("{} de {}", h.pagina + 1, h.paginas()), M + bw + 8.0, y + 4.0, bw, 24.0, 12.0, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
-                l.boton("td:sig", "Siguiente", M + (bw + 8.0) * 2.0, y, bw, false, hover, &mut zonas);
+                l.boton("td:ant", crate::i18n::tr("Anterior"), M, y, bw, false, hover, &mut zonas);
+                l.texto(&crate::i18n::fmt("{} de {}", &[&(h.pagina + 1), &h.paginas()]), M + bw + 8.0, y + 4.0, bw, 24.0, 12.0, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
+                l.boton("td:sig", crate::i18n::tr("Siguiente"), M + (bw + 8.0) * 2.0, y, bw, false, hover, &mut zonas);
                 y += 40.0;
             }
             let agregando = editando.map(|c| c.destino == crate::campo::Destino::NuevaTarea).unwrap_or(false);
@@ -2395,7 +2395,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 return zonas;
             };
             let n = g.ventanas.len();
-            let mut y = l.encabezado("ventana", &g.nombre, &if n == 1 { crate::i18n::tr("1 ventana").to_string() } else { format!("{n} ventanas") });
+            let mut y = l.encabezado("ventana", &g.nombre, &if n == 1 { crate::i18n::tr("1 ventana").to_string() } else { crate::i18n::fmt("{} ventanas", &[&n]) });
             for h in &g.ventanas {
                 let (ki, kc) = (format!("ven:ir:{h}"), format!("ven:cerrar:{h}"));
                 let sobre = hover == Some(ki.as_str()) || hover == Some(kc.as_str());
@@ -2418,12 +2418,12 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
         "procesos" => {
             let p = &app.procesos;
             let sub = if p.total == 0 { "Midiendo…".to_string() } else { crate::i18n::fmt("{} procesos · {} programas", &[&p.total, &p.lista.len()]) };
-            let mut y = l.encabezado("actividad", "Procesos", &sub);
+            let mut y = l.encabezado("actividad", crate::i18n::tr("Procesos"), &sub);
             // Resumen del equipo
             let bw = (ancho - 10.0) / 2.0;
             let cpu = app.sis.d.cpu;
             let ram = app.sis.d.ram_pct;
-            for (j, (t, v)) in [("CPU", cpu), ("Memoria", ram)].iter().enumerate() {
+            for (j, (t, v)) in [("CPU", cpu), (crate::i18n::tr("Memoria"), ram)].iter().enumerate() {
                 let x = M + j as f32 * (bw + 10.0);
                 l.caja(x, y, bw, 52.0, 12.0, blanco(0.05));
                 l.texto(t, x + 12.0, y + 6.0, bw - 24.0, 18.0, 11.0, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -2438,8 +2438,8 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             y += 42.0;
             // Columnas
             let (x_ram, x_cpu, x_fin) = (M + ancho - 156.0, M + ancho - 84.0, M + ancho - 28.0);
-            l.texto("Programa", M + 34.0, y, 160.0, 16.0, 10.5, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_LEADING);
-            l.texto("Memoria", x_ram, y, 68.0, 16.0, 10.5, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_TRAILING);
+            l.texto(crate::i18n::tr("Programa"), M + 34.0, y, 160.0, 16.0, 10.5, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_LEADING);
+            l.texto(crate::i18n::tr("Memoria"), x_ram, y, 68.0, 16.0, 10.5, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_TRAILING);
             l.texto("CPU", x_cpu, y, 52.0, 16.0, 10.5, false, blanco(0.4), DWRITE_TEXT_ALIGNMENT_CENTER);
             y += 20.0;
             let max = p.lista.iter().take(crate::procesos::FILAS).map(|x| if p.orden_ram { x.ram as f32 } else { x.cpu }).fold(0.0f32, f32::max).max(0.0001);
@@ -2567,21 +2567,21 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             }
         }
         "aviso" => {
-            let (titulo, texto) = app.reloj.aviso.clone().unwrap_or_else(|| ("Alarma".into(), String::new()));
+            let (titulo, texto) = app.reloj.aviso.clone().unwrap_or_else(|| (crate::i18n::tr("Alarma").into(), String::new()));
             l.caja(M, M, 44.0, 44.0, 22.0, crate::tema::acento_a(0.25));
             l.icono_centrado("campana_alarma", M, M, 44.0, 44.0, 22.0, blanco(1.0));
             l.texto(&titulo, M + 58.0, M - 2.0, ancho - 58.0, 26.0, 16.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
             l.texto(&texto, M + 58.0, M + 24.0, ancho - 58.0, 22.0, 12.5, false, blanco(0.65), DWRITE_TEXT_ALIGNMENT_LEADING);
             let bw = (ancho - 8.0) / 2.0;
             l.boton("aviso:posponer", crate::i18n::tr("Posponer 5 min"), M, M + 66.0, bw, false, hover, &mut zonas);
-            l.boton("aviso:detener", "Detener", M + bw + 8.0, M + 66.0, bw, true, hover, &mut zonas);
+            l.boton("aviso:detener", crate::i18n::tr("Detener"), M + bw + 8.0, M + 66.0, bw, true, hover, &mut zonas);
         }
         "cuenta" => {
             let c = &app.cfg.cuenta;
             let y = l.encabezado("reloj_arena", &c.titulo, &c.fecha);
             match segundos_hasta(&c.fecha) {
                 Some(seg) if seg > 0 => {
-                    let partes = [(seg / 86400, crate::i18n::tr("días")), ((seg % 86400) / 3600, "horas"), ((seg % 3600) / 60, "min"), (seg % 60, "seg")];
+                    let partes = [(seg / 86400, crate::i18n::tr("días")), ((seg % 86400) / 3600, crate::i18n::tr("horas")), ((seg % 3600) / 60, "min"), (seg % 60, "seg")];
                     let cw = (ancho - 18.0) / 4.0;
                     for (i, (v, n)) in partes.iter().enumerate() {
                         let x = M + i as f32 * (cw + 6.0);
@@ -3198,7 +3198,7 @@ fn notis_reloj(l: &Lienzo, app: &App, hover: Option<&str>, zonas: &mut Vec<(Stri
     let mut y = y0 + 4.0;
     let nm = crate::notificaciones::no_molestar(c.no_molestar);
     l.icono(if nm { "luna" } else { "campana" }, M, y + 4.0, 15.0, if nm { verde() } else { blanco(0.8) });
-    l.texto(&crate::tema::titulo("Notificaciones"), M + 24.0, y + 1.0, ancho - 160.0, 22.0, 12.5, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+    l.texto(&crate::tema::titulo(crate::i18n::tr("Notificaciones")), M + 24.0, y + 1.0, ancho - 160.0, 22.0, 12.5, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
     // "No molestar" con su interruptor a la derecha (toda la fila es clicable).
     let k = "nm:alternar";
     let hv = if hover == Some(k) { 1.0 } else { 0.0 };
@@ -3679,7 +3679,7 @@ pub fn clic(app: &mut App, zona: &str, frac: f32) -> (bool, bool) {
     }
     if zona == "alm:nueva" {
         let (h, m) = hora_nueva(app);
-        app.cfg.alarmas.alarmas.push(crate::config::Alarma { nombre: "Alarma".into(), hora: h, minuto: m, dias: Vec::new(), activa: true });
+        app.cfg.alarmas.alarmas.push(crate::config::Alarma { nombre: crate::i18n::tr("Alarma").into(), hora: h, minuto: m, dias: Vec::new(), activa: true });
         app.reloj.ajuste_alarma = None;
         crate::guardar_cfg(app);
         return (true, false);
@@ -4080,7 +4080,7 @@ pub fn clic(app: &mut App, zona: &str, frac: f32) -> (bool, bool) {
             return (false, true);
         }
         "aviso:posponer" => {
-            let nombre = app.reloj.aviso.take().map(|a| a.0).unwrap_or_else(|| "Alarma".into());
+            let nombre = app.reloj.aviso.take().map(|a| a.0).unwrap_or_else(|| crate::i18n::tr("Alarma").into());
             app.reloj.pospuesta = Some((std::time::Instant::now() + std::time::Duration::from_secs(300), nombre));
             app.reloj.sonando = false;
             return (false, true);

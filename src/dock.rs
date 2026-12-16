@@ -1022,7 +1022,7 @@ fn armar(app: &crate::App, hmon: isize) -> Vec<Elem> {
     for (i, a) in t.anclados.iter().enumerate() {
         match a.tipo.as_str() {
             "separador" => v.push(separador(format!("sep:{i}"), Some(i))),
-            "inicio" => v.push(Elem { clave: "inicio".into(), tipo: Tipo::Inicio, nombre: "Inicio".into(), ruta: String::new(), grupo: if a.icono.is_empty() { "logo_vantel".into() } else { a.icono.clone() }, ventanas: Vec::new(), minimizadas: 0, anclado: Some(i), saliendo: false }),
+            "inicio" => v.push(Elem { clave: "inicio".into(), tipo: Tipo::Inicio, nombre: crate::i18n::tr("Inicio").into(), ruta: String::new(), grupo: if a.icono.is_empty() { "logo_vantel".into() } else { a.icono.clone() }, ventanas: Vec::new(), minimizadas: 0, anclado: Some(i), saliendo: false }),
             "papelera" => v.push(Elem { clave: "papelera".into(), tipo: Tipo::Papelera, nombre: crate::i18n::tr("Papelera de reciclaje").into(), ruta: "shell:RecycleBinFolder".into(), grupo: String::new(), ventanas: Vec::new(), minimizadas: 0, anclado: Some(i), saliendo: false }),
             _ => {
                 let g = app.apps.grupos.iter().find(|g| !a.clave.is_empty() && g.exe == a.clave);

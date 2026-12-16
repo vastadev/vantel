@@ -14,6 +14,7 @@ mod imagenes;
 mod musica;
 #[cfg(test)]
 mod kit_foto;
+mod recorrido;
 mod recorte;
 mod atajos;
 mod colores_auto;
@@ -660,6 +661,11 @@ fn correr() -> Result<()> {
         dialogo_comprimir::ejecutar();
         return Ok(());
     }
+    if std::env::args().any(|a| a == "--recorrido") {
+        let _ = config::cargar();
+        recorrido::ejecutar();
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--propiedades") {
         propiedades::ejecutar();
         return Ok(());
@@ -719,12 +725,8 @@ fn correr() -> Result<()> {
             config::log("Primera instalacion: autoinicio con Windows activado (recomendado).");
         }
         actualizacion::iniciar();
-        // Primera vez en este equipo: se abre la configuracion en la pagina de bienvenida (perfiles).
-        if config::PRIMERA_VEZ.load(std::sync::atomic::Ordering::Relaxed) {
-            if let Ok(exe) = std::env::current_exe() {
-                abrir(&exe.to_string_lossy(), "--configurar");
-            }
-        }
+        // Recien instalado o actualizado: el recorrido por lo que trae (termina en los perfiles).
+        recorrido::al_iniciar();
         marca("previo");
         let gpu = Gpu::new()?;
         marca("gpu");
@@ -1389,7 +1391,7 @@ pub(crate) fn items(app: &App, zona: &str) -> Vec<Item> {
             "energia" => (app.sis.nombre_plan_activo(), None),
             "bateria" => match d.bateria {
                 Some((p, cargando)) => match (f, d.bateria_min, cargando) {
-                    (_, _, true) => (format!("Cargando · {p} %"), Some(100.0 - p as f32)),
+                    (_, _, true) => (format!("{} · {p} %", crate::i18n::tr("Cargando")), Some(100.0 - p as f32)),
                     ("tiempo", Some(m), _) => (format!("{}:{:02} h", m / 60, m % 60), Some(100.0 - p as f32)),
                     _ => (format!("{p} %"), Some(100.0 - p as f32)),
                 },

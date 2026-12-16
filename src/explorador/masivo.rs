@@ -40,11 +40,11 @@ impl Caso {
     }
     pub fn nombre(self) -> &'static str {
         match self {
-            Caso::Igual => "Sin cambios",
-            Caso::Minusculas => "minúsculas",
-            Caso::Mayusculas => "MAYÚSCULAS",
-            Caso::Titulo => "Tipo Título",
-            Caso::Oracion => "Tipo oración",
+            Caso::Igual => crate::i18n::tr("Sin cambios"),
+            Caso::Minusculas => crate::i18n::tr("minúsculas"),
+            Caso::Mayusculas => crate::i18n::tr("MAYÚSCULAS"),
+            Caso::Titulo => crate::i18n::tr("Tipo Título"),
+            Caso::Oracion => crate::i18n::tr("Tipo oración"),
         }
     }
 }

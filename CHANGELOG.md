@@ -4,6 +4,10 @@
 
 Ideas de SketchyBar, Thaw, boring.notch, Atoll y OnlySwitch, reimplementadas en Rust para Windows.
 
+### Recorrido
+- **Conoce Vantel**: al instalar y al actualizar a una versión grande se abre un recorrido de 13 paradas con un dibujo animado, para qué sirve cada cosa, qué se gana frente a usar programas sueltos y un botón para probarla. También está en Configuración > Empezar aquí.
+- **Instalador** renovado: cuenta lo que trae Vantel, tiene una página menos y termina en el recorrido.
+
 ### Apps nuevas
 - **Vantel Descargas** (ideas de Gopeed): varias conexiones por archivo, pausar y seguir aunque se cierre el programa, cola, límite de velocidad, orden por tipo y videos por trozos (.m3u8). Ofrece bajar el enlace que copias. También torrents y magnet (`librqbit`, Apache-2.0): se pausan y siguen, comparten mientras bajan y dejan de hacerlo al terminar. Si el enlace es una página (GoFile, Synology, MediaFire…) se busca el archivo en ella o se abre en una ventana propia (WebView2): al hacer clic en descargar, el archivo pasa a Vantel. Los enlaces de Dropbox, Google Drive, GitHub y Pixeldrain se bajan directo. Las carpetas de GoFile, MEGA, MediaFire, Google Drive y Pixeldrain, las páginas con varios archivos y los torrents muestran su contenido para elegir qué bajar y dónde (se puede apagar). Abre `.torrent` y `magnet:`.
 - **Vantel Video** (ideas de IINA): el video llena la ventana y los controles flotan encima. Subtítulos .srt, .vtt, .ass y los que vienen dentro de un .mkv, pistas de sonido, velocidad, cuadro a cuadro, captura, siempre encima, lista de la carpeta y recuerda dónde quedó cada uno.
@@ -23,7 +27,8 @@ Ideas de SketchyBar, Thaw, boring.notch, Atoll y OnlySwitch, reimplementadas en 
 - Esas ventanas no seguían el tema elegido: usaban siempre uno fijo. Ahora todas lo respetan, también la barra de título.
 - **Menú contextual propio** en Archivos, PDF, Notas y Video, con una fila de íconos arriba en Archivos. Con un lector de pantalla encendido se usa el de Windows.
 
-- **Idiomas**: las 8 lenguas completas (680 frases nuevas) y una prueba que falla si a una le falta algo.
+- **Idiomas**: revisión completa de las 8 lenguas (unas 2.670 frases cada una). Más de 400 textos que salían siempre en español ahora siguen el idioma elegido.
+- **Capas de olas**: opción «Fondo oscuro», con el cielo casi negro y los mismos colores.
 - **Actualizador**: revisa todos los Python instalados, no solo el principal.
 - **`pdfium.dll`**: `vantel.exe` comprueba su SHA-256 (`vendor/pdfium/SHA256`) antes de cargarlo. Al cambiar de versión hay que actualizar ese archivo.
 

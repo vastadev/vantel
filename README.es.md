@@ -4,8 +4,8 @@
 
 # Vantel
 
-**Barra superior, dock, menú Inicio y fondos animados para Windows 10 y 11.**<br>
-Gratis y con el código a la vista.
+**Barra, dock y nueve apps para Windows 10 y 11, en una sola instalación liviana.**<br>
+Gratis y de código abierto.
 
 <br>
 
@@ -30,22 +30,32 @@ Gratis y con el código a la vista.
 
 | | |
 |---|---|
-| **Barra superior** | Reloj y calendario, CPU, GPU, RAM, discos, red, Wi-Fi, batería, volumen, Bluetooth, brillo, multimedia, clima, bandeja y más. |
-| **Dock** | Dock propio que reemplaza la barra de tareas de Windows. |
-| **Menú Inicio y lanzador** | Buscador y apps ancladas. |
-| **Fondos animados** | 10 estilos, video, imagen o carpeta que rota. |
-| **Temas** | Temas completos, íconos por widget y colores propios. |
-| **Productividad** | Notas, tareas, alarmas, pomodoro, visor de procesos y Google Calendar. |
-| **Portapapeles** | Historial con imágenes, archivos y elementos fijados. |
-| **Y además** | Escritorios virtuales, notificaciones propias y perfiles de arranque. |
+| **Notch** | Wi-Fi, sonido, brillo, agenda, ventanas y música en un panel arriba al centro. |
+| **Barra y dock** | Widgets, temas, íconos y fondos animados. El dock puede reemplazar la barra de tareas. |
+| **Menú Inicio y buscador** | Apps, archivos, cuentas y conversiones con Alt + Espacio. |
+| **Vantel Archivos** | Pestañas, doble panel, vista previa, etiquetas y comprimidos que se abren como carpetas. |
+| **Captura y grabación** | Zona, ventana o pantalla: anotar, copiar el texto o grabar en MP4 con sonido y micrófono. |
+| **Vantel Descargas** | Varias conexiones, torrents, magnet y carpetas de la nube. |
+| **Vantel Video y Música** | Subtítulos, letras sincronizadas, listas y radios. |
+| **Vantel PDF y Notas** | Leer, editar, firmar, unir y comprimir PDF. Bloc de notas con pestañas. |
+| **Convertir y comprimir** | Imágenes, video, audio, tablas y documentos, sin subir nada. ZIP, 7z y más. |
+| **Tu equipo** | Administrador de tareas, actualizador de programas, desinstalador y uso del disco. |
+| **Productividad** | Alarmas, pomodoro, tareas, portapapeles con historial y Google Calendar. |
 
 Todo está disponible para todos.
+
+## Por qué una sola instalación
+
+- **Un programa de unos 22 MB** en lugar de una docena con sus instaladores y actualizadores.
+- **Rust y tarjeta gráfica.** Las ventanas no llevan un navegador por dentro.
+- **Cada app corre solo mientras la usas.** Al cerrarla, devuelve su memoria. No instala servicios de Windows.
+- **Tus archivos se procesan en tu PC**: convertir, firmar o comprimir no sube nada a internet.
 
 ## Tus datos se quedan contigo
 
 Sin cuentas ni nube: tus datos viven en tu PC y puedes exportar tu configuración a un archivo `.vantel` para llevarla a otro equipo.
 
-Vantel solo se conecta a internet para buscar actualizaciones, para el soporte cuando tú lo pides, para el clima y, si lo activas, para Google Calendar (directo entre tu PC y Google).
+Vantel no manda datos de uso. Se conecta a internet solo para lo que hace cada función: buscar actualizaciones (de Vantel y de tus programas), el clima, el soporte cuando tú lo pides, lo que bajas en Descargas, las letras, radios y música libre en Música y, si lo activas, Google Calendar (directo entre tu PC y Google).
 
 ## Instalar
 
@@ -58,11 +68,7 @@ Las actualizaciones se verifican con firma Ed25519 antes de instalarse.
 
 - **"Windows protegió tu PC" (SmartScreen):** pulsa **Más información** y luego **Ejecutar de todos modos**.
 - **"Smart App Control" (Windows 11)** bloquea el instalador y **no tiene botón de excepción**. La única forma es desactivarlo: Seguridad de Windows > Control de aplicaciones y del navegador > Configuración de Smart App Control > Desactivado. Es decisión tuya. En las actualizaciones recientes de Windows 11 puedes volver a activarlo después; en versiones antiguas, reactivarlo exige reinstalar Windows.
-- **Por qué pasa:** el instalador aún no tiene firma de publicador de pago, así que Windows no lo conoce. El código es público para que lo revises, y puedes comprobar tu descarga con el SHA256 de `Vantel-Setup.exe` 1.0.0 (PowerShell: `Get-FileHash .\Vantel-Setup.exe`):
-
-```
-bbc793c842cb12ed093b0d5597a4e9354176fd479d2069db51c599546849c976
-```
+- **Por qué pasa:** el instalador aún no tiene firma de publicador de pago, así que Windows no lo conoce. El código es público para que lo revises, y cada versión publica junto al instalador un archivo `Vantel-Setup.exe.sig` con su SHA256 para que compruebes tu descarga (PowerShell: `Get-FileHash .\Vantel-Setup.exe`).
 
 ## Apoyar
 

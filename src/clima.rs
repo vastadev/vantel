@@ -166,16 +166,16 @@ pub fn buscar_ciudades(nombre: &str) -> Vec<(String, f64, f64)> {
 /// Descripcion y clave de icono para un codigo WMO.
 pub fn estado(codigo: i64, dia: bool) -> (&'static str, &'static str) {
     match codigo {
-        0 => ("Despejado", if dia { "sol" } else { "luna" }),
+        0 => (crate::i18n::tr("Despejado"), if dia { "sol" } else { "luna" }),
         1 => (crate::i18n::tr("Mayormente despejado"), if dia { "sol" } else { "luna" }),
         2 => (crate::i18n::tr("Parcialmente nublado"), "nube_sol"),
-        3 => ("Nublado", "nube"),
-        45 | 48 => ("Niebla", "niebla"),
-        51..=57 => ("Llovizna", "lluvia"),
-        61..=67 => ("Lluvia", "lluvia"),
-        71..=77 | 85 | 86 => ("Nieve", "nieve"),
-        80..=82 => ("Chubascos", "lluvia"),
-        95..=99 => ("Tormenta", "tormenta"),
+        3 => (crate::i18n::tr("Nublado"), "nube"),
+        45 | 48 => (crate::i18n::tr("Niebla"), "niebla"),
+        51..=57 => (crate::i18n::tr("Llovizna"), "lluvia"),
+        61..=67 => (crate::i18n::tr("Lluvia"), "lluvia"),
+        71..=77 | 85 | 86 => (crate::i18n::tr("Nieve"), "nieve"),
+        80..=82 => (crate::i18n::tr("Chubascos"), "lluvia"),
+        95..=99 => (crate::i18n::tr("Tormenta"), "tormenta"),
         _ => (crate::i18n::tr("Sin datos"), "nube"),
     }
 }

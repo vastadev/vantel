@@ -89,7 +89,7 @@ fn otros(it: &Item) -> Option<Vec<String>> {
     let ext = it.ext.to_lowercase();
     if matches!(ext.as_str(), "zip" | "7z" | "001") || (matches!(ext.as_str(), "tar" | "gz" | "tgz" | "zst") && it.tam < 60 << 20) {
         let v = super::empaque::contenido(&it.ruta, MAX_LINEAS)?;
-        let mut l = vec![crate::i18n::fmt(if v.len() == MAX_LINEAS { "Los primeros {} elementos:" } else { "{} elementos:" }, &[&v.len()]), String::new()];
+        let mut l = vec![crate::i18n::fmt(if v.len() == MAX_LINEAS { crate::i18n::tr("Los primeros {} elementos:") } else { "{} elementos:" }, &[&v.len()]), String::new()];
         l.extend(v.into_iter().map(|(n, t)| match t {
             Some(t) => format!("{n}   ·   {}", datos::tamano(t)),
             None => n,

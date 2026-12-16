@@ -845,6 +845,8 @@ pub struct Fondos {
     pub salto: u32,
     /// Clic derecho en el escritorio vacio: menu de Vantel en vez del de Windows.
     pub menu_propio: bool,
+    /// Capas de olas con el cielo casi negro y las olas mas profundas.
+    pub olas_oscuras: bool,
 }
 
 impl Default for Fondos {
@@ -872,6 +874,7 @@ impl Default for Fondos {
             ocultar_iconos: false,
             salto: 0,
             menu_propio: false,
+            olas_oscuras: false,
         }
     }
 }
@@ -1907,6 +1910,15 @@ fn cargar_archivo() -> Config {
         Err(_) => {
             // Sin config propia: se parte del perfil Vantel de fabrica.
             let mut c = fabrica().clone();
+            // Los nombres del perfil vienen en espanol: se guardan ya en el idioma elegido.
+            for n in c.inicio.entradas.iter_mut().map(|e| &mut e.nombre).chain(c.barra_tareas.anclados.iter_mut().map(|a| &mut a.nombre)).chain([&mut c.cuenta.titulo]) {
+                for conocido in ["Carpeta personal", "Escritorio", "Descargas", "Documentos", "Imágenes", "Terminal", "Inicio", "Papelera de reciclaje", "Año nuevo"] {
+                    if n == conocido {
+                        *n = crate::i18n::tr(conocido).into();
+                        break;
+                    }
+                }
+            }
             // Casilla del instalador: si desmarco las actualizaciones automaticas, parten apagadas.
             if let Ok(exe) = std::env::current_exe() {
                 if exe.with_file_name("sin-actualizaciones-auto").exists() {
@@ -1914,14 +1926,10 @@ fn cargar_archivo() -> Config {
                 }
             }
             guardar(&c);
-            PRIMERA_VEZ.store(true, std::sync::atomic::Ordering::Relaxed);
             c
         }
     }
 }
-
-/// No habia configuracion al iniciar: es la primera vez que se abre Vantel en este equipo.
-pub static PRIMERA_VEZ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Perfiles de arranque rapido: (clave, nombre, descripcion, widgets que activa con su zona).
 pub const PERFILES: [(&str, &str, &str, &[(&str, &str)]); 4] = [

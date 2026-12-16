@@ -450,7 +450,7 @@ fn decodificar(s: &str) -> String {
 /// Abre el navegador, espera la respuesta de Google en 127.0.0.1 y cambia el codigo por los tokens.
 fn login(id: &str, secreto: &str) -> Result<Sesion, String> {
     if id.is_empty() || secreto.is_empty() {
-        return Err("Esta versión de Vantel no trae credenciales de Google (CLIENTE_ID en google.rs).".into());
+        return Err(crate::i18n::tr("Esta versión de Vantel no trae credenciales de Google.").into());
     }
     let oyente = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let puerto = oyente.local_addr().map_err(|e| e.to_string())?.port();
@@ -490,7 +490,7 @@ fn login(id: &str, secreto: &str) -> Result<Sesion, String> {
     let pagina = if ok { crate::i18n::tr("Listo, Vantel ya está conectado a tu cuenta de Google. Puedes cerrar esta pestaña.") } else { crate::i18n::tr("No se pudo iniciar sesión. Vuelve a intentarlo desde Vantel.") };
     let html = format!("<html><head><meta charset=\"utf-8\"><title>Vantel</title></head><body style=\"font-family:Segoe UI;background:#101013;color:#eee;display:flex;align-items:center;justify-content:center;height:100vh\"><h2 style=\"color:#2fa866\">{pagina}</h2></body></html>");
     let _ = con.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}", html.len()).as_bytes());
-    let codigo = param("code").filter(|_| ok).ok_or_else(|| param("error").unwrap_or_else(|| "Google no entregó el código".into()))?;
+    let codigo = param("code").filter(|_| ok).ok_or_else(|| param("error").unwrap_or_else(|| crate::i18n::tr("Google no entregó el código").into()))?;
     let r: serde_json::Value = agente().post("https://oauth2.googleapis.com/token")
         .send_form(&[("code", codigo.as_str()), ("client_id", id), ("client_secret", secreto), ("redirect_uri", redir.as_str()), ("grant_type", "authorization_code")])
         .map_err(error_red)?

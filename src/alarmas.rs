@@ -117,7 +117,7 @@ impl Reloj {
         if let Some(t) = self.temporizador {
             if t.terminada() {
                 self.temporizador = None;
-                self.aviso = Some(("Temporizador".into(), crate::i18n::fmt("Terminaron los {}.", &[&texto_duracion(t.total)])));
+                self.aviso = Some((crate::i18n::tr("Temporizador").into(), crate::i18n::fmt("Terminaron los {}.", &[&texto_duracion(t.total)])));
             }
         }
         if let Some((fase, c, ciclos)) = self.pomodoro {
@@ -133,7 +133,7 @@ impl Reloj {
                     Fase::DescansoLargo => cfg.pomodoro_descanso_largo,
                 };
                 self.pomodoro = Some((sig, Cuenta::nueva(min as u64 * 60), n));
-                self.aviso = Some(("Pomodoro".into(), format!("{} terminó. Ahora: {} ({min} min).", fase.nombre(), sig.nombre())));
+                self.aviso = Some(("Pomodoro".into(), crate::i18n::fmt("{} terminó. Ahora: {} ({} min).", &[&fase.nombre(), &sig.nombre(), &min])));
             }
         }
         if let Some((t, nombre)) = self.pospuesta.clone() {
@@ -158,7 +158,7 @@ impl Reloj {
             if a.dias.is_empty() {
                 self.una_vez.push(i);
             }
-            self.aviso = Some((a.nombre.clone(), format!("Son las {:02}:{:02}.", hora, minuto)));
+            self.aviso = Some((a.nombre.clone(), crate::i18n::fmt("Son las {}.", &[&format!("{hora:02}:{minuto:02}")])));
         }
     }
 
@@ -195,8 +195,8 @@ pub fn texto_duracion(d: Duration) -> String {
     let m = d.as_secs() / 60;
     let s = d.as_secs() % 60;
     match (m, s) {
-        (0, s) => format!("{s} segundos"),
-        (m, 0) => format!("{m} minutos"),
+        (0, s) => crate::i18n::fmt("{} segundos", &[&s]),
+        (m, 0) => crate::i18n::fmt("{} minutos", &[&m]),
         (m, s) => format!("{m} min {s} s"),
     }
 }

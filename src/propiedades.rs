@@ -177,11 +177,11 @@ fn leer_unidad(raiz: &Path) -> Option<Unidad> {
         let _ = GetDiskFreeSpaceExW(&h, None, Some(&mut total), Some(&mut libre));
     }
     let tipo = match unsafe { GetDriveTypeW(&h) } {
-        2 => "Unidad extraíble",
-        4 => "Unidad de red",
-        5 => "Unidad de CD",
-        6 => "Disco RAM",
-        _ => "Disco local",
+        2 => crate::i18n::tr("Unidad extraíble"),
+        4 => crate::i18n::tr("Unidad de red"),
+        5 => crate::i18n::tr("Unidad de CD"),
+        6 => crate::i18n::tr("Disco RAM"),
+        _ => crate::i18n::tr("Disco local"),
     };
     Some(Unidad { raiz: raiz.to_path_buf(), etiqueta: corta(&nombre), sistema: corta(&fs), serie, cluster: cluster_de(&r), libre, total, tipo })
 }
