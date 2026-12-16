@@ -1693,7 +1693,7 @@ fn cambiar_codif(hwnd: HWND, pt: POINT) {
         for (i, c) in lista.iter().enumerate() {
             let _ = AppendMenuW(m, if *c == actual { MF_STRING | MF_CHECKED } else { MF_STRING }, i + 1, &HSTRING::from(c.nombre()));
         }
-        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, None);
+        let r = BOOL(crate::menu::seguir_con(m, pt.x, pt.y, hwnd, &[], true) as i32);
         let _ = DestroyMenu(m);
         if r.0 >= 1 && (r.0 as usize) <= lista.len() {
             con(|a| {
@@ -1740,7 +1740,7 @@ fn menu(hwnd: HWND, pt: POINT) {
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         item(24, tr("Acercar\tCtrl++"), true);
         item(25, tr("Alejar\tCtrl+-"), true);
-        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, None);
+        let r = BOOL(crate::menu::seguir_con(m, pt.x, pt.y, hwnd, &[], false) as i32);
         let _ = DestroyMenu(m);
         accion_menu(r.0);
     }
@@ -1970,7 +1970,7 @@ fn menu_barra(hwnd: HWND, k: u8, pt: POINT) {
                 item(11, tr("Fecha y hora\tF5"), true);
             }
         }
-        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, 0, hwnd, None);
+        let r = BOOL(crate::menu::seguir_con(m, pt.x, pt.y, hwnd, &[], false) as i32);
         let _ = DestroyMenu(m);
         accion_menu(r.0);
     }

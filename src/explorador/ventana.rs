@@ -121,6 +121,7 @@ fn clic(z: Zona, ctrl: bool, shift: bool, doble: bool) {
         },
         Zona::Cerrar => unsafe {
             if let Some(h) = con(|e| e.hwnd) {
+                super::devolver_foco();
                 let _ = DestroyWindow(h);
             }
         },
@@ -1023,6 +1024,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
             }
             LRESULT(0)
         }
+        WM_CLOSE => {
+            super::devolver_foco();
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
         WM_DESTROY => {
             PostQuitMessage(0);
             LRESULT(0)
@@ -1059,7 +1064,7 @@ fn menu_fijado(hwnd: HWND, pt: POINT, ruta: PathBuf) {
         }
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(m, MF_STRING, 3, &HSTRING::from(tr("Quitar de favoritos")));
-        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, None);
+        let r = BOOL(crate::menu::seguir_con(m, pt.x, pt.y, hwnd, &[], false) as i32);
         let _ = DestroyMenu(m);
         match r.0 {
             100 => biblioteca::poner_estilo(&ruta, Some(0), None),
@@ -1124,7 +1129,7 @@ fn menu_unidad(hwnd: HWND, pt: POINT, ruta: PathBuf) {
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(m, MF_STRING, 6, &HSTRING::from(tr("Mostrar más opciones")));
         let _ = AppendMenuW(m, MF_STRING, 7, &HSTRING::from(tr("Propiedades")));
-        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, None);
+        let r = BOOL(crate::menu::seguir_con(m, pt.x, pt.y, hwnd, &[], false) as i32);
         let _ = DestroyMenu(m);
         match r.0 {
             1 => ir(ruta),
@@ -1244,7 +1249,7 @@ fn menu_etiqueta(hwnd: HWND, pt: POINT, i: usize) {
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(m, MF_STRING, 4, &HSTRING::from(tr("Nueva etiqueta")));
         let _ = AppendMenuW(m, MF_STRING, 3, &HSTRING::from(tr("Borrar etiqueta")));
-        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, None);
+        let r = BOOL(crate::menu::seguir_con(m, pt.x, pt.y, hwnd, &[], false) as i32);
         let _ = DestroyMenu(m);
         match r.0 {
             1 => ir(vistas::etiqueta(i)),
@@ -1306,7 +1311,7 @@ pub(super) fn menu_comandos() {
         }
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(m, MF_STRING, 90, &HSTRING::from(tr("Consejos para usar el explorador")));
-        let r = TrackPopupMenu(m, TPM_RETURNCMD, pt.x, pt.y, 0, hwnd, None);
+        let r = BOOL(crate::menu::seguir_con(m, pt.x, pt.y, hwnd, &[], false) as i32);
         let _ = DestroyMenu(m);
         let (_, dir, sel) = seleccion_actual();
         let ruta = sel.first().filter(|p| p.is_dir()).cloned().unwrap_or(dir.clone());
@@ -1380,7 +1385,7 @@ fn menu_sugerencia(hwnd: HWND, pt: POINT, i: usize) {
             let _ = AppendMenuW(m, MF_STRING, 2, &HSTRING::from(tr("Abrir la ubicación del archivo")));
             let _ = AppendMenuW(m, MF_STRING, 3, &HSTRING::from(tr("Copiar la ruta")));
         }
-        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, None);
+        let r = BOOL(crate::menu::seguir_con(m, pt.x, pt.y, hwnd, &[], false) as i32);
         let _ = DestroyMenu(m);
         match r.0 {
             1 => abrir_sugerencia(i, false),

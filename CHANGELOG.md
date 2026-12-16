@@ -4,22 +4,90 @@
 
 Ideas de SketchyBar, Thaw, boring.notch, Atoll y OnlySwitch, reimplementadas en Rust para Windows.
 
+### Apps nuevas
+- **Vantel Descargas** (ideas de Gopeed): varias conexiones por archivo, pausar y seguir aunque se cierre el programa, cola, límite de velocidad, orden por tipo y videos por trozos (.m3u8). Ofrece bajar el enlace que copias. También torrents y magnet (`librqbit`, Apache-2.0): se pausan y siguen, comparten mientras bajan y dejan de hacerlo al terminar. Si el enlace es una página (GoFile, Synology, MediaFire…) se busca el archivo en ella o se abre en una ventana propia (WebView2): al hacer clic en descargar, el archivo pasa a Vantel. Los enlaces de Dropbox, Google Drive, GitHub y Pixeldrain se bajan directo. Las carpetas de GoFile, MEGA, MediaFire, Google Drive y Pixeldrain, las páginas con varios archivos y los torrents muestran su contenido para elegir qué bajar y dónde (se puede apagar). Abre `.torrent` y `magnet:`.
+- **Vantel Video** (ideas de IINA): el video llena la ventana y los controles flotan encima. Subtítulos .srt, .vtt, .ass y los que vienen dentro de un .mkv, pistas de sonido, velocidad, cuadro a cuadro, captura, siempre encima, lista de la carpeta y recuerda dónde quedó cada uno.
+- **Vantel Música** (ideas de Spotube, sin Spotify ni YouTube): tus archivos por canción, álbum y artista, listas, favoritas, letras sincronizadas, mezcla entre canciones, radios (Radio Browser) y música libre (Audius). Responde a las teclas multimedia y aparece en el notch.
+- **Vantel Música** también encuentra los videos musicales (mp4, webm, mkv, mov) en las carpetas elegidas, salvo los de más de 20 minutos y los mudos; quita del título el código que dejan los bajadores y busca en carpetas de OneDrive. Los símbolos de los botones quedan centrados. Las letras aparecen aunque el archivo no diga quién canta: se busca por título y duración, y si el video vino de YouTube se le pregunta el artista.
+- Las tres están en el menú Inicio, en el buscador y en «Abrir con».
+
+- **Vantel Música**: las canciones se ordenan arrastrándolas (Canciones, Favoritas, listas y cola) o por título, artista, álbum o más nuevas.
+- **Notch**: opción para ocultarlo solo; «Solo música» evita que se active con videos de redes sociales; la carátula ya no queda encima de la fecha al pausar y seguir; el menú del clic derecho sale bajo el mouse y no se cierra.
+- **Ctrl+Alt+Q ya no cierra Vantel**: en el teclado en español es la `@` (AltGr+Q).
+- **Alt+Espacio**: botón y clic derecho para abrir la ubicación de un archivo.
+- **Vantel Video**: el doble clic siempre alterna la pantalla completa, también en la franja de arriba.
+- **Vantel Video**: el video ya no se congela con el menú abierto, al elegir un archivo o al mover la ventana.
+
+### Estética
+- **Un solo juego de piezas** (`kit.rs`) para Comprimir, Convertir, Descargas y Música; Configuración, Tareas, Desinstalador, Actualizador, Propiedades y Uso del disco toman los mismos colores, tarjetas y márgenes.
+- Esas ventanas no seguían el tema elegido: usaban siempre uno fijo. Ahora todas lo respetan, también la barra de título.
+- **Menú contextual propio** en Archivos, PDF, Notas y Video, con una fila de íconos arriba en Archivos. Con un lector de pantalla encendido se usa el de Windows.
+
+- **Idiomas**: las 8 lenguas completas (680 frases nuevas) y una prueba que falla si a una le falta algo.
+- **Actualizador**: revisa todos los Python instalados, no solo el principal.
+- **`pdfium.dll`**: `vantel.exe` comprueba su SHA-256 (`vendor/pdfium/SHA256`) antes de cargarlo. Al cambiar de versión hay que actualizar ese archivo.
+
+### Archivos
+- **Íconos según la app**: cada archivo lleva el ícono de la app que lo abre (Descargas, Video, Música, PDF o Notas), también en el Explorador de Windows. Antes todos llevaban el de Vantel.
+- **Apps predeterminadas**: página nueva en Configuración > General, y «Usar siempre…» en el menú «Abrir con».
+- Convertir, Comprimir, Extraer y Propiedades se abren al centro del explorador.
+- **Convertir…** en masa: imágenes (JPEG, PNG, WebP, AVIF, TIFF, ICO, PDF; calidad, tamaño, girar, quitar datos ocultos), tablas (Excel, ODS, CSV, TSV, JSON, HTML, Markdown) y documentos (Word, Markdown, HTML y texto a PDF o HTML). Nunca toca los originales.
+- **Convertir**, además: audio (MP3, M4A, FLAC, WAV), video (MP4 H.264, HEVC y AV1 según el equipo, GIF, un cuadro, solo el sonido; achicar y cortar), imágenes GIF, BMP, JPEG XL y QOI, y documentos desde EPUB y ODT y hacia Word, Markdown y texto. Incluye piezas de RustyFiles (MIT, `src/convertir/rusty`).
+- **Comprimidos como carpetas**: ZIP, 7z, RAR, CAB, tar, tar.gz y tar.zst se abren, se recorren y se copia o arrastra lo de adentro. Solo para mirar y sacar.
+- **Comprimir** nuevo: ZIP, 7z, tar.zst, tar.gz y tar (y RAR si está WinRAR), contraseña también en 7z, dividir para correo, Discord, USB u otro tamaño, y diccionario en 7z.
+- **Extraer** archivos con contraseña y divididos en partes (.001).
+- Submenú Seleccionar, barra de acciones al elegir varios y «Copiar el texto de la imagen».
+- La vista previa (Espacio) muestra lo que trae un comprimido, y el texto de Word y planillas.
+
+### Rendimiento
+- El fondo animado pasa a 30 cuadros por segundo (quien eligió 90 o más lo conserva).
+
 ### Diseño
 - **Tema Vantel renovado:** vidrio esmerilado, acento azul suave en vez de verde saturado, paneles más claros y texto de la barra sin negrita.
 - **Barra y notch:** nuevo modo con una barra continua de borde a borde y el notch al centro (antes, dos burbujas).
 - **Tinte adaptativo (Thaw):** la barra toma un tinte suave del color del fondo de pantalla.
 - **Centro de control estilo Mac:** filas con nombre y estado (Wi-Fi, Bluetooth, Micrófono, No molestar); Sonido y Pantalla como tarjetas con título, porcentaje y barra con perilla.
-- **Mini-gráficos (SketchyBar)** del historial de CPU, GPU y RAM junto a su porcentaje en la barra.
+- **Barra limpia estilo Mac:** las apps van directo sobre la barra, sin cápsula; íconos monocromos blancos.
+- **Notch compacto:** pestañas más juntas, así el panel mide lo que su contenido y no queda negro vacío. Los módulos llevan un borde de luz fino y la tarjeta de música muestra carátula, título, artista y controles.
 
 ### Notch
+- **Grabar pantalla**: todo el monitor, una ventana o una zona, en MP4 a 30 cuadros por segundo, con el sonido del equipo y, si se quiere, el micrófono. Está junto a Captura en el notch y en el recorte (tecla G). La pastilla para detener no sale en el video. Se guarda en Videos\Vantel.
+- **Pestañas con nombre**: en vez de una fila de íconos sueltos, pocos grupos (Controles, Agenda, Ventanas, Equipo, Música y Más) y debajo lo que trae cada uno.
+- **Tarjeta «Hoy»** en la pestaña principal: clima, próximo evento, alarma o temporizador, y pendientes. Reemplaza a la música, que ya tiene su pestaña.
 - **Interruptores (OnlySwitch):** pestaña nueva con mantener despierto, no molestar, silenciar micrófono, modo oscuro, ocultar escritorio, archivos ocultos, extensiones, autoocultar barra de tareas, captura, vaciar portapapeles y papelera, y bloquear.
 - **Actividad en vivo (Atoll):** la cuenta atrás del temporizador, pomodoro o cronómetro aparece junto a la hora con el notch cerrado.
 - **Tooltips** con el nombre de cada pestaña al pasar el mouse.
 - **Aviso de volumen propio (boring.notch):** las teclas de volumen las atiende Vantel en pasos de 2 %, así no aparece el aviso de Windows y el notch muestra el suyo.
 - **Carga de batería:** mientras carga, el porcentaje aparece junto a la hora.
 - El botón de modo avión pasa a ser silenciar micrófono.
+- **Dispositivos Bluetooth:** pestaña nueva con el estado de cada uno, conectar o desconectar y una campana para silenciar sus avisos.
+- **Notificaciones en la pestaña principal:** las tres últimas arriba del centro de control; clic las abre, «×» las borra y «Borrar todo» las limpia.
+- **Márgenes parejos:** el contenido de cada pestaña ocupa todo el ancho del notch y deja abajo el mismo margen que a los lados.
+- **«No mostrar más»:** botón en el aviso de Bluetooth para los dispositivos que se conectan y desconectan a cada rato. Se vuelve a activar con la campana o en Configuración > Notch.
+
+### Vantel PDF
+- **Documentos dentro de documentos:** los enlaces de la página, el índice y los archivos incrustados (portafolios, anexos, el clip) abren en la misma ventana, a cualquier nivel. Retroceso, Alt+Izquierda o la flecha vuelven al anterior, y el título muestra el recorrido.
+- **Editar texto (Ctrl+E):** clic en un texto para cambiarlo, en un lugar vacío para escribir, y borrarlo entero para quitarlo.
+- **Cuadro de texto:** el cursor queda donde haces clic, se puede elegir una parte arrastrando o una palabra con doble clic, y tiene botones ✓ y ✗.
+- **Mover lo agregado:** los textos y firmas puestos con Vantel se eligen con un clic, se arrastran, se agrandan desde la esquina, se mueven con las flechas y se quitan con Suprimir. También después de guardar y volver a abrir.
+- **Nombre propio:** en «Abrir con», la barra de tareas y el dock cada app de la suite sale con su nombre (Vantel PDF, Vantel Notas…); antes salían todas como «Vantel».
+- **Firma:** se dibuja con el mouse, se saca de una foto (quita el papel) o se escribe con letra manuscrita, con un texto opcional debajo. Queda guardada en este equipo (cifrada con la cuenta de Windows) y se pone en cualquier PDF. Es la firma a mano, no un certificado digital.
+- **Deshacer y rehacer (Ctrl+Z / Ctrl+Y)** de a un cambio: dentro del cuadro, lo escrito; fuera, los textos, giros y páginas eliminadas.
+- **Guardar más liviano:** una copia con las fotos a menor resolución; el texto no cambia.
+- **Guardar (Ctrl+S)** en el mismo archivo. Si el documento está dentro de otro, se actualizan también los que lo contienen. Avisa si está firmado y pregunta antes de cerrar con cambios. La copia pasa a Ctrl+Shift+S.
+- Girar y eliminar páginas cambian el documento abierto; ya no piden un archivo nuevo cada vez.
+- Los enlaces a internet preguntan antes de abrirse, y lo incrustado que no es PDF solo se puede guardar: nunca se ejecuta.
 
 ### Arreglos
+- **Pegar con Ctrl+V** en Configuración y las demás ventanas de ajustes: antes solo pegaba lo copiado ahí mismo.
+- Donde falta una traducción se muestra inglés en vez de español.
+- **Tecla Windows:** ya no se abre a veces el menú de Windows. Pasaba después de bloquear con Win+L y cuando la barra estaba ocupada; ahora el teclado se vigila en un hilo propio.
+- **Tareas, pestaña Rendimiento:** los gráficos no se veían (quedaban fuera de la tarjeta). Se suman GPU, uso por núcleo, temperaturas, discos y detalle de memoria.
+- **Fondo animado:** se detiene también con ventanas maximizadas en todos los monitores; antes seguía dibujando 60 cuadros por segundo tapado.
+- **Vantel PDF:** el menú Inicio y el buscador decían «Visor PDF».
+- **Abrir y Guardar como en PDF y Notas:** al elegir un archivo, la ventana vuelve al frente; antes podía quedar detrás de otras.
+- **Dock con «Agrandar»:** el ancho queda fijo mientras el mouse está encima; antes crecía y se achicaba al pasar entre los íconos. El fondo sube en una ola solo alrededor del ícono por el que pasa el mouse.
+- **Paneles en Notched:** ya no aparece una segunda ventana de vidrio detrás del panel negro al abrir un widget.
 - **Volumen:** el slider del notch y el aviso de volumen usaban otra escala (mostraban «1800» y bajaban el sonido al 0–1 % al tocarlos). Ahora van de 0 a 100 %.
 - **Clics:** fuera de la forma del notch los clics llegan a la ventana de atrás.
 - **Ventanas:** las miniaturas aparecen apenas el notch termina de abrirse.

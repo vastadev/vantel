@@ -15,9 +15,11 @@
 pub mod arrastre;
 pub mod campo;
 pub mod datos;
+mod dentro;
 mod dibujo;
 pub mod biblioteca;
 pub mod comprimir;
+pub mod empaque;
 pub mod indice;
 mod vistas;
 pub mod iconos;
@@ -79,6 +81,8 @@ const ESTADO: f32 = 30.0;
 pub(crate) struct Selector {
     pub guardar: bool,
     pub salida: PathBuf,
+    /// Ventana que pidio elegir (de otro proceso; 0 = ninguna).
+    pub duenia: isize,
 }
 static SELECTOR: std::sync::OnceLock<Selector> = std::sync::OnceLock::new();
 static SELECTOR_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
@@ -90,6 +94,21 @@ pub(crate) fn selector() -> Option<&'static Selector> {
 /// Alto de la barra de abajo (mas alta en el modo selector: lleva el nombre y los botones).
 pub(super) fn alto_estado() -> f32 {
     if selector().is_some() { 64.0 } else { ESTADO }
+}
+
+/// Antes de cerrar el selector: pasa el frente a la ventana que lo pidio. Solo puede hacerlo quien
+/// tiene el frente; si se espera a que este proceso termine, Windows activa otra ventana cualquiera
+/// y ya no deja que la duenia se ponga delante.
+pub(super) fn devolver_foco() {
+    let Some(s) = selector().filter(|s| s.duenia != 0) else { return };
+    let (yo, h) = (HWND(SELECTOR_HWND.load(Ordering::Relaxed) as *mut _), HWND(s.duenia as *mut _));
+    unsafe {
+        if GetForegroundWindow() == yo && IsWindow(h).as_bool() {
+            // Estaba deshabilitada mientras se elegia: asi Windows no la activaria.
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(h, true);
+            let _ = SetForegroundWindow(h);
+        }
+    }
 }
 
 /// Termina el modo selector: deja la ruta elegida (o nada) y cierra la ventana.
@@ -461,7 +480,7 @@ pub fn elegir(h: HWND, guardar: bool, carpeta: Option<PathBuf>, sugerido: Option
     let salida = std::env::temp_dir().join(format!("vantel-selector-{}-{}.txt", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)));
     let _ = std::fs::remove_file(&salida);
     let mut cmd = std::process::Command::new(crate::asociaciones::exe_para("--explorador"));
-    cmd.arg("--explorador").arg(&carpeta).args(["--seleccionar", if guardar { "guardar" } else { "abrir" }]).arg("--salida").arg(&salida);
+    cmd.arg("--explorador").arg(&carpeta).args(["--seleccionar", if guardar { "guardar" } else { "abrir" }]).arg("--salida").arg(&salida).arg("--duenia").arg((h.0 as isize).to_string());
     if let Some(n) = sugerido {
         cmd.arg("--nombre").arg(n);
     }
@@ -494,7 +513,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
     let args: Vec<String> = std::env::args().collect();
     let arg = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
     if let (Some(modo), Some(salida)) = (arg("--seleccionar"), arg("--salida")) {
-        let _ = SELECTOR.set(Selector { guardar: modo == "guardar", salida: PathBuf::from(salida) });
+        let _ = SELECTOR.set(Selector { guardar: modo == "guardar", salida: PathBuf::from(salida), duenia: arg("--duenia").and_then(|d| d.parse().ok()).unwrap_or(0) });
     }
     let nombre_ini = arg("--nombre").unwrap_or_default();
     unsafe {
@@ -516,7 +535,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
     // Si piden un archivo, se abre su carpeta con el archivo marcado («Abrir ubicación»).
     let marcar: Vec<String> = ruta.as_ref().filter(|p| p.is_file()).and_then(|p| p.file_name()).map(|n| vec![n.to_string_lossy().to_string()]).unwrap_or_default();
     let ruta = ruta.map(|p| if p.is_file() { p.parent().map(|d| d.to_path_buf()).unwrap_or(p) } else { p });
-    let inicio = ruta.filter(|p| p.is_dir()).unwrap_or_else(|| if cfg.explorador.inicio_equipo { vistas::equipo() } else { datos::inicio() });
+    let inicio = ruta.filter(|p| p.is_dir() || dentro::es_carpeta(p)).unwrap_or_else(|| if cfg.explorador.inicio_equipo { vistas::equipo() } else { datos::inicio() });
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let wc = WNDCLASSEXW {
@@ -843,7 +862,7 @@ fn ir(ruta: PathBuf) {
             return id;
         }
         p.historia.truncate(p.pos + 1);
-        if !vistas::es_virtual(&ruta) {
+        if !vistas::es_virtual(&ruta) && !dentro::mirando(&ruta) {
             let r = ruta.clone();
             std::thread::spawn(move || biblioteca::registrar(&r));
         }
@@ -938,6 +957,7 @@ fn cerrar_pestana(i: usize) {
     if salir {
         if let Some(h) = con(|e| e.hwnd) {
             unsafe {
+                devolver_foco();
                 let _ = DestroyWindow(h);
             }
         }
@@ -1052,7 +1072,7 @@ fn abrir_seleccion(en_pestana: bool) {
     let (_, _, sel) = seleccion_actual();
     let lista: Vec<PathBuf> = if sel.len() > 1 { sel } else { item.map(|i| vec![i.ruta]).unwrap_or_default() };
     for (k, r) in lista.iter().enumerate() {
-        if r.is_dir() {
+        if r.is_dir() || (selector().is_none() && dentro::es_carpeta(r)) {
             if en_pestana || k > 0 {
                 nueva_pestana(r.clone(), false);
             } else {
@@ -1065,7 +1085,10 @@ fn abrir_seleccion(en_pestana: bool) {
 }
 
 fn borrar(permanente: bool) {
-    let (hwnd, _, sel) = seleccion_actual();
+    let (hwnd, dir, sel) = seleccion_actual();
+    if dentro::mirando(&dir) {
+        return avisar(ops::solo_mirar(), true);
+    }
     if sel.is_empty() {
         return;
     }
@@ -1089,8 +1112,14 @@ fn borrar(permanente: bool) {
     ops::lanzar(hwnd, if permanente { Tipo::Borrar } else { Tipo::Papelera }, sel, None);
 }
 
+/// La ventana del explorador (para avisar desde otras partes).
+fn ventana_principal() -> HWND {
+    con(|e| e.hwnd).unwrap_or_default()
+}
+
 fn copiar(cortar: bool) {
-    let (hwnd, _, sel) = seleccion_actual();
+    let (hwnd, dir, sel) = seleccion_actual();
+    let cortar = cortar && !dentro::mirando(&dir);
     if ops::portapapeles_poner(hwnd, &sel, cortar) {
         let n = sel.len();
         let marcados: std::collections::HashSet<PathBuf> = if cortar { sel.iter().cloned().collect() } else { Default::default() };
@@ -1121,6 +1150,9 @@ fn pegar() {
 }
 
 fn empezar_renombrar() {
+    if con(|e| dentro::mirando(e.pest_ref().ruta())).unwrap_or(false) {
+        return avisar(ops::solo_mirar(), true);
+    }
     // Con varios seleccionados, el panel de renombrado masivo.
     if con(|e| e.pest_ref().sel.len() > 1).unwrap_or(false) {
         renombrado::mostrar();
@@ -1215,13 +1247,74 @@ fn calcular_tamano(ruta: PathBuf) {
     pintar();
 }
 
+/// Menu dentro de un comprimido: mirar y sacar.
+fn menu_dentro(x: i32, y: i32, sobre_item: bool) {
+    let (hwnd, dir, sel) = seleccion_actual();
+    let Some((arch, _)) = dentro::partir(&dir) else { return };
+    let tr = crate::i18n::tr;
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return };
+        let item = |id: usize, t: &str| {
+            let _ = AppendMenuW(m, MF_STRING, id, &HSTRING::from(t));
+        };
+        let sep = || {
+            let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        };
+        if sobre_item {
+            item(1, tr("Abrir"));
+            item(2, tr("Copiar\tCtrl+C"));
+            item(3, &crate::i18n::fmt("Extraer solo esto junto a «{}»", &[&datos::nombre_de(&arch)]));
+            sep();
+            item(5, tr("Copiar ruta"));
+            sep();
+        }
+        item(4, tr("Extraer todo"));
+        submenu_seleccionar(m, sobre_item);
+        item(6, tr("Actualizar"));
+        let r = crate::menu::seguir(m, x, y, hwnd, &[]);
+        let _ = DestroyMenu(m);
+        match r {
+            1 => abrir_seleccion(false),
+            2 => copiar(false),
+            3 => ops::lanzar(hwnd, Tipo::Copiar, sel, arch.parent().map(|p| p.to_path_buf())),
+            4 => {
+                let ok = comprimir::extraer(hwnd, arch);
+                avisar(if ok { tr("Extrayendo…") } else { tr("Ya hay una compresión en curso.") }, !ok);
+            }
+            5 => {
+                ops::texto_poner(&sel.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\r\n"));
+                avisar(tr("Ruta copiada"), false);
+            }
+            6 => cargar_actual(true),
+            61 => seleccionar_todo(),
+            62 => herramientas::invertir(),
+            63 => herramientas::mismo_tipo(),
+            64 => herramientas::ninguno(),
+            _ => {}
+        }
+    }
+}
+
 /// Menu contextual de Windows con las acciones del explorador.
 fn sel_es_favorito() -> bool {
     let (_, _, sel) = seleccion_actual();
     sel.first().map(|p| biblioteca::es_favorito(p)).unwrap_or(false)
 }
 
+/// Submenu «Seleccionar», comun al menu de un archivo y al de la carpeta.
+unsafe fn submenu_seleccionar(m: HMENU, hay: bool) {
+    let tr = crate::i18n::tr;
+    let Ok(sub) = CreatePopupMenu() else { return };
+    for (id, t, activo) in [(61, tr("Todo\tCtrl+A"), true), (62, tr("Invertir"), true), (63, tr("Del mismo tipo"), hay), (64, tr("Nada"), hay)] {
+        let _ = AppendMenuW(sub, if activo { MF_STRING } else { MF_STRING | MF_GRAYED }, id, &HSTRING::from(t));
+    }
+    let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &HSTRING::from(tr("Seleccionar")));
+}
+
 fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
+    if con(|e| dentro::mirando(e.pest_ref().ruta())).unwrap_or(false) {
+        return menu_dentro(x, y, sobre_item);
+    }
     let Some((hwnd, varios, es_dir, hay_pegar, doble, comprimido)) = con(|e| {
         let p = e.pest_ref();
         let sel = p.seleccionados();
@@ -1260,11 +1353,8 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
                 herramientas::submenu_abrir_con(m, &ext);
             }
             sep();
-            item(3, tr("Cortar\tCtrl+X"), true);
-            item(4, tr("Copiar\tCtrl+C"), true);
-            item(5, tr("Pegar\tCtrl+V"), hay_pegar);
             item(6, tr("Duplicar\tCtrl+D"), true);
-            item(7, if varios { tr("Renombrar varios…\tF2") } else { tr("Cambiar nombre\tF2") }, true);
+            submenu_seleccionar(m, true);
             if doble {
                 item(17, tr("Copiar al otro panel\tShift+F5"), true);
                 item(18, tr("Mover al otro panel\tShift+F6"), true);
@@ -1293,8 +1383,17 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
             if comprimido {
                 item(20, tr("Extraer aquí"), true);
             }
-            item(19, tr("Comprimir en ZIP"), true);
-            item(48, tr("Comprimir…"), !en_virtual);
+            if con(|e| e.pest_ref().seleccionados().iter().any(|p| crate::convertir::se_puede(p))).unwrap_or(false) {
+                item(65, tr("Convertir…"), true);
+            }
+            if !varios && con(|e| e.pest_ref().seleccionados().first().is_some_and(|p| crate::convertir::imagen::es_imagen(p))).unwrap_or(false) {
+                item(66, tr("Copiar el texto de la imagen"), true);
+            }
+            if let Ok(sub) = CreatePopupMenu() {
+                let _ = AppendMenuW(sub, if en_virtual { MF_STRING | MF_GRAYED } else { MF_STRING }, 48, &HSTRING::from(tr("Elegir opciones…")));
+                let _ = AppendMenuW(sub, MF_STRING, 19, &HSTRING::from(tr("ZIP ahora")));
+                let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &HSTRING::from(tr("Comprimir")));
+            }
             sep();
             item(8, tr("Copiar ruta"), true);
             if es_dir && !varios {
@@ -1302,7 +1401,6 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
             }
             item(10, tr("Mostrar en el Explorador de Windows"), !varios);
             sep();
-            item(11, tr("Mover a la papelera\tSupr"), true);
             item(12, tr("Eliminar permanentemente\tShift+Supr"), true);
             sep();
             if !es_dir && !varios {
@@ -1332,18 +1430,21 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
                 }
                 sep();
             }
-            item(5, tr("Pegar\tCtrl+V"), hay_pegar);
-            item(14, tr("Nueva carpeta\tCtrl+Shift+N"), true);
+            submenu_seleccionar(m, false);
             sep();
             item(8, tr("Copiar ruta"), true);
             item(15, tr("Abrir en el Explorador de Windows"), true);
-            item(16, tr("Actualizar\tF5"), true);
             item(23, tr("Rearmar el índice de búsqueda"), !indice::armando());
-            item(25, tr("Abrir una terminal aquí"), !en_virtual);
             sep();
             item(13, tr("Propiedades"), true);
         }
-        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, hwnd, None);
+        let ic = |id, simbolo, nombre, activo| crate::menu::Icono { id, simbolo, nombre, activo };
+        let iconos = if sobre_item {
+            vec![ic(3, '\u{E8C6}', tr("Cortar"), true), ic(4, '\u{E8C8}', tr("Copiar"), true), ic(5, '\u{E77F}', tr("Pegar"), hay_pegar), ic(7, '\u{E8AC}', tr("Renombrar"), true), ic(60, '\u{E72D}', tr("Compartir"), true), ic(11, '\u{E74D}', tr("Papelera"), true)]
+        } else {
+            vec![ic(5, '\u{E77F}', tr("Pegar"), hay_pegar), ic(14, '\u{E8F4}', tr("Carpeta"), !en_virtual), ic(37, '\u{E8A5}', tr("Texto"), !en_virtual), ic(25, '\u{E756}', tr("Terminal"), !en_virtual), ic(16, '\u{E72C}', tr("Actualizar"), true)]
+        };
+        let r = BOOL(crate::menu::seguir(m, x, y, hwnd, &iconos) as i32);
         let _ = DestroyMenu(m);
         let (_, dir, sel) = seleccion_actual();
         match r.0 {
@@ -1440,6 +1541,28 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
                 if vistas::es_virtual(&dir) {
                     cargar_actual(true);
                 }
+            }
+            60 => herramientas::accion(5),
+            61 => seleccionar_todo(),
+            62 => herramientas::invertir(),
+            63 => herramientas::mismo_tipo(),
+            64 => herramientas::ninguno(),
+            66 => {
+                if let Some(p) = sel.first().cloned() {
+                    avisar(crate::i18n::tr("Leyendo el texto…"), false);
+                    // Con la ventana libre: una foto grande tarda un par de segundos.
+                    let h = hwnd.0 as isize;
+                    std::thread::spawn(move || {
+                        unsafe {
+                            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+                        }
+                        let r = crate::convertir::texto_de(&p);
+                        comprimir::avisar_texto(h, r);
+                    });
+                }
+            }
+            65 => {
+                ops::dialogo_convertir(&dir, &sel);
             }
             48 => {
                 ops::dialogo_comprimir(&dir, &sel);
@@ -1574,9 +1697,16 @@ fn celda(e: &Ex, lado: usize, k: usize) -> D2D_RECT_F {
     }
 }
 
+/// Al elegir varios aparece una barra con lo que se puede hacer con todos.
+fn hay_barra(e: &Ex, lado: usize) -> bool {
+    e.lado == lado && e.pest_ref().sel.len() > 1 && selector().is_none()
+}
+
 fn alto_contenido(e: &Ex, lado: usize) -> f32 {
     let n = e.panel(lado).vista.len();
-    if e.iconos_grandes() {
+    // Lugar para que la barra de acciones no tape la ultima fila.
+    let extra = if hay_barra(e, lado) { 64.0 * e.dpi } else { 0.0 };
+    extra + if e.iconos_grandes() {
         n.div_ceil(columnas(e, lado)) as f32 * celda_wh(e).1 + 12.0 * e.dpi
     } else {
         n as f32 * alto_fila(e)
@@ -1811,7 +1941,7 @@ fn aceptar_ruta() {
     })
     .unwrap_or_default();
     let p = PathBuf::from(expandir(&t));
-    if p.is_dir() {
+    if p.is_dir() || (selector().is_none() && dentro::es_carpeta(&p)) {
         ir(p);
     } else if p.is_file() {
         ops::abrir(&p);

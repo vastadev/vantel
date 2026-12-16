@@ -22,7 +22,14 @@ pub fn dibujar_incrustado(app: &App, dc: &ID2D1DeviceContext, id: &str, w: f32, 
     z
 }
 
+/// Alto y margen lateral reales del contenido de un panel la ultima vez que se dibujo dentro del
+/// notch (unidades logicas): el notch deja abajo el mismo margen que a los lados.
+pub fn medido(id: &str) -> Option<(f32, f32)> {
+    MEDIDOS.with(|m| m.borrow().get(id).copied())
+}
+
 thread_local! {
+    static MEDIDOS: std::cell::RefCell<std::collections::HashMap<String, (f32, f32)>> = std::cell::RefCell::new(std::collections::HashMap::new());
     /// Puntos suspensivos de cada formato de texto (para no crearlos en cada cuadro).
     static SIGNOS: std::cell::RefCell<std::collections::HashMap<usize, IDWriteInlineObject>> = std::cell::RefCell::new(std::collections::HashMap::new());
 }
@@ -106,12 +113,24 @@ struct Lienzo<'a> {
     w: f32,
     /// Altura de la ultima fila de datos (para separar las filas seguidas con una linea fina).
     fila: std::cell::Cell<f32>,
+    /// Lo mas abajo y lo mas a la izquierda que se ha dibujado.
+    extremos: std::cell::Cell<(f32, f32)>,
 }
 
 impl Lienzo<'_> {
+    /// Anota hasta donde llega lo dibujado.
+    fn anotar(&self, x: f32, abajo: f32) {
+        let (b, i) = self.extremos.get();
+        self.extremos.set((b.max(abajo), i.min(x)));
+    }
+
     fn texto(&self, s: &str, x: f32, y: f32, w: f32, h: f32, tam: f32, negrita: bool, color: D2D1_COLOR_F, alin: DWRITE_TEXT_ALIGNMENT) {
         let tam = escala(tam);
         let color = tono(color);
+        if !s.is_empty() {
+            // Una linea va centrada en su caja; un parrafo puede ocuparla entera.
+            self.anotar(x, if h > 34.0 { y + h } else { y + h / 2.0 + tam * 0.65 });
+        }
         if let Ok(f) = text_format(&self.app.gpu.dwrite, fuente_panel(tam), tam * self.d, negrita) {
             unsafe {
                 // Si no cabe, se corta con puntos suspensivos en vez de cortar la letra a la mitad.
@@ -264,6 +283,7 @@ impl Lienzo<'_> {
 
     /// Borde fino de 1 px alrededor de un rectangulo redondeado.
     fn borde(&self, x: f32, y: f32, w: f32, h: f32, r: f32, color: D2D1_COLOR_F) {
+        self.anotar(x, y + h);
         unsafe {
             if let Ok(b) = crate::render::pincel(self.dc, &color) {
                 let d = self.d;
@@ -307,26 +327,32 @@ impl Lienzo<'_> {
         }
         use crate::tema::{acento_a, Superficie};
         let tm = crate::tema::t();
+        // Radio como el de los paneles (antes 12: las tarjetas se veian mas cuadradas que el panel).
+        let R = (15.0 * tm.radio.min(1.4)).max(6.0);
         match tm.superficie {
             Superficie::Contorno => {
-                self.caja(x, y, w, h, 12.0, blanco(0.02));
-                self.borde(x, y, w, h, 12.0, acento_a(0.24));
+                self.caja(x, y, w, h, R, blanco(0.02));
+                self.borde(x, y, w, h, R, acento_a(0.24));
             }
-            Superficie::Tonal => self.caja(x, y, w, h, 12.0, acento_a(0.07)),
+            Superficie::Tonal => self.caja(x, y, w, h, R, acento_a(0.07)),
             Superficie::Plana => {
                 if tm.claro {
-                    self.caja(x, y, w, h, 12.0, rgba(1.0, 1.0, 1.0, 0.92));
-                    self.borde(x, y, w, h, 12.0, blanco(0.09));
+                    self.caja(x, y, w, h, R, rgba(1.0, 1.0, 1.0, 0.92));
+                    self.borde(x, y, w, h, R, blanco(0.09));
                 } else {
-                    self.caja(x, y, w, h, 12.0, blanco(0.055));
+                    self.caja(x, y, w, h, R, blanco(0.07));
+                    self.borde(x, y, w, h, R, blanco(0.07));
                 }
             }
             Superficie::Vidrio => {
-                self.caja_v(x, y, w, h, 12.0, rgba(1.0, 1.0, 1.0, 0.1), rgba(1.0, 1.0, 1.0, 0.04));
-                self.borde(x, y, w, h, 12.0, rgba(1.0, 1.0, 1.0, 0.16));
+                self.caja_v(x, y, w, h, R, rgba(1.0, 1.0, 1.0, 0.1), rgba(1.0, 1.0, 1.0, 0.04));
+                self.borde(x, y, w, h, R, rgba(1.0, 1.0, 1.0, 0.16));
             }
-            Superficie::Bruta => self.bloque(x, y, w, h, 12.0, rgba(1.0, 1.0, 1.0, 1.0), 4.0),
-            Superficie::Suave => self.caja(x, y, w, h, 12.0, blanco(0.05)),
+            Superficie::Bruta => self.bloque(x, y, w, h, R, rgba(1.0, 1.0, 1.0, 1.0), 4.0),
+            Superficie::Suave => {
+                self.caja(x, y, w, h, R, blanco(0.05));
+                self.borde(x, y, w, h, R, blanco(0.06));
+            }
             // Clasico ya salio arriba con su bisel hundido.
             Superficie::Bisel => {}
         }
@@ -415,6 +441,7 @@ impl Lienzo<'_> {
 
     /// Rectangulo redondeado con degradado vertical (c0 arriba, c1 abajo).
     fn caja_v(&self, x: f32, y: f32, w: f32, h: f32, r: f32, c0: D2D1_COLOR_F, c1: D2D1_COLOR_F) {
+        self.anotar(x, y + h);
         let d = self.d;
         if let Some(b) = self.degradado((0.0, y * d), (0.0, (y + h) * d), c0, c1) {
             unsafe {
@@ -941,6 +968,7 @@ impl Lienzo<'_> {
     }
 
     fn caja(&self, x: f32, y: f32, w: f32, h: f32, r: f32, color: D2D1_COLOR_F) {
+        self.anotar(x, y + h);
         unsafe {
             if let Ok(b) = crate::render::pincel(self.dc, &color) {
                 let r = r * crate::tema::t().radio.min(1.6);
@@ -1018,7 +1046,7 @@ impl Lienzo<'_> {
                     verde()
                 }
                 Superficie::Vidrio => {
-                    self.caja_v(tx, ty, ts, ts, 9.0, rgba(1.0, 1.0, 1.0, 0.2), rgba(1.0, 1.0, 1.0, 0.08));
+                    self.caja(tx, ty, ts, ts, 9.0, rgba(1.0, 1.0, 1.0, 0.14));
                     self.borde(tx, ty, ts, ts, 9.0, rgba(1.0, 1.0, 1.0, 0.24));
                     blanco(1.0)
                 }
@@ -1032,7 +1060,8 @@ impl Lienzo<'_> {
                     verde()
                 }
                 Superficie::Suave => {
-                    self.caja_v(tx, ty, ts, ts, 9.0, tm.acento2, tm.acento);
+                    // Solido, sin degradado.
+                    self.caja(tx, ty, ts, ts, 9.0, tm.acento);
                     sobre_acento()
                 }
             };
@@ -1118,7 +1147,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
     let oreja = if pegado { OREJA * d } else { 0.0 };
     let w = w_total - 2.0 * oreja;
     let mut zonas = Vec::new();
-    let l = Lienzo { app, dc, d, w: w / d, fila: std::cell::Cell::new(-100.0) };
+    let l = Lienzo { app, dc, d, w: w / d, fila: std::cell::Cell::new(-100.0), extremos: std::cell::Cell::new((0.0, M)) };
     let sd = &app.sis.d;
     let consumo = app.cfg.iconos.modo_color == "consumo";
     let acento = |v: f32| if consumo { por_consumo(v) } else { verde() };
@@ -1162,6 +1191,9 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
         } else if entrada < 0.999 {
             // Todas crecen un poco desde el borde de la barra (arriba al centro), que es de donde sale el panel.
             let escala = |e: f32, baja: f32| windows::Foundation::Numerics::Matrix3x2 { M11: e, M12: 0.0, M21: 0.0, M22: e, M31: (1.0 - e) * w / 2.0, M32: -baja };
+            // Con vidrio el desenfoque de Windows ocupa la ventana entera: si el panel se achica
+            // mientras entra, se ve una segunda caja borrosa alrededor. Ahi solo hay fundido.
+            let apertura = if crate::tema::vidrio_paneles(tm.id) { "fundido" } else { apertura };
             let m = match apertura {
                 // Crece desde el borde de la barra, como un menu de macOS.
                 "escalar" => escala(0.86 + 0.14 * entrada, 0.0),
@@ -2564,6 +2596,10 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
         }
         _ => {}
     }
+    if incrustado {
+        let (abajo, izq) = l.extremos.get();
+        MEDIDOS.with(|m| m.borrow_mut().insert(id.to_string(), (abajo, izq.clamp(8.0, M))));
+    }
     // Desplegable fijado: un punto de acento arriba a la derecha.
     if FIJADO.load(std::sync::atomic::Ordering::Relaxed) {
         l.circulo(w / d - 9.0, 9.0, 3.0, verde());
@@ -2621,13 +2657,16 @@ pub fn es_pegado(app: &App, id: &str) -> bool {
     app.cfg.animacion.apertura == "fluido"
         && !matches!(id, "menu" | "flecha" | "aviso")
         && crate::tema::por_id(&app.cfg.barra.estilo).modulo == crate::tema::Modulo::Barra
+        // Con vidrio, Windows desenfoca la ventana entera sin respetar la forma pegada y quedaba
+        // una segunda caja borrosa alrededor del panel: ahi el panel va suelto y redondeado.
+        && !crate::tema::por_id(&app.cfg.barra.estilo).desenfoque
 }
 
 /// Color de la barra, el mismo con que se pinta, para que panel y barra no tengan costura.
 pub fn color_barra(app: &App) -> D2D1_COLOR_F {
     let tm = crate::tema::por_id(&app.cfg.barra.estilo);
     let b = &app.cfg.barra;
-    let (r, g, bl, op) = if tm.id.starts_with("vantel") {
+    let (r, g, bl, op) = if crate::tema::colores_propios(tm.id) {
         let (r, g, bl) = crate::config::color(&b.color);
         (r, g, bl, b.opacidad.clamp(0.0, 1.0))
     } else {

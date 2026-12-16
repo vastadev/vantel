@@ -1,0 +1,552 @@
+//! Lo que suena: la cola, el orden y el paso de una cancion a la otra. Corre en su propio hilo, asi
+//! la musica sigue igual con la ventana minimizada u ocupada.
+//!
+//! La cancion siguiente se prepara antes de que termine la actual: no hay silencio entre ambas, y si
+//! se quiere, una se mezcla con la otra.
+
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use super::biblioteca::{Cancion, Origen};
+use crate::medios::{Aviso, Reproductor, Sistema};
+
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub enum Repetir {
+    #[default]
+    No,
+    Todo,
+    Una,
+}
+
+pub enum Pedido {
+    Tocar(Vec<Cancion>, usize),
+    /// Deja la cola lista, sin sonar, en esa posicion.
+    Cargar(Vec<Cancion>, usize, f64),
+    Agregar(Vec<Cancion>),
+    Despues(Vec<Cancion>),
+    Ir(usize),
+    Alternar,
+    Seguir,
+    Pausar,
+    Siguiente,
+    Anterior,
+    Buscar(f64),
+    Volumen(f32),
+    Aleatorio(bool),
+    Repetir(Repetir),
+    Mezcla(f32),
+    Quitar(usize),
+    /// Cambia una cancion de lugar en la cola: de donde estaba a donde queda.
+    Mover(usize, usize),
+    Vaciar,
+    Sistema(Sistema),
+    Portada(String, Vec<u8>),
+    Motor(u64, Aviso),
+}
+
+/// Foto de lo que pasa, para dibujar.
+#[derive(Clone, Default)]
+pub struct Estado {
+    pub cola: Arc<Vec<Cancion>>,
+    pub idx: Option<usize>,
+    pub suena: bool,
+    pub pos: f64,
+    pub dura: f64,
+    pub error: Option<String>,
+    /// Cambia cada vez que cambia la cancion.
+    pub vez: u64,
+}
+
+impl Estado {
+    pub fn actual(&self) -> Option<&Cancion> {
+        self.cola.get(self.idx?)
+    }
+}
+
+#[derive(Clone)]
+pub struct Motor {
+    tx: Sender<Pedido>,
+    e: Arc<Mutex<Estado>>,
+}
+
+impl Motor {
+    pub fn nuevo(avisar: impl Fn() + Send + 'static) -> Motor {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let e: Arc<Mutex<Estado>> = Default::default();
+        let (tx2, e2) = (tx.clone(), e.clone());
+        std::thread::spawn(move || {
+            unsafe {
+                let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+            }
+            Hilo { tx: tx2, e: e2, cola: Arc::default(), orden: Vec::new(), lugar: 0, hay: false, actual: None, proximo: None, saliente: None, vol: 0.8, aleatorio: false, repetir: Repetir::No, mezcla: 0.0, vez: 0, fallos: 0, error: None, sistema: None, portada: None, pendiente: None, azar: std::process::id() as u64 ^ 0x9E37_79B9_7F4A_7C15 }.correr(rx, avisar);
+        });
+        Motor { tx, e }
+    }
+    /// Un motor que no suena: solo junta lo que le piden.
+    pub fn espia() -> (Motor, Receiver<Pedido>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        (Motor { tx, e: Default::default() }, rx)
+    }
+    pub fn mandar(&self, p: Pedido) {
+        let _ = self.tx.send(p);
+    }
+    pub fn estado(&self) -> Estado {
+        self.e.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+struct Hilo {
+    tx: Sender<Pedido>,
+    e: Arc<Mutex<Estado>>,
+    cola: Arc<Vec<Cancion>>,
+    /// En que orden suena la cola (al azar o seguido) y en que lugar de ese orden va.
+    orden: Vec<usize>,
+    lugar: usize,
+    hay: bool,
+    actual: Option<(u64, Reproductor)>,
+    /// La siguiente, ya abierta: (lugar, numero, reproductor).
+    proximo: Option<(usize, u64, Reproductor)>,
+    saliente: Option<(Reproductor, Instant)>,
+    vol: f32,
+    aleatorio: bool,
+    repetir: Repetir,
+    mezcla: f32,
+    vez: u64,
+    fallos: u32,
+    error: Option<String>,
+    sistema: Option<Sistema>,
+    portada: Option<(String, Vec<u8>)>,
+    /// Donde tiene que partir la cancion que se esta abriendo.
+    pendiente: Option<(u64, f64)>,
+    azar: u64,
+}
+
+/// Baraja `0..n` dejando `primero` adelante.
+fn barajar(n: usize, primero: usize, semilla: &mut u64) -> Vec<usize> {
+    let mut v: Vec<usize> = (0..n).filter(|i| *i != primero).collect();
+    for i in (1..v.len()).rev() {
+        *semilla ^= *semilla << 13;
+        *semilla ^= *semilla >> 7;
+        *semilla ^= *semilla << 17;
+        v.swap(i, (*semilla % (i as u64 + 1)) as usize);
+    }
+    if primero < n {
+        v.insert(0, primero);
+    }
+    v
+}
+
+impl Hilo {
+    fn correr(mut self, rx: Receiver<Pedido>, avisar: impl Fn()) {
+        loop {
+            // Mientras se mezclan dos canciones se ajusta el volumen mas seguido.
+            let espera = if self.saliente.is_some() { 30 } else if self.suena() { 120 } else { 1000 };
+            let cambio = match rx.recv_timeout(Duration::from_millis(espera)) {
+                Ok(p) => {
+                    self.atender(p);
+                    while let Ok(p) = rx.try_recv() {
+                        self.atender(p);
+                    }
+                    true
+                }
+                Err(RecvTimeoutError::Timeout) => false,
+                Err(_) => return,
+            };
+            self.paso();
+            self.publicar();
+            if cambio {
+                avisar();
+            }
+        }
+    }
+
+    fn suena(&self) -> bool {
+        self.actual.as_ref().is_some_and(|a| !a.1.pausado())
+    }
+    fn indice(&self) -> Option<usize> {
+        self.hay.then(|| self.orden.get(self.lugar).copied()).flatten()
+    }
+    fn ordenar(&mut self, desde: usize) {
+        if self.aleatorio {
+            self.orden = barajar(self.cola.len(), desde, &mut self.azar);
+            self.lugar = 0;
+        } else {
+            self.orden = (0..self.cola.len()).collect();
+            self.lugar = desde;
+        }
+        self.proximo = None;
+    }
+
+    fn abrir(&mut self, lugar: usize) -> Option<(u64, Reproductor)> {
+        let c = self.cola.get(*self.orden.get(lugar)?)?;
+        self.vez += 1;
+        let (tx, n) = (self.tx.clone(), self.vez);
+        let r = Reproductor::nuevo(None, move |a| {
+            let _ = tx.send(Pedido::Motor(n, a));
+        })
+        .ok()?;
+        r.volumen(self.vol);
+        r.preparar(&c.ruta).ok()?;
+        Some((n, r))
+    }
+
+    /// Pasa a la cancion del lugar `l`, con mezcla si corresponde.
+    fn pasar(&mut self, l: usize, mezclar: bool, sonar: bool) {
+        let nuevo = match self.proximo.take() {
+            Some((x, n, r)) if x == l => Some((n, r)),
+            _ => self.abrir(l),
+        };
+        if let Some((_, viejo)) = self.actual.take() {
+            if mezclar && self.mezcla > 0.0 {
+                self.saliente = Some((viejo, Instant::now()));
+            }
+        }
+        self.lugar = l;
+        self.hay = true;
+        self.error = None;
+        match nuevo {
+            Some((n, r)) => {
+                if sonar {
+                    r.seguir();
+                }
+                self.actual = Some((n, r));
+            }
+            None => self.fallar(crate::i18n::tr("No se pudo abrir.").into()),
+        }
+        self.anunciar();
+    }
+
+    fn fallar(&mut self, e: String) {
+        self.error = Some(e);
+        self.fallos += 1;
+        // Se salta lo que no abre, pero no se recorre toda la cola en silencio.
+        if self.fallos < 4 && self.indice().and_then(|i| self.cola.get(i)).is_some_and(|c| c.origen == Origen::Archivo) {
+            if let Some(l) = self.que_sigue(true) {
+                let e = self.error.take();
+                self.pasar(l, false, true);
+                self.error = self.error.take().or(e);
+            }
+        }
+    }
+
+    fn que_sigue(&self, a_mano: bool) -> Option<usize> {
+        if self.repetir == Repetir::Una && !a_mano {
+            return Some(self.lugar);
+        }
+        if self.lugar + 1 < self.orden.len() {
+            Some(self.lugar + 1)
+        } else if self.repetir != Repetir::No && !self.orden.is_empty() {
+            Some(0)
+        } else {
+            None
+        }
+    }
+
+    fn atender(&mut self, p: Pedido) {
+        match p {
+            Pedido::Tocar(c, i) => {
+                self.cola = Arc::new(c);
+                self.fallos = 0;
+                self.ordenar(i);
+                if !self.cola.is_empty() {
+                    self.pasar(self.lugar, false, true);
+                }
+            }
+            Pedido::Cargar(c, i, pos) => {
+                if c.get(i).is_none() {
+                    return;
+                }
+                self.cola = Arc::new(c);
+                self.ordenar(i);
+                self.pasar(self.lugar, false, false);
+                self.pendiente = self.actual.as_ref().map(|a| (a.0, pos));
+            }
+            Pedido::Agregar(mut c) => {
+                if !self.hay {
+                    return self.atender(Pedido::Tocar(c, 0));
+                }
+                let n = self.cola.len();
+                self.orden.extend(n..n + c.len());
+                Arc::make_mut(&mut self.cola).append(&mut c);
+                self.proximo = None;
+            }
+            Pedido::Despues(c) => {
+                if !self.hay {
+                    return self.atender(Pedido::Tocar(c, 0));
+                }
+                let (i, k) = (self.indice().unwrap_or(0) + 1, c.len());
+                self.orden.iter_mut().filter(|x| **x >= i).for_each(|x| *x += k);
+                let l = self.lugar + 1;
+                self.orden.splice(l..l, i..i + k);
+                Arc::make_mut(&mut self.cola).splice(i..i, c);
+                self.proximo = None;
+            }
+            Pedido::Ir(i) => {
+                if let Some(l) = self.orden.iter().position(|x| *x == i) {
+                    self.fallos = 0;
+                    self.pasar(l, false, true);
+                }
+            }
+            Pedido::Alternar => {
+                let p = if self.suena() { Pedido::Pausar } else { Pedido::Seguir };
+                self.atender(p);
+            }
+            Pedido::Seguir => {
+                self.fallos = 0;
+                match &self.actual {
+                    Some((_, r)) if self.error.is_none() => {
+                        if r.dura() > 0.0 && r.pos() >= r.dura() - 0.1 {
+                            r.ir(0.0);
+                        }
+                        r.seguir();
+                    }
+                    _ if self.hay => self.pasar(self.lugar, false, true),
+                    _ => {}
+                }
+                self.avisar_estado();
+            }
+            Pedido::Pausar => {
+                if let Some((_, r)) = &self.actual {
+                    r.pausar();
+                }
+                self.saliente = None;
+                self.avisar_estado();
+            }
+            Pedido::Siguiente => {
+                self.fallos = 0;
+                if let Some(l) = self.que_sigue(true) {
+                    self.pasar(l, false, true);
+                }
+            }
+            Pedido::Anterior => {
+                self.fallos = 0;
+                let pos = self.actual.as_ref().map(|a| a.1.pos()).unwrap_or(0.0);
+                if pos > 4.0 || self.lugar == 0 {
+                    if let Some((_, r)) = &self.actual {
+                        r.ir(0.0);
+                    }
+                } else {
+                    self.pasar(self.lugar - 1, false, true);
+                }
+            }
+            Pedido::Buscar(s) => {
+                if let Some((_, r)) = &self.actual {
+                    r.ir(s);
+                }
+                self.saliente = None;
+                self.avisar_estado();
+            }
+            Pedido::Volumen(v) => {
+                self.vol = v;
+                if let Some((_, r)) = &self.actual {
+                    r.volumen(v);
+                }
+            }
+            Pedido::Aleatorio(si) => {
+                self.aleatorio = si;
+                if let Some(i) = self.indice() {
+                    self.ordenar(i);
+                }
+            }
+            Pedido::Repetir(r) => {
+                self.repetir = r;
+                self.proximo = None;
+            }
+            Pedido::Mezcla(s) => self.mezcla = s.clamp(0.0, 12.0),
+            Pedido::Quitar(i) => {
+                if i >= self.cola.len() || self.indice() == Some(i) {
+                    return;
+                }
+                Arc::make_mut(&mut self.cola).remove(i);
+                let l = self.orden.iter().position(|x| *x == i).unwrap_or(0);
+                self.orden.remove(l);
+                self.orden.iter_mut().filter(|x| **x > i).for_each(|x| *x -= 1);
+                if l < self.lugar {
+                    self.lugar -= 1;
+                }
+                self.proximo = None;
+            }
+            Pedido::Mover(de, a) => {
+                let n = self.cola.len();
+                if de >= n || a >= n || de == a {
+                    return;
+                }
+                super::biblioteca::mover(Arc::make_mut(&mut self.cola), de, a);
+                let va = |x: usize| match x {
+                    x if x == de => a,
+                    x if de < a && x > de && x <= a => x - 1,
+                    x if a < de && x >= a && x < de => x + 1,
+                    x => x,
+                };
+                if self.aleatorio {
+                    self.orden.iter_mut().for_each(|x| *x = va(*x));
+                } else {
+                    self.lugar = va(self.lugar);
+                }
+                self.proximo = None;
+            }
+            Pedido::Vaciar => {
+                // Queda solo lo que esta sonando.
+                let c = self.indice().and_then(|i| self.cola.get(i).cloned());
+                self.cola = Arc::new(c.into_iter().collect());
+                self.hay = !self.cola.is_empty();
+                self.ordenar(0);
+            }
+            Pedido::Sistema(s) => {
+                self.sistema = Some(s);
+                self.anunciar();
+            }
+            Pedido::Portada(clave, b) => {
+                self.portada = Some((clave, b));
+                self.anunciar();
+            }
+            Pedido::Motor(n, a) => {
+                if self.actual.as_ref().map(|x| x.0) != Some(n) {
+                    // La que se estaba preparando no abrio: se suelta y se vera al llegar.
+                    if a == Aviso::Error && self.proximo.as_ref().map(|x| x.1) == Some(n) {
+                        self.proximo = None;
+                    }
+                    return;
+                }
+                match a {
+                    Aviso::Termino => match self.que_sigue(false) {
+                        Some(l) => self.pasar(l, false, true),
+                        None => self.avisar_estado(),
+                    },
+                    Aviso::Error => {
+                        let e = self.actual.as_ref().and_then(|x| x.1.error()).unwrap_or_default();
+                        self.fallar(e);
+                    }
+                    Aviso::Listo => {
+                        self.fallos = 0;
+                        if let (Some((x, pos)), Some((_, r))) = (self.pendiente.take(), &self.actual) {
+                            if x == n && pos > 1.0 {
+                                r.ir(pos);
+                            }
+                        }
+                        self.avisar_estado();
+                    }
+                    Aviso::Cambio => self.avisar_estado(),
+                }
+            }
+        }
+    }
+
+    /// Prepara la siguiente y hace la mezcla.
+    fn paso(&mut self) {
+        let Some((pos, dura)) = self.actual.as_ref().map(|a| (a.1.pos(), a.1.dura())) else { return };
+        if self.suena() && dura > 1.0 {
+            let falta = dura - pos;
+            let sigue = self.que_sigue(false);
+            if let Some(l) = sigue.filter(|_| falta < 12.0 + self.mezcla as f64 && self.proximo.is_none()) {
+                if let Some((n, r)) = self.abrir(l) {
+                    self.proximo = Some((l, n, r));
+                }
+            }
+            // Con mezcla entra antes; las canciones muy cortas no se mezclan.
+            if let Some(l) = sigue.filter(|_| self.mezcla > 0.0 && falta < self.mezcla as f64 && dura > self.mezcla as f64 * 4.0) {
+                self.pasar(l, true, true);
+            }
+        }
+        if let Some((r, t)) = &self.saliente {
+            let f = t.elapsed().as_secs_f32() / self.mezcla.max(0.1);
+            if f >= 1.0 {
+                self.saliente = None;
+                if let Some((_, a)) = &self.actual {
+                    a.volumen(self.vol);
+                }
+            } else {
+                // Suma de potencias pareja: no se nota un bajon en la mitad.
+                r.volumen(self.vol * (1.0 - f).sqrt().sqrt());
+                if let Some((_, a)) = &self.actual {
+                    a.volumen(self.vol * f.sqrt().sqrt());
+                }
+            }
+        }
+    }
+
+    fn publicar(&self) {
+        let (pos, dura) = self.actual.as_ref().map(|a| (a.1.pos(), a.1.dura())).unwrap_or((0.0, 0.0));
+        let idx = self.indice();
+        let dura = if dura > 0.0 { dura } else { idx.and_then(|i| self.cola.get(i)).map(|c| c.dura).unwrap_or(0.0) };
+        let e = Estado { cola: self.cola.clone(), idx, suena: self.suena(), pos, dura, error: self.error.clone(), vez: self.actual.as_ref().map(|a| a.0).unwrap_or(0) };
+        *self.e.lock().unwrap_or_else(|e| e.into_inner()) = e;
+    }
+
+    fn anunciar(&self) {
+        if let (Some(s), Some(c)) = (&self.sistema, self.indice().and_then(|i| self.cola.get(i))) {
+            let p = self.portada.as_ref().filter(|p| p.0 == c.clave_portada()).map(|p| p.1.as_slice());
+            s.que_suena(false, &c.titulo, &c.artista, &c.album, p);
+        }
+        self.avisar_estado();
+    }
+    fn avisar_estado(&self) {
+        if let (Some(s), Some((_, r))) = (&self.sistema, &self.actual) {
+            s.estado(!r.pausado());
+            s.tiempo(r.pos(), r.dura());
+        }
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    fn esperar(m: &Motor, que: &str, f: impl Fn(&Estado) -> bool) -> Estado {
+        for _ in 0..200 {
+            let e = m.estado();
+            if f(&e) {
+                return e;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let e = m.estado();
+        panic!("{que}: idx {:?} pos {} de {} suena {} error {:?}", e.idx, e.pos, e.dura, e.suena, e.error);
+    }
+
+    #[test]
+    fn pasa_de_una_a_otra() {
+        let Some(r) = crate::medios::muestra("mp3") else { return eprintln!("saltada: no hay mp3") };
+        let c = |t: &str, r: &str| Cancion { ruta: r.into(), titulo: t.into(), ..Default::default() };
+        let m = Motor::nuevo(|| {});
+        m.mandar(Pedido::Volumen(0.0));
+        m.mandar(Pedido::Tocar(vec![c("a", &r), c("rota", "C:\\no-existe.mp3"), c("b", &r)], 0));
+        let e = esperar(&m, "empieza", |e| e.suena && e.pos > 0.1 && e.dura > 0.5);
+        assert_eq!(e.idx, Some(0));
+        m.mandar(Pedido::Buscar(e.dura - 0.4));
+        // Termina sola, se salta la que no existe y sigue con la ultima.
+        esperar(&m, "sigue", |e| e.idx == Some(2) && e.suena);
+        m.mandar(Pedido::Despues(vec![c("c", &r)]));
+        esperar(&m, "se agrega", |e| e.cola.len() == 4 && e.cola[3].titulo == "c");
+        m.mandar(Pedido::Siguiente);
+        esperar(&m, "siguiente", |e| e.idx == Some(3));
+        m.mandar(Pedido::Quitar(1));
+        esperar(&m, "quitar", |e| e.idx == Some(2) && e.cola.len() == 3);
+        // Mover las de alrededor no cambia la que suena.
+        let antes = m.estado();
+        let (i, t) = (antes.idx.unwrap(), antes.actual().unwrap().titulo.clone());
+        m.mandar(Pedido::Mover(i, 0));
+        esperar(&m, "se mueve la que suena", |e| e.idx == Some(0) && e.actual().is_some_and(|c| c.titulo == t));
+        m.mandar(Pedido::Mover(0, i));
+        esperar(&m, "vuelve", |e| e.idx == Some(i) && e.actual().is_some_and(|c| c.titulo == t));
+        m.mandar(Pedido::Pausar);
+        esperar(&m, "pausa", |e| !e.suena);
+        // Con «repetir todo», despues de la ultima vuelve la primera.
+        m.mandar(Pedido::Repetir(Repetir::Todo));
+        m.mandar(Pedido::Siguiente);
+        esperar(&m, "vuelta", |e| e.idx == Some(0) && e.suena);
+    }
+
+    #[test]
+    fn baraja_completa() {
+        let mut s = 42;
+        let mut v = barajar(50, 7, &mut s);
+        assert_eq!(v[0], 7);
+        assert_ne!(v, (0..50).collect::<Vec<_>>());
+        v.sort();
+        assert_eq!(v, (0..50).collect::<Vec<_>>());
+    }
+}

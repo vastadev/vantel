@@ -15,6 +15,9 @@ fn main() {
 5 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-tareas.ico"
 6 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-desinstalador.ico"
 7 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-actualizador.ico"
+8 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-descargas.ico"
+9 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-video.ico"
+10 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-musica.ico"
 1 VERSIONINFO
 FILEVERSION {a},{b},{c},0
 PRODUCTVERSION {a},{b},{c},0

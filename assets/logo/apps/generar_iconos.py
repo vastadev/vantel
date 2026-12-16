@@ -179,7 +179,32 @@ def actualizador():
     L.guardar("actualizador")
 
 
+def descargas():
+    L = Lienzo((92, 148, 255, 255))
+    L.trazo([(512, 250), (512, 590)], w=60)
+    L.trazo([(380, 462), (512, 594), (644, 462)], w=60)
+    L.trazo(redondear([(270, 620), (270, 774), (754, 774), (754, 620)], 56, cerrado=False), w=60)
+    L.guardar("descargas")
+
+
+def video():
+    L = Lienzo((255, 99, 99, 255))
+    L.rrect((232, 292, 792, 732), 92, w=60)
+    L.relleno(redondear([(448, 408), (448, 616), (626, 512)], 26))
+    L.guardar("video")
+
+
+def musica():
+    L = Lienzo((190, 235, 92, 255))
+    L.trazo([(424, 704), (424, 318)], w=60)
+    L.trazo([(424, 318), (728, 258)], w=60)
+    L.trazo([(728, 258), (728, 640)], w=60)
+    L.circulo(346, 704, 78, w=60)
+    L.circulo(650, 640, 78, w=60)
+    L.guardar("musica")
+
+
 if __name__ == "__main__":
-    for f in (explorador, notas, pdf, tareas, desinstalador, ajustes, actualizador):
+    for f in (explorador, notas, pdf, tareas, desinstalador, ajustes, actualizador, descargas, video, musica):
         f()
     print("listo")

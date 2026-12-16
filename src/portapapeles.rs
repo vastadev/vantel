@@ -342,7 +342,7 @@ pub fn escuchar(hwnd: HWND) {
     }
 }
 
-fn abrir() -> bool {
+pub(crate) fn abrir() -> bool {
     for _ in 0..5 {
         if unsafe { OpenClipboard(HWND::default()) }.is_ok() {
             return true;
@@ -487,7 +487,7 @@ pub(crate) fn wic() -> Option<IWICImagingFactory> {
     unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok() }
 }
 
-unsafe fn guardar_png(bmp: HBITMAP, ruta: &str) -> Option<()> {
+pub(crate) unsafe fn guardar_png(bmp: HBITMAP, ruta: &str) -> Option<()> {
     let f = wic()?;
     let b = f.CreateBitmapFromHBITMAP(bmp, HPALETTE::default(), WICBitmapIgnoreAlpha).ok()?;
     let s = f.CreateStream().ok()?;

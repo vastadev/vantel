@@ -181,6 +181,21 @@ impl Campo {
         }
     }
 
+    /// Selecciona la palabra que hay en la posicion `i` (doble clic).
+    pub fn elegir_palabra(&mut self, i: usize) {
+        let v: Vec<char> = self.texto.chars().collect();
+        let es = |k: usize| v.get(k).is_some_and(|c| c.is_alphanumeric());
+        let (mut a, mut b) = (i.min(v.len()), i.min(v.len()));
+        while a > 0 && es(a - 1) {
+            a -= 1;
+        }
+        while es(b) {
+            b += 1;
+        }
+        self.ancla = Some(a);
+        self.cursor = b;
+    }
+
     /// Texto antes del cursor (para medir donde dibujarlo).
     pub fn antes_cursor(&self) -> String {
         self.texto.chars().take(self.cursor).collect()
@@ -194,6 +209,15 @@ impl Campo {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn doble_clic_elige_la_palabra() {
+        let mut c = Campo::con("uno, año tres");
+        c.elegir_palabra(6);
+        assert_eq!(c.seleccion(), Some((5, 8)));
+        c.caracter('x' as u32);
+        assert_eq!(c.texto, "uno, x tres");
+    }
 
     #[test]
     fn escribir_y_borrar() {

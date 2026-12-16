@@ -347,7 +347,7 @@ fn dibujar(app: &mut crate::App, l: &mut Lanzador) {
     let d = l.dpi;
     let px = |v: f32| v * d;
     let tm = crate::tema::por_id(&app.cfg.barra.estilo);
-    let tinta = if tm.id.starts_with("vantel") {
+    let tinta = if crate::tema::colores_propios(tm.id) {
         let (r, g, b) = crate::config::color(&app.cfg.barra.color_texto);
         rgba(r, g, b, 1.0)
     } else {

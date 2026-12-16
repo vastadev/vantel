@@ -119,13 +119,44 @@ pub struct Tema {
     pub grafico: Grafico,
 }
 
-pub const TEMAS: [Tema; 13] = [
+pub const TEMAS: [Tema; 14] = [
+    // Notched: negro puro y blanco, contraste alto y el verde menta como unico color (estilo Apple).
+    Tema {
+        id: "notched",
+        nombre: "Notched",
+        desc: "Negro puro, texto blanco nítido y el verde menta de Vantel. Contraste alto, como el Mac. Hecho para el notch arriba y el dock-notch abajo.",
+        acento: c(0.19, 0.84, 0.6, 1.0),
+        acento2: c(0.55, 0.95, 0.78, 1.0),
+        texto: c(1.0, 1.0, 1.0, 1.0),
+        barra: c(0.0, 0.0, 0.0, 0.96),
+        barra_borde: Borde::Color(c(1.0, 1.0, 1.0, 0.0)),
+        modulo: Modulo::Barra,
+        panel_arriba: c(0.06, 0.06, 0.07, 0.97),
+        panel_abajo: c(0.03, 0.03, 0.035, 0.98),
+        panel_borde: Borde::Color(c(1.0, 1.0, 1.0, 0.12)),
+        radio: 1.3,
+        fuente: "Segoe UI Variable Text",
+        fuente_titulo: "Segoe UI Variable Display",
+        desenfoque: true,
+        claro: false,
+        clasico: false,
+        muestra: (c(0.05, 0.05, 0.06, 1.0), c(0.0, 0.0, 0.0, 1.0)),
+        superficie: Superficie::Plana,
+        mayus: false,
+        negrita_barra: true,
+        contraste: c(0.04, 0.52, 1.0, 1.0),
+        barrido: false,
+        resplandor: false,
+        grosor: 1.0,
+        sombra_dura: false,
+        grafico: Grafico::Degradado,
+    },
     Tema {
         id: "vantel",
         nombre: "Vantel menta",
-        desc: "Grafito sobrio con vidrio esmerilado, paneles claros y un acento azul suave. Elegante y pulido. El único que respeta tus colores de Barra.",
-        acento: c(0.23, 0.51, 0.96, 1.0),
-        acento2: c(0.52, 0.7, 1.0, 1.0),
+        desc: "Grafito sobrio con vidrio esmerilado, paneles claros y el verde menta de Vantel. Elegante y pulido. El único que respeta tus colores de Barra.",
+        acento: c(0.196, 0.765, 0.443, 1.0),
+        acento2: c(0.47, 0.9, 0.66, 1.0),
         texto: c(1.0, 1.0, 1.0, 1.0),
         barra: c(0.13, 0.13, 0.15, 0.62),
         barra_borde: Borde::Color(c(1.0, 1.0, 1.0, 0.0)),
@@ -514,7 +545,7 @@ pub const TEMAS: [Tema; 13] = [
 ];
 
 thread_local! {
-    static ACTUAL: RefCell<Tema> = RefCell::new(TEMAS[0]);
+    static ACTUAL: RefCell<Tema> = RefCell::new(TEMAS[1]);
 }
 
 /// Forma de la barra elegida por el usuario, que manda sobre la del tema:
@@ -544,16 +575,33 @@ pub fn modulo(del_tema: Modulo) -> Modulo {
 
 
 /// Tema por su id ("islas" de versiones anteriores pasa a Aurora), con la forma elegida aplicada.
+/// Con colores automaticos, el acento sale del fondo de pantalla.
 pub fn por_id(id: &str) -> Tema {
     let id = if id == "islas" { "aurora" } else { id };
-    let mut t = TEMAS.iter().find(|t| t.id == id).copied().unwrap_or(TEMAS[0]);
+    let mut t = TEMAS.iter().find(|t| t.id == id).copied().unwrap_or(TEMAS[1]);
     t.modulo = modulo(t.modulo);
+    if let Some(c) = crate::colores_auto::acento() {
+        t.acento = c;
+        t.acento2 = D2D1_COLOR_F { r: c.r + (1.0 - c.r) * 0.45, g: c.g + (1.0 - c.g) * 0.45, b: c.b + (1.0 - c.b) * 0.45, a: 1.0 };
+    }
     t
 }
 
 /// Fija el tema con que se dibuja a continuacion.
 pub fn fijar(id: &str) {
     ACTUAL.with(|a| *a.borrow_mut() = por_id(id));
+}
+
+/// Temas que usan los colores, letra y radio que elige el usuario en Barra (Vantel y Notched).
+pub fn colores_propios(id: &str) -> bool {
+    id.starts_with("vantel") || id == "notched"
+}
+
+/// Los paneles llevan el vidrio de Windows detras. En Notched no: el panel es negro, y el vidrio
+/// (que ocupa la ventana entera) se veia como una segunda ventana mientras el panel se desplegaba.
+pub fn vidrio_paneles(id: &str) -> bool {
+    let t = por_id(id);
+    t.desenfoque && t.id != "notched"
 }
 
 /// Tema actual.

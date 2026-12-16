@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::{comprimir, dentro};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
@@ -35,7 +36,6 @@ struct Avance {
     texto: String,
 }
 
-#[allow(non_snake_case)]
 impl IFileOperationProgressSink_Impl for Avance_Impl {
     fn StartOperations(&self) -> windows::core::Result<()> {
         Ok(())
@@ -116,7 +116,25 @@ pub fn lanzar(hwnd: HWND, tipo: Tipo, origen: Vec<PathBuf>, destino: Option<Path
         return;
     }
     let h = hwnd.0 as isize;
+    // De un comprimido solo se saca: nada se borra, se mueve ni se guarda adentro.
+    let (mut tipo, mut origen) = (tipo, origen);
+    if destino.as_deref().is_some_and(dentro::mirando) {
+        return comprimir::avisar_desde(h, solo_mirar().into());
+    }
+    let sacar = origen.iter().any(|o| dentro::adentro(o));
+    if sacar {
+        if !matches!(tipo, Tipo::Copiar | Tipo::Mover) {
+            return comprimir::avisar_desde(h, solo_mirar().into());
+        }
+        tipo = Tipo::Copiar;
+    }
     std::thread::spawn(move || {
+        if sacar {
+            match dentro::sacar(&origen) {
+                Ok(v) => origen = v,
+                Err(e) => return comprimir::avisar_desde(h, e),
+            }
+        }
         let hwnd = HWND(h as *mut _);
         let ok = unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -242,8 +260,35 @@ unsafe fn realizar(hwnd: HWND, tipo: Tipo, origen: &[PathBuf], destino: Option<&
     Ok(())
 }
 
+pub(super) fn solo_mirar() -> &'static str {
+    crate::i18n::tr("Dentro de un comprimido solo se puede mirar y copiar hacia afuera. Para cambiarlo, extráelo.")
+}
+
+/// Lo de adentro de un comprimido, ya extraido y listo para que otro programa lo use. El mouse
+/// muestra que se espera.
+pub fn listos(hwnd: HWND, rutas: &[PathBuf]) -> Option<Vec<PathBuf>> {
+    if !rutas.iter().any(|r| dentro::adentro(r)) {
+        return Some(rutas.to_vec());
+    }
+    // Mas que esto tendria la ventana detenida mucho rato.
+    let r = if dentro::peso(rutas) > 400 << 20 {
+        Err(crate::i18n::tr("Es muy grande para sacarlo así: usa «Extraer aquí».").to_string())
+    } else {
+        unsafe {
+            let antes = SetCursor(LoadCursorW(None, IDC_WAIT).unwrap_or_default());
+            let r = dentro::sacar(rutas);
+            SetCursor(antes);
+            r
+        }
+    };
+    r.map_err(|e| comprimir::avisar_desde(hwnd.0 as isize, e)).ok()
+}
+
 /// Renombra un archivo o carpeta. Devuelve un texto claro si no se puede.
 pub fn renombrar(ruta: &Path, nuevo: &str) -> Result<PathBuf, String> {
+    if dentro::adentro(ruta) {
+        return Err(solo_mirar().into());
+    }
     let nuevo = nuevo.trim();
     if nuevo.is_empty() {
         return Err(crate::i18n::tr("El nombre no puede estar vacío.").into());
@@ -266,6 +311,9 @@ pub fn renombrar(ruta: &Path, nuevo: &str) -> Result<PathBuf, String> {
 
 /// Crea "Nueva carpeta" (o "Nueva carpeta (2)"...) y devuelve su ruta.
 pub fn nueva_carpeta(dir: &Path) -> Result<PathBuf, String> {
+    if dentro::mirando(dir) {
+        return Err(solo_mirar().into());
+    }
     let base = crate::i18n::tr("Nueva carpeta");
     let mut n = 1;
     loop {
@@ -283,6 +331,13 @@ pub fn abrir(ruta: &Path) {
     // Modo selector (Guardar como / Abrir de Notas): abrir un archivo es elegirlo.
     if super::selector().is_some() {
         super::sel_archivo(ruta.to_path_buf());
+        return;
+    }
+    if dentro::adentro(ruta) {
+        // Se abre una copia: los cambios no vuelven al comprimido.
+        if let Some(v) = listos(super::ventana_principal(), &[ruta.to_path_buf()]) {
+            abrir(&v[0]);
+        }
         return;
     }
     // Para Recientes y Frecuentes (en otro hilo: escribe un archivo).
@@ -319,13 +374,35 @@ pub fn propiedades(hwnd: HWND, ruta: &Path) {
 
 /// Dialogo «Comprimir…» (formato, nivel y contrasena), en su propio proceso.
 pub fn dialogo_comprimir(dir: &Path, rutas: &[PathBuf]) -> bool {
+    dialogo("--comprimir", dir, rutas)
+}
+
+/// Dialogo «Convertir…»: imagenes, tablas y documentos.
+pub fn dialogo_convertir(dir: &Path, rutas: &[PathBuf]) -> bool {
+    dialogo("--convertir", dir, rutas)
+}
+
+/// El centro del explorador en la pantalla: ahi se abren sus dialogos.
+pub(super) fn centro(h: HWND) -> String {
+    let mut r = windows::Win32::Foundation::RECT::default();
+    match unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(h, &mut r) } {
+        Ok(()) => format!("{},{}", (r.left + r.right) / 2, (r.top + r.bottom) / 2),
+        Err(_) => String::new(),
+    }
+}
+
+fn dialogo(bandera: &str, dir: &Path, rutas: &[PathBuf]) -> bool {
+    if dentro::mirando(dir) || rutas.iter().any(|r| dentro::adentro(r)) {
+        comprimir::avisar_desde(super::ventana_principal().0 as isize, solo_mirar().into());
+        return false;
+    }
     let Ok(exe) = std::env::current_exe() else { return false };
     let lista = std::env::temp_dir().join(format!("vantel_comprimir_{}_{}.txt", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)));
     let mut t = format!("{}\n", dir.display());
     for r in rutas {
         t.push_str(&format!("{}\n", r.display()));
     }
-    std::fs::write(&lista, t).is_ok() && std::process::Command::new(exe).arg("--comprimir").arg(&lista).spawn().is_ok()
+    std::fs::write(&lista, t).is_ok() && std::process::Command::new(exe).arg(bandera).arg(&lista).env(crate::kit::SOBRE, centro(super::ventana_principal())).spawn().is_ok()
 }
 
 /// Ventanita del hash de un archivo (copiable).
@@ -336,7 +413,7 @@ pub fn ventana_hash(ruta: &Path) {
 fn lanzar_propiedades(ruta: &Path, hash: bool) -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
     let mut c = std::process::Command::new(exe);
-    c.arg("--propiedades").arg(ruta);
+    c.arg("--propiedades").arg(ruta).env(crate::kit::SOBRE, centro(super::ventana_principal()));
     if hash {
         c.arg("--hash");
     }
@@ -363,9 +440,11 @@ pub fn portapapeles_poner(hwnd: HWND, rutas: &[PathBuf], cortar: bool) -> bool {
     if rutas.is_empty() {
         return false;
     }
+    let cortar = cortar && !rutas.iter().any(|r| dentro::adentro(r));
+    let Some(rutas) = listos(hwnd, rutas) else { return false };
     // DROPFILES (20 bytes) + rutas UTF-16 separadas por 0 + 0 final.
     let mut texto: Vec<u16> = Vec::new();
-    for r in rutas {
+    for r in &rutas {
         texto.extend(r.as_os_str().to_string_lossy().encode_utf16());
         texto.push(0);
     }

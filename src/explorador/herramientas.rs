@@ -14,7 +14,7 @@ use super::*;
 /// Muestra un menu y devuelve el id elegido (0 = nada).
 unsafe fn mostrar(m: HMENU, x: i32, y: i32) -> usize {
     let Some(h) = con(|e| e.hwnd) else { return 0 };
-    let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTBUTTON | TPM_TOPALIGN, x, y, 0, h, None);
+    let r = BOOL(crate::menu::seguir_con(m, x, y, h, &[], false) as i32);
     let _ = DestroyMenu(m);
     r.0 as usize
 }
@@ -52,7 +52,19 @@ fn bajo(z: &Zona) -> (i32, i32) {
 }
 
 pub(super) fn accion(id: u8) {
-    let (hwnd, dir, sel) = seleccion_actual();
+    let (hwnd, dir, mut sel) = seleccion_actual();
+    if dentro::mirando(&dir) {
+        match id {
+            1 | 41 => return copiar(false),
+            0 | 3 | 4 | 6 | 42 | 43 | 44 | 46 => return avisar(ops::solo_mirar(), true),
+            // Compartir, propiedades y hash trabajan con una copia.
+            5 | 7 | 45 if !sel.is_empty() => match ops::listos(hwnd, &sel) {
+                Some(v) => sel = v,
+                None => return,
+            },
+            _ => {}
+        }
+    }
     match id {
         0 => menu_nuevo(),
         1 => copiar(true),
@@ -88,6 +100,19 @@ pub(super) fn accion(id: u8) {
                 pintar();
             }
         }
+        // Barra que aparece al elegir varios.
+        40 => copiar(false),
+        41 => copiar(true),
+        42 => empezar_renombrar(),
+        43 => {
+            ops::dialogo_convertir(&dir, &sel);
+        }
+        44 => {
+            ops::dialogo_comprimir(&dir, &sel);
+        }
+        45 => accion(5),
+        46 => borrar(false),
+        47 => ninguno(),
         31..=33 => {
             let v = con(|e| e.hashes.as_ref().and_then(|h| h.1.as_ref()).and_then(|v| v.get((id - 31) as usize).cloned())).flatten();
             if let Some((alg, val)) = v {
@@ -114,7 +139,7 @@ pub(super) fn alternar_detalles() {
 }
 
 fn terminal(dir: &Path) {
-    if vistas::es_virtual(dir) {
+    if vistas::es_virtual(dir) || dentro::mirando(dir) {
         return;
     }
     let d = dir.display().to_string();
@@ -248,7 +273,7 @@ fn menu_nuevo() {
 /// Crea "Nuevo <tipo>.ext" (sin pisar nada) y abre el cambio de nombre.
 fn crear_archivo(tipo: &str, ext: &str, contenido: &[u8]) {
     let (_, dir, _) = seleccion_actual();
-    if vistas::es_virtual(&dir) {
+    if vistas::es_virtual(&dir) || dentro::mirando(&dir) {
         avisar(crate::i18n::tr("Aquí no se pueden crear archivos."), true);
         return;
     }
@@ -399,6 +424,31 @@ pub(super) fn zoom(pasos: f32) {
     }
 }
 
+pub(super) fn ninguno() {
+    con(|e| e.pest().sel.clear());
+    pintar();
+}
+
+pub(super) fn invertir() {
+    con(|e| {
+        let p = e.pest();
+        let nueva: HashSet<usize> = p.vista.iter().copied().filter(|i| !p.sel.contains(i)).collect();
+        p.sel = nueva;
+    });
+    pintar();
+}
+
+/// Marca todo lo que tiene la misma extension que lo elegido (o todas las carpetas).
+pub(super) fn mismo_tipo() {
+    con(|e| {
+        let p = e.pest();
+        let tipos: HashSet<(bool, String)> = p.sel.iter().filter_map(|i| p.items.get(*i)).map(|x| (x.dir, x.ext.clone())).collect();
+        let nueva: HashSet<usize> = p.vista.iter().copied().filter(|i| p.items.get(*i).map(|x| tipos.contains(&(x.dir, x.ext.clone()))).unwrap_or(false)).collect();
+        p.sel = nueva;
+    });
+    pintar();
+}
+
 fn menu_mas() {
     let (x, y) = bajo(&Zona::Herr(8));
     let tr = crate::i18n::tr;
@@ -431,27 +481,9 @@ fn menu_mas() {
         13 => super::deshacer_rehacer(true),
         14 => super::deshacer_rehacer(false),
         1 => seleccionar_todo(),
-        2 => {
-            con(|e| e.pest().sel.clear());
-            pintar();
-        }
-        3 => {
-            con(|e| {
-                let p = e.pest();
-                let nueva: HashSet<usize> = p.vista.iter().copied().filter(|i| !p.sel.contains(i)).collect();
-                p.sel = nueva;
-            });
-            pintar();
-        }
-        4 => {
-            con(|e| {
-                let p = e.pest();
-                let tipos: HashSet<(bool, String)> = p.sel.iter().filter_map(|i| p.items.get(*i)).map(|x| (x.dir, x.ext.clone())).collect();
-                let nueva: HashSet<usize> = p.vista.iter().copied().filter(|i| p.items.get(*i).map(|x| tipos.contains(&(x.dir, x.ext.clone()))).unwrap_or(false)).collect();
-                p.sel = nueva;
-            });
-            pintar();
-        }
+        2 => ninguno(),
+        3 => invertir(),
+        4 => mismo_tipo(),
         5 => ops::lanzar(hwnd, ops::Tipo::Duplicar, sel, None),
         6 => {
             if comprimir::comprimir(hwnd, sel, dir) {
@@ -471,6 +503,7 @@ fn menu_mas() {
             }
         }
         12 => unsafe {
+            super::devolver_foco();
             let _ = DestroyWindow(hwnd);
         },
         _ => {}
@@ -537,6 +570,12 @@ pub(super) fn submenu_abrir_con(m: HMENU, ext: &str) {
             Some((191, "Vantel PDF"))
         } else if crate::asociaciones::TEXTO.contains(&e.as_str()) {
             Some((190, "Vantel Notas"))
+        } else if crate::asociaciones::VIDEO.contains(&e.as_str()) {
+            Some((192, "Vantel Video"))
+        } else if crate::asociaciones::MUSICA.contains(&e.as_str()) {
+            Some((193, "Vantel Música"))
+        } else if crate::asociaciones::TORRENT.contains(&e.as_str()) {
+            Some((194, "Vantel Descargas"))
         } else {
             None
         };
@@ -568,6 +607,10 @@ pub(super) fn submenu_abrir_con(m: HMENU, ext: &str) {
             item(sub, 198, tr("Vantel Notas (como texto)"), true, false);
             sep(sub);
         }
+        // Que el doble clic lo abra siempre con Vantel.
+        if let Some((_, n)) = propia.filter(|_| crate::asociaciones::app_que_abre(&e).is_none()) {
+            item(sub, 197, &crate::i18n::fmt("Usar siempre {}…", &[&n]), true, false);
+        }
         item(sub, 199, tr("Elegir otra aplicación…"), true, false);
         let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &HSTRING::from(tr("Abrir con")));
     }
@@ -577,10 +620,24 @@ pub(super) fn submenu_abrir_con(m: HMENU, ext: &str) {
 /// Atiende un id del submenu "Abrir con".
 pub(super) fn abrir_con(id: usize, ruta: &Path) {
     let hwnd = con(|e| e.hwnd).unwrap_or_default();
+    if id == 197 {
+        let ext = ruta.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        std::thread::spawn(move || unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+            crate::asociaciones::elegir_predeterminada(&ext);
+        });
+        return;
+    }
     if (190..=198).contains(&id) {
-        let modo = if id == 191 { "--pdf" } else { "--notas" };
-        if let Ok(exe) = std::env::current_exe() {
-            if std::process::Command::new(exe).arg(modo).arg(ruta).spawn().is_ok() {
+        let modo = match id {
+            191 => "--pdf",
+            192 => "--video",
+            193 => "--musica",
+            194 => "--descargas",
+            _ => "--notas",
+        };
+        {
+            if std::process::Command::new(crate::asociaciones::exe_para(modo)).arg(modo).arg(ruta).spawn().is_ok() {
                 super::biblioteca::registrar(ruta);
                 return;
             }

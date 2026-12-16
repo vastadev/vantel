@@ -229,6 +229,9 @@ pub(super) fn dibujar(e: &mut Ex) {
                 borde(&dc, r, px(2.0), con_a(c.acento, 0.85), px(1.0));
             }
         }
+        let mut zb = Vec::new();
+        barra_masa(e, &dc, &fs, &c, &mut zb);
+        zonas.splice(0..0, zb);
         let mut zs = Vec::new();
         sugerencias(e, &dc, &fs, &c, &mut zs, wf);
         zonas.splice(0..0, zs);
@@ -630,6 +633,14 @@ fn ayuda_de(id: u8) -> Option<&'static str> {
         6 => "Eliminar (Supr)",
         7 => "Propiedades (Alt+Enter)",
         8 => "Más opciones",
+        40 => "Copiar (Ctrl+C)",
+        41 => "Cortar (Ctrl+X)",
+        42 => "Renombrar varios… (F2)",
+        43 => "Convertir…",
+        44 => "Comprimir…",
+        45 => "Compartir",
+        46 => "Eliminar (Supr)",
+        47 => "Quitar la selección (Esc)",
         12 => "Doble panel (Ctrl+Shift+U)",
         13 => "Panel de detalles (Alt+P)",
         20 => "Copiar ruta",
@@ -1240,6 +1251,59 @@ unsafe fn panel_detalles(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colo
         }
     }
     dc.PopAxisAlignedClip();
+}
+
+/// Barra flotante al elegir varios: cuantos son, cuanto pesan y que hacer con todos.
+fn barra_masa(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zonas: &mut Vec<(Zona, D2D_RECT_F)>) {
+    if !super::hay_barra(e, e.lado) || e.marco.is_some() {
+        return;
+    }
+    let Some(f) = fs.txt.as_ref() else { return };
+    let px = |v: f32| v * e.dpi;
+    let a = area_panel(e, e.lado);
+    let p = e.pest_ref();
+    let bytes: u64 = p.sel.iter().filter_map(|i| p.items.get(*i)).filter(|x| !x.dir).map(|x| x.tam).sum();
+    let mut s = crate::i18n::fmt("{} elementos", &[&p.sel.len()]);
+    if bytes > 0 {
+        s.push_str(&format!(" · {}", datos::tamano(bytes)));
+    }
+    let convierte = p.sel.iter().filter_map(|i| p.items.get(*i)).any(|x| !x.dir && crate::convertir::se_puede(std::path::Path::new(&x.nombre)));
+    let mut ids = vec![(40u8, '\u{E8C8}'), (41, '\u{E8C6}'), (42, '\u{E8AC}')];
+    if convierte {
+        ids.push((43, '\u{E8AB}'));
+    }
+    ids.extend([(44, '\u{F012}'), (45, '\u{E72D}'), (46, '\u{E74D}'), (47, '\u{E711}')]);
+    let botones = px(38.0) * ids.len() as f32;
+    // En un panel angosto se muestran solo los botones.
+    let mut letra = render::medir(&e.gpu.dwrite, f, &s) + px(30.0);
+    if letra + botones + px(40.0) > a.right - a.left {
+        letra = px(6.0);
+    }
+    let an = letra + botones + px(8.0);
+    let x = ((a.left + a.right - an) / 2.0).max(a.left);
+    let r = rect(x, a.bottom - px(58.0), x + an, a.bottom - px(14.0));
+    // Opaca y apenas mas clara que la ventana, para leerse sobre los archivos.
+    caja(dc, rect(r.left, r.top + px(2.0), r.right, r.bottom + px(3.0)), px(13.0), rgba(0.0, 0.0, 0.0, 0.25));
+    caja(dc, r, px(12.0), D2D1_COLOR_F { a: 1.0, ..c.superficie });
+    caja(dc, r, px(12.0), con_a(c.tinta, 0.07));
+    borde(dc, r, px(12.0), con_a(c.tinta, 0.14), 1.0);
+    if letra > px(10.0) {
+        render::draw_text(dc, f, &s, rect(r.left + px(16.0), r.top, r.left + letra, r.bottom), con_a(c.tinta, 0.9), DWRITE_TEXT_ALIGNMENT_LEADING);
+    }
+    let mut bx = r.left + letra;
+    for (id, ch) in ids {
+        let rb = rect(bx, r.top + px(5.0), bx + px(36.0), r.bottom - px(5.0));
+        let z = Zona::Herr(id);
+        let sobre = e.hover.as_ref() == Some(&z);
+        if sobre {
+            caja(dc, rb, px(8.0), con_a(c.tinta, 0.10));
+        }
+        simbolo(dc, &fs.sim_g, ch, rb, if id == 46 && sobre { c.peligro } else { con_a(c.tinta, if sobre { 1.0 } else { 0.8 }) });
+        zonas.push((z, rb));
+        bx += px(38.0);
+    }
+    // El resto de la barra no deja pasar el clic a la fila de abajo.
+    zonas.push((Zona::Herr(255), r));
 }
 
 unsafe fn estado(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, wf: f32, hf: f32) {

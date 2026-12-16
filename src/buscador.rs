@@ -49,6 +49,9 @@ struct Buscador {
     desde: usize,
     hover: Option<usize>,
     zonas: Vec<(usize, D2D_RECT_F)>,
+    /// Boton «Abrir la ubicación» de cada fila que lo tiene.
+    carpetas: Vec<(usize, D2D_RECT_F)>,
+    sobre_carpeta: bool,
     abierto_en: Instant,
     /// Arriba de la ventana en pixeles (queda fija; crece hacia abajo).
     arriba: i32,
@@ -113,6 +116,8 @@ pub fn alternar() {
                 desde: 0,
                 hover: None,
                 zonas: Vec::new(),
+                carpetas: Vec::new(),
+                sobre_carpeta: false,
                 abierto_en: Instant::now(),
                 arriba,
                 izq,
@@ -212,6 +217,39 @@ fn abrir(i: usize, ubicacion: bool) {
     }
 }
 
+/// Si se puede mostrar donde esta en el disco.
+fn tiene_ubicacion(e: &Entrada) -> bool {
+    matches!(e.clase, Clase::Archivo | Clase::Carpeta) && e.ruta.contains(":\\")
+}
+
+/// Menu del clic derecho en un resultado.
+fn menu(i: usize) {
+    let Some((h, e)) = con(|b| b.lista.get(i).cloned().map(|e| (b.hwnd, e))).flatten() else { return };
+    let tr = crate::i18n::tr;
+    let r = unsafe {
+        let Ok(m) = CreatePopupMenu() else { return };
+        let _ = AppendMenuW(m, MF_STRING, 1, crate::i18n::w("Abrir"));
+        if tiene_ubicacion(&e) {
+            let _ = AppendMenuW(m, MF_STRING, 2, &windows::core::HSTRING::from(format!("{}\tCtrl+Enter", tr("Abrir la ubicación"))));
+            let _ = AppendMenuW(m, MF_STRING, 3, crate::i18n::w("Copiar la ruta"));
+        }
+        let mut p = POINT::default();
+        let _ = GetCursorPos(&mut p);
+        let r = crate::menu::seguir(m, p.x, p.y, h, &[]);
+        let _ = DestroyMenu(m);
+        r
+    };
+    match r {
+        1 => abrir(i, false),
+        2 => abrir(i, true),
+        3 => {
+            crate::portapapeles::copiar_texto(&e.ruta);
+            cerrar();
+        }
+        _ => {}
+    }
+}
+
 fn pintar() {
     crate::con_app(|app| {
         B.with(|m| {
@@ -265,6 +303,7 @@ fn dibujar(app: &mut crate::App, b: &mut Buscador) {
     let f_caja = render::text_format(&app.gpu.dwrite, &fuente, px(22.0), false).ok();
     let f_nombre = render::text_format(&app.gpu.dwrite, &fuente, px(14.5), false).ok();
     let f_detalle = render::text_format(&app.gpu.dwrite, &fuente, px(11.5), false).ok();
+    let f_simbolo = render::text_format(&app.gpu.dwrite, "Segoe Fluent Icons", px(16.0), false).ok();
     let f_letra = render::text_format(&app.gpu.dwrite, &fuente, px(14.0), true).ok();
 
     // Iconos de las filas visibles: los trae la precarga del menu Inicio en segundo plano.
@@ -316,6 +355,7 @@ fn dibujar(app: &mut crate::App, b: &mut Buscador) {
             }
         }
         b.zonas.clear();
+        b.carpetas.clear();
         if !b.lista.is_empty() {
             if let Ok(br) = render::pincel(&dc, &t(0.10 * p)) {
                 dc.FillRectangle(&rect(0.0, px(CAJA), wf, px(CAJA) + px(1.0)), &br);
@@ -362,12 +402,27 @@ fn dibujar(app: &mut crate::App, b: &mut Buscador) {
                     }
                 }
                 let x = iq.right + px(14.0);
+                // Archivos y carpetas: boton para ir a donde estan.
+                let mut fin = fila.right - px(14.0);
+                if tiene_ubicacion(e) && (i == b.sel || b.hover == Some(i)) {
+                    let q = rect(fila.right - px(44.0), y + px(9.0), fila.right - px(12.0), y + px(41.0));
+                    if b.sobre_carpeta && b.hover == Some(i) {
+                        if let Ok(br) = render::pincel(&dc, &ts(0.18 * p)) {
+                            dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: q, radiusX: px(8.0), radiusY: px(8.0) }, &br);
+                        }
+                    }
+                    if let Some(f) = f_simbolo.as_ref() {
+                        render::draw_text(&dc, f, "\u{ED25}", q, ts(0.9 * p), windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_CENTER);
+                    }
+                    b.carpetas.push((i, q));
+                    fin = q.left - px(8.0);
+                }
                 if let Some(f) = f_nombre.as_ref() {
-                    render::draw_text(&dc, f, &e.nombre, rect(x, y + px(6.0), fila.right - px(14.0), y + px(28.0)), ts(0.96 * p), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    render::draw_text(&dc, f, &e.nombre, rect(x, y + px(6.0), fin, y + px(28.0)), ts(0.96 * p), DWRITE_TEXT_ALIGNMENT_LEADING);
                 }
                 if let Some(f) = f_detalle.as_ref() {
                     let det = if e.detalle.is_empty() || e.detalle == "App" { etiqueta(e.clase).to_string() } else { e.detalle.clone() };
-                    render::draw_text(&dc, f, &det, rect(x, y + px(27.0), fila.right - px(14.0), y + px(45.0)), ts(0.6 * p), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    render::draw_text(&dc, f, &det, rect(x, y + px(27.0), fin, y + px(45.0)), ts(0.6 * p), DWRITE_TEXT_ALIGNMENT_LEADING);
                 }
                 y += px(FILA);
             }
@@ -490,7 +545,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let (x, y) = punto();
             let cambio = con(|b| {
                 let z = b.zonas.iter().find(|(_, q)| dentro(q, x, y)).map(|z| z.0);
-                std::mem::replace(&mut b.hover, z) != z
+                let c = b.carpetas.iter().any(|(_, q)| dentro(q, x, y));
+                std::mem::replace(&mut b.sobre_carpeta, c) != c || std::mem::replace(&mut b.hover, z) != z
             })
             .unwrap_or(false);
             if cambio {
@@ -501,7 +557,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_LBUTTONUP => {
             let (x, y) = punto();
             if let Some(i) = con(|b| b.zonas.iter().find(|(_, q)| dentro(q, x, y)).map(|z| z.0)).flatten() {
-                abrir(i, GetKeyState(VK_CONTROL.0 as i32) < 0);
+                let en_carpeta = con(|b| b.carpetas.iter().any(|(_, q)| dentro(q, x, y))).unwrap_or(false);
+                abrir(i, en_carpeta || GetKeyState(VK_CONTROL.0 as i32) < 0);
+            }
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            let (x, y) = punto();
+            if let Some(i) = con(|b| b.zonas.iter().find(|(_, q)| dentro(q, x, y)).map(|z| z.0)).flatten() {
+                con(|b| b.sel = i);
+                pintar();
+                menu(i);
             }
             LRESULT(0)
         }

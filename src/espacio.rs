@@ -547,7 +547,7 @@ impl App {
             ui.close();
         }
         ui.separator();
-        if ui.button(RichText::new(crate::i18n::tr("Mover a la papelera…")).color(Color32::from_rgb(240, 110, 110))).clicked() {
+        if ui.button(RichText::new(crate::i18n::tr("Mover a la papelera…")).color(crate::kit::peligro())).clicked() {
             self.confirmar = Some(vec![p]);
             ui.close();
         }
@@ -639,7 +639,7 @@ impl App {
                             ui.painter().rect_filled(r, CornerRadius::same(5), Color32::from_white_alpha(if marcado { 22 } else { 10 }));
                         }
                         let p = ui.painter();
-                        let col_icono = if n.dir { Color32::from_rgb(245, 194, 17) } else { color_tipo(&n.nombre) };
+                        let col_icono = if n.dir { crate::kit::aviso() } else { color_tipo(&n.nombre) };
                         // Icono dibujado: carpeta (pestana + cuerpo) o documento.
                         let c = r.left_center() + Vec2::new(14.0, 0.0);
                         if n.dir {
@@ -654,7 +654,7 @@ impl App {
                         let frac = n.tam as f32 / total as f32;
                         let bar = Rect::from_min_size(Pos2::new(r.right() - 96.0, r.center().y - 2.5), Vec2::new(44.0, 5.0));
                         p.rect_filled(bar, CornerRadius::same(2), Color32::from_white_alpha(18));
-                        p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(44.0 * frac.clamp(0.0, 1.0), 5.0)), CornerRadius::same(2), Color32::from_rgb(48, 200, 120));
+                        p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(44.0 * frac.clamp(0.0, 1.0), 5.0)), CornerRadius::same(2), crate::kit::acento());
                         p.text(Pos2::new(r.right() - 8.0, r.center().y), egui::Align2::RIGHT_CENTER, format!("{:.0} %", frac * 100.0), egui::FontId::proportional(11.5), Color32::from_gray(150));
                         if resp.clicked() {
                             self.elegido = Some(i);
@@ -751,7 +751,7 @@ impl App {
                 let marcados: Vec<PathBuf> = self.grupos.iter().flat_map(|g| g.archivos.iter().filter(|a| a.2).map(|a| a.0.clone())).collect();
                 let bytes: u64 = self.grupos.iter().map(|g| g.tam * g.archivos.iter().filter(|a| a.2).count() as u64).sum();
                 let txt = crate::i18n::fmt("Mover {} a la papelera ({})", &[&marcados.len().to_string(), &tam_txt(bytes)]);
-                if ui.add_enabled(!marcados.is_empty(), egui::Button::new(RichText::new(txt).strong()).fill(Color32::from_rgb(30, 140, 90))).clicked() {
+                if ui.add_enabled(!marcados.is_empty(), egui::Button::new(RichText::new(txt).strong()).fill(crate::kit::acento())).clicked() {
                     self.confirmar = Some(marcados);
                 }
             }
@@ -899,7 +899,7 @@ impl eframe::App for App {
                 self.buscar_dups();
             }
         }
-        egui::CentralPanel::default().show_inside(ui, |ui| {
+        egui::CentralPanel::default().frame(crate::kit::centro()).show_inside(ui, |ui| {
             self.barra(ui);
             ui.separator();
             if self.arbol.is_none() {

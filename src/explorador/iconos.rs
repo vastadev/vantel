@@ -113,7 +113,8 @@ fn trabajar() {
         };
         let r = match &p {
             Pedido::Sistema { ruta, .. } => icono_sistema(&f, ruta),
-            Pedido::Mini { ruta, tam, .. } => miniatura(&f, ruta, *tam),
+            // Sin miniatura (una cancion sin caratula, un PDF), el icono de la app que lo abre.
+            Pedido::Mini { ruta, tam, .. } => miniatura(&f, ruta, *tam).or_else(|| icono_tipo(&f, ruta, &ruta.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default(), *tam)),
             Pedido::Tipo { ruta, ext, tam, .. } => icono_tipo(&f, ruta, ext, *tam),
         };
         // Aunque falle se avisa (con 0x0), para no volver a pedirlo.
@@ -200,6 +201,27 @@ pub fn icono_app(ruta: &str, tam: i32) -> Option<(u32, u32, Vec<u8>)> {
     }
 }
 
+/// El icono de la app de Vantel que abre ese tipo, si es una de las nuestras. Sale de este mismo
+/// programa: asi no depende de lo que Windows tenga guardado.
+fn icono_vantel(f: &IWICImagingFactory, ext: &str, tam: i32) -> Option<(u32, u32, Vec<u8>, D2D_RECT_F)> {
+    use crate::asociaciones::{app_que_abre, APPS, EXE_NOTAS, EXE_PDF};
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, LoadImageW, HICON, IMAGE_ICON, LR_DEFAULTCOLOR};
+    // Estos los abre el explorador con Vantel aunque Windows tenga otro (ver `ops::abrir`).
+    let exe = match ext {
+        "txt" | "log" => EXE_NOTAS,
+        "pdf" if crate::pdf::pdfium::disponible() => EXE_PDF,
+        _ => app_que_abre(ext)?,
+    };
+    let recurso = APPS.iter().find(|a| a.1 == exe)?.2;
+    unsafe {
+        let yo = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).ok()?;
+        let h = HICON(LoadImageW(yo, windows::core::PCWSTR(recurso as usize as *const u16), IMAGE_ICON, tam, tam, LR_DEFAULTCOLOR).ok()?.0);
+        let b = f.CreateBitmapFromHICON(h).ok();
+        let _ = DestroyIcon(h);
+        pixeles(f, &b?.cast().ok()?)
+    }
+}
+
 /// Icono del programa que abre ese tipo de archivo. None si ningun programa lo abre (Windows
 /// daria una hoja en blanco: queda mejor el dibujo de Vantel).
 fn icono_tipo(f: &IWICImagingFactory, ruta: &Path, ext: &str, tam: i32) -> Option<(u32, u32, Vec<u8>, D2D_RECT_F)> {
@@ -207,6 +229,9 @@ fn icono_tipo(f: &IWICImagingFactory, ruta: &Path, ext: &str, tam: i32) -> Optio
     use windows::Win32::Graphics::Gdi::{DeleteObject, HPALETTE};
     use windows::Win32::System::Com::IBindCtx;
     use windows::Win32::UI::Shell::{AssocQueryStringW, IShellItemImageFactory, SHCreateItemFromParsingName, ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_DEFAULTICON, ASSOCSTR_EXECUTABLE, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY};
+    if let Some(r) = icono_vantel(f, ext, tam) {
+        return Some(r);
+    }
     unsafe {
         let e = HSTRING::from(format!(".{ext}"));
         let asociado = |que| {
@@ -228,10 +253,10 @@ fn miniatura(f: &IWICImagingFactory, ruta: &Path, tam: i32) -> Option<(u32, u32,
     use windows::Win32::Foundation::SIZE;
     use windows::Win32::Graphics::Gdi::{DeleteObject, HPALETTE};
     use windows::Win32::System::Com::IBindCtx;
-    use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_RESIZETOFIT};
+    use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY};
     unsafe {
         let fac: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(ruta.as_os_str()), None::<&IBindCtx>).ok()?;
-        let hbm = fac.GetImage(SIZE { cx: tam, cy: tam }, SIIGBF(SIIGBF_RESIZETOFIT.0 | SIIGBF_BIGGERSIZEOK.0)).ok()?;
+        let hbm = fac.GetImage(SIZE { cx: tam, cy: tam }, SIIGBF(SIIGBF_RESIZETOFIT.0 | SIIGBF_BIGGERSIZEOK.0 | SIIGBF_THUMBNAILONLY.0)).ok()?;
         let b = f.CreateBitmapFromHBITMAP(hbm, HPALETTE::default(), WICBitmapUsePremultipliedAlpha).ok();
         let _ = DeleteObject(hbm);
         pixeles(f, &b?.cast().ok()?)

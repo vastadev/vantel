@@ -27,7 +27,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::ProcessStatus::*;
 use windows::Win32::System::Threading::*;
 
-use crate::ajustes::{borde, mezcla, tarjeta, tenue, texto, verde};
+use crate::ajustes::{mezcla, tarjeta, tenue, texto, verde};
 use crate::explorador::datos::tamano;
 
 const HISTORIA: usize = 60;
@@ -67,12 +67,17 @@ struct Muestra {
     encendido: u64,
     /// Eventos nuevos desde la muestra anterior: (hora, texto).
     eventos: Vec<(String, String)>,
+    /// Uso de cada nucleo logico (0 a 100).
+    nucleos: Vec<f32>,
+    /// Lo que mide el mismo modulo que usa la barra (GPU, temperaturas, discos...).
+    equipo: crate::sistema::Datos,
 }
 
 /// Lo que comparte el hilo de muestreo con la ventana.
 struct Compartido {
     ultima: Mutex<Muestra>,
-    hist: Mutex<[VecDeque<f32>; 4]>,
+    /// CPU, memoria, disco, red y GPU.
+    hist: Mutex<[VecDeque<f32>; 5]>,
     intervalo_ms: AtomicU64,
     registro: Mutex<Option<Registro>>,
 }
@@ -124,7 +129,7 @@ struct App {
     /// En pausa: la foto congelada (y la hora en que se tomo).
     pausa: Option<(Muestra, String)>,
     /// Graficos congelados durante la pausa.
-    hist_pausa: Option<[VecDeque<f32>; 4]>,
+    hist_pausa: Option<[VecDeque<f32>; 5]>,
     iconos: HashMap<String, Option<egui::TextureHandle>>,
     cola_iconos: Arc<Mutex<(VecDeque<String>, Vec<(String, u32, u32, Vec<u8>)>)>>,
 }
@@ -286,6 +291,43 @@ fn red_total() -> (u64, u64) {
     }
 }
 
+/// Uso de cada nucleo desde la vez anterior (NtQuerySystemInformation, la misma fuente que usa el
+/// Administrador de tareas de Windows).
+fn uso_nucleos(previo: &mut Vec<(u64, u64)>) -> Vec<f32> {
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Tiempos {
+        inactivo: i64,
+        nucleo: i64,
+        usuario: i64,
+        resto: [i64; 2],
+        interrupciones: u32,
+    }
+    type Consulta = unsafe extern "system" fn(i32, *mut std::ffi::c_void, u32, *mut u32) -> i32;
+    static F: std::sync::OnceLock<Option<Consulta>> = std::sync::OnceLock::new();
+    let f = F.get_or_init(|| unsafe {
+        use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+        let d = GetModuleHandleW(windows::core::w!("ntdll.dll")).ok()?;
+        GetProcAddress(d, windows::core::s!("NtQuerySystemInformation")).map(|p| std::mem::transmute::<unsafe extern "system" fn() -> isize, Consulta>(p))
+    });
+    let Some(f) = f else { return Vec::new() };
+    let mut v = [Tiempos::default(); 256];
+    let mut n = 0u32;
+    // 8 = tiempos de cada procesador.
+    if unsafe { f(8, v.as_mut_ptr() as *mut _, std::mem::size_of_val(&v) as u32, &mut n) } != 0 {
+        return Vec::new();
+    }
+    // El tiempo de nucleo ya incluye el inactivo.
+    let ahora: Vec<(u64, u64)> = v[..n as usize / std::mem::size_of::<Tiempos>()].iter().map(|t| (t.inactivo as u64, (t.nucleo + t.usuario) as u64)).collect();
+    let uso = if previo.len() == ahora.len() {
+        ahora.iter().zip(previo.iter()).map(|(a, p)| (100.0 - a.0.saturating_sub(p.0) as f32 * 100.0 / a.1.saturating_sub(p.1).max(1) as f32).clamp(0.0, 100.0)).collect()
+    } else {
+        vec![0.0; ahora.len()]
+    };
+    *previo = ahora;
+    uso
+}
+
 fn muestrear(c: Arc<Compartido>) {
     let ncpu = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f64;
     let mut previo: HashMap<u32, (u64, u64)> = HashMap::new();
@@ -296,6 +338,8 @@ fn muestrear(c: Arc<Compartido>) {
     let mut red_prev: Option<(u64, u64)> = None;
     let mut t_prev = Instant::now();
     let mut primera = true;
+    let equipo = crate::sistema::medir_en_segundo_plano();
+    let mut nuc_prev: Vec<(u64, u64)> = Vec::new();
     loop {
         let dt = t_prev.elapsed().as_secs_f64().max(0.05);
         t_prev = Instant::now();
@@ -371,6 +415,10 @@ fn muestrear(c: Arc<Compartido>) {
             }
             m.encendido = windows::Win32::System::SystemInformation::GetTickCount64() / 1000;
         }
+        m.nucleos = uso_nucleos(&mut nuc_prev);
+        if let Some((d, ..)) = equipo.lock().ok().and_then(|g| g.clone()) {
+            m.equipo = d;
+        }
         let (re, rs) = red_total();
         if let Some((pe, ps)) = red_prev {
             m.red_bajada = re.saturating_sub(pe) as f64 / dt;
@@ -398,7 +446,7 @@ fn muestrear(c: Arc<Compartido>) {
         primera = false;
         if let Ok(mut hs) = c.hist.lock() {
             let ram = if m.ram_total > 0 { m.ram_usada as f32 * 100.0 / m.ram_total as f32 } else { 0.0 };
-            for (k, v) in [m.cpu, ram, m.disco as f32, (m.red_bajada + m.red_subida) as f32].into_iter().enumerate() {
+            for (k, v) in [m.cpu, ram, m.disco as f32, (m.red_bajada + m.red_subida) as f32, m.equipo.gpu.unwrap_or(0.0)].into_iter().enumerate() {
                 hs[k].push_back(v);
                 while hs[k].len() > HISTORIA {
                     hs[k].pop_front();
@@ -515,13 +563,72 @@ fn velocidad(b: f64) -> String {
 // ---------------------------------------------------------------------------------------------
 
 fn tarjeta_ui(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new().fill(tarjeta()).stroke(Stroke::new(1.0, borde())).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+    egui::Frame::new().fill(tarjeta()).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
         f(ui);
     });
 }
 
+const ALTO_GRAFICO: f32 = 104.0;
+
+/// Titulo y valor en una linea; debajo, un detalle en letra chica.
+fn encabezado(ui: &mut egui::Ui, nombre: &str, valor: &str, detalle: &str, color: Color32) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(nombre).strong().size(15.0).color(texto()));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(valor).strong().color(color));
+        });
+    });
+    ui.add(egui::Label::new(RichText::new(if detalle.trim().is_empty() { " " } else { detalle }).small().color(tenue())).truncate());
+}
+
+/// Tarjeta con el valor de ahora y el grafico del ultimo minuto.
+#[allow(clippy::too_many_arguments)]
+fn bloque(ui: &mut egui::Ui, nombre: &str, valor: &str, detalle: &str, h: &VecDeque<f32>, max: f32, tope: &str, color: Color32) {
+    tarjeta_ui(ui, |ui| {
+        ui.set_width(ui.available_width());
+        encabezado(ui, nombre, valor, detalle, color);
+        let r = grafico(ui, h, max, color, ALTO_GRAFICO);
+        let p = ui.painter();
+        let letra = egui::FontId::proportional(10.0);
+        p.text(r.left_top() + egui::vec2(6.0, 4.0), egui::Align2::LEFT_TOP, tope, letra.clone(), tenue());
+        p.text(r.left_bottom() + egui::vec2(6.0, -4.0), egui::Align2::LEFT_BOTTOM, "60 s", letra, tenue());
+    });
+}
+
+/// Una barra por nucleo.
+fn barras(ui: &mut egui::Ui, v: &[f32], color: Color32, alto: f32) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), alto), Sense::hover());
+    let p = ui.painter_at(r);
+    let paso = r.width() / v.len().max(1) as f32;
+    let hueco = (paso * 0.2).min(5.0);
+    for (i, u) in v.iter().enumerate() {
+        let x = r.left() + paso * i as f32;
+        let caja = egui::Rect::from_min_max(egui::pos2(x + hueco / 2.0, r.top()), egui::pos2(x + paso - hueco / 2.0, r.bottom()));
+        p.rect_filled(caja, CornerRadius::same(4), mezcla(tarjeta(), texto(), 0.05));
+        let lleno = egui::Rect::from_min_max(egui::pos2(caja.left(), caja.bottom() - (caja.height() * u / 100.0).max(2.0)), caja.max);
+        p.rect_filled(lleno, CornerRadius::same(4), color);
+    }
+}
+
+/// Tarjeta con una lista de datos.
+fn datos(ui: &mut egui::Ui, titulo: &str, filas: &[(&str, String)]) {
+    tarjeta_ui(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 5.0;
+        ui.label(RichText::new(titulo).strong().color(texto()));
+        for (a, b) in filas {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(*a).color(tenue()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(b).color(texto())).truncate());
+                });
+            });
+        }
+    });
+}
+
 /// Grafico de linea con relleno (valores de 0 a `max`).
-fn grafico(ui: &mut egui::Ui, datos: &VecDeque<f32>, max: f32, color: Color32, alto: f32) {
+fn grafico(ui: &mut egui::Ui, datos: &VecDeque<f32>, max: f32, color: Color32, alto: f32) -> egui::Rect {
     let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), alto), Sense::hover());
     let p = ui.painter_at(r);
     p.rect_filled(r, CornerRadius::same(8), mezcla(tarjeta(), texto(), 0.04));
@@ -530,7 +637,7 @@ fn grafico(ui: &mut egui::Ui, datos: &VecDeque<f32>, max: f32, color: Color32, a
         p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(1.0, mezcla(tarjeta(), texto(), 0.07)));
     }
     if datos.len() < 2 {
-        return;
+        return r;
     }
     let max = max.max(1e-3);
     let paso = r.width() / (HISTORIA - 1) as f32;
@@ -545,6 +652,7 @@ fn grafico(ui: &mut egui::Ui, datos: &VecDeque<f32>, max: f32, color: Color32, a
         p.add(egui::Shape::convex_polygon(quad, color.gamma_multiply(0.18), Stroke::NONE));
     }
     p.add(egui::Shape::line(puntos, Stroke::new(2.0, color)));
+    r
 }
 
 impl eframe::App for App {
@@ -571,12 +679,12 @@ impl eframe::App for App {
             self.iconos.insert(r, t);
         }
         self.eventos.truncate(500);
-        egui::CentralPanel::default().show_inside(ui, |ui| {
+        egui::CentralPanel::default().frame(crate::kit::centro()).show_inside(ui, |ui| {
             let tr = crate::i18n::tr;
             ui.horizontal(|ui| {
                 for (p, n) in [(Pest::Procesos, tr("Procesos")), (Pest::Rendimiento, tr("Rendimiento")), (Pest::Registro, tr("Registro"))] {
                     let sel = self.pest == p;
-                    let b = egui::Button::new(RichText::new(n).color(if sel { Color32::BLACK } else { texto() })).fill(if sel { verde() } else { mezcla(tarjeta(), texto(), 0.05) }).corner_radius(CornerRadius::same(8)).min_size(egui::vec2(110.0, 30.0));
+                    let b = egui::Button::new(RichText::new(n).color(if sel { crate::kit::sobre_acento() } else { texto() })).fill(if sel { verde() } else { mezcla(tarjeta(), texto(), 0.05) }).corner_radius(CornerRadius::same(8)).min_size(egui::vec2(110.0, 30.0));
                     if ui.add(b).clicked() {
                         self.pest = p;
                     }
@@ -588,7 +696,7 @@ impl eframe::App for App {
                     let ram = if m.ram_total > 0 { m.ram_usada as f32 * 100.0 / m.ram_total as f32 } else { 0.0 };
                     ui.label(RichText::new(format!("CPU {:.0} %   ·   {} {:.0} %   ·   {} {}", m.cpu, tr("Memoria"), ram, tr("Procesos"), m.procs.len())).color(tenue()));
                     if self.c.registro.lock().map(|r| r.is_some()).unwrap_or(false) {
-                        ui.label(RichText::new(format!("● {}", tr("Grabando"))).color(Color32::from_rgb(229, 72, 77)));
+                        ui.label(RichText::new(format!("● {}", tr("Grabando"))).color(crate::kit::peligro()));
                     }
                 });
             });
@@ -652,14 +760,14 @@ impl App {
             ui.separator();
             let pausado = self.pausa.is_some();
             let b = egui::Button::new(RichText::new(if pausado { tr("Reanudar") } else { tr("Pausar") }).color(if pausado { Color32::BLACK } else { texto() }))
-                .fill(if pausado { Color32::from_rgb(245, 194, 17) } else { mezcla(tarjeta(), texto(), 0.06) })
+                .fill(if pausado { crate::kit::aviso() } else { mezcla(tarjeta(), texto(), 0.06) })
                 .corner_radius(CornerRadius::same(8));
             if ui.add(b).on_hover_text(tr("Congela la lista para revisarla con calma (el muestreo sigue por detrás)")).clicked() {
                 self.pausa = if pausado { None } else { Some((m.clone(), hora())) };
                 self.hist_pausa = if pausado { None } else { self.c.hist.lock().ok().map(|h| h.clone()) };
             }
             if let Some((_, h)) = &self.pausa {
-                ui.label(RichText::new(crate::i18n::fmt("En pausa · foto de las {}", &[h])).color(Color32::from_rgb(245, 194, 17)));
+                ui.label(RichText::new(crate::i18n::fmt("En pausa · foto de las {}", &[h])).color(crate::kit::aviso()));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let sel = self.sel.and_then(|s| m.procs.iter().find(|p| p.pid == s));
@@ -798,7 +906,7 @@ impl App {
                     ui.painter().rect_filled(r, CornerRadius::same(6), mezcla(tarjeta(), texto(), 0.05));
                 }
                 // Mapa de calor suave en CPU y memoria, como el de Windows.
-                let calor = |v: f32| mezcla(tarjeta(), Color32::from_rgb(245, 194, 17), (v / 100.0).clamp(0.0, 0.45));
+                let calor = |v: f32| mezcla(tarjeta(), crate::kit::aviso(), (v / 100.0).clamp(0.0, 0.45));
                 let mut x = r.left() + 6.0;
                 let y = r.center().y;
                 let pinta = |ui: &egui::Ui, x: f32, w: f32, t: &str, fondo: Option<Color32>, der: bool| {
@@ -958,47 +1066,58 @@ impl App {
         let max_disco = hist[2].iter().cloned().fold(1_048_576.0f32, f32::max);
         let max_red = hist[3].iter().cloned().fold(131_072.0f32, f32::max);
         let ram_pct = if m.ram_total > 0 { m.ram_usada as f32 * 100.0 / m.ram_total as f32 } else { 0.0 };
-        let bloques: [(&str, String, &VecDeque<f32>, f32, Color32); 4] = [
-            ("CPU", format!("{:.0} %", m.cpu), &hist[0], 100.0, Color32::from_rgb(56, 189, 248)),
-            (tr("Memoria"), format!("{} / {} ({:.0} %)", tamano(m.ram_usada), tamano(m.ram_total), ram_pct), &hist[1], 100.0, Color32::from_rgb(167, 139, 250)),
-            (tr("Disco"), velocidad(m.disco), &hist[2], max_disco, Color32::from_rgb(74, 222, 128)),
-            (tr("Red"), format!("↓ {}   ↑ {}", velocidad(m.red_bajada), velocidad(m.red_subida)), &hist[3], max_red, Color32::from_rgb(251, 146, 60)),
-        ];
+        let e = &m.equipo;
+        let grados = |t: Option<f32>| t.map(|t| format!(" · {t:.0} °C")).unwrap_or_default();
+        let (azul, lila, verde_, naranja, rosa) = (Color32::from_rgb(56, 189, 248), Color32::from_rgb(167, 139, 250), Color32::from_rgb(74, 222, 128), Color32::from_rgb(251, 146, 60), Color32::from_rgb(244, 114, 182));
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            let ancho = (ui.available_width() - 12.0) / 2.0;
-            egui::Grid::new("graficos").num_columns(2).spacing([12.0, 12.0]).show(ui, |ui| {
-                for (k, (n, v, h, max, col)) in bloques.iter().enumerate() {
-                    ui.allocate_ui(egui::vec2(ancho, 190.0), |ui| {
-                        ui.set_width(ancho);
-                        tarjeta_ui(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(*n).strong().size(16.0).color(texto()));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.label(RichText::new(v).color(*col));
-                                });
-                            });
-                            grafico(ui, h, *max, *col, 130.0);
-                        });
-                    });
-                    if k % 2 == 1 {
-                        ui.end_row();
-                    }
-                }
+            ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
+            ui.columns(2, |c| {
+                bloque(&mut c[0], "CPU", &format!("{:.0} %{}", m.cpu, grados(e.cpu_temp)), &e.cpu_nombre, &hist[0], 100.0, "100 %", azul);
+                bloque(&mut c[1], tr("Memoria"), &format!("{} / {} ({ram_pct:.0} %)", tamano(m.ram_usada), tamano(m.ram_total)), &[e.ram_tipo.clone(), if e.ram_mts_config > 0 { format!("{} MT/s", e.ram_mts_config) } else { String::new() }].join(" "), &hist[1], 100.0, "100 %", lila);
             });
-            ui.add_space(10.0);
-            tarjeta_ui(ui, |ui| {
-                ui.set_width(ui.available_width());
+            ui.columns(2, |c| {
+                let uso = e.gpu.map(|g| format!("{g:.0} %{}", grados(e.gpu_temp))).unwrap_or_else(|| "–".into());
+                bloque(&mut c[0], "GPU", &uso, &e.gpu_nombre, &hist[4], 100.0, "100 %", rosa);
+                bloque(&mut c[1], tr("Disco"), &velocidad(m.disco), tr("Lectura y escritura de todos los programas"), &hist[2], max_disco, &velocidad(max_disco as f64), verde_);
+            });
+            ui.columns(2, |c| {
+                bloque(&mut c[0], tr("Red"), &format!("↓ {}   ↑ {}", velocidad(m.red_bajada), velocidad(m.red_subida)), tr("Bajada y subida juntas"), &hist[3], max_red, &velocidad(max_red as f64), naranja);
+                tarjeta_ui(&mut c[1], |ui| {
+                    ui.set_width(ui.available_width());
+                    encabezado(ui, tr("Núcleos"), &crate::i18n::fmt("{} físicos · {} lógicos", &[&e.nucleos_fisicos, &m.nucleos.len().max(e.nucleos)]), tr("Uso de cada núcleo lógico"), azul);
+                    barras(ui, &m.nucleos, azul, ALTO_GRAFICO);
+                });
+            });
+            ui.columns(3, |c| {
+                let gb = |v: f32| format!("{v:.1} GB");
                 let s = m.encendido;
-                egui::Grid::new("datos").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
-                    for (a, b) in [
-                        (tr("Procesos"), m.procs.len().to_string()),
-                        (tr("Hilos"), m.hilos.to_string()),
-                        (tr("Núcleos lógicos"), std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).to_string()),
-                        (tr("Encendido hace"), format!("{}d {:02}:{:02}:{:02}", s / 86400, s / 3600 % 24, s / 60 % 60, s % 60)),
-                    ] {
-                        ui.label(RichText::new(a).color(tenue()));
-                        ui.label(RichText::new(b).color(texto()));
-                        ui.end_row();
+                datos(&mut c[0], tr("Equipo"), &[
+                    (tr("Velocidad"), format!("{:.2} GHz", e.cpu_ghz)),
+                    (tr("Velocidad base"), format!("{:.2} GHz", e.cpu_base_mhz as f32 / 1000.0)),
+                    (tr("Caché L3"), format!("{:.0} MB", e.l3_mb)),
+                    (tr("Procesos"), m.procs.len().to_string()),
+                    (tr("Hilos"), m.hilos.to_string()),
+                    ("Handles", m.procs.iter().map(|p| p.handles as u64).sum::<u64>().to_string()),
+                    (tr("Encendido hace"), format!("{}d {:02}:{:02}:{:02}", s / 86400, s / 3600 % 24, s / 60 % 60, s % 60)),
+                ]);
+                datos(&mut c[1], tr("Memoria"), &[
+                    (tr("Disponible"), tamano(m.ram_total.saturating_sub(m.ram_usada))),
+                    (tr("Comprometida"), format!("{} / {}", gb(e.comprometida_gb), gb(e.comprometida_max_gb))),
+                    (tr("En caché"), gb(e.ram_cache_gb)),
+                    (tr("Módulos"), format!("{} / {}", e.ram_modulos.len(), e.ram_ranuras)),
+                    (tr("Memoria de video"), format!("{} / {}", gb(e.vram_usada_gb), gb(e.vram_gb))),
+                    (tr("Video: decodificar"), format!("{:.0} %", e.gpu_decodif)),
+                    (tr("Controlador"), e.gpu_driver.clone()),
+                ]);
+                tarjeta_ui(&mut c[2], |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(tr("Discos")).strong().color(texto()));
+                    for d in &e.discos {
+                        let usado = (d.total_gb - d.libre_gb).max(0.0);
+                        let f = usado / d.total_gb.max(0.1);
+                        ui.add(egui::Label::new(RichText::new(format!("{} {}", d.letra, d.nombre)).color(texto())).truncate());
+                        ui.add(egui::ProgressBar::new(f).desired_height(6.0).fill(if f > 0.9 { crate::kit::peligro() } else { verde_ }));
+                        ui.label(RichText::new(crate::i18n::fmt("{} libres de {}", &[&gb(d.libre_gb), &gb(d.total_gb)])).small().color(tenue()));
                     }
                 });
             });
@@ -1084,5 +1203,31 @@ impl App {
                 ui.label(RichText::new(tr("Todavía no hubo cambios.")).color(tenue()));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    #[test]
+    fn mide_cada_nucleo() {
+        let mut p = Vec::new();
+        super::uso_nucleos(&mut p);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let v = super::uso_nucleos(&mut p);
+        assert_eq!(v.len(), std::thread::available_parallelism().unwrap().get());
+        assert!(v.iter().all(|u| (0.0..=100.0).contains(u)) && v.iter().any(|u| *u > 0.0), "{v:?}");
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn foto(tema: &str) {
+    let c = Arc::new(Compartido { ultima: Mutex::new(Muestra::default()), hist: Mutex::new(Default::default()), intervalo_ms: AtomicU64::new(300), registro: Mutex::new(None) });
+    let d = c.clone();
+    std::thread::spawn(move || muestrear(d));
+    std::thread::sleep(Duration::from_millis(2500));
+    let mut a = App { ayuda: false, c, pest: Pest::Procesos, filtro: String::new(), col: Col::Ram, desc: true, modo: Modo::Grupos, sel: None, confirmar: None, eventos: VecDeque::new(), umbral: 1.0, aviso: None, pausa: None, hist_pausa: None, iconos: HashMap::new(), cola_iconos: Arc::default() };
+    for (n, p) in [("procesos", Pest::Procesos), ("rendimiento", Pest::Rendimiento)] {
+        a.pest = p;
+        crate::kit_foto::foto(&format!("tareas-{n}-{tema}"), 980, 680, tema, |ui| eframe::App::ui(&mut a, ui, &mut eframe::Frame::_new_kittest()));
     }
 }

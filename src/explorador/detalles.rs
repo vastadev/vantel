@@ -108,7 +108,7 @@ pub(super) fn preparar(e: &mut Ex) -> Option<(String, iconos::Pedido)> {
         } else {
             let carpetas = p.items.iter().filter(|x| x.dir).count();
             filas.push((tr("Contiene").into(), crate::i18n::fmt("{} carpetas, {} archivos", &[&carpetas, &(p.items.len() - carpetas)])));
-            if !vistas::es_virtual(&ruta) {
+            if !vistas::es_virtual(&ruta) && !super::dentro::mirando(&ruta) {
                 if let Ok(m) = std::fs::metadata(&ruta) {
                     filas.push((tr("Modificado").into(), fecha_de(m.modified())));
                     filas.push((tr("Creado").into(), fecha_de(m.created())));

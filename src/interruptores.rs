@@ -126,7 +126,7 @@ pub fn alternar(a: &crate::App, id: &str) -> bool {
             }
         }
         "captura" => {
-            crate::abrir("ms-screenclip:", "");
+            crate::recorte::abrir_con_demora();
             return true;
         }
         "portapapeles" => unsafe {

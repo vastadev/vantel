@@ -191,7 +191,7 @@ impl Receptor {
             Destino::Papelera => DROPEFFECT_MOVE,
             Destino::Carpeta(dir) => {
                 // No se suelta algo dentro de si mismo ni en la carpeta donde ya esta (moviendo).
-                if origen.iter().any(|o| dir.starts_with(o)) {
+                if origen.iter().any(|o| dir.starts_with(o)) || super::dentro::mirando(&dir) {
                     return DROPEFFECT_NONE;
                 }
                 let mismo_lugar = origen.iter().all(|o| o.parent() == Some(dir.as_path()));
@@ -319,6 +319,10 @@ pub fn quitar(hwnd: HWND) {
 /// Empieza a arrastrar los archivos marcados. Bloquea hasta que se sueltan (Windows atiende los
 /// mensajes mientras tanto). Devuelve el efecto que eligio el destino.
 pub fn arrastrar(hwnd: HWND, archivos: &[PathBuf]) -> DROPEFFECT {
+    // Lo de un comprimido se saca antes, y solo se copia.
+    let de_comprimido = archivos.iter().any(|a| super::dentro::adentro(a));
+    let Some(archivos) = ops::listos(hwnd, archivos) else { return DROPEFFECT_NONE };
+    let archivos = &archivos[..];
     let anchos: Vec<Vec<u16>> = archivos.iter().map(|r| r.as_os_str().encode_wide_z()).collect();
     unsafe {
         let pidls: Vec<_> = anchos.iter().map(|w| ILCreateFromPathW(windows::core::PCWSTR(w.as_ptr()))).filter(|p| !p.is_null()).collect();
@@ -348,7 +352,7 @@ pub fn arrastrar(hwnd: HWND, archivos: &[PathBuf]) -> DROPEFFECT {
         }
         let Some(datos) = datos else { return DROPEFFECT_NONE };
         PROPIO.with(|p| *p.borrow_mut() = archivos.to_vec());
-        let r = SHDoDragDrop(hwnd, &datos, None, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK).unwrap_or(DROPEFFECT_NONE);
+        let r = SHDoDragDrop(hwnd, &datos, None, if de_comprimido { DROPEFFECT_COPY } else { DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK }).unwrap_or(DROPEFFECT_NONE);
         PROPIO.with(|p| p.borrow_mut().clear());
         r
     }

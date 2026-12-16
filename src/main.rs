@@ -4,7 +4,21 @@
 #![windows_subsystem = "windows"]
 
 mod ajustes;
+mod kit;
+mod descargas;
+mod video;
+mod medios;
+mod convertir;
+mod menu;
+mod imagenes;
+mod musica;
+#[cfg(test)]
+mod kit_foto;
+mod recorte;
+mod atajos;
+mod colores_auto;
 mod globo;
+mod grabar;
 mod alarmas;
 mod audio;
 mod brillo;
@@ -118,7 +132,7 @@ thread_local! {
 fn limitar_pegado(a: &App, wr: &RECT, x: f32, w: f32, oreja: f32, d: f32) -> f32 {
     let b = &a.cfg.barra;
     let tm = tema::por_id(&b.estilo);
-    let radio = if tm.id.starts_with("vantel") || b.radio > 0.0 { b.radio * d } else { 8.0 * d };
+    let radio = if crate::tema::colores_propios(tm.id) || b.radio > 0.0 { b.radio * d } else { 8.0 * d };
     let izq = wr.left as f32 + b.margen_izquierda as f32 * d + radio + oreja;
     let der = wr.right as f32 - b.margen_derecha as f32 * d - radio - oreja - w;
     if der < izq {
@@ -188,7 +202,6 @@ fn animar(hwnd: HWND) {
         SetTimer(hwnd, TIMER_ANIM, 16, None);
     }
 }
-const HOTKEY_SALIR: i32 = 1;
 /// Ctrl+Alt+B: con la barra "solo en el escritorio", la trae al frente (o la devuelve al fondo).
 const HOTKEY_FRENTE: i32 = 2;
 /// Alt+Espacio: abre el buscador flotante al centro de la pantalla (estilo Spotlight).
@@ -206,7 +219,12 @@ fn reserva_activa(b: &config::Barra) -> bool {
 /// como una ventana normal, que las demas tapan (salvo traida al frente con Ctrl+Alt+B).
 fn z_barra() -> HWND {
     let solo = con_app(|a| a.cfg.barra.solo_escritorio).unwrap_or(false);
-    if solo && !AL_FRENTE.load(std::sync::atomic::Ordering::Relaxed) { HWND_NOTOPMOST } else { HWND_TOPMOST }
+    if solo && !AL_FRENTE.load(std::sync::atomic::Ordering::Relaxed) {
+        return HWND_NOTOPMOST;
+    }
+    // Con notch, la barra va justo debajo de el (sigue siendo siempre-encima). Antes las dos
+    // pedian ir "encima de todo" y se turnaban: el notch parpadeaba delante y detras.
+    notch::ventanas().into_iter().find(|h| unsafe { IsWindowVisible(*h).as_bool() }).unwrap_or(HWND_TOPMOST)
 }
 
 /// Aplica el orden a todas las barras. `arriba`: ademas la sube sobre las ventanas normales
@@ -222,6 +240,11 @@ fn ordenar_barras(arriba: bool) {
             }
         }
     }
+}
+
+/// Deja las barras justo debajo del notch (sin tocar nada mas).
+pub fn barras_bajo_notch() {
+    ordenar_barras(false);
 }
 
 /// Ctrl+Alt+B: alterna la barra al frente / de vuelta al escritorio.
@@ -498,7 +521,23 @@ fn con_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| a.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
 }
 
-fn main() -> Result<()> {
+fn main() {
+    let codigo = match correr() {
+        Ok(()) => 0,
+        Err(e) => {
+            // Antes solo se veia «codigo 1» en el registro del guardian, sin el motivo.
+            config::log(&format!("Vantel se cerró con error: {e} ({})", std::env::args().skip(1).collect::<Vec<_>>().join(" ")));
+            1
+        }
+    };
+    // Todo lo que habia que guardar ya se guardo. Si Windows suelta los objetos de la grafica al
+    // cerrar, lo hace en mal orden y el proceso termina con error (0x87A): se corta aqui.
+    unsafe {
+        let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), codigo);
+    }
+}
+
+fn correr() -> Result<()> {
     // Diagnostico: anota cualquier panic en panic.log antes de abortar.
     std::panic::set_hook(Box::new(|info| {
         let msg = format!("PANIC: {info}");
@@ -520,6 +559,12 @@ fn main() -> Result<()> {
         config::fijar_autoinicio(false);
         dock::restaurar_barra_windows();
         asociaciones::quitar_todo();
+        return Ok(());
+    }
+    // Deja a Vantel en «Abrir con» y sale.
+    if std::env::args().any(|a| a == "--registrar") {
+        let _ = config::cargar();
+        asociaciones::registrar();
         return Ok(());
     }
     // Sin argumentos especiales, este proceso es el guardian y la barra corre en un proceso hijo.
@@ -560,6 +605,9 @@ fn main() -> Result<()> {
                     tareas::ejecutar();
                 }
                 "--actualizador" => actualizador::ejecutar(),
+                "--descargas" => descargas::ejecutar(),
+                "--video" => video::ejecutar(),
+                "--musica" => musica::ejecutar(),
                 _ => {
                     let _ = config::cargar();
                     desinstalador::ejecutar();
@@ -579,7 +627,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     // Las ventanas sueltas (dialogos y tareas) leen la config para usar el idioma elegido.
-    if std::env::args().any(|a| a == "--tareas" || a == "--comprimir" || a == "--propiedades" || a == "--desinstalador") {
+    if std::env::args().any(|a| a == "--tareas" || a == "--comprimir" || a == "--extraer" || a == "--convertir" || a == "--propiedades" || a == "--desinstalador") {
         let _ = config::cargar();
     }
     if std::env::args().any(|a| a == "--tareas") {
@@ -594,6 +642,20 @@ fn main() -> Result<()> {
         actualizador::ejecutar();
         return Ok(());
     }
+    for (bandera, f) in [("--descargas", descargas::ejecutar as fn()), ("--video", video::ejecutar), ("--musica", musica::ejecutar)] {
+        if std::env::args().any(|a| a == bandera) {
+            f();
+            return Ok(());
+        }
+    }
+    if std::env::args().any(|a| a == "--convertir") {
+        convertir::ejecutar();
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "--extraer") {
+        dialogo_comprimir::extraer();
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--comprimir") {
         dialogo_comprimir::ejecutar();
         return Ok(());
@@ -603,6 +665,8 @@ fn main() -> Result<()> {
         return Ok(());
     }
     if std::env::args().any(|a| a == "--configurar") {
+        // Antes de crear la ventana: de aqui sale el idioma de su titulo.
+        let _ = config::cargar();
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let _m = CreateMutexW(None, true, w!("Local\\Vantel_ajustes"))?;
@@ -718,7 +782,8 @@ fn main() -> Result<()> {
         marca("brillo");
         config::log(&format!("Arranque:{tiempos}"));
 
-        let _ = RegisterHotKey(None, HOTKEY_SALIR, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'Q' as u32);
+        // Ctrl+Alt+Q ya no cierra Vantel: en los teclados en espanol AltGr+Q es la arroba, y
+        // Windows la ve como Ctrl+Alt+Q. Se sale desde el menu del clic derecho.
         if RegisterHotKey(None, HOTKEY_FRENTE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'B' as u32).is_err() {
             config::log("No se pudo registrar Ctrl+Alt+B (otra app ya lo usa).");
         }
@@ -754,6 +819,7 @@ fn main() -> Result<()> {
         // Se sale a proposito: el guardian no debe volver a abrir la barra. Se avisa primero,
         // antes de cualquier limpieza que pudiera fallar.
         guardian::marcar_salida();
+        grabar::terminar();
         dock::quitar();
         bandeja::detener();
         // El escritorio vuelve a quedar como estaba: fondo de Windows e iconos a la vista.
@@ -769,9 +835,6 @@ fn main() -> Result<()> {
 
 /// Atiende un mensaje del hilo principal. Devuelve false si hay que salir de Vantel.
 unsafe fn procesar(msg: &MSG) -> bool {
-    if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_SALIR {
-        return false;
-    }
     if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_FRENTE {
         alternar_frente();
         return true;
@@ -1243,7 +1306,7 @@ pub(crate) fn items(app: &App, zona: &str) -> Vec<Item> {
     }
     let d = &app.sis.d;
     let tm = tema::por_id(&c.barra.estilo);
-    let (tr, tg, tb) = if tm.id.starts_with("vantel") { config::color(&c.barra.color_texto) } else { (tm.texto.r, tm.texto.g, tm.texto.b) };
+    let (tr, tg, tb) = if crate::tema::colores_propios(tm.id) { config::color(&c.barra.color_texto) } else { (tm.texto.r, tm.texto.g, tm.texto.b) };
     let blanco = rgba(tr, tg, tb, 1.0);
     let uniforme = match c.iconos.modo_color.as_str() {
         "solido" if tm.claro => blanco,
@@ -1627,6 +1690,9 @@ fn nombre_proceso(h: HWND) -> String {
 /// En cada monitor, si la ventana de mas arriba ocupa el monitor completo (juego, video o app en
 /// pantalla completa), oculta la barra de ese monitor; al salir de la pantalla completa la vuelve a mostrar.
 /// Se revisa monitor por monitor, asi funciona aunque la app en pantalla completa no sea la ventana activa.
+/// Monitores con una app en pantalla completa (los usa tambien el notch, que puede ir sin barra).
+pub static LLENOS: std::sync::Mutex<Vec<RECT>> = std::sync::Mutex::new(Vec::new());
+
 fn pantalla_completa(_fg: HWND) {
     unsafe extern "system" fn cada(h: HWND, lp: LPARAM) -> BOOL {
         (*(lp.0 as *mut Vec<HWND>)).push(h);
@@ -1637,7 +1703,14 @@ fn pantalla_completa(_fg: HWND) {
         let _ = EnumWindows(Some(cada), LPARAM(&mut todas as *mut _ as isize));
     }
     let nuestras: Vec<HWND> = con_app(|a| a.bars.iter().map(|b| b.hwnd).collect()).unwrap_or_default();
-    let monitores: Vec<RECT> = con_app(|a| a.bars.iter().filter(|b| b.panel.is_none()).map(|b| b.monitor).collect()).unwrap_or_default();
+    let mut monitores: Vec<RECT> = con_app(|a| a.bars.iter().filter(|b| b.panel.is_none()).map(|b| b.monitor).collect()).unwrap_or_default();
+    // El notch puede estar en un monitor sin barra: tambien se revisa ese.
+    for m in notch::monitores() {
+        if !monitores.iter().any(|x| x.left == m.left && x.top == m.top) {
+            monitores.push(m);
+        }
+    }
+    let nuestras: Vec<HWND> = nuestras.into_iter().chain(notch::ventanas()).collect();
     let mut llenos: Vec<RECT> = Vec::new();
     for m in &monitores {
         // EnumWindows entrega las ventanas de arriba hacia abajo: decide la primera que toque este monitor.
@@ -1690,13 +1763,16 @@ fn pantalla_completa(_fg: HWND) {
                 if !cubre && ex & WS_EX_TOPMOST.0 != 0 {
                     continue;
                 }
-                if cubre && !IsZoomed(h).as_bool() {
+                let estilo = GetWindowLongPtrW(h, GWL_STYLE) as u32;
+                let sin_titulo = estilo & WS_CAPTION.0 != WS_CAPTION.0;
+                if cubre && (!IsZoomed(h).as_bool() || sin_titulo) {
                     llenos.push(*m);
                 }
                 break;
             }
         }
     }
+    *LLENOS.lock().unwrap() = llenos.clone();
     let cambios: Vec<(HWND, bool)> = con_app(|a| {
         let mut v = Vec::new();
         for b in a.bars.iter_mut().filter(|b| b.panel.is_none()) {
@@ -1810,6 +1886,16 @@ fn pintar(hwnd: HWND) {
             let _ = surf.present();
             // Con vidrio (desenfoque de Windows), la ventana se recorta con la forma del panel pegado
             // para que el desenfoque no asome fuera de las curvas.
+            // Suelto con vidrio: la ventana se recorta con el mismo radio del panel (Windows
+            // redondea menos y en las esquinas asomaba el desenfoque como una segunda caja).
+            if !desplegables::es_pegado(app, id) && tema::vidrio_paneles(&app.cfg.barra.estilo) && !id.starts_with("toast") {
+                let tmv = tema::por_id(&app.cfg.barra.estilo);
+                let rad = (16.0 * d * tmv.radio.min(1.4) * 2.0) as i32;
+                unsafe {
+                    let rgn = windows::Win32::Graphics::Gdi::CreateRoundRectRgn(0, 0, w as i32 + 1, h as i32 + 1, rad, rad);
+                    let _ = windows::Win32::Graphics::Gdi::SetWindowRgn(hwnd, rgn, false);
+                }
+            }
             if desplegables::es_pegado(app, id) && tema::por_id(&app.cfg.barra.estilo).desenfoque {
                 let oreja = desplegables::OREJA * d;
                 let rad = 16.0 * d * tema::t().radio.min(1.4);
@@ -1836,12 +1922,12 @@ fn pintar(hwnd: HWND) {
         };
 
         // Fuente: la del usuario en Vantel, la del tema en los demas (Neon, Fosforo, etc. dependen de ella).
-        let fuente_barra = if tm.id.starts_with("vantel") { b.fuente.clone() } else { tm.fuente.to_string() };
+        let fuente_barra = if crate::tema::colores_propios(tm.id) { b.fuente.clone() } else { tm.fuente.to_string() };
         let fmt_txt = text_format(&app.gpu.dwrite, &fuente_barra, b.tamano_fuente * d, tm.negrita_barra).ok();
         // Texto de la barra en mayusculas en los temas tecnicos.
         let mostrar = |s: &str| -> String { if tm.mayus { s.to_uppercase() } else { s.to_string() } };
         // Color base del texto: el del usuario en Vantel, el del tema en los demas.
-        let base_txt = if tm.id.starts_with("vantel") {
+        let base_txt = if crate::tema::colores_propios(tm.id) {
             let (r, g, bl) = config::color(&b.color_texto);
             rgba(r, g, bl, 1.0)
         } else {
@@ -1888,10 +1974,7 @@ fn pintar(hwnd: HWND) {
             if it.visual {
                 return vis_barras * 5.0 * d + pad * 2.0;
             }
-            // Mini grafico (como SketchyBar) junto al porcentaje de CPU y GPU.
-            if matches!(it.id.as_str(), "cpu" | "gpu" | "ram") {
-                a += 38.0 * d;
-            }
+
             if it.id.starts_with("app:") {
                 return img_tam + 14.0 * d;
             }
@@ -2114,9 +2197,9 @@ fn pintar(hwnd: HWND) {
         }
         let vis = app.vis.clone();
         let hover = app.bars[idx].hover.clone();
-        let (r, g, bl, op) = if tm.id.starts_with("vantel") {
+        let (r, g, bl, op) = if crate::tema::colores_propios(tm.id) {
             // Fuera de los paneles, la barra toma un tinte suave del fondo de pantalla (como Thaw).
-            let (r, g, bl) = if panel { config::color(&b.color) } else { crate::tinte::aplicar(config::color(&b.color)) };
+            let (r, g, bl) = if panel || !app.cfg.notch.auto_barra { config::color(&b.color) } else { crate::tinte::aplicar(config::color(&b.color)) };
             (r, g, bl, if panel { b.opacidad.max(0.95) } else { b.opacidad.clamp(0.0, 1.0) })
         } else {
             (tm.barra.r, tm.barra.g, tm.barra.b, if panel { tm.barra.a.max(0.95) } else { tm.barra.a })
@@ -2129,7 +2212,7 @@ fn pintar(hwnd: HWND) {
             // Fuera de Vantel, si el usuario no fijo radio, se parte de 8 px para que el radio del tema se note.
             let radio = if panel {
                 10.0 * d
-            } else if tm.id.starts_with("vantel") || b.radio > 0.0 {
+            } else if crate::tema::colores_propios(tm.id) || b.radio > 0.0 {
                 b.radio * d
             } else {
                 8.0 * d
@@ -2154,7 +2237,11 @@ fn pintar(hwnd: HWND) {
                 }
             };
             // Brillo suave arriba: un degradado continuo que se desvanece hacia abajo, sin cortes.
+            // Barra lisa: sin el brillo degradado de arriba (se veia mas clara en el borde superior).
             let brillo = |rr: D2D_RECT_F, rad: f32, fuerza: f32| {
+                if fuerza < 1.0 {
+                    return;
+                }
                 use windows::core::Interface;
                 use windows::Win32::Graphics::Direct2D::Common::{D2D1_GRADIENT_STOP, D2D_POINT_2F};
                 use windows::Win32::Graphics::Direct2D::*;
@@ -2299,6 +2386,8 @@ fn pintar(hwnd: HWND) {
                     if let tema::Borde::Color(c) = tm.barra_borde {
                         borde_rr(grupo, rad, c);
                     }
+                } else if crate::tema::colores_propios(tm.id) {
+                    // Vantel (estilo Mac): las apps van directo sobre la barra, sin capsula.
                 } else if let Ok(fb) = crate::render::pincel(dc, &tinta_b(0.06)) {
                     let ra = (9.0 * d * tm.radio.min(1.6)).min((iy1 - iy0) / 2.0);
                     dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: grupo, radiusX: ra, radiusY: ra }, &fb);
@@ -2382,33 +2471,6 @@ fn pintar(hwnd: HWND) {
                     continue;
                 }
                 let mut x = rr.left + pad;
-                if matches!(it.id.as_str(), "cpu" | "gpu" | "ram") {
-                    let h = match it.id.as_str() { "cpu" => &app.sis.d.hist_cpu, "gpu" => &app.sis.d.hist_gpu, _ => &app.sis.d.hist_ram };
-                    let n = h.len().min(24);
-                    if n >= 2 {
-                        let (gx0, gx1) = (x, x + 32.0 * d);
-                        let (gy0, gy1) = (rr.top + 7.0 * d, rr.bottom - 7.0 * d);
-                        let pts: Vec<(f32, f32)> = h.iter().skip(h.len() - n).enumerate().map(|(i, v)| (gx0 + (gx1 - gx0) * i as f32 / (n - 1) as f32, gy1 - (gy1 - gy0) * (v / 100.0).clamp(0.0, 1.0))).collect();
-                        if let (Ok(fab), Ok(lin), Ok(rel)) = (dc.GetFactory(), crate::render::pincel(dc, &D2D1_COLOR_F { a: 0.9, ..it.color }), crate::render::pincel(dc, &D2D1_COLOR_F { a: 0.18, ..it.color })) {
-                            if let Ok(geo) = fab.CreatePathGeometry() {
-                                if let Ok(sk) = geo.Open() {
-                                    sk.BeginFigure(windows::Win32::Graphics::Direct2D::Common::D2D_POINT_2F { x: gx0, y: gy1 }, windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_BEGIN_FILLED);
-                                    for (px, py) in &pts {
-                                        sk.AddLine(windows::Win32::Graphics::Direct2D::Common::D2D_POINT_2F { x: *px, y: *py });
-                                    }
-                                    sk.AddLine(windows::Win32::Graphics::Direct2D::Common::D2D_POINT_2F { x: gx1, y: gy1 });
-                                    sk.EndFigure(windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END_CLOSED);
-                                    let _ = sk.Close();
-                                    dc.FillGeometry(&geo, &rel, None);
-                                }
-                            }
-                            for w2 in pts.windows(2) {
-                                dc.DrawLine(windows::Win32::Graphics::Direct2D::Common::D2D_POINT_2F { x: w2[0].0, y: w2[0].1 }, windows::Win32::Graphics::Direct2D::Common::D2D_POINT_2F { x: w2[1].0, y: w2[1].1 }, &lin, 1.3 * d, None);
-                            }
-                        }
-                    }
-                    x += 38.0 * d;
-                }
                 if it.visual {
                     let n = vis_barras as usize;
                     let alto = rr.bottom - rr.top - 8.0 * d;
@@ -2522,7 +2584,21 @@ fn firma_barra(app: &App) -> u64 {
 }
 
 /// Repintado del reloj de cada segundo: los paneles abiertos siempre, las barras solo si cambio algo.
+/// Pide repintar todo en la proxima vuelta (por ejemplo, cambio el color sacado del fondo).
+static REPINTAR_TODO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn pedir_repintar_todo() {
+    REPINTAR_TODO.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn pintar_si_cambia() {
+    if REPINTAR_TODO.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        if let Some(id) = con_app(|a| a.cfg.barra.estilo.clone()) {
+            tema::fijar(&id);
+        }
+        pintar_todo();
+        notch::pintar_todo();
+        dock::despertar();
+    }
     let (cambio, paneles, barras) = con_app(|a| {
         let f = firma_barra(a);
         let c = f != a.firma_barra;
@@ -2607,7 +2683,7 @@ fn abrir_toast() {
     let Some((x, y, w, h, d, m)) = datos else { return };
     let Some(hwnd) = nueva_ventana(x, y, w, h, true) else { return };
     con_app(|a| a.bars.push(Bar { hwnd, monitor: m, dpi: d, surface: None, appbar: false, panel: Some(ID_TOAST.into()), zonas: Vec::new(), hover: None, imagenes: Default::default(), oculta: false, cerrando: false }));
-    if con_app(|a| tema::por_id(&a.cfg.barra.estilo).desenfoque).unwrap_or(false) {
+    if con_app(|a| tema::vidrio_paneles(&a.cfg.barra.estilo)).unwrap_or(false) {
         render::desenfoque(hwnd, true);
     }
     unsafe {
@@ -2958,18 +3034,20 @@ fn abrir_panel(barra: HWND, id: &str) {
         // quedaba unos pixeles separado de la barra.
         let x = if pegado { limitar_pegado(a, &wr, x, w, oreja, b.dpi) } else { x };
         let y = wr.top as f32 + (a.cfg.barra.margen_arriba + a.cfg.barra.alto) as f32 * b.dpi + separacion * d;
+        let y = if id == ID_MENU && MENU_EN_CURSOR.load(std::sync::atomic::Ordering::Relaxed) { y.max(cursor.y as f32 + 4.0 * d).min(m.bottom as f32 - h - 6.0 * d) } else { y };
         Some(((x - oreja) as i32, y as i32, (w + 2.0 * oreja) as i32, h as i32, d, m))
     })
     .flatten();
     let Some((x, y, w, h, d, m)) = datos else { return };
     let Some(hwnd) = nueva_ventana(x, y, w, h, true) else { return };
-    if con_app(|a| tema::por_id(&a.cfg.barra.estilo).desenfoque).unwrap_or(false) {
+    if con_app(|a| tema::vidrio_paneles(&a.cfg.barra.estilo)).unwrap_or(false) {
         render::desenfoque(hwnd, true);
         unsafe {
             // Esquinas redondeadas de Windows 11 para que el desenfoque no asome en las esquinas.
             // Pegado a la barra, la forma la da el recorte propio: Windows no debe redondear.
             let pegado = con_app(|a| desplegables::es_pegado(a, id)).unwrap_or(false);
-            let pref: u32 = if pegado { 1 } else { 2 };
+            let _ = pegado;
+            let pref: u32 = 1;
             let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(hwnd, windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33), &pref as *const _ as *const _, 4);
         }
     }
@@ -3235,7 +3313,7 @@ fn clic(hwnd: HWND, id: &str) {
         "idioma" => {
             sistema::siguiente_idioma();
         }
-        "captura" => abrir("ms-screenclip:", ""),
+        "captura" => recorte::abrir_con_demora(),
         "activo" => alternar_activo(),
         "visualizador" => abrir_panel(hwnd, "media"),
         _ if desplegables::tiene(id) => {
@@ -3489,8 +3567,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 c
             })
             .unwrap_or(false);
+            // Tambien si la ventana activa cambio de tamaño o de estilo: al entrar o salir de
+            // pantalla completa (Esc en un video) la ventana activa es la misma, y antes todo
+            // esperaba la revision de cada segundo.
+            let firma_fg = {
+                let mut r = RECT::default();
+                let _ = GetWindowRect(fg, &mut r);
+                (fg.0 as isize, r.left, r.top, r.right, r.bottom, GetWindowLongPtrW(fg, GWL_STYLE))
+            };
+            thread_local!(static FIRMA_FG: std::cell::Cell<(isize, i32, i32, i32, i32, isize)> = const { std::cell::Cell::new((0, 0, 0, 0, 0, 0)) });
+            let fg_cambio = fg_cambio | FIRMA_FG.with(|f| f.replace(firma_fg) != firma_fg);
             if fg_cambio {
                 pantalla_completa(fg);
+                // El notch se esconde o vuelve en el mismo instante (antes esperaba su vuelta lenta).
+                notch::ordenar_ya();
                 // "Solo en el escritorio": al ir al escritorio (clic en el o Win+D) la barra sube sobre
                 // las ventanas normales; al activar otra app esa app la tapa sola. Traida al frente con
                 // el atajo, vuelve al fondo cuando se activa otra ventana.
@@ -3831,11 +3921,21 @@ pub(crate) fn clic_widget(id: &str) {
 }
 
 /// Abre el menu del clic derecho de la barra (desde el notch, donde este el mouse).
-pub(crate) fn abrir_menu_barra() {
-    if let Some(h) = con_app(|a| a.bars.iter().find(|b| b.panel.is_none()).map(|b| b.hwnd)).flatten() {
+pub(crate) fn abrir_menu_barra(monitor: RECT) {
+    let barra = con_app(|a| {
+        let mut v = a.bars.iter().filter(|b| b.panel.is_none());
+        v.clone().find(|b| b.monitor.left == monitor.left && b.monitor.top == monitor.top).or_else(|| v.next()).map(|b| b.hwnd)
+    })
+    .flatten();
+    if let Some(h) = barra {
+        MENU_EN_CURSOR.store(true, std::sync::atomic::Ordering::Relaxed);
         abrir_panel(h, ID_MENU);
+        MENU_EN_CURSOR.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 }
+
+/// El menu se pidio desde el notch: sale bajo el mouse y no bajo la barra (que puede no verse).
+static MENU_EN_CURSOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(crate) fn abrir_desinstalador() {
     desinstalador::abrir();
@@ -3878,4 +3978,11 @@ pub(crate) fn abrir(archivo: &str, args: &str) {
 /// Menu del clic derecho en la barra: un desplegable propio, con el mismo vidrio y tema que los demas.
 fn menu_contextual(hwnd: HWND) {
     abrir_panel(hwnd, ID_MENU);
+}
+
+/// Una App sin ventanas, para dibujar vistas en las pruebas.
+#[cfg(test)]
+pub(crate) fn app_de_prueba(cfg: Config) {
+    let app = App { muestra: sistema::medir_en_segundo_plano(), cfg_mtime: config::modificado(), gpu: Gpu::new().unwrap(), sis: Sistema::liviano(), bars: Vec::new(), cal_offset: 0, clima: clima::Clima::new(lugar(&cfg)), radios: radios::Radios::default(), anchos: Default::default(), media: media::Multimedia::new(), bt: bt::Bluetooth::new(), brillo: brillo::Brillo::default(), medidor: audio::Medidor::new(), vis: Vec::new(), vis_t: 0.0, ultima_ventana: 0, reloj: alarmas::Reloj { ajuste_tmr: 10, ..Default::default() }, inicio_confirmar: None, inicio_apagado: false, apagado_en: None, portapapeles: portapapeles::Historial::cargar(), notas: notas::Notas::cargar(), tareas: notas::Tareas::cargar(), apps: Default::default(), google: google::Google::iniciar(), cal_dia: None, ev_editor: None, ev_confirmar: None, abrir_calendario: false, anim: Default::default(), ultimo_fg: 0, vis_quieto: false, firma_barra: 0, procesos: Default::default(), campo: None, ajuste_apagado: 45, alto_objetivo: 0, cfg };
+    APP.with(|a| *a.borrow_mut() = Some(app));
 }

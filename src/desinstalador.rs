@@ -25,7 +25,7 @@ use windows::core::{HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Registry::*;
 
-use crate::ajustes::{borde, mezcla, tarjeta, tenue, texto, verde};
+use crate::ajustes::{mezcla, tarjeta, tenue, texto, verde};
 use crate::explorador::datos::tamano;
 
 const UNINST: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
@@ -193,6 +193,68 @@ struct Resto {
     /// Para claves: raiz, vista y subclave.
     raiz: Option<(Origen, String)>,
     de: String,
+    /// Confianza al estilo de Bulk Crap Uninstaller: <0 mala, 0-1 dudosa, 2-4 buena, 5+ muy buena.
+    /// Solo se marcan solos los de confianza buena o mejor.
+    conf: i32,
+}
+
+fn nivel_conf(c: i32) -> (&'static str, egui::Color32) {
+    match c {
+        x if x >= 5 => ("Muy segura", egui::Color32::from_rgb(0x4C, 0xD9, 0x64)),
+        2..=4 => ("Segura", egui::Color32::from_rgb(0x8E, 0xD9, 0x6A)),
+        0..=1 => ("Dudosa", egui::Color32::from_rgb(0xFF, 0xB3, 0x40)),
+        _ => ("Riesgosa", egui::Color32::from_rgb(0xFF, 0x5F, 0x57)),
+    }
+}
+
+/// Puntaje de una carpeta o archivo encontrado (reglas inspiradas en BCU).
+fn puntaje_ruta(p: &Path, fuerza: i32) -> i32 {
+    let mut c = fuerza;
+    let n = norm(&p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default());
+    if CUESTIONABLES.contains(&n.as_str()) {
+        c -= 3;
+    }
+    if !p.is_dir() {
+        return c + 1;
+    }
+    let (mut archivos, mut exes, mut subdirs, mut directos) = (0u32, 0u32, 0u32, 0u32);
+    let mut pila = vec![(p.to_path_buf(), 0)];
+    while let Some((d, nivel)) = pila.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let ep = e.path();
+            if ep.is_dir() {
+                if nivel == 0 {
+                    subdirs += 1;
+                }
+                if archivos < 5000 {
+                    pila.push((ep, nivel + 1));
+                }
+            } else {
+                archivos += 1;
+                if nivel == 0 {
+                    directos += 1;
+                }
+                let ext = ep.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+                if matches!(ext.as_str(), "exe" | "dll" | "sys" | "msi") {
+                    exes += 1;
+                }
+            }
+        }
+    }
+    if archivos == 0 {
+        c += 4; // carpeta vacia
+    } else if exes > 0 {
+        c -= 2; // quedan programas adentro
+    }
+    if subdirs == 0 {
+        c += 1;
+    }
+    if archivos > 100 {
+        c -= 1;
+    }
+    let _ = directos;
+    c
 }
 
 #[derive(Default)]
@@ -212,6 +274,8 @@ struct Comp {
     cola: Mutex<Cola>,
     restos: Mutex<Option<Vec<Resto>>>,
     buscando_restos: AtomicBool,
+    /// Que se esta escaneando ahora (para mostrarlo mientras busca restos).
+    escaneo: Mutex<String>,
     aviso: Mutex<Option<String>>,
     recargar: AtomicBool,
 }
@@ -346,9 +410,10 @@ fn listar_registro() -> Vec<Prog> {
             }
             let msi = k.dword("WindowsInstaller") == Some(1);
             let desinst = k.texto("UninstallString").unwrap_or_default();
-            if desinst.is_empty() && !msi {
-                continue;
-            }
+            // Sin comando para desinstalar: igual se muestra, como rota. Asi quedaba escondida la
+            // entrada «roblox-player» que Roblox dejo al borrarse, y winget/UniGetUI seguian
+            // ofreciendo actualizarlo.
+            let sin_desinst = desinst.is_empty() && !msi;
             let version = k.texto("DisplayVersion").unwrap_or_default();
             // La misma entrada vista desde las dos vistas del registro (equipos de 32 bits).
             if !vistos.insert((origen == Origen::Hkcu, nombre_clave.to_lowercase(), nombre.clone(), version.clone())) {
@@ -358,7 +423,7 @@ fn listar_registro() -> Vec<Prog> {
                 Some(d) if d.len() == 8 && d.chars().all(|c| c.is_ascii_digit()) => format!("{}-{}-{}", &d[..4], &d[4..6], &d[6..]),
                 _ => fecha_de_filetime(ft),
             };
-            let roto = !msi && {
+            let roto = sin_desinst || !msi && {
                 let (exe, _) = partir(&expandir(&desinst));
                 (exe.contains('\\') || exe.contains('/')) && !Path::new(&exe).exists()
             };
@@ -591,7 +656,33 @@ fn esperar_arbol(pid: u32, mut termino_raiz: impl FnMut() -> bool) {
     }
 }
 
+/// Cierra todo lo que corre desde estas carpetas (el programa, sus ayudantes y lanzadores).
+fn cerrar_procesos_en(dirs: &[String]) {
+    let dirs: Vec<String> = dirs.iter().map(|d| d.trim_end_matches('\\').to_string()).filter(|d| d.len() > 3 && Path::new(d).is_dir()).collect();
+    if dirs.is_empty() {
+        return;
+    }
+    let lista = dirs.iter().map(|d| format!("'{}\\*'", d.replace('\'', "''"))).collect::<Vec<_>>().join(",");
+    let ps = format!("$l=@({lista}); Get-Process | Where-Object {{ $p=$_.Path; $p -and ($l | Where-Object {{ $p -like $_ }}) }} | Stop-Process -Force");
+    lanzar_y_esperar("powershell.exe", &format!("-NoProfile -WindowStyle Hidden -Command \"{ps}\""), None, true);
+}
+
 fn desinstalar_uno(p: &Prog, silencioso: bool) -> bool {
+    // Como BCU: antes de desinstalar se cierra el programa solo, sin pedirlo al usuario.
+    {
+        let mut dirs = vec![p.ubicacion.clone()];
+        for r in [&p.desinst, &p.icono] {
+            let (exe, _) = partir(&expandir(r));
+            if let Some(d) = Path::new(exe.split(',').next().unwrap_or("")).parent() {
+                // La carpeta del desinstalador solo si se llama como el programa (no System32 ni Temp).
+                let n = d.file_name().map(|f| norm(&f.to_string_lossy())).unwrap_or_default();
+                if n.len() >= 4 && norm(&p.nombre).contains(&n) {
+                    dirs.push(d.to_string_lossy().to_string());
+                }
+            }
+        }
+        cerrar_procesos_en(&dirs);
+    }
     if p.origen == Origen::Tienda {
         let cmd = format!("Remove-AppxPackage -Package '{}'", p.clave.replace('\'', "''"));
         lanzar_y_esperar("powershell.exe", &format!("-NoProfile -NonInteractive -Command \"{cmd}\""), None, true);
@@ -693,7 +784,10 @@ fn base_editor(e: &str) -> String {
     norm(&toks.join(" "))
 }
 
-const PROTEGIDOS: &[&str] = &["microsoft", "windows", "windowsapps", "commonfiles", "classes", "policies", "wow6432node", "clients", "registeredapplications", "packages", "temp", "programs", "intel", "nvidia", "amd", "google", "mozilla", "apple", "oracle", "adobe", "vantel"];
+/// Nombres que casi nunca son de un solo programa (BCU: QuestionableDirectoryNames).
+const CUESTIONABLES: &[&str] = &["install", "settings", "config", "configuration", "users", "data", "cache", "logs"];
+
+const PROTEGIDOS: &[&str] = &["common", "clients", "downloads", "installer", "uninstallinformation", "referenceassemblies", "installshieldinstallationinformation", "winsxs", "directx", "directxredist", "internetexplorer", "windowsnt", "windowsdefender", "windowsmediaplayer", "microsoftgames", "virtualstore", "startup", "accessories", "administrativetools", "systemtools", "accessibility", "maintenance", "desktop", "escritorio", "microsoft", "windows", "windowsapps", "commonfiles", "classes", "policies", "wow6432node", "clients", "registeredapplications", "packages", "temp", "programs", "intel", "nvidia", "amd", "google", "mozilla", "apple", "oracle", "adobe", "vantel"];
 
 fn tam_carpeta(p: &Path) -> u64 {
     let mut total = 0;
@@ -727,7 +821,34 @@ fn raices_carpetas() -> Vec<PathBuf> {
     }
     if let Ok(s) = std::env::var("LOCALAPPDATA") {
         v.push(Path::new(&s).join("Programs"));
+        v.push(Path::new(&s).join("Temp"));
+        // VirtualStore: copias que Windows hace de lo que los programas viejos escriben en Program Files.
+        if let Ok(rd) = std::fs::read_dir(Path::new(&s).join("VirtualStore")) {
+            for e in rd.flatten() {
+                if e.path().is_dir() {
+                    v.push(e.path());
+                    v.push(e.path().join("Program Files (x86)"));
+                }
+            }
+        }
     }
+    if let Ok(s) = std::env::var("USERPROFILE") {
+        v.push(Path::new(&s).join("AppData").join("LocalLow"));
+        v.push(Path::new(&s).join("Desktop"));
+        v.push(Path::new(&s).join("OneDrive").join("Desktop"));
+        v.push(Path::new(&s).join("OneDrive").join("Escritorio"));
+        v.push(Path::new(&s).join("Escritorio"));
+    }
+    if let Ok(s) = std::env::var("APPDATA") {
+        v.push(Path::new(&s).join("Microsoft\\Windows\\Start Menu\\Programs"));
+    }
+    if let Ok(s) = std::env::var("ProgramData") {
+        v.push(Path::new(&s).join("Microsoft\\Windows\\Start Menu\\Programs"));
+    }
+    if let Ok(s) = std::env::var("PUBLIC") {
+        v.push(Path::new(&s).join("Desktop"));
+    }
+    v.retain(|p| p.is_dir());
     v.sort();
     v.dedup_by(|a, b| a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase());
     v
@@ -735,18 +856,106 @@ fn raices_carpetas() -> Vec<PathBuf> {
 
 /// Busca restos de los programas ya desinstalados. No ofrece nada que use un programa que siga
 /// instalado ni las carpetas raiz.
+/// Palabras que no sirven para reconocer un programa por si solas.
+const GENERICAS: &[&str] = &["the", "free", "player", "studio", "client", "launcher", "app", "update", "updater", "setup", "uninstall", "uninst", "unins", "installer", "install", "tools", "tool", "driver", "drivers", "runtime", "service", "helper", "desktop", "pro", "plus", "home", "online", "game", "games", "manager", "system", "data", "common", "shared", "files"];
+
+/// Todas las formas de reconocer el programa: nombre, nombre sin version, primera palabra,
+/// editor (si el nombre lo lleva) y nombres de sus ejecutables.
+fn claves_de(q: &Prog, vivos: &HashSet<String>) -> HashSet<String> {
+    let mut c: HashSet<String> = HashSet::new();
+    // Escaneo a mano: lo escrito es la clave (aunque sea corto, «rob» encuentra Roblox).
+    if q.id.starts_with("manual:") {
+        let k = norm(&q.nombre);
+        if k.len() >= 3 {
+            c.insert(format!("^{k}"));
+        }
+        return c;
+    }
+    let mut poner = |k: String| {
+        if k.len() >= 4 && !GENERICAS.contains(&k.as_str()) && !vivos.contains(&k) && !PROTEGIDOS.contains(&k.as_str()) {
+            c.insert(k);
+        }
+    };
+    poner(base(&q.nombre));
+    poner(norm(&q.nombre));
+    if let Some(p) = q.nombre.split(|ch: char| ch.is_whitespace() || ch == '-' || ch == '_').next() {
+        poner(norm(p));
+    }
+    let ed = base_editor(&q.editor);
+    if !ed.is_empty() && norm(&q.nombre).starts_with(&ed) {
+        poner(ed);
+    }
+    for r in [&q.desinst, &q.icono] {
+        if r.is_empty() {
+            continue;
+        }
+        let (exe, _) = partir(&expandir(r));
+        let exe = exe.split(',').next().unwrap_or("").to_string();
+        if let Some(st) = Path::new(&exe).file_stem() {
+            let st = norm(&st.to_string_lossy());
+            if !st.starts_with("unins") && !st.contains("uninstall") {
+                poner(base(&st));
+            }
+        }
+        // Carpeta del ejecutable (p. ej. ...\Roblox\Versions\x\RobloxPlayer.exe -> roblox).
+        for d in Path::new(&exe).ancestors().skip(1).take(4) {
+            if let Some(n) = d.file_name() {
+                let n = norm(&n.to_string_lossy());
+                if n.len() >= 4 && norm(&q.nombre).contains(&n) {
+                    poner(n);
+                }
+            }
+        }
+    }
+    c
+}
+
+/// ¿El nombre de una carpeta, archivo o clave corresponde a alguna de las claves del programa?
+fn coincide(n: &str, claves: &HashSet<String>) -> bool {
+    let sin_ext = Path::new(n).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| n.to_string());
+    let nn = norm(&sin_ext);
+    // Claves de prefijo (escaneo a mano): el nombre empieza con lo escrito.
+    if claves.iter().any(|k| k.strip_prefix('^').is_some_and(|p| nn.starts_with(p) || norm(n).starts_with(p))) {
+        return true;
+    }
+    if claves.contains(&nn) || claves.contains(&base(&sin_ext)) {
+        return true;
+    }
+    // «Roblox Player», «roblox-player», «Roblox Studio»: empieza por la clave seguida de otra palabra.
+    let l = sin_ext.to_lowercase();
+    claves.iter().any(|k| {
+        let mut it = l.split(|ch: char| !ch.is_alphanumeric()).filter(|t| !t.is_empty());
+        it.next().map(|t| norm(t) == *k).unwrap_or(false)
+    })
+}
+
 fn buscar_restos(quitados: &[Prog]) -> Vec<Resto> {
+    buscar_restos_con(quitados, &|_| {})
+}
+
+fn buscar_restos_con(quitados: &[Prog], avance: &dyn Fn(String)) -> Vec<Resto> {
+    // Para leer accesos directos (COM) en este hilo.
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+    }
     let instalados = listar_registro();
     let en_uso: Vec<String> = instalados.iter().filter(|p| !p.ubicacion.is_empty()).map(|p| p.ubicacion.trim_end_matches('\\').to_lowercase()).collect();
-    let nombres_vivos: HashSet<String> = instalados.iter().map(|p| base(&p.nombre)).collect();
+    // Nombres de lo que sigue instalado, y su primera palabra: «Visual» no puede servir de clave
+    // para borrar si «Visual Studio» sigue en el equipo.
+    let quitados_ids: HashSet<&str> = quitados.iter().map(|q| q.id.as_str()).collect();
+    let nombres_vivos: HashSet<String> = instalados
+        .iter()
+        .filter(|p| !quitados_ids.contains(p.id.as_str()))
+        .flat_map(|p| [base(&p.nombre), norm(p.nombre.split(|c: char| c.is_whitespace() || c == '-' || c == '_').next().unwrap_or(""))])
+        .collect();
     let raices = raices_carpetas();
     let raices_l: Vec<String> = raices.iter().map(|r| r.to_string_lossy().trim_end_matches('\\').to_lowercase()).collect();
     let mut out: Vec<Resto> = Vec::new();
     let mut vistos = HashSet::new();
     let mut vistos_reg: HashSet<String> = HashSet::new();
-    let mut agregar_carpeta = |out: &mut Vec<Resto>, p: &Path, de: &str| {
+    let mut agregar_carpeta = |out: &mut Vec<Resto>, p: &Path, de: &str, fuerza: i32| {
         let l = p.to_string_lossy().trim_end_matches('\\').to_lowercase();
-        if !p.is_dir() || raices_l.contains(&l) || !raices_l.iter().any(|r| l.starts_with(&format!("{r}\\"))) {
+        if !p.exists() || raices_l.contains(&l) || !raices_l.iter().any(|r| l.starts_with(&format!("{r}\\"))) {
             return;
         }
         if en_uso.iter().any(|u| *u == l || u.starts_with(&format!("{l}\\")) || l.starts_with(&format!("{u}\\"))) {
@@ -756,50 +965,127 @@ fn buscar_restos(quitados: &[Prog]) -> Vec<Resto> {
             return;
         }
         if vistos.insert(l) {
-            out.push(Resto { marcado: true, carpeta: true, ruta: p.to_string_lossy().to_string(), tam: tam_carpeta(p), raiz: None, de: de.to_string() });
+            let tam = if p.is_dir() { tam_carpeta(p) } else { p.metadata().map(|m| m.len()).unwrap_or(0) };
+            let conf = puntaje_ruta(p, fuerza);
+            out.push(Resto { marcado: conf >= 2, carpeta: true, ruta: p.to_string_lossy().to_string(), tam, raiz: None, de: de.to_string(), conf });
         }
     };
     for q in quitados {
-        let mut claves: HashSet<String> = HashSet::new();
-        for k in [base(&q.nombre), norm(&q.nombre)] {
-            if k.len() >= 3 && !nombres_vivos.contains(&k) {
-                claves.insert(k);
-            }
-        }
+        let claves = claves_de(q, &nombres_vivos);
+        avance(crate::i18n::fmt("Escaneando restos de {}…", &[&q.nombre]));
         if claves.is_empty() {
             continue;
         }
         let ed = base_editor(&q.editor);
         // Carpeta de instalacion y la del desinstalador.
         if !q.ubicacion.is_empty() {
-            agregar_carpeta(&mut out, Path::new(&q.ubicacion), &q.nombre);
+            agregar_carpeta(&mut out, Path::new(&q.ubicacion), &q.nombre, 6);
         }
         if !q.desinst.is_empty() {
             let (exe, _) = partir(&expandir(&q.desinst));
             if let Some(d) = Path::new(&exe).parent() {
                 if claves.contains(&base(&d.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default())) {
-                    agregar_carpeta(&mut out, d, &q.nombre);
+                    agregar_carpeta(&mut out, d, &q.nombre, 6);
                 }
             }
         }
         for r in &raices {
+            avance(crate::i18n::fmt("Escaneando {}…", &[&r.to_string_lossy()]));
             let Ok(rd) = std::fs::read_dir(r) else { continue };
             for e in rd.flatten() {
                 let n = e.file_name().to_string_lossy().to_string();
                 let nn = norm(&n);
-                if claves.contains(&nn) || claves.contains(&base(&n)) {
-                    agregar_carpeta(&mut out, &e.path(), &q.nombre);
+                let es_dir = e.path().is_dir();
+                // Archivos sueltos: solo accesos directos (escritorio, menu Inicio).
+                if !es_dir && !n.to_lowercase().ends_with(".lnk") && !n.to_lowercase().ends_with(".url") {
+                    continue;
+                }
+                if coincide(&n, &claves) {
+                    // Nombre exacto: +3 (BCU: coincidencia perfecta); por la primera palabra: dudosa.
+                    let sin_ext = Path::new(&n).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+                    let exacto = claves.contains(&norm(&sin_ext)) || claves.contains(&base(&sin_ext)) || claves.iter().any(|k| k.starts_with('^'));
+                    agregar_carpeta(&mut out, &e.path(), &q.nombre, if exacto { 3 } else { 1 });
                 } else if !ed.is_empty() && ed.len() >= 3 && (nn == ed || nn == norm(&q.editor)) && e.path().is_dir() {
                     // Carpeta del editor: sus subcarpetas con el nombre del programa, o ella si quedo vacia.
                     let subs: Vec<_> = std::fs::read_dir(e.path()).map(|d| d.flatten().collect()).unwrap_or_default();
                     if subs.is_empty() {
-                        agregar_carpeta(&mut out, &e.path(), &q.nombre);
+                        agregar_carpeta(&mut out, &e.path(), &q.nombre, 0);
                     }
                     for s in subs {
                         let sn = s.file_name().to_string_lossy().to_string();
-                        if claves.contains(&norm(&sn)) || claves.contains(&base(&sn)) {
-                            agregar_carpeta(&mut out, &s.path(), &q.nombre);
+                        if coincide(&sn, &claves) {
+                            agregar_carpeta(&mut out, &s.path(), &q.nombre, 3);
                         }
+                    }
+                } else if es_dir && !PROTEGIDOS.contains(&nn.as_str()) && !CUESTIONABLES.contains(&nn.as_str()) {
+                    // Un nivel mas adentro (como BCU): «Fabricante\Programa», «Programs\Programa».
+                    // Menos confianza que en la raiz.
+                    if let Ok(rd2) = std::fs::read_dir(e.path()) {
+                        for s2 in rd2.flatten().take(400) {
+                            let sn = s2.file_name().to_string_lossy().to_string();
+                            let es_d2 = s2.path().is_dir();
+                            if !es_d2 && !sn.to_lowercase().ends_with(".lnk") {
+                                continue;
+                            }
+                            if coincide(&sn, &claves) {
+                                agregar_carpeta(&mut out, &s2.path(), &q.nombre, 1);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Accesos directos que apuntan a la carpeta del programa (BCU: ShortcutJunk), en el menu
+        // Inicio y los escritorios, aunque se llamen distinto.
+        let destinos: Vec<String> = [q.ubicacion.clone()].into_iter().filter(|u| u.len() > 3).map(|u| u.trim_end_matches('\\').to_lowercase()).collect();
+        if !destinos.is_empty() {
+            avance(tr("Escaneando accesos directos…").to_string());
+            let mut pila: Vec<(PathBuf, u32)> = raices.iter().filter(|r| { let l = r.to_string_lossy().to_lowercase(); l.contains("start menu") || l.ends_with("desktop") || l.ends_with("escritorio") }).map(|r| (r.clone(), 0)).collect();
+            while let Some((d, nivel)) = pila.pop() {
+                let Ok(rd) = std::fs::read_dir(&d) else { continue };
+                for e in rd.flatten() {
+                    let p = e.path();
+                    if p.is_dir() {
+                        if nivel < 2 {
+                            pila.push((p, nivel + 1));
+                        }
+                    } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
+                        if let Some(t) = crate::dock::destino_lnk(&p.to_string_lossy()) {
+                            let t = t.to_lowercase();
+                            if destinos.iter().any(|dd| t.starts_with(&format!("{dd}\\"))) {
+                                agregar_carpeta(&mut out, &p, &q.nombre, 5);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Protocolos y tipos de archivo propios (roblox-player://, .rbxl…) en Software\Classes.
+        avance(crate::i18n::fmt("Escaneando el registro de {}…", &[&q.nombre]));
+        for o in [Origen::Hkcu, Origen::Hklm64] {
+            let Some(cl) = abrir_clave(o.raiz(), "SOFTWARE\\Classes", KEY_READ | o.vista()) else { continue };
+            for (n, _) in cl.subclaves() {
+                if n.starts_with('.') || n.len() < 4 || !coincide(&n, &claves) {
+                    continue;
+                }
+                let c = format!("SOFTWARE\\Classes\\{n}");
+                let raiz = if o == Origen::Hkcu { "HKCU" } else { "HKLM" };
+                if vistos_reg.insert(format!("{raiz}{o:?}{}", c.to_lowercase())) {
+                    out.push(Resto { marcado: true, carpeta: false, ruta: format!("{raiz}\\{c}"), tam: 0, raiz: Some((o, c)), de: q.nombre.clone(), conf: 3 });
+                }
+            }
+        }
+        // Entradas de desinstalacion huerfanas que quedaron con el mismo nombre.
+        for o in [Origen::Hkcu, Origen::Hklm64, Origen::Hklm32] {
+            let base_u = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
+            let Some(u) = abrir_clave(o.raiz(), base_u, KEY_READ | o.vista()) else { continue };
+            for (n, _) in u.subclaves() {
+                let nombre = abrir_clave(o.raiz(), &format!("{base_u}\\{n}"), KEY_READ | o.vista()).and_then(|k| k.texto("DisplayName")).unwrap_or_default();
+                if coincide(&n, &claves) || (!nombre.is_empty() && coincide(&nombre, &claves)) {
+                    let c = format!("{base_u}\\{n}");
+                    let raiz = if o == Origen::Hkcu { "HKCU" } else { "HKLM" };
+                    if vistos_reg.insert(format!("{raiz}{o:?}{}", c.to_lowercase())) {
+                        out.push(Resto { marcado: true, carpeta: false, ruta: format!("{raiz}\\{c}"), tam: 0, raiz: Some((o, c)), de: q.nombre.clone(), conf: 20 });
                     }
                 }
             }
@@ -813,12 +1099,12 @@ fn buscar_restos(quitados: &[Prog]) -> Vec<Resto> {
                     continue;
                 }
                 let mut candidatas = Vec::new();
-                if claves.contains(&nn) || claves.contains(&base(&n)) {
+                if coincide(&n, &claves) {
                     candidatas.push(format!("SOFTWARE\\{n}"));
                 } else if ed.len() >= 3 && (nn == ed || nn == norm(&q.editor)) {
                     if let Some(k) = abrir_clave(o.raiz(), &format!("SOFTWARE\\{n}"), KEY_READ | o.vista()) {
                         for (s, _) in k.subclaves() {
-                            if claves.contains(&norm(&s)) || claves.contains(&base(&s)) {
+                            if coincide(&s, &claves) {
                                 candidatas.push(format!("SOFTWARE\\{n}\\{s}"));
                             }
                         }
@@ -829,7 +1115,7 @@ fn buscar_restos(quitados: &[Prog]) -> Vec<Resto> {
                     let ruta = format!("{raiz}\\{c}{}", if o == Origen::Hklm32 { "  (32 bits)" } else { "" });
                     // La vista de 32 bits de HKCU y la de 64 son la misma en muchos casos.
                     if vistos_reg.insert(format!("{raiz}{o:?}{}", c.to_lowercase())) {
-                        out.push(Resto { marcado: true, carpeta: false, ruta, tam: 0, raiz: Some((o, c)), de: q.nombre.clone() });
+                        out.push(Resto { marcado: true, carpeta: false, ruta, tam: 0, raiz: Some((o, c)), de: q.nombre.clone(), conf: 3 });
                     }
                 }
             }
@@ -977,7 +1263,8 @@ fn iniciar_cola(c: &Arc<Comp>, progs: Vec<Prog>, silencioso: bool) {
         c.cola.lock().unwrap().activa = false;
         if !quitados.is_empty() {
             c.buscando_restos.store(true, Ordering::SeqCst);
-            let r = buscar_restos(&quitados);
+            let c2 = c.clone();
+            let r = buscar_restos_con(&quitados, &move |t| *c2.escaneo.lock().unwrap() = t);
             if r.is_empty() {
                 *c.aviso.lock().unwrap() = Some(tr("Listo. No se encontraron restos.").to_string());
             } else {
@@ -989,12 +1276,39 @@ fn iniciar_cola(c: &Arc<Comp>, progs: Vec<Prog>, silencioso: bool) {
     });
 }
 
+/// Escaneo profundo de restos de un programa que ya no figura (solo por su nombre).
+fn escanear_nombre(c: &Arc<Comp>, nombre: &str) {
+    if c.buscando_restos.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let c = c.clone();
+    let falso = Prog { id: format!("manual:{nombre}"), nombre: nombre.to_string(), editor: String::new(), version: String::new(), tam: 0, fecha: String::new(), icono: String::new(), desinst: String::new(), silencioso: String::new(), ubicacion: String::new(), origen: Origen::Hkcu, clave: String::new(), msi: false, roto: false, descripcion: String::new() };
+    std::thread::spawn(move || {
+        let c2 = c.clone();
+        let r = buscar_restos_con(&[falso], &move |t| *c2.escaneo.lock().unwrap() = t);
+        if r.is_empty() {
+            *c.aviso.lock().unwrap() = Some(tr("Escaneo terminado. No se encontraron restos.").to_string());
+        } else {
+            *c.restos.lock().unwrap() = Some(r);
+        }
+        c.escaneo.lock().unwrap().clear();
+        c.buscando_restos.store(false, Ordering::SeqCst);
+    });
+}
+
 fn borrar_restos(c: &Arc<Comp>, restos: Vec<Resto>) {
     let c = c.clone();
     std::thread::spawn(move || unsafe {
         use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let carpetas: Vec<PathBuf> = restos.iter().filter(|r| r.carpeta).map(|r| PathBuf::from(&r.ruta)).collect();
+        // Cierra lo que siga corriendo desde esas carpetas (si no, Windows no deja moverlas).
+        let dirs: Vec<String> = carpetas.iter().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().replace('\'', "''")).collect();
+        if !dirs.is_empty() {
+            let lista = dirs.iter().map(|d| format!("'{d}\\*'")).collect::<Vec<_>>().join(",");
+            let ps = format!("$l=@({lista}); Get-Process | Where-Object {{ $p=$_.Path; $p -and ($l | Where-Object {{ $p -like $_ }}) }} | Stop-Process -Force");
+            lanzar_y_esperar("powershell.exe", &format!("-NoProfile -WindowStyle Hidden -Command \"{ps}\""), None, true);
+        }
         let mut fallas = 0;
         if !carpetas.is_empty() && crate::explorador::ops::papelera_sin_dialogo(&carpetas).is_err() {
             fallas += carpetas.iter().filter(|p| p.exists()).count();
@@ -1162,7 +1476,7 @@ impl eframe::App for App {
         let ocupado = self.c.cargando.load(Ordering::SeqCst) || self.c.cola.lock().unwrap().activa || self.c.buscando_restos.load(Ordering::SeqCst);
         ctx.request_repaint_after(Duration::from_millis(if ocupado { 250 } else { 1000 }));
 
-        egui::CentralPanel::default().show_inside(ui, |ui| {
+        egui::CentralPanel::default().frame(crate::kit::centro()).show_inside(ui, |ui| {
             // Barra superior.
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.buscar).hint_text(tr("Buscar programa o editor…")).desired_width(260.0));
@@ -1177,6 +1491,12 @@ impl eframe::App for App {
                 ui.separator();
                 if ui.button(tr("Actualizar")).clicked() {
                     cargar(&self.c);
+                }
+                // Programas ya quitados (o que se borraron solos): se busca por el nombre escrito.
+                let nombre = self.buscar.trim().to_string();
+                let r = ui.add_enabled(norm(&nombre).len() >= 3 && !ocupado, egui::Button::new(tr("Escanear restos")));
+                if r.on_hover_text(tr("Busca carpetas, accesos directos y registro de un programa que ya no está en la lista. Escribe su nombre en el buscador.")).clicked() {
+                    escanear_nombre(&self.c, &nombre);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if crate::ayuda::boton(ui) {
@@ -1207,7 +1527,7 @@ impl eframe::App for App {
             ui.horizontal(|ui| {
                 let el = self.elegidos();
                 let n = el.len();
-                let b = egui::Button::new(RichText::new(format!("{} ({n})", tr("Desinstalar"))).color(Color32::BLACK)).fill(verde()).corner_radius(CornerRadius::same(8));
+                let b = egui::Button::new(RichText::new(format!("{} ({n})", tr("Desinstalar"))).color(crate::kit::sobre_acento())).fill(verde()).corner_radius(CornerRadius::same(8));
                 if ui.add_enabled(n > 0, b).clicked() {
                     self.confirmar = Some(Confirmar::Desinstalar(el.clone()));
                 }
@@ -1223,13 +1543,14 @@ impl eframe::App for App {
             {
                 let q = self.c.cola.lock().unwrap();
                 if q.activa || self.c.buscando_restos.load(Ordering::SeqCst) {
-                    egui::Frame::new().fill(tarjeta()).stroke(Stroke::new(1.0, borde())).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+                    egui::Frame::new().fill(tarjeta()).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(16, 10)).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spinner();
                             if let Some(a) = &q.actual {
                                 ui.label(crate::i18n::fmt("Desinstalando {} ({} de {})… sigue las ventanas del desinstalador.", &[a, &(q.hechos.len() + 1), &q.total]));
                             } else {
-                                ui.label(tr("Buscando restos…"));
+                                let t = self.c.escaneo.lock().unwrap().clone();
+                                ui.label(if t.is_empty() { tr("Escaneando restos…").to_string() } else { t });
                             }
                         });
                         ui.add(egui::ProgressBar::new(q.hechos.len() as f32 / q.total.max(1) as f32).desired_height(6.0));
@@ -1536,6 +1857,8 @@ impl App {
                                     ui.label(RichText::new(tamano(r.tam)).color(tenue()));
                                 }
                                 ui.label(RichText::new(format!("· {}", r.de)).small().color(tenue()));
+                                let (t, col) = nivel_conf(r.conf);
+                                ui.label(RichText::new(tr(t)).small().color(col)).on_hover_text(tr("Confianza de que esto era solo de ese programa. Las seguras vienen marcadas; las dudosas, revísalas."));
                             });
                         }
                     });

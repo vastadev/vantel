@@ -157,6 +157,9 @@ pub fn titulo(h: isize) -> String {
 
 /// "chrome.exe" -> "Chrome".
 fn nombre_app(exe: &str) -> String {
+    if let Some(n) = crate::asociaciones::nombre_app(exe) {
+        return n.to_string();
+    }
     let base = std::path::Path::new(exe).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| exe.to_string());
     let mut c = base.chars();
     match c.next() {

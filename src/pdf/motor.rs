@@ -13,6 +13,7 @@ use std::sync::Mutex;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
+use super::extra::{Destino, Entrada, Origen, Propio, TextoEn};
 use super::pdfium::{Documento, ErrorAbrir, Tam};
 
 pub const WM_PDF: u32 = WM_APP + 60;
@@ -22,7 +23,12 @@ pub enum Pedido {
     Dibujar { pag: i32, w: i32, h: i32, giro: i32, oscuro: bool, gen: u64 },
     Buscar { texto: String, gen: u64 },
     Operar(Op),
+    /// Guarda en el mismo archivo. `padres`: los documentos que lo contienen, del mas cercano al de
+    /// mas afuera (archivo, contrasena y donde esta adentro); tambien se actualizan.
+    Guardar { ruta: PathBuf, padres: Vec<Padre>, aviso: Sender<Result<(), String>> },
 }
+
+pub type Padre = (PathBuf, String, Origen);
 
 /// Operaciones sobre el documento abierto (exportar, editar paginas, imprimir).
 pub enum Op {
@@ -31,20 +37,100 @@ pub enum Op {
     Imagen { pag: i32, destino: PathBuf },
     Extraer { rango: String, destino: PathBuf },
     Unir { otro: PathBuf, destino: PathBuf },
-    Girar { pag: Option<i32>, destino: PathBuf },
-    Eliminar { pag: i32, destino: PathBuf },
+    /// Estas cambian el documento en memoria; se guarda aparte.
+    Girar(Option<i32>),
+    Eliminar(i32),
+    TextoEn { pag: i32, x: f32, y: f32 },
+    Deshacer,
+    Rehacer,
+    /// `ancho` en puntos; (x, y) es el centro.
+    Firmar { pag: i32, x: f32, y: f32, ancho: f32, firma: super::firmas::Firma },
+    /// Solo lo agregado con Vantel. `rect`: donde esta ahora.
+    Transformar { pag: i32, objeto: i32, rect: [f32; 4], dx: f32, dy: f32, escala: f32 },
+    Quitar { pag: i32, objeto: i32 },
+    PonerTexto { pag: i32, objeto: Option<i32>, texto: String, x: f32, y: f32 },
+    /// El documento con sus cambios, en otro archivo.
+    Copia(PathBuf),
+    /// Una copia con las fotos a menor resolucion.
+    Aligerar(PathBuf),
+    /// Saca un archivo incrustado.
+    Sacar(Origen),
+    SacarNombre(String),
     /// HDC de la impresora (ya elegida) y paginas [desde, hasta] (desde 0).
     Imprimir { hdc: isize, desde: i32, hasta: i32, copias: u16, nombre: String },
 }
 
 pub enum Respuesta {
-    Abierto { tams: Vec<Tam>, indice: Vec<(usize, String, i32)>, titulo: String },
+    Abierto { tams: Vec<Tam>, indice: Vec<Entrada>, titulo: String, adjuntos: Vec<String>, firmado: bool },
+    Enlaces { pag: i32, lista: Vec<([f32; 4], Destino)>, propios: Vec<Propio> },
+    /// Cambio el documento: tamanos nuevos y la pagina tocada (None = todas).
+    /// `ir`: pagina donde mirar el cambio. `sucio`: difiere de lo guardado. Y cuantos pasos se
+    /// pueden deshacer y rehacer. `nuevo`: objeto recien puesto o movido, para dejarlo elegido.
+    Editado { tams: Vec<Tam>, indice: Vec<Entrada>, pag: Option<i32>, ir: Option<i32>, sucio: bool, pasos: (usize, usize), nuevo: Option<i32> },
+    TextoEn { pag: i32, x: f32, y: f32, hay: TextoEn },
+    Sacado { origen: Origen, nombre: String, datos: Vec<u8> },
     NoAbierto(ErrorAbrir),
     Pagina { pag: i32, w: i32, h: i32, gen: u64, datos: Vec<u8> },
     Encontrado { gen: u64, pag: i32, rects: Vec<Vec<[f32; 4]>> },
     BusquedaFin { gen: u64 },
     /// Termino una operacion: mensaje (o error), texto para copiar y archivo para volver a abrir.
     Hecho { res: Result<String, String>, copiar: Option<String>, reabrir: Option<PathBuf> },
+}
+
+/// Como estaba el documento en un momento.
+struct Foto {
+    id: u64,
+    datos: Vec<u8>,
+    /// Pagina del cambio que separa esta foto de la vecina.
+    pag: Option<i32>,
+}
+
+/// Estados anteriores y siguientes del documento, para deshacer y rehacer de a un cambio.
+#[derive(Default)]
+pub struct Historia {
+    atras: Vec<Foto>,
+    adelante: Vec<Foto>,
+    actual: u64,
+    guardado: u64,
+    ultimo: u64,
+}
+
+impl Historia {
+    const PASOS: usize = 100;
+    const PESO: usize = 400 << 20;
+
+    /// Se hizo un cambio; `datos` es el documento de antes.
+    pub fn anotar(&mut self, datos: Vec<u8>, pag: Option<i32>) {
+        self.adelante.clear();
+        self.atras.push(Foto { id: self.actual, datos, pag });
+        self.ultimo += 1;
+        self.actual = self.ultimo;
+        // Memoria acotada: se olvidan los mas viejos (siempre queda al menos uno).
+        while self.atras.len() > 1 && (self.atras.len() > Self::PASOS || self.atras.iter().map(|f| f.datos.len()).sum::<usize>() > Self::PESO) {
+            self.atras.remove(0);
+        }
+    }
+
+    /// Un paso atras o adelante. Recibe el documento actual y devuelve el que hay que mostrar.
+    pub fn mover(&mut self, adelante: bool, ahora: Vec<u8>) -> Option<(Vec<u8>, Option<i32>)> {
+        let (de, a) = if adelante { (&mut self.adelante, &mut self.atras) } else { (&mut self.atras, &mut self.adelante) };
+        let f = de.pop()?;
+        a.push(Foto { id: self.actual, datos: ahora, pag: f.pag });
+        self.actual = f.id;
+        Some((f.datos, f.pag))
+    }
+
+    pub fn se_guardo(&mut self) {
+        self.guardado = self.actual;
+    }
+
+    pub fn sucio(&self) -> bool {
+        self.actual != self.guardado
+    }
+
+    pub fn pasos(&self) -> (usize, usize) {
+        (self.atras.len(), self.adelante.len())
+    }
 }
 
 fn salida() -> &'static Mutex<Vec<Respuesta>> {
@@ -75,7 +161,11 @@ fn responder(h: isize, r: Respuesta) {
 fn bucle(rx: Receiver<Pedido>, h: isize) {
     let mut doc: Option<Documento> = None;
     let mut tams: Vec<Tam> = Vec::new();
+    let mut historia = Historia::default();
+    let mut clave_doc = String::new();
     let mut cola: VecDeque<Pedido> = VecDeque::new();
+    // Paginas cuyos enlaces ya se mandaron.
+    let mut con_enlaces = std::collections::HashSet::new();
     // Busqueda en curso: (texto, gen, proxima pagina).
     let mut busq: Option<(String, u64, i32)> = None;
     loop {
@@ -97,27 +187,83 @@ fn bucle(rx: Receiver<Pedido>, h: isize) {
         // Abrir y buscar reemplazan a lo anterior; de los dibujos vale el gen mas nuevo.
         let gen_max = cola.iter().filter_map(|p| if let Pedido::Dibujar { gen, .. } = p { Some(*gen) } else { None }).max().unwrap_or(0);
         cola.retain(|p| !matches!(p, Pedido::Dibujar { gen, .. } if *gen < gen_max));
-        if let Some(i) = cola.iter().rposition(|p| matches!(p, Pedido::Abrir { .. })) {
+        // Lo que se pidio antes de abrir otro documento se termina con el que estaba.
+        let ultimo = cola.iter().rposition(|p| matches!(p, Pedido::Abrir { .. }));
+        let pendiente = cola.iter().position(|p| matches!(p, Pedido::Operar(_) | Pedido::Guardar { .. })).filter(|i| ultimo.is_none_or(|u| *i < u));
+        if let Some(i) = ultimo.filter(|_| pendiente.is_none()) {
             let Some(Pedido::Abrir { ruta, clave }) = cola.remove(i) else { continue };
             cola.retain(|p| !matches!(p, Pedido::Abrir { .. } | Pedido::Dibujar { .. }));
             busq = None;
             doc = None;
+            historia = Historia::default();
+            clave_doc = clave.clone();
             match Documento::abrir(&ruta, &clave) {
                 Ok(d) => {
                     tams = d.tamanos();
                     let indice = d.indice();
                     let titulo = d.titulo();
-                    responder(h, Respuesta::Abierto { tams: tams.clone(), indice, titulo });
+                    con_enlaces.clear();
+                    responder(h, Respuesta::Abierto { tams: tams.clone(), indice, titulo, adjuntos: d.adjuntos(), firmado: d.firmado() });
                     doc = Some(d);
                 }
                 Err(e) => responder(h, Respuesta::NoAbierto(e)),
             }
             continue;
         }
-        if let Some(i) = cola.iter().position(|p| matches!(p, Pedido::Operar(_))) {
-            if let (Some(Pedido::Operar(op)), Some(d)) = (cola.remove(i), doc.as_ref()) {
-                let r = operar(d, &tams, op);
-                responder(h, r);
+        if let Some(i) = pendiente {
+            match (cola.remove(i), doc.as_ref()) {
+                (Some(Pedido::Operar(op @ (Op::Deshacer | Op::Rehacer))), Some(d)) => {
+                    let adelante = matches!(op, Op::Rehacer);
+                    let (atras, sigue) = historia.pasos();
+                    if (if adelante { sigue } else { atras }) == 0 {
+                        let m = if adelante { crate::i18n::tr("No hay nada que rehacer") } else { crate::i18n::tr("No hay nada que deshacer") };
+                        responder(h, Respuesta::Hecho { res: Ok(m.into()), copiar: None, reabrir: None });
+                        continue;
+                    }
+                    let nuevo = d.bytes().and_then(|b| historia.mover(adelante, b).ok_or_else(String::new)).and_then(|(b, p)| Documento::de_bytes(b, &clave_doc).map(|n| (n, p)).map_err(|e| format!("{e:?}")));
+                    match nuevo {
+                        Ok((n, p)) => {
+                            tams = n.tamanos();
+                            con_enlaces.clear();
+                            responder(h, Respuesta::Editado { tams: tams.clone(), indice: n.indice(), pag: None, ir: p, sucio: historia.sucio(), pasos: historia.pasos(), nuevo: None });
+                            doc = Some(n);
+                        }
+                        Err(e) => responder(h, Respuesta::Hecho { res: Err(e), copiar: None, reabrir: None }),
+                    }
+                }
+                (Some(Pedido::Operar(op)), Some(d)) => {
+                    // Antes de cambiar el documento se guarda como estaba.
+                    let pag = match &op {
+                        Op::Girar(p) => Some(*p),
+                        Op::Eliminar(p) => Some(Some(*p)),
+                        Op::PonerTexto { pag, .. } | Op::Firmar { pag, .. } | Op::Transformar { pag, .. } | Op::Quitar { pag, .. } => Some(Some(*pag)),
+                        _ => None,
+                    };
+                    let antes = pag.and_then(|p| d.bytes().ok().map(|b| (b, p)));
+                    let mut r = operar(d, &tams, op);
+                    if let Respuesta::Editado { tams: t, sucio, pasos, pag, .. } = &mut r {
+                        if let Some((b, p)) = antes {
+                            historia.anotar(b, p);
+                        }
+                        (*sucio, *pasos) = (true, historia.pasos());
+                        tams = t.clone();
+                        match pag {
+                            Some(p) => {
+                                con_enlaces.remove(p);
+                            }
+                            None => con_enlaces.clear(),
+                        }
+                    }
+                    responder(h, r);
+                }
+                (Some(Pedido::Guardar { ruta, padres, aviso }), d) => {
+                    let r = d.ok_or_else(|| "No hay documento".to_string()).and_then(|d| guardar(d, &ruta, &padres));
+                    if r.is_ok() {
+                        historia.se_guardo();
+                    }
+                    let _ = aviso.send(r);
+                }
+                _ => {}
             }
             continue;
         }
@@ -136,6 +282,9 @@ fn bucle(rx: Receiver<Pedido>, h: isize) {
         if let Some(Pedido::Dibujar { pag, w, h: alto, giro, oscuro, gen }) = cola.pop_back() {
             if let Some(datos) = d.dibujar(pag, w, alto, giro, oscuro) {
                 responder(h, Respuesta::Pagina { pag, w, h: alto, gen, datos });
+            }
+            if con_enlaces.insert(pag) {
+                responder(h, Respuesta::Enlaces { pag, lista: d.enlaces(pag), propios: d.propios(pag) });
             }
             continue;
         }
@@ -191,16 +340,105 @@ fn operar(d: &Documento, tams: &[Tam], op: Op) -> Respuesta {
             }
             Err(_) => hecho(Err(crate::i18n::tr("No se pudo abrir el otro PDF").into())),
         },
-        Op::Girar { pag, destino } => {
-            let r = d.girar(pag).and_then(|_| d.guardar(&destino));
-            Respuesta::Hecho { reabrir: r.is_ok().then(|| destino.clone()), res: r.map(|_| crate::i18n::tr("Guardado con las páginas giradas").to_string()), copiar: None }
+        // Los atiende el ciclo: reemplazan el documento entero.
+        Op::Deshacer | Op::Rehacer => hecho(Ok(String::new())),
+        Op::Girar(pag) => editado(d, d.girar(pag), pag),
+        Op::Eliminar(pag) => editado(d, d.eliminar(pag), None),
+        Op::PonerTexto { pag, objeto, texto, x, y } => {
+            let r = editado(d, d.poner_texto(pag, objeto, &texto, x, y), Some(pag));
+            // El texto nuevo queda elegido, listo para moverlo.
+            if objeto.is_none() { elegir_ultimo(d, pag, r) } else { r }
         }
-        Op::Eliminar { pag, destino } => {
-            let r = d.eliminar(pag).and_then(|_| d.guardar(&destino));
-            Respuesta::Hecho { reabrir: r.is_ok().then(|| destino.clone()), res: r.map(|_| crate::i18n::tr("Página eliminada").to_string()), copiar: None }
-        }
+        Op::Firmar { pag, x, y, ancho, firma } => match tams.get(pag as usize) {
+            Some(t) => elegir_ultimo(d, pag, editado(d, d.firmar(pag, x, y, ancho, *t, &firma), Some(pag))),
+            None => hecho(Err("Página inválida".into())),
+        },
+        Op::Transformar { pag, objeto, rect, dx, dy, escala } => editado(d, d.transformar(pag, objeto, rect, dx, dy, escala), Some(pag)),
+        Op::Quitar { pag, objeto } => editado(d, d.quitar(pag, objeto), Some(pag)),
+        Op::TextoEn { pag, x, y } => match d.texto_en(pag, x, y) {
+            Ok(hay) => Respuesta::TextoEn { pag, x, y, hay },
+            Err(e) => hecho(Err(e)),
+        },
+        Op::Copia(destino) => hecho(d.bytes().and_then(|b| escribir(&destino, &b)).map(|_| crate::i18n::tr("Copia guardada").to_string())),
+        Op::Aligerar(destino) => hecho((|| {
+            let antes = d.bytes()?;
+            // Se trabaja en una copia: el documento abierto queda igual.
+            let c = Documento::de_bytes(antes.clone(), "").map_err(|_| crate::i18n::tr("No se puede aligerar un PDF con contraseña.").to_string())?;
+            let n = c.aligerar(120.0, 75)?;
+            let ahora = c.bytes()?;
+            if n == 0 || ahora.len() >= antes.len() {
+                return Err(crate::i18n::tr("Este PDF ya está liviano: no se guardó otra copia.").into());
+            }
+            escribir(&destino, &ahora)?;
+            Ok(crate::i18n::fmt("Guardado: {} → {}", &[&crate::explorador::datos::tamano(antes.len() as u64), &crate::explorador::datos::tamano(ahora.len() as u64)]))
+        })()),
+        Op::SacarNombre(n) => match d.adjunto_llamado(&n) {
+            Some(o) => operar(d, tams, Op::Sacar(o)),
+            None => hecho(Err(crate::i18n::fmt("No se encontró «{}» dentro de este PDF.", &[&n]))),
+        },
+        Op::Sacar(origen) => match d.sacar(origen) {
+            Some((nombre, datos)) => Respuesta::Sacado { origen, nombre, datos },
+            None => hecho(Err(crate::i18n::tr("No se pudo leer el documento de adentro").into())),
+        },
         Op::Imprimir { hdc, desde, hasta, copias, nombre } => hecho(imprimir(d, tams, hdc, desde, hasta, copias, &nombre)),
     }
+}
+
+/// Lo recien agregado va al final de la pagina: se pide dejarlo elegido.
+fn elegir_ultimo(d: &Documento, pag: i32, mut r: Respuesta) -> Respuesta {
+    if let Respuesta::Editado { nuevo, .. } = &mut r {
+        *nuevo = d.propios(pag).last().map(|p| p.objeto);
+    }
+    r
+}
+
+fn editado(d: &Documento, r: Result<(), String>, pag: Option<i32>) -> Respuesta {
+    match r {
+        Ok(()) => Respuesta::Editado { tams: d.tamanos(), indice: d.indice(), pag, ir: None, sucio: true, pasos: (0, 0), nuevo: None },
+        Err(e) => Respuesta::Hecho { res: Err(e), copiar: None, reabrir: None },
+    }
+}
+
+/// Escribe al lado y despues reemplaza: si algo falla a medias, el archivo original queda entero.
+pub fn escribir(ruta: &std::path::Path, datos: &[u8]) -> Result<(), String> {
+    let mut tmp = ruta.as_os_str().to_owned();
+    tmp.push(".vantel-tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, datos).and_then(|_| std::fs::rename(&tmp, ruta)).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+/// Guarda el documento en su archivo y actualiza, hacia afuera, los que lo contienen. Primero se
+/// arma y se comprueba todo en memoria; recien despues se escribe.
+pub fn guardar(d: &Documento, ruta: &std::path::Path, padres: &[Padre]) -> Result<(), String> {
+    let malo = || crate::i18n::tr("El PDF guardado no se pudo comprobar; el archivo original no se tocó").to_string();
+    let mut datos = d.bytes()?;
+    match Documento::de_bytes(datos.clone(), "") {
+        Ok(q) if q.tamanos().len() == d.tamanos().len() => {}
+        // Con contrasena no se puede volver a abrir sin ella: eso no es un error.
+        Err(ErrorAbrir::Clave) => {}
+        _ => return Err(malo()),
+    }
+    let mut salidas = vec![(ruta.to_path_buf(), datos.clone())];
+    for (r, c, o) in padres {
+        let p = Documento::abrir(r, c).map_err(|_| crate::i18n::tr("No se pudo abrir el documento que lo contiene").to_string())?;
+        let n = p.tamanos().len();
+        p.meter(*o, &datos)?;
+        let nuevos = p.bytes()?;
+        let q = Documento::de_bytes(nuevos.clone(), c).map_err(|_| malo())?;
+        if q.tamanos().len() != n || q.sacar(*o).map(|x| x.1) != Some(datos) {
+            return Err(malo());
+        }
+        datos = nuevos;
+        salidas.push((r.clone(), datos.clone()));
+    }
+    // El de mas afuera es el archivo de verdad: va primero.
+    for (r, b) in salidas.iter().rev() {
+        escribir(r, b)?;
+    }
+    Ok(())
 }
 
 /// Imprime con GDI: cada pagina ajustada al area imprimible, centrada.

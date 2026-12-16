@@ -18,6 +18,8 @@ use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_POINT_2F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{ID2D1Bitmap1, ID2D1DeviceContext, D2D1_ELLIPSE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_ROUNDED_RECT};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_BEZIER_SEGMENT, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED};
+use windows::Win32::Graphics::Direct2D::ID2D1PathGeometry;
 use windows::Win32::Graphics::DirectWrite::{IDWriteTextFormat, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING};
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -377,7 +379,8 @@ fn medidas(t: &BarraTareas, d: f32) -> Medidas {
     let alto = t.alto.clamp(32, 96) as f32 * d;
     let s = alto - 14.0 * d;
     let aum = t.aumento.clamp(1.0, 2.2);
-    Medidas { s, pad: t.espacio_iconos.min(40) as f32 * d, borde: 10.0 * d, alto, margen: t.distancia_borde.min(80) as f32 * d, sep: 14.0 * d, extra: s * (aum - 1.0) + 60.0 * d }
+    let margen = if t.forma == "notch" { 0.0 } else { t.distancia_borde.min(80) as f32 * d };
+    Medidas { s, pad: t.espacio_iconos.min(40) as f32 * d, borde: if t.forma == "notch" { 18.0 * d } else { 10.0 * d }, alto, margen, sep: 14.0 * d, extra: s * (aum - 1.0) + 60.0 * d }
 }
 
 fn velocidad(app: &crate::App) -> f32 {
@@ -536,7 +539,7 @@ fn anclados_de_windows() -> Vec<(String, String, String)> {
 }
 
 /// Programa al que apunta un acceso directo (.lnk).
-fn destino_lnk(lnk: &str) -> Option<String> {
+pub(crate) fn destino_lnk(lnk: &str) -> Option<String> {
     use windows::core::Interface;
     use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
     unsafe {
@@ -1306,10 +1309,215 @@ pub fn bucle() {
     }
 }
 
+/// Como quedan los iconos agrandados: ancho de cada uno, hueco a su derecha, espacio antes del
+/// primero y ancho total.
+struct Reparto {
+    anchos: Vec<f32>,
+    huecos: Vec<f32>,
+    antes: f32,
+    total: f32,
+    /// Contorno de arriba del fondo: (x, pixeles que sube). Vacio = plano.
+    ola: Vec<(f32, f32)>,
+}
+
+/// Cuanto sube el contorno en la posicion `x`.
+fn altura_ola(ola: &[(f32, f32)], x: f32) -> f32 {
+    let i = ola.partition_point(|q| q.0 < x);
+    match (i.checked_sub(1).and_then(|j| ola.get(j)), ola.get(i)) {
+        (Some(a), Some(b)) => a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0).max(0.001),
+        (Some(a), None) | (None, Some(a)) => a.1,
+        _ => 0.0,
+    }
+}
+
+/// Agranda los iconos cercanos al mouse sin que cambie el ancho total, este donde este el mouse.
+/// `extra`: cuanto crece el icono bajo el mouse (0.6 = 60 %). `cursor`: su x desde el centro del dock.
+/// El ancho reserva lugar para la ola completa; lo que la ola no usa (en las puntas o junto a un
+/// separador) se reparte entre los huecos, y el icono que esta bajo el mouse sigue bajo el mouse.
+fn repartir(slots: &[f32], crece: &[bool], pad: f32, extra: f32, rango: f32, cursor: f32) -> Reparto {
+    let n = slots.len();
+    let mut huecos: Vec<f32> = (0..n).map(|i| if i + 1 < n { pad } else { 0.0 }).collect();
+    let mut inicios = Vec::with_capacity(n);
+    let mut base = 0.0;
+    for i in 0..n {
+        inicios.push(base);
+        base += slots[i] + huecos[i];
+    }
+    if n == 0 || extra <= 0.0 {
+        return Reparto { anchos: slots.to_vec(), huecos, antes: 0.0, total: base, ola: Vec::new() };
+    }
+    // La ola estira el espacio alrededor del mouse: `corre` es cuanto se aleja del puntero un punto
+    // que estaba a `dist` (continuo y siempre creciente, asi nada salta al pasar entre iconos).
+    let medio = std::f32::consts::FRAC_PI_2;
+    let corre = |dist: f32| extra * rango / medio * ((dist / rango).clamp(0.0, 1.0) * medio).sin();
+    let mitad = corre(base);
+    let total = base + 2.0 * mitad;
+    // Que punto del dock sin agrandar queda justo bajo el mouse.
+    let x = (cursor + total / 2.0).clamp(0.0, total);
+    let donde = |u: f32| u + corre(u) + mitad - corre(base - u);
+    let (mut lo, mut hi) = (0.0f32, base);
+    for _ in 0..24 {
+        let u = (lo + hi) / 2.0;
+        if donde(u) < x {
+            lo = u;
+        } else {
+            hi = u;
+        }
+    }
+    let u = (lo + hi) / 2.0;
+    // Cerca de una punta la ola no cabe entera: lo que sobra se reparte parejo en ese lado.
+    let (sobra_i, sobra_d) = (mitad - corre(base - u), mitad - corre(u));
+    let lugar = |p: f32| {
+        let dist = (p - u).abs();
+        if p < u {
+            donde(u) - dist - corre(dist) - sobra_i * dist / u.max(0.001)
+        } else {
+            donde(u) + dist + corre(dist) + sobra_d * dist / (base - u).max(0.001)
+        }
+    };
+    let mut anchos = Vec::with_capacity(n);
+    let mut izqs = Vec::with_capacity(n);
+    for i in 0..n {
+        let c = inicios[i] + slots[i] / 2.0;
+        let dist = (c - u).abs();
+        let f = if crece[i] && dist < rango { (dist / rango * medio).cos() } else { 0.0 };
+        let ancho = slots[i] * (1.0 + extra * f);
+        izqs.push(lugar(c) - ancho / 2.0);
+        anchos.push(ancho);
+    }
+    for i in 0..n - 1 {
+        huecos[i] = izqs[i + 1] - izqs[i] - anchos[i];
+    }
+    // El fondo es una gota: una cupula redonda sobre cada icono que crece, sin tramos rectos, que se
+    // funde con la barra a los lados. Entre dos iconos a medio crecer, las gotas se suman y pasan
+    // de uno a otro como un liquido. La cima va algo mas arriba para cubrir las esquinas.
+    const N: usize = 400;
+    let ola = (0..=N)
+        .map(|q| {
+            let x = total * q as f32 / N as f32;
+            let alto = (0..n)
+                .filter(|i| crece[*i])
+                .map(|i| {
+                    let (dist, radio) = ((x - izqs[i] - anchos[i] / 2.0).abs(), anchos[i] * 1.55);
+                    if dist < radio { (anchos[i] - slots[i]) * 1.2 * (dist / radio * medio).cos().powi(2) } else { 0.0 }
+                })
+                .sum::<f32>();
+            (x, alto)
+        })
+        .collect();
+    Reparto { antes: izqs[0], anchos, huecos, total, ola }
+}
+
+/// Fondo del dock con el borde de arriba ondulado. `alto(x)`: alto del fondo en esa x. `oreja`:
+/// curva con que se une al borde de la pantalla (0 = esquinas de abajo redondeadas con `radio`).
+fn fondo_ola(dc: &ID2D1DeviceContext, izq: f32, der: f32, abajo: f32, radio: f32, oreja: f32, alto: &dyn Fn(f32) -> f32) -> Option<ID2D1PathGeometry> {
+    unsafe {
+        let g = dc.GetFactory().ok()?.CreatePathGeometry().ok()?;
+        let s = g.Open().ok()?;
+        let p = |x: f32, y: f32| D2D_POINT_2F { x, y };
+        let k = 0.5523;
+        let r = radio.min((der - izq) / 4.0);
+        let y = |x: f32| abajo - alto(x);
+        let curva = |a: D2D_POINT_2F, b: D2D_POINT_2F, c: D2D_POINT_2F| s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: a, point2: b, point3: c });
+        // De abajo a la izquierda, en el sentido del reloj.
+        if oreja > 0.0 {
+            s.BeginFigure(p(izq - oreja, abajo), D2D1_FIGURE_BEGIN_FILLED);
+            curva(p(izq - oreja + oreja * k, abajo), p(izq, abajo - oreja + oreja * k), p(izq, abajo - oreja));
+        } else {
+            s.BeginFigure(p(izq + r, abajo), D2D1_FIGURE_BEGIN_FILLED);
+            curva(p(izq + r - r * k, abajo), p(izq, abajo - r + r * k), p(izq, abajo - r));
+        }
+        let (x0, x1) = (izq + r, der - r);
+        let (y0, y1) = (y(x0), y(x1));
+        s.AddLine(p(izq, y0 + r));
+        curva(p(izq, y0 + r - r * k), p(x0 - r * k, y0), p(x0, y0));
+        let pasos = (((x1 - x0) / 2.0) as i32).clamp(8, 1500);
+        for i in 1..=pasos {
+            let x = x0 + (x1 - x0) * i as f32 / pasos as f32;
+            s.AddLine(p(x, y(x)));
+        }
+        curva(p(x1 + r * k, y1), p(der, y1 + r - r * k), p(der, y1 + r));
+        if oreja > 0.0 {
+            s.AddLine(p(der, abajo - oreja));
+            curva(p(der, abajo - oreja + oreja * k), p(der + oreja - oreja * k, abajo), p(der + oreja, abajo));
+        } else {
+            s.AddLine(p(der, abajo - r));
+            curva(p(der, abajo - r + r * k), p(der - r + r * k, abajo), p(der - r, abajo));
+        }
+        s.EndFigure(D2D1_FIGURE_END_CLOSED);
+        s.Close().ok()?;
+        Some(g)
+    }
+}
+
+#[cfg(test)]
+mod pruebas_reparto {
+    use super::repartir;
+
+    /// Recorriendo el dock de punta a punta, el ancho no cambia y nada se sale ni salta.
+    #[test]
+    fn ancho_fijo_al_mover_el_mouse() {
+        for n in [1usize, 3, 6, 15, 24] {
+            let mut slots = vec![46.0f32; n];
+            let mut crece = vec![true; n];
+            if n > 5 {
+                slots[n - 3] = 10.0;
+                crece[n - 3] = false;
+            }
+            let total = repartir(&slots, &crece, 16.0, 0.6, 62.0, 0.0).total;
+            assert!(total > slots.iter().sum::<f32>());
+            let mut previo: Option<Vec<f32>> = None;
+            let pasos = total as i32;
+            for p in 0..=pasos {
+                let r = repartir(&slots, &crece, 16.0, 0.6, 62.0, p as f32 - total / 2.0);
+                assert!((r.total - total).abs() < 0.01);
+                let mut x = r.antes;
+                let mut pos = Vec::new();
+                for i in 0..n {
+                    pos.push(x);
+                    x += r.anchos[i] + r.huecos[i];
+                    assert!(r.huecos[i] > -2.0, "se montan n={n} p={p} i={i}: {}", r.huecos[i]);
+                }
+                // El fondo cubre los iconos enteros (con los 5 px de holgura de arriba) y no salta.
+                let mut xi = r.antes;
+                for i in 0..n {
+                    let sube = r.anchos[i] - slots[i];
+                    for lado in [xi, xi + r.anchos[i]] {
+                        let f = super::altura_ola(&r.ola, lado);
+                        assert!(!crece[i] || f + 5.0 >= sube, "se asoma n={n} p={p} i={i}: fondo {f}, icono {sube}");
+                    }
+                    xi += r.anchos[i] + r.huecos[i];
+                }
+                assert!(r.ola.windows(2).all(|w| w[1].0 > w[0].0 && (w[1].1 - w[0].1).abs() < 5.0), "quiebre n={n} p={p}");
+                // Cenido: la cima apenas pasa al icono mas grande.
+                let tope = (0..n).map(|i| r.anchos[i] - slots[i]).fold(0.0, f32::max);
+                assert!(r.ola.iter().all(|q| q.1 <= tope * 1.45 + 0.01), "se pasa n={n} p={p}");
+                // Liquido: sin tramos rectos ni quinas, la pendiente cambia de a poco.
+                let pend: Vec<f32> = r.ola.windows(2).map(|w| (w[1].1 - w[0].1) / (w[1].0 - w[0].0)).collect();
+                assert!(pend.windows(2).all(|w| (w[1] - w[0]).abs() < 0.12), "quina n={n} p={p}");
+                // Lejos del mouse el fondo sigue bajo: sube solo donde esta el icono.
+                if n == 24 && p < pasos / 3 {
+                    assert!(super::altura_ola(&r.ola, total - 10.0) < 0.01);
+                }
+                assert!(r.antes > -4.0 && x < total + 4.0, "n={n} p={p} antes={} fin={x} total={total}", r.antes);
+                if let Some(a) = &previo {
+                    for (q, w) in a.iter().zip(&pos) {
+                        assert!((q - w).abs() < 4.0, "salto n={n} p={p}: {q} -> {w}");
+                    }
+                }
+                previo = Some(pos);
+            }
+        }
+    }
+}
+
 /// Avanza las animaciones `dt` segundos. Devuelve true si algo se sigue moviendo.
 fn paso(k: &mut Dock, t: &BarraTareas, dt: f32, vel: f32) -> bool {
     let mut sigue = false;
-    let a = 1.0 - (-dt * 24.0 * vel).exp();
+    // Agrandado suave: antes iba muy rapido y el dock "temblaba" al entrar y salir el mouse.
+    // Ahora crece y se achica con una curva amortiguada, y el punto de agrandado sigue al
+    // mouse con un leve retraso (los iconos se deslizan en vez de saltar).
+    let a = 1.0 - (-dt * 10.0 * vel).exp();
     let objetivo_k = if k.mouse.is_some() { 1.0 } else { 0.0 };
     k.k += (objetivo_k - k.k) * a;
     if (objetivo_k - k.k).abs() < 0.002 {
@@ -1318,8 +1526,13 @@ fn paso(k: &mut Dock, t: &BarraTareas, dt: f32, vel: f32) -> bool {
         sigue = true;
     }
     if let Some((x, _)) = k.mouse {
-        // Sin retraso: los iconos crecen justo donde esta el mouse.
-        k.mx = x;
+        // El punto de agrandado sigue al mouse casi pegado (sin saltos si entra por otro lado).
+        k.mx += (x - k.mx) * (1.0 - (-dt * 35.0).exp());
+        if (x - k.mx).abs() < 0.3 {
+            k.mx = x;
+        } else {
+            sigue = true;
+        }
     }
     let dur_ap = 0.34 / vel;
     for (i, e) in k.elems.iter().enumerate() {
@@ -1464,6 +1677,20 @@ fn actualizar_region() {
     }
 }
 
+/// Fondo del dock: tinte del fondo de pantalla, el color elegido, o negro (forma notch).
+fn color_dock(app: &crate::App, notch: bool) -> D2D1_COLOR_F {
+    let t = &app.cfg.barra_tareas;
+    let op = t.opacidad.clamp(0.2, 1.0);
+    if app.cfg.notch.auto_dock {
+        if let Some(c) = crate::colores_auto::oscuro(op) {
+            return c;
+        }
+    }
+    let hex = if t.color.is_empty() { if notch { "#000000" } else { &app.cfg.barra.color } } else { &t.color };
+    let (r, g, b) = crate::config::color(hex);
+    rgba(r * op, g * op, b * op, op)
+}
+
 fn dibujar(app: &mut crate::App, k: &mut Dock) {
     let hwnd = k.hwnd;
     let mut rc = RECT::default();
@@ -1493,13 +1720,13 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
     let aum = t.aumento.clamp(1.0, 2.2);
     let tm = crate::tema::por_id(&app.cfg.barra.estilo);
     let b = &app.cfg.barra;
-    let (r, g, bl, op) = if tm.id.starts_with("vantel") {
+    let (r, g, bl, op) = if crate::tema::colores_propios(tm.id) {
         let (r, g, bl) = crate::config::color(&b.color);
         (r, g, bl, b.opacidad.clamp(0.35, 1.0))
     } else {
         (tm.barra.r, tm.barra.g, tm.barra.b, tm.barra.a.clamp(0.35, 1.0))
     };
-    let tinta = if tm.id.starts_with("vantel") {
+    let tinta = if crate::tema::colores_propios(tm.id) {
         let (r, g, bl) = crate::config::color(&b.color_texto);
         rgba(r, g, bl, 1.0)
     } else {
@@ -1542,52 +1769,18 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
         })
         .collect();
     let n = k.elems.len();
-    let gaps = |i: usize| if i + 1 < n { m.pad } else { 0.0 };
-    let base: f32 = slots.iter().enumerate().map(|(i, s)| s + gaps(i)).sum::<f32>() + 2.0 * m.borde;
     let agrandar = t.animacion_hover == "agrandar";
-    let rango = m.s * 2.6;
-    let mut x = wf / 2.0 - base / 2.0 + m.borde;
-    let mut escalas = Vec::with_capacity(n);
-    for (i, e) in k.elems.iter().enumerate() {
-        let c = x + slots[i] / 2.0;
-        let mut esc = 1.0;
-        if agrandar && e.tipo != Tipo::Separador {
-            let dist = (c - k.mx).abs();
-            let f = if dist < rango { (dist / rango * std::f32::consts::FRAC_PI_2).cos() } else { 0.0 };
-            esc = 1.0 + (aum - 1.0) * k.k * f;
-        }
-        escalas.push(esc);
-        x += slots[i] + gaps(i);
-    }
-    let anchos: Vec<f32> = slots.iter().zip(&escalas).map(|(s, e)| s * e).collect();
-    let total = anchos.iter().enumerate().map(|(i, a)| a + gaps(i)).sum::<f32>() + 2.0 * m.borde;
-    // Sin anclar, el dock creceria parejo desde el centro de la pantalla y el icono bajo el mouse
-    // se correria al mover el puntero (se sentia resbaloso). Se busca en que punto de la fila
-    // esta el mouse y se ubica la fila agrandada para que ese mismo punto quede bajo el puntero.
-    let centrado = wf / 2.0 - total / 2.0;
-    let mut izq = centrado;
-    if agrandar && k.k > 0.0 && n > 0 {
-        let inicio_base = wf / 2.0 - base / 2.0 + m.borde;
-        let (mut xb, mut xm) = (inicio_base, 0.0f32);
-        let mut punto_m = None;
-        for i in 0..n {
-            let (wb, wm) = (slots[i] + gaps(i), anchos[i] + gaps(i));
-            if k.mx < xb + wb || i + 1 == n {
-                let f = ((k.mx - xb) / wb.max(0.001)).clamp(0.0, 1.0);
-                punto_m = Some(xm + f * wm);
-                break;
-            }
-            xb += wb;
-            xm += wm;
-        }
-        if let Some(pm) = punto_m {
-            let mx = k.mx.clamp(inicio_base, inicio_base + base - 2.0 * m.borde);
-            let anclado = mx - pm - m.borde;
-            izq = centrado + (anclado - centrado) * k.k;
-        }
-    }
+    let crece: Vec<bool> = k.elems.iter().map(|e| e.tipo != Tipo::Separador).collect();
+    let extra = if agrandar { (aum - 1.0) * k.k } else { 0.0 };
+    // Con el mouse encima, el ancho del dock es siempre el mismo: solo cambia al entrar y al salir.
+    let rep = repartir(&slots, &crece, m.pad, extra, (m.s + m.pad).max(m.s * 1.35), k.mx - wf / 2.0);
+    let (anchos, huecos, ola) = (rep.anchos, rep.huecos, rep.ola);
+    let total = rep.total + 2.0 * m.borde;
+    let izq = wf / 2.0 - total / 2.0;
     let abajo = h as f32 - m.margen;
-    let fondo = rect(izq, abajo - m.alto, izq + total, abajo);
+    // El rectangulo llega hasta el icono mas grande; el fondo dibujado solo sube alrededor de el.
+    let alto_f = m.alto + m.s * extra;
+    let fondo = rect(izq, abajo - alto_f, izq + total, abajo);
     k.fondo = fondo;
 
     // Formato de texto para el nombre (se guarda mientras no cambie la letra).
@@ -1616,32 +1809,82 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
     unsafe {
         dc.BeginDraw();
         dc.Clear(Some(&rgba(0.0, 0.0, 0.0, 0.0)));
-        if tm.sombra_dura {
+        let notch_abajo = t.forma == "notch";
+        let contorno = if ola.is_empty() {
+            None
+        } else {
+            let alto = |x: f32| m.alto + altura_ola(&ola, x - izq - m.borde);
+            let oreja = if notch_abajo { 14.0 * d * (1.0 - suave(k.escondido)) } else { 0.0 };
+            let rad = if notch_abajo { 18.0 * d } else { (radio * tm.radio.min(1.6)).min(m.alto / 2.0) };
+            fondo_ola(&dc, fondo.left, fondo.right, fondo.bottom, rad, oreja, &alto)
+        };
+        let correr = |o: f32| windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: o, M32: o };
+        if let (true, Some(g), Ok(br)) = (tm.sombra_dura, &contorno, render::pincel(&dc, &D2D1_COLOR_F { a: 1.0, ..tm.texto })) {
+            dc.SetTransform(&correr((4.0 * d).round()));
+            dc.FillGeometry(g, &br, None);
+            dc.SetTransform(&correr(0.0));
+        } else if tm.sombra_dura {
             let o = (4.0 * d).round();
             rr(rect(fondo.left + o, fondo.top + o, fondo.right + o, fondo.bottom + o), radio, D2D1_COLOR_F { a: 1.0, ..tm.texto });
         }
-        rr(fondo, radio, rgba(r * op, g * op, bl * op, op));
+        if let Some(onda) = &contorno {
+            let c = if !notch_abajo && t.color.is_empty() && !app.cfg.notch.auto_dock { rgba(r * op, g * op, bl * op, op) } else { color_dock(app, notch_abajo) };
+            if let Ok(br) = render::pincel(&dc, &c) {
+                dc.FillGeometry(onda, &br, None);
+            }
+        } else if notch_abajo {
+            // Notch inferior: pegado al borde, esquinas de arriba redondeadas y orejas concavas
+            // que lo funden con el borde. Liquido: al esconderse se angosta como una gota que
+            // se escurre, y con el mouse encima crece un poco.
+            let e = suave(k.escondido);
+            let ancho = fondo.right - fondo.left;
+            let pellizco = ancho * 0.22 * e;
+            let alto_n = (fondo.bottom - fondo.top) + 5.0 * d * k.k;
+            let oreja = 14.0 * d * (1.0 - e);
+            let rad_n = (18.0 * d).min(alto_n / 2.0);
+            let x0 = fondo.left + pellizco / 2.0;
+            let wn = ancho - pellizco;
+            dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: -1.0, M31: 0.0, M32: fondo.bottom });
+            if let Some(g) = crate::notch::forma(&dc, x0, wn, alto_n, oreja, rad_n, 0.0) {
+                let c = color_dock(app, true);
+                if let Ok(br) = render::pincel(&dc, &c) {
+                    dc.FillGeometry(&g, &br, None);
+                }
+            }
+            dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 });
+        } else {
+        let c = if t.color.is_empty() && !app.cfg.notch.auto_dock { rgba(r * op, g * op, bl * op, op) } else { color_dock(app, false) };
+        rr(fondo, radio, c);
+        }
         let borde_c = match tm.barra_borde {
             crate::tema::Borde::Color(c) => c,
             _ => rgba(1.0, 1.0, 1.0, 0.10),
         };
-        if let Ok(br) = render::pincel(&dc, &borde_c) {
+        if let (true, Ok(br)) = (t.forma != "notch", render::pincel(&dc, &borde_c)) {
             let gr = (tm.grosor * d).round().max(1.0);
             let q = rect(fondo.left + gr / 2.0, fondo.top + gr / 2.0, fondo.right - gr / 2.0, fondo.bottom - gr / 2.0);
+            if let Some(g) = &contorno {
+                dc.DrawGeometry(g, &br, gr, None);
+            } else {
             dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: q, radiusX: radio, radiusY: radio }, &br, gr, None);
+            }
         }
-        let mut x = fondo.left + m.borde;
+        let mut x = fondo.left + m.borde + rep.antes;
         let pie = fondo.bottom - 9.0 * d;
         for (i, e) in k.elems.iter().enumerate() {
             let wi = anchos[i];
             let an = k.anims.get(&e.clave).cloned().unwrap_or_default();
             let ap = suave(an.aparecer);
-            zonas.push((x - m.pad / 2.0, x + wi + m.pad / 2.0, i));
+            let previo = if i > 0 { huecos[i - 1] } else { m.pad };
+            let sigue = if i + 1 < n { huecos[i] } else { m.pad };
+            zonas.push((x - previo / 2.0, x + wi + sigue / 2.0, i));
             if e.tipo == Tipo::Separador {
                 let cx = x + wi / 2.0;
+                // Alto fijo, centrado en la parte baja: no salta cuando la ola pasa por encima.
                 let alto_s = m.alto * 0.55 * ap;
-                rr(rect(cx - 0.75 * d, fondo.top + (m.alto - alto_s) / 2.0, cx + 0.75 * d, fondo.top + (m.alto + alto_s) / 2.0), 0.75 * d, D2D1_COLOR_F { a: 0.28, ..tinta });
-                x += wi + gaps(i);
+                let medio = fondo.bottom - m.alto / 2.0;
+                rr(rect(cx - 0.75 * d, medio - alto_s / 2.0, cx + 0.75 * d, medio + alto_s / 2.0), 0.75 * d, D2D1_COLOR_F { a: 0.28, ..tinta });
+                x += wi + huecos[i];
                 continue;
             }
             // Efectos: levantar, rebote, brillo, apertura y minimizar.
@@ -1790,7 +2033,7 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
             if k.sobre == Some(i) && (an.hover > 0.5 || k.k > 0.5) && !e.saliendo {
                 globo = Some((e.nombre.clone(), ir));
             }
-            x += wi + gaps(i);
+            x += wi + huecos[i];
         }
         if let Some(a) = arrastre.filter(|a| a.activo) {
             if let Some(e) = k.elems.get(a.indice) {
@@ -1798,7 +2041,7 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
                 // Marca de destino (si se suelta dentro del dock).
                 if !fuera {
                     let xm = zonas.iter().find(|(x0, x1, _)| a.x < (x0 + x1) / 2.0).map(|z| z.0).unwrap_or_else(|| zonas.last().map(|z| z.1).unwrap_or(fondo.right));
-                    rr(rect(xm - 1.5 * d, fondo.top + 8.0 * d, xm + 1.5 * d, fondo.bottom - 8.0 * d), 1.5 * d, tm.acento);
+                    rr(rect(xm - 1.5 * d, fondo.bottom - m.alto + 8.0 * d, xm + 1.5 * d, fondo.bottom - 8.0 * d), 1.5 * d, tm.acento);
                 }
                 let lado = m.s * 1.05;
                 let q = rect(a.x - lado / 2.0, pie - lado - 14.0 * d - (a.y0 - a.y).max(0.0).min(60.0 * d), a.x + lado / 2.0, pie - 14.0 * d - (a.y0 - a.y).max(0.0).min(60.0 * d));
@@ -1813,12 +2056,15 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
             }
         }
         // Nombre sobre el icono bajo el mouse.
-        if let (Some((nombre, ir)), Some((_, _, f))) = (globo, &k.fmt) {
+        // (Con la vista previa abierta no hace falta: ella ya muestra el titulo, y se encimaban.)
+        if let (Some((nombre, ir)), Some((_, _, f)), None) = (globo, &k.fmt, vista_abierta()) {
             let tw = render::medir(&app.gpu.dwrite, f, &nombre) + 24.0 * d;
             let th = 26.0 * d;
             let cx = (ir.left + ir.right) / 2.0;
             let left = (cx - tw / 2.0).clamp(0.0, (wf - tw).max(0.0));
-            let q = rect(left, ir.top - 10.0 * d - th, left + tw, ir.top - 10.0 * d);
+            // Por encima del icono y del fondo (que en forma de notch sube 5 px mas).
+            let base_n = (ir.top - 10.0 * d).min(fondo.top - 0.25 * m.s * extra - 6.0 * d);
+            let q = rect(left, base_n - th, left + tw, base_n);
             rr(q, th / 2.0, rgba(r * 0.95, g * 0.95, bl * 0.95, 0.96));
             render::draw_text(&dc, f, &nombre, rect(q.left, q.top + 4.0 * d, q.right, q.bottom), tinta, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
@@ -1835,13 +2081,12 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
 // ---------------------------------------------------------------------------------------------
 
 /// El mouse esta sobre el dock o sobre un icono agrandado (no en el espacio vacio de arriba).
-fn dentro_dock(k: &Dock, x: f32, y: f32, aum: f32) -> bool {
+fn dentro_dock(k: &Dock, x: f32, y: f32) -> bool {
     let f = k.fondo;
-    let alto = f.bottom - f.top;
     if k.mouse.is_some() {
-        // Ya esta encima: zona generosa y fija, para no entrar y salir mientras los iconos crecen.
-        let lado = alto;
-        x >= f.left - lado && x <= f.right + lado && y >= f.top - alto * (aum - 1.0) - 24.0 * k.dpi
+        // Ya esta encima: un poco de holgura, para no entrar y salir mientras el fondo crece.
+        let lado = 24.0 * k.dpi;
+        x >= f.left - lado && x <= f.right + lado && y >= f.top - 8.0 * k.dpi
     } else {
         x >= f.left && x <= f.right && y >= f.top - 2.0 * k.dpi
     }
@@ -2311,10 +2556,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     return LRESULT(0);
                 }
             }
-            let aum = crate::con_app(|a| a.cfg.barra_tareas.aumento.clamp(1.0, 2.2)).unwrap_or(1.6);
             let vista = crate::con_app(|a| a.cfg.barra_tareas.vista_previa).unwrap_or(true);
             let nuevo = con_dock(|k| {
-                let dentro = dentro_dock(k, x, y, aum);
+                let dentro = dentro_dock(k, x, y);
                 if dentro && k.mouse.is_none() && k.k < 0.05 {
                     k.mx = x;
                 }
@@ -2596,7 +2840,7 @@ fn dibujar_vista(app: &mut crate::App, v: &mut Vista) {
     let d = v.dpi;
     let tm = crate::tema::por_id(&app.cfg.barra.estilo);
     let b = &app.cfg.barra;
-    let tinta = if tm.id.starts_with("vantel") {
+    let tinta = if crate::tema::colores_propios(tm.id) {
         let (r, g, bl) = crate::config::color(&b.color_texto);
         rgba(r, g, bl, 1.0)
     } else {

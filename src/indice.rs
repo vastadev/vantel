@@ -463,11 +463,33 @@ pub fn iniciar_apps() {
     if APPS_LISTAS.swap(true, Ordering::SeqCst) {
         return;
     }
+    refrescar_apps();
+}
+
+/// Vuelve a leer las apps instaladas (como mucho cada 20 s, en segundo plano). Asi lo que se
+/// desinstala o se instala aparece o desaparece del menu, el lanzador y el notch sin reiniciar.
+pub fn refrescar_apps() {
+    static ULTIMA: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    static LEYENDO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    {
+        let mut u = ULTIMA.lock().unwrap_or_else(|e| e.into_inner());
+        if u.is_some_and(|t| t.elapsed().as_secs() < 20) {
+            return;
+        }
+        *u = Some(std::time::Instant::now());
+    }
+    if LEYENDO.swap(true, Ordering::SeqCst) {
+        return;
+    }
     std::thread::spawn(|| {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        }
         let apps = unsafe { listar_apps() };
         if let Ok(mut d) = datos().write() {
             d.apps = apps;
         }
+        LEYENDO.store(false, Ordering::SeqCst);
     });
 }
 
@@ -515,6 +537,7 @@ pub fn nombre_de(ruta: &str) -> Option<String> {
 
 /// Todas las apps, en orden alfabetico.
 pub fn apps() -> Vec<Entrada> {
+    refrescar_apps();
     datos().read().map(|d| d.apps.iter().map(|(_, e)| e.clone()).collect()).unwrap_or_default()
 }
 
@@ -710,12 +733,15 @@ fn puntaje(nombre: &str, q: &str, palabras: &[&str], iniciales: bool) -> Option<
 
 /// Busca en apps, ajustes y archivos. Devuelve primero las apps, despues ajustes y al final archivos.
 /// Apps de Vantel para el buscador: (ruta, nombre, otros nombres con que se buscan, separados por |).
-const SUITE_BUSQUEDA: [(&str, &str, &str); 7] = [
+const SUITE_BUSQUEDA: [(&str, &str, &str); 10] = [
     ("vantel:archivos", "Archivos", "explorador|explorador de archivos|vantel archivos|carpetas"),
     ("vantel:notas", "Notas", "vantel notas|bloc de notas|notepad|editor de texto|texto"),
-    ("vantel:pdf", "Visor PDF", "pdf|vantel pdf|lector pdf"),
+    ("vantel:pdf", "Vantel PDF", "pdf|visor pdf|lector pdf|firmar|firma"),
     ("vantel:tareas", "Tareas", "administrador de tareas|procesos|task manager"),
     ("vantel:desinstalador", "Desinstalador", "desinstalar|desinstalar programas|quitar programas"),
+    ("vantel:descargas", "Vantel Descargas", "descargas|gestor de descargas|bajar|download"),
+    ("vantel:video", "Vantel Video", "video|reproductor de video|pelicula|player"),
+    ("vantel:musica", "Vantel Música", "musica|reproductor de musica|canciones|music"),
     ("vantel:actualizador", "Actualizador", "actualizar|actualizaciones|actualizar programas|updates|winget"),
     ("vantel:configurar", "Ajustes de Vantel", "ajustes|configuracion|configurar vantel|vantel"),
 ];

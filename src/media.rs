@@ -14,6 +14,8 @@ pub struct Media {
     pub artista: String,
     pub app: String,
     pub reproduciendo: bool,
+    /// Parece musica (o un video largo de verdad) y no un clip de una red social.
+    pub musica: bool,
     pub posicion: f64,
     pub duracion: f64,
     /// Clave de la cancion y bytes de la caratula (si la app entrega una).
@@ -38,6 +40,37 @@ fn desde_winrt(t: i64) -> Option<f64> {
     let unix = t as f64 / 1e7 - 11_644_473_600.0;
     let s = ahora - unix;
     (t > 0 && (0.0..86_400.0).contains(&s)).then_some(s)
+}
+
+const NAVEGADORES: &[&str] = &["chrome", "edge", "firefox", "brave", "opera", "vivaldi", "chromium", "308046b0af4a39cb", "arc", "zen"];
+const REDES: &[&str] = &["instagram", "tiktok", "facebook", "twitter", "x.com", "reddit", "threads", "whatsapp", "telegram", "snapchat", "pinterest", "linkedin", "9gag", "discord", "bluesky", "bsky", "tumblr", "messenger", "/ x"];
+
+/// Si lo que suena es para el notch. De una app de musica o de video, siempre. De un navegador hay
+/// que adivinar: las paginas de musica dicen el artista; un clip suelto trae la direccion del sitio
+/// o nada. `ventana` es el titulo de la ventana del navegador cuando empezo a sonar.
+fn es_musica(app: &str, titulo: &str, artista: &str, dura: f64, ventana: &str) -> bool {
+    let app = app.to_lowercase();
+    if REDES.iter().any(|r| app.contains(r)) {
+        return false;
+    }
+    if !NAVEGADORES.iter().any(|n| app.contains(n)) {
+        return true;
+    }
+    let (t, a, v) = (titulo.to_lowercase(), artista.to_lowercase(), ventana.to_lowercase());
+    if REDES.iter().any(|r| t.contains(r) || a.contains(r) || v.contains(r)) {
+        return false;
+    }
+    // Sin artista, el navegador pone el sitio («www.sitio.com»).
+    let es_sitio = !a.contains(' ') && a.contains('.') && a.rsplit('.').next().is_some_and(|f| (2..=6).contains(&f.len()));
+    !a.trim().is_empty() && !es_sitio && !(dura > 0.0 && dura < 60.0)
+}
+
+/// El titulo de la ventana que tiene la persona delante.
+fn ventana_activa() -> String {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
+    let mut b = [0u16; 300];
+    let n = unsafe { GetWindowTextW(GetForegroundWindow(), &mut b) };
+    String::from_utf16_lossy(&b[..n.max(0) as usize])
 }
 
 pub enum Orden {
@@ -74,6 +107,20 @@ fn leer_portada(p: &GlobalSystemMediaTransportControlsSessionMediaProperties) ->
     Some(buf)
 }
 
+fn suena(s: &GlobalSystemMediaTransportControlsSession) -> bool {
+    s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|e| e == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+}
+
+/// Otra app que este tocando musica ahora.
+fn otra_musica(g: &GlobalSystemMediaTransportControlsSessionManager) -> Option<GlobalSystemMediaTransportControlsSession> {
+    g.GetSessions().ok()?.into_iter().filter(suena).find(|s| {
+        let Some(p) = s.TryGetMediaPropertiesAsync().ok().and_then(|a| a.get().ok()) else { return false };
+        let t = |x: windows::core::Result<windows::core::HSTRING>| x.map(|x| x.to_string()).unwrap_or_default();
+        let d = s.GetTimelineProperties().and_then(|t| t.EndTime()).map(|x| x.Duration as f64 / 1e7).unwrap_or(0.0);
+        es_musica(&t(s.SourceAppUserModelId()), &t(p.Title()), &t(p.Artist()), d, "")
+    })
+}
+
 fn ciclo(estado: Arc<Mutex<Option<Media>>>, rx: Receiver<Orden>) {
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
@@ -81,11 +128,16 @@ fn ciclo(estado: Arc<Mutex<Option<Media>>>, rx: Receiver<Orden>) {
     let mut gestor: Option<GlobalSystemMediaTransportControlsSessionManager> = None;
     let mut ultima_clave = String::new();
     let mut portada: Option<Arc<Vec<u8>>> = None;
+    // Ventana que estaba delante cuando aparecio lo que suena.
+    let mut ventana = String::new();
+    // Si lo actual es un clip de una red y hay musica sonando en otra app, manda la musica.
+    let mut otra: Option<GlobalSystemMediaTransportControlsSession> = None;
     loop {
         if gestor.is_none() {
             gestor = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().and_then(|a| a.get()).ok();
         }
-        let sesion = gestor.as_ref().and_then(|g| g.GetCurrentSession().ok());
+        let actual = gestor.as_ref().and_then(|g| g.GetCurrentSession().ok());
+        let sesion = otra.take().filter(suena).or(actual);
         while let Ok(o) = rx.try_recv() {
             if let Some(s) = &sesion {
                 let _ = match o {
@@ -106,6 +158,7 @@ fn ciclo(estado: Arc<Mutex<Option<Media>>>, rx: Receiver<Orden>) {
             let clave = format!("{titulo}|{artista}");
             if clave != ultima_clave {
                 portada = leer_portada(&p).map(Arc::new);
+                ventana = ventana_activa();
                 ultima_clave = clave.clone();
             }
             let reproduciendo = s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).map(|e| e == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing).unwrap_or(false);
@@ -122,10 +175,12 @@ fn ciclo(estado: Arc<Mutex<Option<Media>>>, rx: Receiver<Orden>) {
                     (p, t.EndTime().map(|x| x.Duration as f64 / 1e7).unwrap_or(0.0))
                 })
                 .unwrap_or((0.0, 0.0));
+            let id = s.SourceAppUserModelId().map(|a| a.to_string()).unwrap_or_default();
             Some(Media {
+                musica: es_musica(&id, &titulo, &artista, duracion, &ventana),
                 titulo,
                 artista,
-                app: s.SourceAppUserModelId().map(|a| nombre_app(&a.to_string())).unwrap_or_default(),
+                app: nombre_app(&id),
                 reproduciendo,
                 posicion,
                 duracion,
@@ -133,12 +188,16 @@ fn ciclo(estado: Arc<Mutex<Option<Media>>>, rx: Receiver<Orden>) {
                 leido: Some(std::time::Instant::now()),
             })
         });
+        match (&nuevo, &sesion) {
+            (Some(n), Some(s)) if n.musica => otra = Some(s.clone()),
+            _ => otra = gestor.as_ref().and_then(otra_musica),
+        }
         *estado.lock().unwrap_or_else(|e| e.into_inner()) = nuevo;
         // Espera la proxima vuelta, pero una orden (play, siguiente…) despierta al tiro: antes
         // esperaba hasta 0,8 s en hacerla y otro tanto en mostrar el cambio.
         match rx.recv_timeout(Duration::from_millis(800)) {
             Ok(o) => {
-                if let Some(s) = gestor.as_ref().and_then(|g| g.GetCurrentSession().ok()) {
+                if let Some(s) = otra.clone().or_else(|| gestor.as_ref().and_then(|g| g.GetCurrentSession().ok())) {
                     let _ = match o {
                         Orden::PlayPausa => s.TryTogglePlayPauseAsync().and_then(|a| a.get()),
                         Orden::Siguiente => s.TrySkipNextAsync().and_then(|a| a.get()),
@@ -179,5 +238,28 @@ pub fn tiempo(s: f64) -> String {
         format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
     } else {
         format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::es_musica;
+
+    #[test]
+    fn distingue_musica_de_clips() {
+        assert!(es_musica("Spotify.exe", "Tema", "Banda", 200.0, ""));
+        assert!(es_musica("Capataz.Vantel.Musica", "Radio", "", 0.0, "Instagram"));
+        assert!(es_musica("Chrome", "Zun Da Da", "Zion", 304.0, "Zun Da Da - YouTube - Google Chrome"));
+        for (t, a, d, v) in [
+            ("Reel de alguien", "www.instagram.com", 30.0, ""),
+            ("Instagram", "", 0.0, ""),
+            ("Un video", "usuario", 25.0, ""),
+            ("Un video", "usuario", 90.0, "(3) Facebook - Google Chrome"),
+            ("Un video", "usuario", 90.0, "Inicio / X - Google Chrome"),
+            ("video.mp4", "sitio.com", 300.0, ""),
+            ("Algo", "", 300.0, ""),
+        ] {
+            assert!(!es_musica("Chrome", t, a, d, v), "{t} {a}");
+        }
     }
 }

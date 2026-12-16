@@ -12,6 +12,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Foundation::HMODULE;
 
+#[derive(Clone)]
 pub struct Gpu {
     pub iconos: Option<IDWriteFontCollection>,
     pub dxgi: IDXGIDevice,
@@ -23,13 +24,23 @@ pub struct Gpu {
 
 impl Gpu {
     pub fn new() -> Result<Self> {
+        Self::con(D3D11_CREATE_DEVICE_BGRA_SUPPORT)
+    }
+
+    /// Para reproducir video: la tarjeta tambien lo decodifica.
+    pub fn con_video() -> Result<Self> {
+        Self::con(D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT)
+    }
+
+    fn con(modo: D3D11_CREATE_DEVICE_FLAG) -> Result<Self> {
         unsafe {
             let mut d3d: Option<ID3D11Device> = None;
             D3D11CreateDevice(
                 None,
                 D3D_DRIVER_TYPE_HARDWARE,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                // Sin esto el controlador de video abre una docena de hilos por cada dispositivo.
+                modo | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
                 None,
                 D3D11_SDK_VERSION,
                 Some(&mut d3d),
@@ -135,6 +146,12 @@ thread_local! {
     static FORMATOS: std::cell::RefCell<std::collections::HashMap<(String, u32, bool), IDWriteTextFormat>> = Default::default();
     /// Un pincel por superficie: se le cambia el color en vez de crear uno nuevo en cada dibujo.
     static PINCELES: std::cell::RefCell<Vec<(usize, windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush)>> = Default::default();
+}
+
+/// Suelta el pincel de una superficie que se cierra: otra podria quedar en la misma direccion.
+pub fn olvidar(dc: &ID2D1DeviceContext) {
+    let clave = dc.as_raw() as usize;
+    PINCELES.with(|p| p.borrow_mut().retain(|x| x.0 != clave));
 }
 
 /// Pincel de color reutilizado (mismo uso que CreateSolidColorBrush, sin crear uno nuevo cada vez).

@@ -114,22 +114,62 @@ pub fn abierto() -> bool {
 static REEMPLAZAR: AtomicBool = AtomicBool::new(false);
 /// Las teclas de volumen las atiende Vantel (el notch muestra el volumen y no sale el aviso de Windows).
 static VOLUMEN_PROPIO: AtomicBool = AtomicBool::new(false);
+/// Windows + Shift + S e Imprimir pantalla abren el recorte de Vantel.
+static RECORTE: AtomicBool = AtomicBool::new(false);
+/// La S (o Imp Pant) ya se trago al bajar: su soltada tambien se traga.
+static TRAGAR_ARRIBA: AtomicU32 = AtomicU32::new(0);
+/// Combinacion elegida para la lista de atajos (indice en `atajos::OPCIONES`).
+static ATAJO_LISTA: AtomicU32 = AtomicU32::new(0);
 static WIN_ABAJO: AtomicBool = AtomicBool::new(false);
 static COMBINADA: AtomicBool = AtomicBool::new(false);
 static HILO: AtomicU32 = AtomicU32::new(0);
 /// Tecla sin uso que se manda para que Windows no abra su menu (tecnica de PowerToys).
 const TECLA_MUDA: u16 = 0xE8;
 
-/// Instala el gancho de teclado (una vez, en el hilo principal). Solo actua si se eligio
+/// Instala el gancho de teclado (una vez, desde el hilo principal). Solo actua si se eligio
 /// reemplazar el menu de Windows; los atajos como Win+E siguen funcionando.
+///
+/// Corre en su propio hilo, que no hace nada mas: Windows espera a que el gancho responda, y si el
+/// hilo esta ocupado (la barra dibujando o leyendo algo lento) se lo salta, y tras varias demoras lo
+/// quita sin avisar. Por eso a veces se abria el menu de Windows.
 pub fn instalar_gancho() {
-    unsafe {
-        HILO.store(windows::Win32::System::Threading::GetCurrentThreadId(), Ordering::Relaxed);
+    unsafe { HILO.store(windows::Win32::System::Threading::GetCurrentThreadId(), Ordering::Relaxed) };
+    let _ = std::thread::Builder::new().name("teclado".into()).spawn(|| unsafe {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         let hinst = GetModuleHandleW(None).unwrap_or_default();
-        if SetWindowsHookExW(WH_KEYBOARD_LL, Some(gancho), hinst, 0).is_err() {
+        let poner = || SetWindowsHookExW(WH_KEYBOARD_LL, Some(gancho), hinst, 0);
+        let mut h = poner();
+        if h.is_err() {
             crate::config::log("No se pudo instalar el gancho de la tecla Windows.");
         }
-    }
+        // Se renueva cada minuto, por si Windows lo quito (al suspender el equipo, por ejemplo).
+        SetTimer(None, 0, 60_000, None);
+        let mut m = MSG::default();
+        while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            if m.message == WM_TIMER && !WIN_ABAJO.load(Ordering::Relaxed) {
+                let nuevo = poner();
+                if nuevo.is_ok() {
+                    if let Ok(v) = std::mem::replace(&mut h, nuevo) {
+                        let _ = UnhookWindowsHookEx(v);
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Combinacion elegida para la lista de atajos (se puede pedir desde cualquier hilo).
+pub fn atajo_lista() -> &'static str {
+    crate::atajos::OPCIONES[(ATAJO_LISTA.load(Ordering::Relaxed) as usize).min(crate::atajos::OPCIONES.len() - 1)].0
+}
+
+/// Apretar la tecla Windows empieza de cero si no estaba apretada, o si la ultima vez se uso en una
+/// combinacion: manteniendola no se repite despues de otra tecla, asi que es una pulsacion nueva. Al
+/// bloquear con Win+L, Windows no avisa que se solto, y la siguiente abria el menu de Windows.
+fn empieza_de_nuevo(estaba_abajo: bool, combinada: bool) -> bool {
+    !estaba_abajo || combinada
 }
 
 /// Lee de la config si la tecla Windows abre el menu de Vantel.
@@ -138,9 +178,69 @@ pub fn sincronizar() {
     REEMPLAZAR.store(r, Ordering::Relaxed);
     let v = crate::con_app(|a| a.cfg.notch.activo && a.cfg.notch.volumen).unwrap_or(false);
     VOLUMEN_PROPIO.store(v, Ordering::Relaxed);
+    let r = crate::con_app(|a| a.cfg.inicio.recorte_propio).unwrap_or(false);
+    RECORTE.store(r, Ordering::Relaxed);
+    let l = crate::con_app(|a| a.cfg.inicio.atajo_lista.clone()).unwrap_or_default();
+    let i = crate::atajos::OPCIONES.iter().position(|o| o.0 == l).unwrap_or(0);
+    ATAJO_LISTA.store(i as u32, Ordering::Relaxed);
 }
 
 unsafe extern "system" fn gancho(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if code >= 0 {
+        let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
+        let abajo = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+        if abajo && k.flags.0 & LLKHF_INJECTED.0 == 0 {
+            let pulsada = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) as u16 & 0x8000 != 0;
+            let win = pulsada(VK_LWIN) || pulsada(VK_RWIN);
+            let eleccion = atajo_lista();
+            if crate::atajos::coincide(eleccion, k.vkCode, win, pulsada(VK_SHIFT), pulsada(VK_CONTROL), pulsada(VK_MENU)) {
+                TRAGAR_ARRIBA.store(k.vkCode, Ordering::Relaxed);
+                if win {
+                    COMBINADA.store(true, Ordering::Relaxed);
+                    let t = |arriba: bool| INPUT {
+                        r#type: INPUT_KEYBOARD,
+                        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(TECLA_MUDA), dwFlags: if arriba { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() } },
+                    };
+                    SendInput(&[t(false), t(true)], std::mem::size_of::<INPUT>() as i32);
+                }
+                crate::atajos::abrir();
+                return LRESULT(1);
+            }
+        }
+        if !abajo && TRAGAR_ARRIBA.load(Ordering::Relaxed) == k.vkCode && !RECORTE.load(Ordering::Relaxed) {
+            TRAGAR_ARRIBA.store(0, Ordering::Relaxed);
+            return LRESULT(1);
+        }
+    }
+    if code >= 0 && RECORTE.load(Ordering::Relaxed) {
+        let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
+        let vk = k.vkCode;
+        let abajo = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+        if !abajo && TRAGAR_ARRIBA.load(Ordering::Relaxed) == vk && vk != 0 {
+            TRAGAR_ARRIBA.store(0, Ordering::Relaxed);
+            return LRESULT(1);
+        }
+        if abajo && k.flags.0 & LLKHF_INJECTED.0 == 0 {
+            let pulsada = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) as u16 & 0x8000 != 0;
+            let win = pulsada(VK_LWIN) || pulsada(VK_RWIN);
+            let es_s = vk == 'S' as u32 && win && pulsada(VK_SHIFT);
+            let es_imp = vk == VK_SNAPSHOT.0 as u32 && !win;
+            if es_s || es_imp {
+                TRAGAR_ARRIBA.store(vk, Ordering::Relaxed);
+                if es_s {
+                    // Windows no debe tomar la combinacion como suya ni abrir Inicio al soltar.
+                    COMBINADA.store(true, Ordering::Relaxed);
+                    let t = |arriba: bool| INPUT {
+                        r#type: INPUT_KEYBOARD,
+                        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(TECLA_MUDA), dwFlags: if arriba { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() } },
+                    };
+                    SendInput(&[t(false), t(true)], std::mem::size_of::<INPUT>() as i32);
+                }
+                crate::recorte::abrir();
+                return LRESULT(1);
+            }
+        }
+    }
     if code >= 0 && VOLUMEN_PROPIO.load(Ordering::Relaxed) {
         let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
         let vk = k.vkCode as u16;
@@ -164,7 +264,7 @@ unsafe extern "system" fn gancho(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         let abajo = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
         let es_win = vk == VK_LWIN.0 || vk == VK_RWIN.0;
         if es_win && abajo {
-            if !WIN_ABAJO.swap(true, Ordering::Relaxed) {
+            if empieza_de_nuevo(WIN_ABAJO.swap(true, Ordering::Relaxed), COMBINADA.load(Ordering::Relaxed)) {
                 COMBINADA.store(false, Ordering::Relaxed);
             }
         } else if es_win {
@@ -191,18 +291,26 @@ unsafe extern "system" fn gancho(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 
 /// Apps de la suite de Vantel: (ruta, nombre, icono). Se anclan de fabrica, siempre van primero
 /// y se pueden desanclar como cualquier otra.
-const SUITE: [(&str, &str, &str); 7] = [
+const SUITE: [(&str, &str, &str); 10] = [
     ("vantel:archivos", "Archivos", "carpeta"),
     ("vantel:notas", "Notas", "nota"),
-    ("vantel:pdf", "Visor PDF", "documento"),
+    ("vantel:pdf", "Vantel PDF", "documento"),
     ("vantel:tareas", "Tareas", "tareas"),
     ("vantel:desinstalador", "Desinstalador", "basura"),
     ("vantel:actualizador", "Actualizador", "subida"),
+    ("vantel:descargas", "Vantel Descargas", "bajada"),
+    ("vantel:video", "Vantel Video", "video"),
+    ("vantel:musica", "Vantel Música", "musica"),
     ("vantel:configurar", "Ajustes", "deslizadores"),
 ];
 
 /// Una sola vez: la suite de Vantel se ancla arriba (tambien en configuraciones antiguas).
 pub(crate) fn asegurar_suite(a: &mut crate::App) {
+    // Nombre anterior, guardado en las configuraciones viejas.
+    if let Some(e) = a.cfg.inicio.ancladas.iter_mut().find(|e| e.ruta == "vantel:pdf" && e.nombre != "Vantel PDF") {
+        e.nombre = "Vantel PDF".into();
+        crate::guardar_cfg(a);
+    }
     if a.cfg.inicio.suite_iniciada {
         // Las apps que llegaron despues se anclan una vez (si se desanclan, no vuelven).
         if !a.cfg.inicio.suite_actualizador {
@@ -211,6 +319,17 @@ pub(crate) fn asegurar_suite(a: &mut crate::App) {
             if !l.iter().any(|x| x.ruta == "vantel:actualizador") {
                 let i = l.iter().position(|x| x.ruta == "vantel:desinstalador").map(|i| i + 1).unwrap_or(0);
                 l.insert(i, crate::config::Entrada { nombre: crate::i18n::tr("Actualizador").into(), ruta: "vantel:actualizador".into(), icono: "subida".into() });
+            }
+            crate::guardar_cfg(a);
+        }
+        if !a.cfg.inicio.suite_medios {
+            a.cfg.inicio.suite_medios = true;
+            for (r, n, ic) in SUITE.iter().filter(|s| matches!(s.0, "vantel:descargas" | "vantel:video" | "vantel:musica")) {
+                let l = &mut a.cfg.inicio.ancladas;
+                if !l.iter().any(|x| x.ruta == *r) {
+                    let i = l.iter().rposition(|x| x.ruta.starts_with("vantel:")).map(|i| i + 1).unwrap_or(0);
+                    l.insert(i, crate::config::Entrada { nombre: crate::i18n::tr(n).into(), ruta: r.to_string(), icono: ic.to_string() });
+                }
             }
             crate::guardar_cfg(a);
         }
@@ -224,6 +343,7 @@ pub(crate) fn asegurar_suite(a: &mut crate::App) {
     }
     a.cfg.inicio.suite_iniciada = true;
     a.cfg.inicio.suite_actualizador = true;
+    a.cfg.inicio.suite_medios = true;
     crate::guardar_cfg(a);
 }
 
@@ -254,6 +374,9 @@ pub(crate) fn png_suite(ruta: &str) -> &'static [u8] {
         "vantel:desinstalador" => include_bytes!("../assets/logo/apps/png/vantel-desinstalador-256.png"),
         "vantel:configurar" => include_bytes!("../assets/logo/apps/png/vantel-ajustes-256.png"),
         "vantel:actualizador" => include_bytes!("../assets/logo/apps/png/vantel-actualizador-256.png"),
+        "vantel:descargas" => include_bytes!("../assets/logo/apps/png/vantel-descargas-256.png"),
+        "vantel:video" => include_bytes!("../assets/logo/apps/png/vantel-video-256.png"),
+        "vantel:musica" => include_bytes!("../assets/logo/apps/png/vantel-musica-256.png"),
         _ => include_bytes!("../assets/logo/apps/png/vantel-vantel-256.png"),
     }
 }
@@ -305,6 +428,9 @@ pub(crate) fn abrir_suite(ruta: &str) {
         "vantel:tareas" => "--tareas",
         "vantel:desinstalador" => "--desinstalador",
         "vantel:actualizador" => "--actualizador",
+        "vantel:descargas" => "--descargas",
+        "vantel:video" => "--video",
+        "vantel:musica" => "--musica",
         _ => return,
     };
     crate::asociaciones::lanzar(arg, &[]);
@@ -606,7 +732,7 @@ pub fn alternar(ancla: Option<Ancla>) {
             std::thread::sleep(std::time::Duration::from_millis(4));
         }
         let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW);
-        if crate::con_app(|a| crate::tema::por_id(&a.cfg.barra.estilo).desenfoque).unwrap_or(false) {
+        if crate::con_app(|a| crate::tema::vidrio_paneles(&a.cfg.barra.estilo)).unwrap_or(false) {
             render::desenfoque(hwnd, true);
         }
         let _ = SetForegroundWindow(hwnd);
@@ -925,7 +1051,7 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
     let px = |v: f32| v * d;
     let tm = crate::tema::por_id(&app.cfg.barra.estilo);
     let b = &app.cfg.barra;
-    let tinta = if tm.id.starts_with("vantel") {
+    let tinta = if crate::tema::colores_propios(tm.id) {
         let (r, g, bl) = crate::config::color(&b.color_texto);
         rgba(r, g, bl, 1.0)
     } else {
@@ -935,7 +1061,7 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
     let acento = tm.acento;
     let ac = |a: f32| D2D1_COLOR_F { a, ..acento };
     // Fondo en degradado vertical, con el color del tema.
-    let (arriba_c, abajo_c) = if tm.id.starts_with("vantel") {
+    let (arriba_c, abajo_c) = if crate::tema::colores_propios(tm.id) {
         let (r, g, bl) = crate::config::color(&b.color);
         (rgba((r + 0.06).min(1.0), (g + 0.06).min(1.0), (bl + 0.07).min(1.0), 1.0), rgba(r, g, bl, 1.0))
     } else {

@@ -67,12 +67,18 @@ pub struct Paquete {
     pub nombre: String,
     pub actual: String,
     pub nueva: String,
+    /// Solo pip: el python.exe al que pertenece, si no es el principal.
+    pub donde: String,
 }
 
 impl Paquete {
     /// "fuente:id", unica entre fuentes. Es lo que se guarda en la lista de ignorados.
     pub fn clave(&self) -> String {
-        format!("{}:{}", self.fuente.clave(), self.id)
+        if self.donde.is_empty() {
+            return format!("{}:{}", self.fuente.clave(), self.id);
+        }
+        // El mismo paquete en otro Python es otra cosa: se actualiza y se ignora aparte.
+        format!("{}:{}@{}", self.fuente.clave(), self.id, self.donde)
     }
 }
 
@@ -357,6 +363,9 @@ fn existe(f: Fuente) -> bool {
                     Fuente::Choco => "choco",
                     Fuente::Pip => "pip",
                 };
+                if f == Fuente::Pip && !pythons().is_empty() {
+                    return true;
+                }
                 Command::new("where.exe").arg(exe).creation_flags(SIN_VENTANA).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
             });
         }
@@ -383,8 +392,24 @@ fn buscar(f: Fuente, c: &Cfg) -> Result<Vec<Paquete>, String> {
             Ok(leer_choco(&salida))
         }
         Fuente::Pip => {
-            let (_, salida) = correr("pip", &["list", "--outdated", "--format=json", "--disable-pip-version-check", "--no-input"], LIMITE_REVISAR)?;
-            Ok(leer_pip(&salida))
+            let lista = |prog: &str, antes: &[&str]| -> Result<Vec<Paquete>, String> {
+                let a: Vec<&str> = antes.iter().copied().chain(["list", "--outdated", "--format=json", "--disable-pip-version-check", "--no-input"]).collect();
+                Ok(leer_pip(&correr(prog, &a, LIMITE_REVISAR)?.1))
+            };
+            let todos = pythons();
+            if todos.is_empty() {
+                return lista("pip", &[]);
+            }
+            let varios = todos.len() > 1;
+            let mut v = Vec::new();
+            for (i, (ver, exe)) in todos.iter().enumerate() {
+                // Uno puede no traer pip: los demas se revisan igual.
+                match lista(exe, &["-m", "pip"]) {
+                    Ok(l) => v.extend(l.into_iter().map(|p| Paquete { nombre: if varios { format!("{} (Python {ver})", p.nombre) } else { p.nombre.clone() }, donde: if i == 0 { String::new() } else { exe.clone() }, ..p })),
+                    Err(e) => crate::config::log(&format!("Paquetes: Python {ver}: {e}")),
+                }
+            }
+            Ok(v)
         }
     }
 }
@@ -406,7 +431,14 @@ fn instalar(p: &Paquete) -> Result<(), String> {
         // Chocolatey necesita administrador: se pide permiso (UAC) solo para este paquete, directo a
         // Windows (ShellExecuteEx "runas"), sin PowerShell ni consolas ocultas de por medio.
         Fuente::Choco => elevado("choco", &format!("upgrade {} -y --no-progress", p.id), LIMITE_INSTALAR)?,
-        Fuente::Pip => correr("pip", &["install", "--upgrade", &p.id, "--disable-pip-version-check", "--no-input"], LIMITE_INSTALAR)?,
+        Fuente::Pip => {
+            let principal = pythons().into_iter().next().map(|x| x.1);
+            let a = ["install", "--upgrade", &p.id, "--disable-pip-version-check", "--no-input"];
+            match if p.donde.is_empty() { principal } else { Some(p.donde.clone()) } {
+                Some(exe) => correr(&exe, &["-m", "pip"].into_iter().chain(a).collect::<Vec<_>>(), LIMITE_INSTALAR)?,
+                None => correr("pip", &a, LIMITE_INSTALAR)?,
+            }
+        }
     };
     if ok {
         Ok(())
@@ -563,7 +595,7 @@ fn leer_winget(s: &str) -> Vec<Paquete> {
             if f.len() < 4 || !id_valido(&f[1]) || f[2].is_empty() || f[3].is_empty() {
                 continue;
             }
-            v.push(Paquete { fuente: Fuente::Winget, id: f[1].clone(), nombre: f[0].clone(), actual: f[2].clone(), nueva: f[3].clone() });
+            v.push(Paquete { fuente: Fuente::Winget, id: f[1].clone(), nombre: f[0].clone(), actual: f[2].clone(), nueva: f[3].clone(), donde: String::new() });
         }
     }
     v
@@ -577,10 +609,30 @@ fn leer_scoop(s: &str) -> Vec<Paquete> {
             if f.len() < 3 || !id_valido(&f[0]) || f[2].is_empty() || f[1] == f[2] {
                 continue;
             }
-            v.push(Paquete { fuente: Fuente::Scoop, id: f[0].clone(), nombre: f[0].clone(), actual: f[1].clone(), nueva: f[2].clone() });
+            v.push(Paquete { fuente: Fuente::Scoop, id: f[0].clone(), nombre: f[0].clone(), actual: f[1].clone(), nueva: f[2].clone(), donde: String::new() });
         }
     }
     v
+}
+
+/// Todos los Python instalados (version, python.exe), el principal primero. Los dice su lanzador.
+fn pythons() -> Vec<(String, String)> {
+    correr("py", &["-0p"], Duration::from_secs(20)).map(|r| leer_pythons(&r.1)).unwrap_or_default().into_iter().filter(|p| std::path::Path::new(&p.1).is_file()).collect()
+}
+
+/// Lineas como « -V:3.14 *        C:\\…\\python.exe»; el asterisco marca el principal.
+fn leer_pythons(s: &str) -> Vec<(String, String)> {
+    let mut v: Vec<(bool, String, String)> = s
+        .lines()
+        .filter_map(|l| {
+            let l = l.trim();
+            let ver = l.strip_prefix("-V:").or_else(|| l.strip_prefix('-'))?.split_whitespace().next()?;
+            let i = l.find(":\\")?.checked_sub(1)?;
+            Some((l[..i].contains('*'), ver.rsplit('/').next().unwrap_or(ver).to_string(), l[i..].trim().to_string()))
+        })
+        .collect();
+    v.sort_by_key(|x| !x.0);
+    v.into_iter().map(|x| (x.1, x.2)).collect()
 }
 
 /// Salida JSON de `pip list --outdated --format=json`.
@@ -590,7 +642,7 @@ fn leer_pip(s: &str) -> Vec<Paquete> {
     v.iter()
         .filter_map(|e| {
             let id = e.get("name")?.as_str()?.to_string();
-            Some(Paquete { fuente: Fuente::Pip, nombre: id.clone(), id, actual: e.get("version")?.as_str()?.into(), nueva: e.get("latest_version")?.as_str()?.into() })
+            Some(Paquete { fuente: Fuente::Pip, nombre: id.clone(), id, actual: e.get("version")?.as_str()?.into(), nueva: e.get("latest_version")?.as_str()?.into(), donde: String::new() })
         })
         .collect()
 }
@@ -602,7 +654,7 @@ fn leer_choco(s: &str) -> Vec<Paquete> {
             if p.len() < 4 || p[3].eq_ignore_ascii_case("true") || !id_valido(p[0]) || p[1] == p[2] {
                 return None;
             }
-            Some(Paquete { fuente: Fuente::Choco, id: p[0].into(), nombre: p[0].into(), actual: p[1].into(), nueva: p[2].into() })
+            Some(Paquete { fuente: Fuente::Choco, id: p[0].into(), nombre: p[0].into(), actual: p[1].into(), nueva: p[2].into(), donde: String::new() })
         })
         .collect()
 }
@@ -641,6 +693,25 @@ mod pruebas {
         let v = leer_pip(r#"[{"name": "pypdf", "version": "7.3.0", "latest_version": "7.3.1", "latest_filetype": "wheel"}]"#);
         assert_eq!(v.len(), 1);
         assert_eq!((v[0].id.as_str(), v[0].nueva.as_str()), ("pypdf", "7.3.1"));
+    }
+
+    #[test]
+    fn varios_python() {
+        let v = leer_pythons(" -V:3.12          C:\\Py 312\\python.exe\r\n -V:3.14 *        C:\\Py314\\python.exe\r\n -V:Astral/CPython3.11 D:\\a\\python.exe\r\nNo installed Pythons\r\n");
+        assert_eq!(v, [("3.14".to_string(), "C:\\Py314\\python.exe".to_string()), ("3.12".into(), "C:\\Py 312\\python.exe".into()), ("CPython3.11".into(), "D:\\a\\python.exe".into())]);
+        let p = |donde: &str| Paquete { fuente: Fuente::Pip, id: "x".into(), nombre: "x".into(), actual: "1".into(), nueva: "2".into(), donde: donde.into() };
+        assert_eq!(p("").clave(), "pip:x");
+        assert_ne!(p("").clave(), p("C:\\a\\python.exe").clave());
+    }
+
+    /// Los de este equipo: cargo test python_reales -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn python_reales() {
+        println!("{:?}", pythons());
+        for p in buscar(Fuente::Pip, &Cfg::default()).unwrap() {
+            println!("{} {} → {} [{}]", p.nombre, p.actual, p.nueva, p.clave());
+        }
     }
 
     #[test]

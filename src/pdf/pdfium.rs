@@ -13,6 +13,8 @@ use windows::core::{HSTRING, PCSTR};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_WITH_ALTERED_SEARCH_PATH};
 
+use super::extra::Entrada;
+
 pub type Doc = *mut c_void;
 pub type Pagina = *mut c_void;
 pub type Mapa = *mut c_void;
@@ -77,6 +79,7 @@ pub struct Lib {
     pub PageSetRotation: Option<unsafe extern "C" fn(Pagina, i32)>,
     pub PageGetRotation: Option<unsafe extern "C" fn(Pagina) -> i32>,
     pub PageDelete: Option<unsafe extern "C" fn(Doc, i32)>,
+    pub extra: Option<super::extra::Extra>,
     pub RenderPage: Option<unsafe extern "C" fn(*mut c_void, Pagina, i32, i32, i32, i32, i32, i32)>,
 }
 
@@ -93,19 +96,44 @@ unsafe extern "C" fn escribir_pedazo(w: *mut Escritor, d: *const c_void, n: u32)
     1
 }
 
-/// Guarda un documento en `destino`.
-unsafe fn guardar_doc(l: &Lib, doc: Doc, destino: &std::path::Path) -> Result<(), String> {
+/// El documento completo como archivo.
+pub(super) unsafe fn bytes_doc(l: &Lib, doc: Doc) -> Result<Vec<u8>, String> {
     let f = l.SaveAsCopy.ok_or("PDFium no puede guardar")?;
     let mut w = Escritor { version: 1, escribir: escribir_pedazo, datos: Vec::new() };
     if f(doc, &mut w, 0) == 0 {
         return Err("PDFium no pudo guardar el documento".into());
     }
-    std::fs::write(destino, &w.datos).map_err(|e| e.to_string())
+    Ok(w.datos)
+}
+
+/// Guarda un documento en `destino`.
+unsafe fn guardar_doc(l: &Lib, doc: Doc, destino: &std::path::Path) -> Result<(), String> {
+    std::fs::write(destino, bytes_doc(l, doc)?).map_err(|e| e.to_string())
 }
 
 // Los punteros de funcion y el modulo se pueden compartir: el uso real pasa por el candado.
 unsafe impl Send for Lib {}
 unsafe impl Sync for Lib {}
+
+/// PDFium no trae firma. En su lugar, `vantel.exe` (que si va firmado) sabe cual es el SHA-256 de la
+/// version con que se publico y no carga ninguna otra.
+fn es_el_nuestro(ruta: &std::path::Path) -> Option<std::fs::File> {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
+    // 1 = los demas pueden leerlo, pero no escribirlo ni borrarlo.
+    let mut f = std::fs::OpenOptions::new().read(true).share_mode(1).open(ruta).ok()?;
+    let mut b = Vec::new();
+    f.read_to_end(&mut b).ok()?;
+    let mut h = [0u8; 32];
+    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, &b, &mut h) }.ok().ok()?;
+    let es: String = h.iter().map(|x| format!("{x:02x}")).collect();
+    if es != include_str!("../../vendor/pdfium/SHA256").trim() {
+        crate::config::log(&format!("PDF: {} no es el que trae Vantel (SHA-256 {es}); no se carga", ruta.display()));
+        return None;
+    }
+    Some(f)
+}
 
 fn cargar() -> Option<Lib> {
     let exe = std::env::current_exe().ok()?;
@@ -114,6 +142,8 @@ fn cargar() -> Option<Lib> {
         crate::config::log(&format!("PDF: no esta {}", ruta.display()));
         return None;
     }
+    // Mientras esto siga abierto nadie puede cambiar el archivo entre que se revisa y se carga.
+    let _abierto = es_el_nuestro(&ruta)?;
     unsafe {
         let dll = LoadLibraryExW(&HSTRING::from(ruta.as_os_str()), None, LOAD_WITH_ALTERED_SEARCH_PATH).ok()?;
         macro_rules! f {
@@ -175,6 +205,7 @@ fn cargar() -> Option<Lib> {
             PageGetRotation: opc!("FPDFPage_GetRotation"),
             PageDelete: opc!("FPDFPage_Delete"),
             RenderPage: opc!("FPDF_RenderPage"),
+            extra: super::extra::Extra::cargar(dll),
         };
         (lib.InitLibrary)();
         Some(lib)
@@ -202,6 +233,7 @@ pub fn disponible() -> bool {
 pub struct Documento {
     pub doc: Doc,
     _bytes: Vec<u8>,
+    pub(super) gotoe: std::cell::OnceCell<super::gotoe::Mapa>,
 }
 
 unsafe impl Send for Documento {}
@@ -216,7 +248,10 @@ pub enum ErrorAbrir {
 
 impl Documento {
     pub fn abrir(ruta: &std::path::Path, clave: &str) -> Result<Self, ErrorAbrir> {
-        let bytes = std::fs::read(ruta).map_err(|e| ErrorAbrir::Archivo(e.to_string()))?;
+        Self::de_bytes(std::fs::read(ruta).map_err(|e| ErrorAbrir::Archivo(e.to_string()))?, clave)
+    }
+
+    pub fn de_bytes(bytes: Vec<u8>, clave: &str) -> Result<Self, ErrorAbrir> {
         let c = std::ffi::CString::new(clave).unwrap_or_default();
         usar(|l| unsafe {
             let doc = (l.LoadMemDocument64)(bytes.as_ptr() as *const c_void, bytes.len(), if clave.is_empty() { std::ptr::null() } else { c.as_ptr() });
@@ -226,7 +261,7 @@ impl Documento {
             Ok(doc)
         })
         .unwrap_or(Err(ErrorAbrir::SinMotor))
-        .map(|doc| Documento { doc, _bytes: bytes })
+        .map(|doc| Documento { doc, _bytes: bytes, gotoe: Default::default() })
     }
 
     /// Tamano de cada pagina en puntos (1/72 de pulgada).
@@ -310,11 +345,6 @@ impl Documento {
             s
         })
         .unwrap_or_default()
-    }
-
-    /// Guarda el documento (con lo que se le haya cambiado) en `destino`.
-    pub fn guardar(&self, destino: &std::path::Path) -> Result<(), String> {
-        usar(|l| unsafe { guardar_doc(l, self.doc, destino) }).unwrap_or(Err("Falta PDFium".into()))
     }
 
     /// Paginas nuevas (rango "1,3,5-7"; None = todas) de este documento y, si se da, de otro.
@@ -425,11 +455,12 @@ impl Documento {
         .unwrap_or_default()
     }
 
-    /// Indice (marcadores) aplanado: (nivel, titulo, pagina).
-    pub fn indice(&self) -> Vec<(usize, String, i32)> {
+    /// Indice (marcadores) aplanado.
+    pub fn indice(&self) -> Vec<Entrada> {
         usar(|l| unsafe {
             let mut v = Vec::new();
-            fn recorrer(l: &Lib, doc: Doc, padre: Marcador, nivel: usize, v: &mut Vec<(usize, String, i32)>) {
+            fn recorrer(l: &Lib, d: &Documento, padre: Marcador, nivel: usize, v: &mut Vec<Entrada>) {
+                let doc = d.doc;
                 unsafe {
                     let mut m = (l.BookmarkGetFirstChild)(doc, padre);
                     let mut vistos = 0;
@@ -439,23 +470,16 @@ impl Documento {
                         let mut buf = vec![0u16; (n as usize / 2).max(1)];
                         (l.BookmarkGetTitle)(m, buf.as_mut_ptr() as *mut c_void, n);
                         let titulo = String::from_utf16_lossy(&buf).trim_end_matches('\0').trim().to_string();
-                        let mut dest = (l.BookmarkGetDest)(doc, m);
-                        if dest.is_null() {
-                            let a = (l.BookmarkGetAction)(m);
-                            if !a.is_null() {
-                                dest = (l.ActionGetDest)(doc, a);
-                            }
-                        }
-                        let pag = if dest.is_null() { -1 } else { (l.DestGetDestPageIndex)(doc, dest) };
-                        v.push((nivel, titulo, pag));
+                        let destino = d.destino(l, (l.BookmarkGetDest)(doc, m), (l.BookmarkGetAction)(m), || d.camino_titulo(l, &titulo));
+                        v.push(Entrada { nivel, titulo, destino });
                         if nivel < 12 {
-                            recorrer(l, doc, m, nivel + 1, v);
+                            recorrer(l, d, m, nivel + 1, v);
                         }
                         m = (l.BookmarkGetNextSibling)(doc, m);
                     }
                 }
             }
-            recorrer(l, self.doc, std::ptr::null_mut(), 0, &mut v);
+            recorrer(l, self, std::ptr::null_mut(), 0, &mut v);
             v
         })
         .unwrap_or_default()
@@ -490,4 +514,22 @@ pub fn primera_pagina(ruta: &std::path::Path, lado: i32) -> Option<(i32, i32, Ve
     let k = lado as f32 / t.w.max(t.h);
     let (w, h) = ((t.w * k).round() as i32, (t.h * k).round() as i32);
     d.dibujar(0, w, h, 0, false).map(|v| (w, h, v))
+}
+
+#[cfg(test)]
+mod pruebas_huella {
+    #[test]
+    fn rechaza_uno_cambiado() {
+        let bueno = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/pdfium/pdfium.dll");
+        if !bueno.exists() {
+            return eprintln!("saltada: sin pdfium.dll");
+        }
+        assert!(super::es_el_nuestro(&bueno).is_some());
+        let malo = std::env::temp_dir().join(format!("vantel-pdfium-{}.dll", std::process::id()));
+        let mut b = std::fs::read(&bueno).unwrap();
+        *b.last_mut().unwrap() ^= 1;
+        std::fs::write(&malo, b).unwrap();
+        assert!(super::es_el_nuestro(&malo).is_none());
+        let _ = std::fs::remove_file(malo);
+    }
 }

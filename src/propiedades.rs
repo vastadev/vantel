@@ -108,6 +108,7 @@ pub fn ejecutar() {
         opts,
         Box::new(move |cc| {
             crate::ajustes::estilo(&cc.egui_ctx);
+            crate::kit::centrar();
             let ctx = cc.egui_ctx.clone();
             std::thread::spawn(move || {
                 for _ in 0..12 {
@@ -452,7 +453,7 @@ fn herramienta(ui: &mut egui::Ui, ancho: f32, t: &str, ayuda: &str) -> bool {
 }
 
 fn tarjeta_ui(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new().fill(tarjeta()).stroke(Stroke::new(1.0, borde())).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+    egui::Frame::new().fill(tarjeta()).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         f(ui);
     });
@@ -464,7 +465,7 @@ fn barra(ui: &mut egui::Ui, frac: f32, peligro: bool) {
     ui.painter().rect_filled(r, CornerRadius::same(4), mezcla(tarjeta(), texto(), 0.12));
     let mut lleno = r;
     lleno.set_width(r.width() * frac.clamp(0.0, 1.0));
-    ui.painter().rect_filled(lleno, CornerRadius::same(4), if peligro { egui::Color32::from_rgb(229, 72, 77) } else { verde() });
+    ui.painter().rect_filled(lleno, CornerRadius::same(4), if peligro { crate::kit::peligro() } else { verde() });
 }
 
 impl eframe::App for App {
@@ -476,7 +477,7 @@ impl eframe::App for App {
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        egui::CentralPanel::default().show_inside(ui, |ui| {
+        egui::CentralPanel::default().frame(crate::kit::centro()).show_inside(ui, |ui| {
             // Cabecera: insignia con la extension (o la letra de la unidad) y el nombre.
             if !self.compacto {
                 ui.horizontal(|ui| {
@@ -531,7 +532,7 @@ impl eframe::App for App {
                             break;
                         }
                         let sel = self.pest == p;
-                        let b = egui::Button::new(RichText::new(n).color(if sel { egui::Color32::BLACK } else { texto() })).fill(if sel { verde() } else { mezcla(tarjeta(), texto(), 0.05) }).corner_radius(CornerRadius::same(8)).min_size(egui::vec2(96.0, 28.0));
+                        let b = egui::Button::new(RichText::new(n).color(if sel { crate::kit::sobre_acento() } else { texto() })).fill(if sel { verde() } else { mezcla(tarjeta(), texto(), 0.05) }).corner_radius(CornerRadius::same(8)).min_size(egui::vec2(96.0, 28.0));
                         if ui.add(b).clicked() {
                             self.pest = p;
                             if p == Pest::Hash {
@@ -567,13 +568,13 @@ impl eframe::App for App {
                         crate::explorador::ops::propiedades(windows::Win32::Foundation::HWND::default(), &self.ruta);
                     }
                     if let Some((t, error)) = &self.aviso {
-                        ui.label(RichText::new(t).color(if *error { egui::Color32::from_rgb(229, 72, 77) } else { tenue() }));
+                        ui.label(RichText::new(t).color(if *error { crate::kit::peligro() } else { tenue() }));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.add(egui::Button::new(crate::i18n::tr("Cerrar")).min_size(egui::vec2(90.0, 30.0))).clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
-                        if ui.add(egui::Button::new(RichText::new(crate::i18n::tr("Aplicar")).color(egui::Color32::BLACK)).fill(verde()).min_size(egui::vec2(90.0, 30.0))).clicked() {
+                        if ui.add(egui::Button::new(RichText::new(crate::i18n::tr("Aplicar")).color(crate::kit::sobre_acento())).fill(verde()).min_size(egui::vec2(90.0, 30.0))).clicked() {
                             self.aplicar();
                         }
                     });
@@ -654,7 +655,7 @@ impl App {
             }
         });
         if self.bloqueado {
-            egui::Frame::new().fill(mezcla(tarjeta(), egui::Color32::from_rgb(245, 194, 17), 0.15)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+            egui::Frame::new().fill(mezcla(tarjeta(), crate::kit::aviso(), 0.15)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(RichText::new(tr("Este archivo se descargó de internet: Windows puede bloquearlo o avisar al abrirlo.")).color(texto()));
                 if ui.button(tr("Desbloquear")).clicked() {
@@ -687,7 +688,7 @@ impl App {
             subtitulo(ui, tr("ESPACIO"));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                let col = if frac > 0.9 { egui::Color32::from_rgb(229, 72, 77) } else { verde() };
+                let col = if frac > 0.9 { crate::kit::peligro() } else { verde() };
                 anillo(ui, frac, col, 150.0);
                 ui.add_space(18.0);
                 ui.vertical(|ui| {
@@ -753,7 +754,7 @@ impl App {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
             }
             Some(Err(e)) => {
-                ui.label(RichText::new(e).color(egui::Color32::from_rgb(229, 72, 77)));
+                ui.label(RichText::new(e).color(crate::kit::peligro()));
             }
             Some(Ok(v)) => {
                 let cmp = self.comparar.trim().to_lowercase().replace([' ', '-', ':'], "");
@@ -776,7 +777,7 @@ impl App {
                 });
                 if !cmp.is_empty() {
                     let ok = v.iter().any(|(_, x)| *x == cmp);
-                    let (t, c) = if ok { (tr("✔ Coincide: el archivo es el mismo."), verde()) } else { (tr("✘ No coincide con ninguno."), egui::Color32::from_rgb(229, 72, 77)) };
+                    let (t, c) = if ok { (tr("✔ Coincide: el archivo es el mismo."), verde()) } else { (tr("✘ No coincide con ninguno."), crate::kit::peligro()) };
                     ui.label(RichText::new(t).strong().color(c));
                 }
                 if self.compacto {

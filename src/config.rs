@@ -423,6 +423,10 @@ pub struct Inicio {
     pub explorador: String,
     /// La tecla Windows abre el menu Inicio de Vantel en vez del de Windows.
     pub reemplazar_tecla_windows: bool,
+    /// Windows + Shift + S e Imprimir pantalla abren el recorte de Vantel.
+    pub recorte_propio: bool,
+    /// Combinacion que abre la lista de atajos (ver `atajos::OPCIONES`).
+    pub atajo_lista: String,
     /// Apps y accesos anclados al menu Inicio (aparte de los del dock).
     pub ancladas: Vec<Entrada>,
     /// Ya se armo la lista de ancladas de fabrica (si el usuario las quita todas, no vuelven).
@@ -431,6 +435,7 @@ pub struct Inicio {
     pub suite_iniciada: bool,
     /// El Actualizador (app nueva) ya se anclo una vez en la suite.
     pub suite_actualizador: bool,
+    pub suite_medios: bool,
     /// Apps que el usuario oculto del lanzador (por lo que abren). Se pueden volver a mostrar.
     pub ocultas_lanzador: Vec<String>,
 }
@@ -451,10 +456,12 @@ impl Default for Inicio {
             mostrar_energia: true,
             explorador: String::new(),
             reemplazar_tecla_windows: true,
+            recorte_propio: true,
+            atajo_lista: "ctrl_alt_k".into(),
             ancladas: Vec::new(),
             ancladas_iniciadas: false,
             suite_iniciada: false,
-            suite_actualizador: false,
+            suite_actualizador: false, suite_medios: false,
             ocultas_lanzador: Vec::new(),
         }
     }
@@ -684,9 +691,15 @@ pub struct Notch {
     pub avisos: bool,
     pub volumen: bool,
     pub cancion: bool,
+    /// Solo musica: los videos de redes sociales y los clips cortos del navegador no cuentan.
+    pub solo_musica: bool,
+    /// Se esconde en el borde y aparece al acercar el mouse o cuando tiene algo que avisar.
+    pub ocultar: bool,
     pub brillo: bool,
     /// Aparece un momento al conectar audifonos Bluetooth o un USB.
     pub dispositivos: bool,
+    /// Dispositivos Bluetooth (por nombre) que no avisan al conectarse ni desconectarse.
+    pub disp_silenciados: Vec<String>,
     /// Segundos que dura lo momentaneo.
     pub duracion: f32,
     /// Widgets que viven dentro del notch abierto (pestañas), en orden.
@@ -700,6 +713,16 @@ pub struct Notch {
     pub opacidad: f32,
     /// Exageracion del efecto liquido (0 = sobrio, 1 = normal, 2 = mucho).
     pub liquido: f32,
+    /// Colores automaticos (del fondo de pantalla): el acento de Vantel.
+    pub colores_auto: bool,
+    /// Color del notch (#RRGGBB). Negro de fabrica.
+    pub color: String,
+    /// El notch toma un tinte oscuro del fondo de pantalla.
+    pub auto_notch: bool,
+    /// La barra toma un tinte del fondo de pantalla.
+    pub auto_barra: bool,
+    /// El dock toma un tinte oscuro del fondo de pantalla.
+    pub auto_dock: bool,
 }
 
 impl Default for Notch {
@@ -716,14 +739,22 @@ impl Default for Notch {
             avisos: true,
             volumen: true,
             cancion: true,
+            solo_musica: true,
+            ocultar: false,
             brillo: true,
             dispositivos: true,
+            disp_silenciados: Vec::new(),
             duracion: 2.5,
-            widgets: vec!["control".into(), "interruptores".into(), "musica".into(), "selector".into(), "reloj".into(), "alarmas".into(), "estante".into(), "mas".into()],
+            widgets: vec!["control".into(), "interruptores".into(), "bluetooth_nt".into(), "musica".into(), "selector".into(), "reloj".into(), "alarmas".into(), "estante".into(), "mas".into()],
             widgets_v: 1,
             fuente: "Inter".into(),
             opacidad: 0.94,
             liquido: 1.0,
+            colores_auto: false,
+            color: "#000000".into(),
+            auto_notch: false,
+            auto_barra: true,
+            auto_dock: false,
         }
     }
 }
@@ -835,7 +866,7 @@ impl Default for Fondos {
             opacidad: 1.0,
             desenfoque: 0.0,
             oscuridad: 0.0,
-            fps: 60,
+            fps: 30,
             calidad: "alta".into(),
             pausar_completa: true,
             ocultar_iconos: false,
@@ -960,6 +991,13 @@ pub struct BarraTareas {
     pub iconos_apps: std::collections::BTreeMap<String, String>,
     /// Ya se trajeron los anclados de la barra de tareas de Windows (se hace una sola vez).
     pub anclados_importados: bool,
+    /// "flotante" (pastilla separada del borde) o "notch" (pegado abajo, con orejas curvas, como
+    /// el notch de arriba pero invertido).
+    pub forma: String,
+    /// Color de fondo del dock (#RRGGBB). Vacio = el de la barra.
+    pub color: String,
+    /// Opacidad del fondo del dock (0 a 1).
+    pub opacidad: f32,
 }
 
 /// Elemento fijo del dock.
@@ -1019,6 +1057,9 @@ impl Default for BarraTareas {
             distancia_borde: 0,
             iconos_apps: Default::default(),
             anclados_importados: false,
+            forma: "flotante".into(),
+            color: String::new(),
+            opacidad: 0.92,
         }
     }
 }
@@ -1031,7 +1072,7 @@ pub const PERFIL_VANTEL_TOML: &str = r##"# Perfil Vantel: configuracion de fabri
 # autor sin datos personales; es lo primero que ve una instalacion nueva.
 # Configuracion de Vantel. Los cambios se aplican al guardar.
 
-version = 9
+version = 10
 
 [barra]
 forma = "tema"
@@ -1594,7 +1635,7 @@ tamano = 1.0
 opacidad = 1.0
 desenfoque = 0.0
 oscuridad = 0.0
-fps = 60
+fps = 30
 calidad = "alta"
 pausar_completa = true
 ocultar_iconos = false
@@ -1741,6 +1782,14 @@ impl Config {
         if self.version < 9 {
             self.animacion.apertura = "fluido".into();
             self.version = 9;
+        }
+        // Version 10: el fondo baja a 30 cuadros por segundo. Se mueve lento y no se nota, y gasta la
+        // mitad. Quien habia elegido 90 o mas lo conserva.
+        if self.version < 10 {
+            if self.fondos.fps == 60 {
+                self.fondos.fps = 30;
+            }
+            self.version = 10;
         }
         // El estilo de fondo "geometrico" (Cristales) se elimino: quien lo tuviera elegido vuelve al
         // estilo Vantel sin romperse. Si solo quedaba la etiqueta, se borra (la galeria no marca nada).

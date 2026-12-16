@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use eframe::egui;
-use egui::{Color32, CornerRadius, RichText};
+use egui::{CornerRadius, RichText};
 
 use crate::ajustes::{tarjeta, tenue, texto, verde};
 use crate::paquetes::{self as pq, Paquete, Resultado};
@@ -136,7 +136,7 @@ impl App {
                 }
             }
             let n = elegidos.len();
-            let b = egui::Button::new(RichText::new(crate::i18n::fmt("Actualizar ({})", &[&n])).color(Color32::BLACK)).fill(verde()).corner_radius(CornerRadius::same(8));
+            let b = egui::Button::new(RichText::new(crate::i18n::fmt("Actualizar ({})", &[&n])).color(crate::kit::sobre_acento())).fill(verde()).corner_radius(CornerRadius::same(8));
             if ui.add_enabled(!ocupado && n > 0, b).clicked() {
                 pq::actualizar_elegidos();
             }
@@ -177,7 +177,7 @@ impl App {
             for p in lista.iter().filter(|p| f.is_empty() || p.nombre.to_lowercase().contains(&f) || p.id.to_lowercase().contains(&f)) {
                 let k = p.clave();
                 let res = resultados.get(&k);
-                egui::Frame::new().fill(tarjeta()).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+                egui::Frame::new().fill(tarjeta()).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(16, 10)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         let mut on = elegidos.contains(&k);
@@ -205,7 +205,7 @@ impl App {
                                     ui.label(RichText::new(tr("✓ Listo")).color(verde()));
                                 }
                                 Some(Resultado::Fallo(_)) => {
-                                    ui.label(RichText::new(tr("✕ Error")).color(Color32::from_rgb(232, 72, 60)));
+                                    ui.label(RichText::new(tr("✕ Error")).color(crate::kit::peligro()));
                                 }
                                 None => {}
                             }
@@ -253,7 +253,7 @@ impl App {
             for k in self.ignorados.iter().filter(|k| f.is_empty() || k.to_lowercase().contains(&f) || self.vistos.get(*k).is_some_and(|p| p.nombre.to_lowercase().contains(&f))) {
                 let (fuente, id) = partes(k);
                 let visto = self.vistos.get(k);
-                egui::Frame::new().fill(tarjeta()).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+                egui::Frame::new().fill(tarjeta()).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(16, 10)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
@@ -285,7 +285,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let ocupado = pq::leer(|e| e.revisando || e.instalando);
         ctx.request_repaint_after(Duration::from_millis(if ocupado { 250 } else { 1000 }));
-        egui::CentralPanel::default().show_inside(ui, |ui| {
+        egui::CentralPanel::default().frame(crate::kit::centro()).show_inside(ui, |ui| {
             ui.horizontal(|ui| {
                 let n = pq::leer(|e| e.lista.len());
                 let pend = format!("{} ({n})", tr("Pendientes"));

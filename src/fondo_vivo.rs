@@ -236,7 +236,7 @@ fn hilo() {
                 }
             }
             let (mueve, fps, pausa) = FONDO.with(|f| f.borrow().as_ref().map(|x| (se_mueve(x), x.cfg.fps.clamp(10, 240), x.cfg.pausar_completa)).unwrap_or((false, 60, false)));
-            if mueve && pausa && tapado() {
+            if mueve && pausa && descansa() {
                 // Una app ocupa la pantalla: el fondo descansa y solo se revisa cada tanto.
                 std::thread::sleep(std::time::Duration::from_millis(250));
             } else if mueve {
@@ -476,7 +476,7 @@ fn crear() -> Result<Fondo> {
 fn grafica(hwnd: HWND, w: u32, h: u32) -> Result<Grafica> {
     unsafe {
         let mut d3d: Option<ID3D11Device> = None;
-        D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d3d), None, None)?;
+        D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS, None, D3D11_SDK_VERSION, Some(&mut d3d), None, None)?;
         let d3d = d3d.ok_or(windows::core::Error::from(E_FAIL))?;
         // El motor de video usa el dispositivo desde sus propios hilos.
         if let Ok(mt) = d3d.cast::<ID3D11Multithread>() {
@@ -633,6 +633,43 @@ fn tapado() -> bool {
         let m = mi.rcMonitor;
         r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
     }
+}
+
+/// Ventanas maximizadas cubren el escritorio en todos los monitores: nadie ve moverse el fondo.
+fn cubierto() -> bool {
+    unsafe extern "system" fn cada(h: HWND, lp: LPARAM) -> BOOL {
+        use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+        if IsWindowVisible(h).as_bool() && IsZoomed(h).as_bool() && !IsIconic(h).as_bool() {
+            let mut oculta = 0u32;
+            let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut oculta as *mut _ as *mut _, 4);
+            if oculta == 0 {
+                let v = &mut *(lp.0 as *mut Vec<isize>);
+                let m = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize;
+                if !v.contains(&m) {
+                    v.push(m);
+                }
+            }
+        }
+        true.into()
+    }
+    let mut v: Vec<isize> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(cada), LPARAM(&mut v as *mut _ as isize));
+        !v.is_empty() && v.len() as i32 >= GetSystemMetrics(SM_CMONITORS)
+    }
+}
+
+/// El fondo puede descansar. Se averigua cuatro veces por segundo, no en cada cuadro.
+fn descansa() -> bool {
+    thread_local!(static ULTIMO: std::cell::Cell<Option<(Instant, bool)>> = const { std::cell::Cell::new(None) });
+    ULTIMO.with(|u| match u.get() {
+        Some((t, r)) if t.elapsed().as_millis() < 240 => r,
+        _ => {
+            let r = tapado() || cubierto();
+            u.set(Some((Instant::now(), r)));
+            r
+        }
+    })
 }
 
 fn pintar() {
@@ -926,7 +963,7 @@ fn dibujar(x: &mut Fondo) {
     // Reloj de la animacion: no avanza mientras esta en pausa, asi al volver sigue donde quedo.
     let dt = x.ultimo.elapsed().as_secs_f32().min(0.25);
     x.ultimo = Instant::now();
-    let pausa = se_mueve(x) && x.cfg.pausar_completa && tapado() && x.inicio.elapsed().as_secs_f32() > 1.0;
+    let pausa = se_mueve(x) && x.cfg.pausar_completa && descansa() && x.inicio.elapsed().as_secs_f32() > 1.0;
     if pausa {
         return;
     }

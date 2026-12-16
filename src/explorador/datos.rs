@@ -65,6 +65,9 @@ pub fn item_de(ruta: &Path) -> Option<Item> {
 
 /// Lee una carpeta. Devuelve el error con un texto claro si no se puede.
 pub fn leer(dir: &Path) -> Result<Vec<Item>, String> {
+    if super::dentro::mirando(dir) {
+        return super::dentro::leer(dir);
+    }
     let rd = std::fs::read_dir(dir).map_err(|e| error_claro(&e))?;
     let mut v = Vec::new();
     for e in rd.flatten() {

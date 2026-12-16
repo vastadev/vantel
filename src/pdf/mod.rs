@@ -9,11 +9,23 @@
 //!   la pagina, girar la vista, ir a una pagina (Ctrl+G), primera y ultima (Inicio/Fin).
 //! - Indice del documento (marcadores) en un panel lateral (Ctrl+B o F9).
 //! - Buscar (Ctrl+F): resalta todas las coincidencias; Enter / Shift+Enter (o F3) para pasar.
+//! - Documentos dentro de documentos: los enlaces de la pagina, el indice y los archivos incrustados
+//!   abren aqui mismo, a cualquier nivel (Retroceso o Alt+Izquierda para volver).
+//! - Editar (Ctrl+E): cambiar, agregar o quitar texto; girar y eliminar paginas. Ctrl+S guarda, tambien
+//!   dentro del documento que lo contiene.
 //! - Modo oscuro para leer de noche (Ctrl+D) y pantalla completa (F11) para presentar.
 //! - Recuerda en que pagina quedo cada archivo. Contrasenas. Arrastrar un PDF a la ventana.
 
+pub mod extra;
+pub mod firmas;
+pub mod gotoe;
 pub mod motor;
+mod comprimir;
+mod mover;
+mod navegar;
 pub mod pdfium;
+#[cfg(test)]
+mod pruebas;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -37,6 +49,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::explorador::campo::Campo;
 use crate::render::{self, rect, rgba, Gpu, Surface};
+use extra::{Destino, Entrada};
 use motor::{Pedido, Respuesta, WM_PDF};
 use pdfium::{ErrorAbrir, Tam};
 
@@ -70,6 +83,13 @@ mod g {
     pub const ABAJO: char = '\u{E70D}';
     pub const COMPLETA: char = '\u{E740}';
     pub const ABRIR: char = '\u{E8E5}';
+    pub const VOLVER: char = '\u{E72B}';
+    pub const EDITAR: char = '\u{E70F}';
+    pub const GUARDAR: char = '\u{E74E}';
+    pub const DESHACER: char = '\u{E7A7}';
+    pub const REHACER: char = '\u{E7A6}';
+    pub const SI: char = '\u{E8FB}';
+    pub const FIRMA: char = '\u{EE56}';
     pub const CERRAR: char = '\u{E8BB}';
     pub const MIN: char = '\u{E921}';
     pub const MAX: char = '\u{E922}';
@@ -89,6 +109,8 @@ enum Foco {
     Buscar,
     IrA,
     Clave,
+    /// Escribiendo en la pagina.
+    Texto,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -96,6 +118,27 @@ enum Zona {
     Menu,
     Abrir,
     Comandos,
+    Volver,
+    Editar,
+    Guardar,
+    Deshacer,
+    Rehacer,
+    /// El cuadro donde se escribe en la pagina, y sus botones.
+    CuadroTexto,
+    TextoSi,
+    TextoNo,
+    /// La firma: el menu y los botones del recuadro donde se dibuja.
+    Firma,
+    FirmaModo(u8),
+    FirmaFoto,
+    FirmaGirar,
+    FirmaFondo,
+    FirmaLetra,
+    FirmaCampo(u8),
+    FirmaColor,
+    FirmaLimpiar,
+    FirmaCancelar,
+    FirmaGuardar,
     IrA,
     Menos,
     Mas,
@@ -124,7 +167,7 @@ enum Estado {
     Error(String),
 }
 
-struct Visor {
+pub struct Visor {
     hwnd: HWND,
     gpu: Gpu,
     surface: Option<Surface>,
@@ -136,7 +179,30 @@ struct Visor {
     titulo: String,
     estado: Estado,
     tams: Vec<Tam>,
-    indice: Vec<(usize, String, i32)>,
+    indice: Vec<Entrada>,
+    /// Archivos incrustados en el documento.
+    adjuntos: Vec<String>,
+    firmado: bool,
+    /// Por donde se llego al documento abierto.
+    pila: Vec<navegar::Nivel>,
+    /// Lo que falta recorrer de un enlace que pasa por varios documentos.
+    pasos: std::collections::VecDeque<gotoe::Paso>,
+    enlaces: HashMap<i32, Vec<([f32; 4], Destino)>>,
+    cambios: bool,
+    editando: bool,
+    edicion: Option<navegar::Edicion>,
+    caja_texto: Option<D2D_RECT_F>,
+    /// Lo agregado con Vantel en cada pagina, lo elegido y lo que se esta arrastrando.
+    propios: HashMap<i32, Vec<extra::Propio>>,
+    elegido: Option<mover::Elegido>,
+    por_elegir: Option<(i32, i32)>,
+    arrastre: Option<mover::Arrastre>,
+    /// Recuadro abierto para dibujar una firma.
+    lienzo: Option<firmas::Lienzo>,
+    /// Se esta eligiendo texto con el mouse apretado.
+    eligiendo: bool,
+    /// Cambios que se pueden deshacer y rehacer.
+    historia: (usize, usize),
     ajuste: Ajuste,
     zoom: f32,
     giro: i32,
@@ -267,6 +333,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(38), &mica as *const _ as *const _, 4);
         let _ = DwmExtendFrameIntoClientArea(hwnd, &MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 });
         DragAcceptFiles(hwnd, true);
+        crate::asociaciones::nombrar_ventana(hwnd);
         let tx = motor::iniciar(hwnd);
         V.with(|v| {
             *v.borrow_mut() = Some(Visor {
@@ -282,6 +349,22 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
                 estado: Estado::Vacio,
                 tams: Vec::new(),
                 indice: Vec::new(),
+                adjuntos: Vec::new(),
+                firmado: false,
+                pila: Vec::new(),
+                pasos: Default::default(),
+                enlaces: HashMap::new(),
+                cambios: false,
+                editando: false,
+                edicion: None,
+                caja_texto: None,
+                propios: HashMap::new(),
+                elegido: None,
+                por_elegir: None,
+                arrastre: None,
+                lienzo: None,
+                eligiendo: false,
+                historia: (0, 0),
                 ajuste: Ajuste::Ancho,
                 zoom: 1.0,
                 giro: 0,
@@ -324,6 +407,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         }
     }
     guardar_posicion();
+    navegar::limpiar_temporales();
 }
 
 fn abrir(ruta: PathBuf, clave: String) {
@@ -335,6 +419,18 @@ fn abrir(ruta: PathBuf, clave: String) {
         v.clave = clave.clone();
         v.tams.clear();
         v.indice.clear();
+        v.adjuntos.clear();
+        v.enlaces.clear();
+        v.indice_scroll = 0.0;
+        v.firmado = false;
+        v.cambios = false;
+        v.editando = false;
+        v.edicion = None;
+        v.historia = (0, 0);
+        v.propios.clear();
+        v.elegido = None;
+        v.por_elegir = None;
+        v.arrastre = None;
         v.cache.clear();
         v.pedidas.clear();
         v.resultados.clear();
@@ -352,7 +448,7 @@ fn abrir(ruta: PathBuf, clave: String) {
 }
 
 fn guardar_posicion() {
-    if let Some((r, p)) = con(|v| v.ruta.clone().filter(|_| matches!(v.estado, Estado::Listo)).map(|r| (r, pagina_actual(v)))).flatten() {
+    if let Some((r, p)) = con(|v| v.ruta.clone().filter(|_| matches!(v.estado, Estado::Listo) && !navegar::incrustado(v)).map(|r| (r, pagina_actual(v)))).flatten() {
         recordar(&r, p);
     }
 }
@@ -362,11 +458,11 @@ fn elegir_archivo() {
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
     let h = con(|v| v.hwnd).unwrap_or_default();
-    let carpeta = con(|v| v.ruta.as_ref().and_then(|r| r.parent().map(|p| p.to_path_buf()))).flatten();
+    let carpeta = con(|v| navegar::archivo_real(v).and_then(|r| r.parent().map(|p| p.to_path_buf()))).flatten();
     if let Some(r) = crate::explorador::elegir(h, false, carpeta, None) {
         if let Some(r) = r {
             crate::explorador::biblioteca::registrar(&r);
-            abrir(r, String::new());
+            navegar::abrir_nuevo(r);
         }
         return;
     }
@@ -385,7 +481,7 @@ fn elegir_archivo() {
     };
     if let Some(r) = r {
         crate::explorador::biblioteca::registrar(Path::new(&r));
-        abrir(PathBuf::from(r), String::new());
+        navegar::abrir_nuevo(PathBuf::from(r));
     }
 }
 
@@ -533,14 +629,21 @@ fn animar(h: HWND) {
 fn recibir() {
     let lista = motor::recibir();
     let mut reabrir: Option<PathBuf> = None;
+    let mut sacado = None;
+    let mut seguir = false;
     con(|v| {
         for r in lista {
             match r {
-                Respuesta::Abierto { tams, indice, titulo } => {
+                Respuesta::Abierto { tams, indice, titulo, adjuntos, firmado } => {
+                    seguir = true;
+                    v.firmado = firmado;
+                    let trae = !adjuntos.is_empty();
+                    let indice = navegar::con_adjuntos(indice, &adjuntos);
+                    v.adjuntos = adjuntos;
                     v.estado = Estado::Listo;
                     v.tams = tams;
                     v.titulo = titulo;
-                    v.lateral = v.lateral || (v.cfg.pdf.indice && !indice.is_empty() && v.completa.is_none() && tam(v.hwnd).0 > 900.0 * v.dpi);
+                    v.lateral = v.lateral || ((v.cfg.pdf.indice || trae) && !indice.is_empty() && v.completa.is_none() && tam(v.hwnd).0 > 900.0 * v.dpi);
                     v.indice = indice;
                     reajustar(v);
                     if let Some(p) = v.ir_al_abrir.take() {
@@ -550,7 +653,45 @@ fn recibir() {
                         lanzar_busqueda(v);
                     }
                 }
+                Respuesta::Enlaces { pag, lista, propios } => {
+                    v.enlaces.insert(pag, lista);
+                    mover::recibir(v, pag, propios);
+                }
+                Respuesta::Editado { tams, indice, pag, ir, sucio, pasos, nuevo } => {
+                    v.por_elegir = pag.zip(nuevo).or(v.por_elegir);
+                    v.cambios = sucio;
+                    v.historia = pasos;
+                    v.tams = tams;
+                    v.indice = navegar::con_adjuntos(indice, &v.adjuntos);
+                    match pag {
+                        Some(p) => {
+                            v.cache.remove(&p);
+                            v.enlaces.remove(&p);
+                            v.propios.remove(&p);
+                        }
+                        None => {
+                            v.cache.clear();
+                            v.enlaces.clear();
+                            v.propios.clear();
+                            v.elegido = None;
+                        }
+                    }
+                    v.pedidas.clear();
+                    v.gen += 1;
+                    v.aviso = None;
+                    reajustar(v);
+                    limitar(v);
+                    // Al deshacer, se muestra la pagina donde estaba el cambio.
+                    if let Some(p) = ir.filter(|p| *p != pagina_actual(v)) {
+                        ir_a_pagina(v, p, true);
+                    }
+                    if !v.texto_busq.is_empty() {
+                        lanzar_busqueda(v);
+                    }
+                }
+                Respuesta::TextoEn { .. } | Respuesta::Sacado { .. } => sacado = Some(r),
                 Respuesta::NoAbierto(e) => {
+                    v.pasos.clear();
                     v.estado = match e {
                         ErrorAbrir::Clave => {
                             let antes = !v.clave.is_empty();
@@ -598,6 +739,7 @@ fn recibir() {
                         Ok(m) => avisar(v, m),
                         Err(e) => avisar(v, format!("⚠ {e}")),
                     }
+                    v.pasos.clear();
                     reabrir = r;
                 }
                 Respuesta::BusquedaFin { gen } => {
@@ -612,8 +754,19 @@ fn recibir() {
             }
         }
     });
+    match sacado {
+        Some(Respuesta::TextoEn { pag, x, y, hay }) => navegar::empezar_texto(pag, x, y, hay),
+        Some(Respuesta::Sacado { origen, nombre, datos }) => {
+            con(|v| v.aviso = None);
+            navegar::sacado(origen, nombre, datos);
+        }
+        _ => {}
+    }
     if let Some(r) = reabrir {
-        abrir(r, String::new());
+        navegar::abrir_nuevo(r);
+    }
+    if seguir {
+        navegar::avanzar();
     }
     pintar();
 }
@@ -753,6 +906,7 @@ fn dibujar(v: &mut Visor) {
     let mut zonas: Vec<(Zona, D2D_RECT_F)> = Vec::new();
     let a = area(v);
     let mut faltan: Vec<(i32, i32, i32)> = Vec::new();
+    let mut caja_dibujada = None;
     unsafe {
         dc.BeginDraw();
         dc.Clear(Some(&rgba(0.0, 0.0, 0.0, 0.0)));
@@ -767,6 +921,7 @@ fn dibujar(v: &mut Visor) {
                 let (tops, _) = posiciones_paginas(v);
                 let aw = a.right - a.left;
                 let total_w = ancho_total(v);
+                let mut caja_texto = None;
                 for i in 0..v.tams.len() {
                     let (pw, ph) = tam_girado(v, i);
                     let (w, h) = (pw * k, ph * k);
@@ -790,6 +945,16 @@ fn dibujar(v: &mut Visor) {
                         }
                         None => faltan.push((i as i32, wpx, hpx)),
                     }
+                    if let Some(e) = v.edicion.as_ref().filter(|e| e.pag == i as i32) {
+                        let [l, tt, rr, b] = girar_rect(v, e.hay.rect);
+                        let (x0, medio) = (r.left + l * w - px(8.0), r.top + (tt + b) / 2.0 * h);
+                        let alto = ((b - tt) * h + px(10.0)).max(px(30.0));
+                        // Que quepa todo lo escrito, y los botones a la derecha.
+                        let escrito = f_txt.as_ref().map(|f| render::medir(&v.gpu.dwrite, f, &v.campo.texto)).unwrap_or(0.0);
+                        let ancho = ((rr - l) * w + px(40.0)).max(escrito + px(30.0)).max(px(160.0)).min(aw - px(90.0));
+                        let x0 = x0.min(a.right - px(80.0) - ancho).max(a.left + px(8.0));
+                        caja_texto = Some(rect(x0, medio - alto / 2.0, x0 + ancho, medio + alto / 2.0));
+                    }
                     // Coincidencias de la busqueda en esta pagina.
                     for (j, (p, rs)) in v.resultados.iter().enumerate() {
                         if *p != i as i32 {
@@ -803,6 +968,25 @@ fn dibujar(v: &mut Visor) {
                         }
                     }
                 }
+                mover::dibujar(&dc, v, c.acento);
+                // Texto que se esta escribiendo: un campo encima de su lugar.
+                if let Some(r) = caja_texto {
+                    caja(&dc, rect(r.left - px(2.0), r.top - px(2.0), r.right + px(2.0), r.bottom + px(2.0)), px(6.0), c.acento);
+                    caja(&dc, r, px(4.0), rgba(1.0, 1.0, 1.0, 1.0));
+                    campo(&dc, v, &f_txt, r, rgba(0.08, 0.08, 0.1, 1.0), c.acento);
+                    zonas.push((Zona::CuadroTexto, r));
+                    let (lado, medio) = (px(28.0), (r.top + r.bottom) / 2.0);
+                    for (k, (z, ch, col)) in [(Zona::TextoSi, g::SI, rgba(0.16, 0.65, 0.35, 1.0)), (Zona::TextoNo, g::CERRAR, rgba(0.80, 0.22, 0.18, 1.0))].into_iter().enumerate() {
+                        let bx = r.right + px(8.0) + k as f32 * (lado + px(4.0));
+                        let rb = rect(bx, medio - lado / 2.0, bx + lado, medio + lado / 2.0);
+                        let encima = v.hover.as_ref() == Some(&z);
+                        caja(&dc, rect(rb.left - px(1.5), rb.top - px(1.5), rb.right + px(1.5), rb.bottom + px(1.5)), px(7.0), rgba(1.0, 1.0, 1.0, if encima { 1.0 } else { 0.6 }));
+                        caja(&dc, rb, px(6.0), col);
+                        sim(&dc, &f_sim, ch, rb, rgba(1.0, 1.0, 1.0, 1.0));
+                        zonas.push((z, rb));
+                    }
+                }
+                caja_dibujada = caja_texto;
             }
             Estado::Cargando => {
                 if let Some(f) = f_grande.as_ref() {
@@ -866,9 +1050,10 @@ fn dibujar(v: &mut Visor) {
             }
             let actual = pagina_actual(v);
             // El marcador vigente es el ultimo que apunta a la pagina actual o antes.
-            let vigente = v.indice.iter().rposition(|(_, _, p)| *p >= 0 && *p <= actual);
+            let vigente = v.indice.iter().rposition(|e| e.pagina() >= 0 && e.pagina() <= actual);
             let fila = px(30.0);
-            for (k, (nivel, titulo, pag)) in v.indice.iter().enumerate() {
+            for (k, e) in v.indice.iter().enumerate() {
+                let (nivel, titulo, pag) = (&e.nivel, &e.titulo, &e.pagina());
                 let y = cuerpo.top + k as f32 * fila - v.indice_scroll;
                 if y + fila < cuerpo.top {
                     continue;
@@ -887,6 +1072,9 @@ fn dibujar(v: &mut Visor) {
                     render::draw_text(&dc, f, titulo, rect(r.left + sangria, r.top, r.right - px(40.0), r.bottom), t(if *nivel == 0 { 0.92 } else { 0.75 }), DWRITE_TEXT_ALIGNMENT_LEADING);
                     if *pag >= 0 {
                         render::draw_text(&dc, f, &(pag + 1).to_string(), rect(r.right - px(40.0), r.top, r.right - px(6.0), r.bottom), t(0.4), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                    } else if e.destino != Destino::Nada {
+                        // Lleva a otro documento.
+                        render::draw_text(&dc, f, "›", rect(r.right - px(40.0), r.top, r.right - px(6.0), r.bottom), t(0.6), DWRITE_TEXT_ALIGNMENT_TRAILING);
                     }
                 }
                 zonas.push((Zona::Indice(k), r));
@@ -911,6 +1099,26 @@ fn dibujar(v: &mut Visor) {
                     render::draw_text(&dc, f, s, r, t(0.85), DWRITE_TEXT_ALIGNMENT_CENTER);
                 }
                 zonas.push((Zona::MenuBarra(k as u8), r));
+                x = r.right + px(2.0);
+            }
+            // Botones de edicion, en la misma fila.
+            let listo = matches!(v.estado, Estado::Listo);
+            let en_cuadro = v.edicion.as_ref().map(|e| (e.atras.len(), e.adelante.len()));
+            let (atras, adelante) = en_cuadro.unwrap_or(v.historia);
+            x += px(10.0);
+            let mut bs = vec![(Zona::Editar, g::EDITAR, listo, v.editando), (Zona::Firma, g::FIRMA, listo, false), (Zona::Deshacer, g::DESHACER, atras > 0, false), (Zona::Rehacer, g::REHACER, adelante > 0, false), (Zona::Guardar, g::GUARDAR, listo && v.cambios, false)];
+            if !v.pila.is_empty() {
+                bs.insert(0, (Zona::Volver, g::VOLVER, true, false));
+            }
+            for (z, ch, activo, on) in bs {
+                let r = rect(x, rm.top + px(3.0), x + px(34.0), rm.bottom - px(4.0));
+                if on {
+                    caja(&dc, r, px(6.0), con_a(c.acento, 0.25));
+                } else if activo && v.hover.as_ref() == Some(&z) {
+                    caja(&dc, r, px(6.0), t(0.08));
+                }
+                sim(&dc, &f_sim, ch, r, t(if activo { 0.85 } else { 0.3 }));
+                zonas.push((z, r));
                 x = r.right + px(2.0);
             }
         }
@@ -938,7 +1146,7 @@ fn dibujar(v: &mut Visor) {
             x = boton(&dc, &mut zonas, Zona::Abrir, g::ABRIR, x, true, false);
             x = boton(&dc, &mut zonas, Zona::Comandos, '\u{E897}', x, true, false);
             // Nombre del documento (titulo si lo trae, si no el archivo).
-            let nombre = if !v.titulo.is_empty() { v.titulo.clone() } else { v.ruta.as_ref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Vantel PDF".into()) };
+            let nombre = if let Some(s) = navegar::recorrido(v) { s } else if !v.titulo.is_empty() { v.titulo.clone() } else { v.ruta.as_ref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Vantel PDF".into()) };
             let centro_ancho = px(420.0);
             let cx0 = ((wf - centro_ancho) / 2.0).max(x + px(140.0));
             if let Some(f) = f_tit.as_ref() {
@@ -1018,6 +1226,9 @@ fn dibujar(v: &mut Visor) {
                 let _ = boton(&dc, &mut zonas, z, ch, xr, listo, on);
             }
         }
+        if let Some(z) = firmas::dibujar(&dc, v, &f_txt, c.acento) {
+            zonas = z;
+        }
         // Aviso pasajero (abajo al centro).
         if let Some((m, cuando)) = &v.aviso {
             if cuando.elapsed().as_secs() < 3 {
@@ -1047,6 +1258,7 @@ fn dibujar(v: &mut Visor) {
         let _ = s.present();
     }
     v.zonas = zonas;
+    v.caja_texto = caja_dibujada;
     // Pide al motor lo que falta: primero la pagina actual, despues las vecinas.
     if !faltan.is_empty() {
         let actual = pagina_actual(v);
@@ -1068,21 +1280,26 @@ fn dibujar(v: &mut Visor) {
 }
 
 fn campo(dc: &ID2D1DeviceContext, v: &Visor, f: &Option<IDWriteTextFormat>, r: D2D_RECT_F, tinta: D2D1_COLOR_F, acento: D2D1_COLOR_F) {
+    campo_de(dc, v, &v.campo, v.cursor_vis, f, r, tinta, acento);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn campo_de(dc: &ID2D1DeviceContext, v: &Visor, c: &Campo, cursor: bool, f: &Option<IDWriteTextFormat>, r: D2D_RECT_F, tinta: D2D1_COLOR_F, acento: D2D1_COLOR_F) {
     let Some(f) = f.as_ref() else { return };
     let px = |x: f32| x * v.dpi;
     let x0 = r.left + px(6.0);
     let medir = |s: &str| render::medir(&v.gpu.dwrite, f, s);
     let ancho = r.right - r.left - px(12.0);
-    let xc = medir(&v.campo.antes_cursor());
+    let xc = medir(&c.antes_cursor());
     let corr = (xc - ancho).max(0.0);
     unsafe {
         dc.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_ALIASED);
-        if let Some((a, b)) = v.campo.seleccion() {
-            let (xa, xb) = (medir(&v.campo.hasta(a)), medir(&v.campo.hasta(b)));
+        if let Some((a, b)) = c.seleccion() {
+            let (xa, xb) = (medir(&c.hasta(a)), medir(&c.hasta(b)));
             caja(dc, rect(x0 + xa - corr, r.top + px(6.0), x0 + xb - corr, r.bottom - px(6.0)), 0.0, con_a(acento, 0.35));
         }
-        render::draw_text(dc, f, &v.campo.texto, rect(x0 - corr, r.top, r.right + corr + px(400.0), r.bottom), tinta, DWRITE_TEXT_ALIGNMENT_LEADING);
-        if v.cursor_vis {
+        render::draw_text(dc, f, &c.texto, rect(x0 - corr, r.top, r.right + corr + px(400.0), r.bottom), tinta, DWRITE_TEXT_ALIGNMENT_LEADING);
+        if cursor {
             if let Ok(br) = render::pincel(dc, &tinta) {
                 let x = x0 + xc - corr;
                 dc.DrawLine(D2D_POINT_2F { x, y: r.top + px(7.0) }, D2D_POINT_2F { x, y: r.bottom - px(7.0) }, &br, px(1.2), None);
@@ -1238,6 +1455,10 @@ fn aceptar_campo(atras: bool) {
                 abrir(ruta, clave);
             }
         }
+        Foco::Texto => {
+            navegar::terminar_texto();
+            pintar();
+        }
         Foco::Doc => {}
     }
 }
@@ -1248,6 +1469,14 @@ fn texto_globo(z: &Zona) -> Option<&'static str> {
         Zona::Menu => "Índice (Ctrl+B)",
         Zona::Abrir => "Abrir un PDF (Ctrl+O)",
         Zona::Comandos => "Comandos y atajos",
+        Zona::Volver => "Volver al documento anterior (Retroceso)",
+        Zona::Editar => "Editar texto (Ctrl+E)",
+        Zona::Guardar => "Guardar los cambios (Ctrl+S)",
+        Zona::Deshacer => "Deshacer (Ctrl+Z)",
+        Zona::Rehacer => "Rehacer (Ctrl+Y)",
+        Zona::Firma => "Firma",
+        Zona::TextoSi => "Aceptar (Enter)",
+        Zona::TextoNo => "Cancelar (Esc)",
         Zona::IrA => "Ir a la página (Ctrl+G)",
         Zona::Menos => "Alejar (Ctrl+-)",
         Zona::Mas => "Acercar (Ctrl++)",
@@ -1276,6 +1505,19 @@ fn zona_en(x: f32, y: f32) -> Option<Zona> {
 }
 
 fn clic(z: Zona) {
+    match z {
+        Zona::CuadroTexto => return,
+        Zona::TextoNo => {
+            navegar::cancelar_texto();
+            pintar();
+            return;
+        }
+        Zona::FirmaModo(_) | Zona::FirmaFoto | Zona::FirmaGirar | Zona::FirmaFondo | Zona::FirmaLetra | Zona::FirmaCampo(_) | Zona::FirmaColor | Zona::FirmaLimpiar | Zona::FirmaCancelar | Zona::FirmaGuardar => return firmas::clic(&z),
+        Zona::Deshacer => return navegar::deshacer(false),
+        Zona::Rehacer => return navegar::deshacer(true),
+        _ => {}
+    }
+    navegar::terminar_texto();
     let foco = con(|v| v.foco.clone()).unwrap_or(Foco::Doc);
     if foco != Foco::Doc && foco != Foco::Clave && !matches!((&foco, &z), (Foco::Buscar, Zona::Buscar) | (Foco::IrA, Zona::IrA)) {
         con(|v| v.foco = Foco::Doc);
@@ -1302,6 +1544,21 @@ fn clic(z: Zona) {
         }
         Zona::Abrir => elegir_archivo(),
         Zona::Comandos => menu_en_cursor(),
+        Zona::Volver => navegar::volver(),
+        Zona::Editar => navegar::alternar_edicion(),
+        Zona::Firma => {
+            let r = con(|v| v.zonas.iter().find(|(z, _)| *z == Zona::Firma).map(|(_, r)| (*r, v.hwnd))).flatten();
+            if let Some((r, h)) = r {
+                let mut pt = POINT { x: r.left as i32, y: r.bottom as i32 };
+                unsafe {
+                    let _ = ClientToScreen(h, &mut pt);
+                }
+                firmas::menu(h, pt);
+            }
+        }
+        Zona::Guardar => {
+            navegar::guardar();
+        }
         Zona::IrA => {
             if foco != Foco::IrA {
                 editar(Foco::IrA);
@@ -1336,17 +1593,15 @@ fn clic(z: Zona) {
         },
         Zona::Cerrar => unsafe {
             if let Some(h) = con(|v| v.hwnd) {
-                let _ = DestroyWindow(h);
+                let _ = PostMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0));
             }
         },
         Zona::Indice(k) => {
-            con(|v| {
-                if let Some(p) = v.indice.get(k).map(|x| x.2).filter(|p| *p >= 0) {
-                    ir_a_pagina(v, p, true);
-                }
-            });
+            if let Some(d) = con(|v| v.indice.get(k).map(|x| x.destino.clone())).flatten() {
+                navegar::ir(d);
+            }
         }
-        Zona::Doc => {}
+        Zona::FirmaModo(_) | Zona::FirmaFoto | Zona::FirmaGirar | Zona::FirmaFondo | Zona::FirmaLetra | Zona::FirmaCampo(_) | Zona::FirmaColor | Zona::FirmaLimpiar | Zona::FirmaCancelar | Zona::FirmaGuardar | Zona::Doc | Zona::CuadroTexto | Zona::TextoSi | Zona::TextoNo | Zona::Deshacer | Zona::Rehacer => {}
     }
     pintar();
 }
@@ -1475,7 +1730,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             match ruta {
                 Some(r) => {
                     crate::explorador::biblioteca::registrar(&r);
-                    abrir(r, String::new())
+                    navegar::abrir_nuevo(r)
                 }
                 None => {
                     con(|v| avisar(v, crate::i18n::tr("Eso no es un PDF.").into()));
@@ -1497,7 +1752,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_TIMER if wp.0 == TIMER_CURSOR => {
             if con(|v| {
                 v.cursor_vis = !v.cursor_vis;
-                v.foco != Foco::Doc
+                v.foco != Foco::Doc || v.lienzo.is_some()
             })
             .unwrap_or(false)
             {
@@ -1509,6 +1764,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let (x, y) = punto(lp);
             let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
             let _ = TrackMouseEvent(&mut tme);
+            if firmas::mouse(x, y, 1) || mover::arrastrar(x, y) {
+                pintar();
+                return LRESULT(0);
+            }
+            if con(|v| v.eligiendo).unwrap_or(false) {
+                navegar::arrastrar_cuadro(x);
+                SetCursor(LoadCursorW(None, IDC_IBEAM).unwrap_or_default());
+                pintar();
+                return LRESULT(0);
+            }
             // Mano: arrastrar el documento con el boton apretado.
             if let Some((x0, y0, s0, sx0)) = con(|v| v.mano).flatten() {
                 con(|v| {
@@ -1524,22 +1789,63 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 Some(Zona::Doc) => None,
                 o => o,
             };
+            if z == Some(Zona::CuadroTexto) {
+                SetCursor(LoadCursorW(None, IDC_IBEAM).unwrap_or_default());
+            }
+            if z.is_none() {
+                // Sobre un enlace, la mano; editando, el cursor de texto.
+                if let Some(cur) = con(|v| if v.lienzo.is_some() { Some(IDC_CROSS) } else if v.editando { mover::cursor(v, x, y).or(Some(IDC_IBEAM)) } else { navegar::enlace_en(v, x, y).map(|_| IDC_HAND) }).flatten() {
+                    SetCursor(LoadCursorW(None, cur).unwrap_or_default());
+                }
+            }
             if con(|v| std::mem::replace(&mut v.hover, z.clone()) != z).unwrap_or(false) {
                 pintar();
+            }
+            LRESULT(0)
+        }
+        WM_XBUTTONUP => {
+            if (wp.0 >> 16) & 0xFFFF == 1 {
+                navegar::volver();
+            }
+            LRESULT(1)
+        }
+        WM_CLOSE => {
+            if navegar::permitir_salir() {
+                let _ = DestroyWindow(hwnd);
             }
             LRESULT(0)
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             let (x, y) = punto(lp);
             let _ = SetFocus(hwnd);
+            if con(|v| v.lienzo.is_some()).unwrap_or(false) {
+                if firmas::mouse(x, y, 0) {
+                    let _ = SetCapture(hwnd);
+                    pintar();
+                }
+                return LRESULT(0);
+            }
             match zona_en(x, y) {
+                Some(Zona::CuadroTexto) => {
+                    navegar::apretar_cuadro(x, msg == WM_LBUTTONDBLCLK, tecla_abajo(VK_SHIFT));
+                    let _ = SetCapture(hwnd);
+                    pintar();
+                }
+                Some(Zona::Doc) if con(|v| v.edicion.is_some()).unwrap_or(false) => {
+                    navegar::terminar_texto();
+                    pintar();
+                }
                 Some(Zona::Doc) => {
                     if con(|v| v.foco == Foco::Buscar || v.foco == Foco::IrA).unwrap_or(false) {
                         con(|v| v.foco = Foco::Doc);
                         pintar();
                     }
-                    con(|v| v.mano = Some((x, y, v.scroll, v.scroll_x)));
                     let _ = SetCapture(hwnd);
+                    if mover::apretar(x, y) {
+                        pintar();
+                        return LRESULT(0);
+                    }
+                    con(|v| v.mano = Some((x, y, v.scroll, v.scroll_x)));
                     SetCursor(LoadCursorW(None, IDC_SIZEALL).unwrap_or_default());
                 }
                 Some(z @ (Zona::Buscar | Zona::IrA)) => clic(z),
@@ -1549,8 +1855,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_LBUTTONUP => {
             let (x, y) = punto(lp);
-            if con(|v| v.mano.take().is_some()).unwrap_or(false) {
+            if con(|v| std::mem::take(&mut v.eligiendo)).unwrap_or(false) {
                 let _ = ReleaseCapture();
+                pintar();
+                return LRESULT(0);
+            }
+            let _ = ReleaseCapture();
+            if firmas::mouse(x, y, 2) || mover::soltar(x, y) {
+                pintar();
+                return LRESULT(0);
+            }
+            if let Some((m, d)) = con(|v| v.mano.take().map(|m| (m, v.dpi))).flatten() {
+                let _ = ReleaseCapture();
+                // Sin arrastrar, es un clic en la pagina.
+                if (x - m.0).abs() < 4.0 * d && (y - m.1).abs() < 4.0 * d {
+                    navegar::clic_pagina(x, y);
+                }
                 return LRESULT(0);
             }
             if let Some(z) = zona_en(x, y) {
@@ -1560,6 +1880,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
+        WM_RBUTTONUP if con(|v| v.lienzo.is_some()).unwrap_or(false) => LRESULT(0),
         WM_RBUTTONUP => {
             // Menu con las acciones mas usadas.
             let (x, y) = punto(lp);
@@ -1598,13 +1919,24 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_CHAR => {
             let c = wp.0 as u32;
+            if con(|v| v.lienzo.is_some()).unwrap_or(false) {
+                firmas::caracter(c);
+                pintar();
+                return LRESULT(0);
+            }
             if con(|v| v.foco != Foco::Doc).unwrap_or(false) && (c >= 32 || c == 8 || c == 127) {
                 con(|v| {
+                    let antes = v.campo.clone();
                     v.campo.caracter(c);
+                    navegar::anotar_texto(v, antes);
                     v.cursor_vis = true;
                 });
                 pintar();
             }
+            LRESULT(0)
+        }
+        WM_SYSKEYDOWN if wp.0 as u16 == VK_LEFT.0 => {
+            navegar::volver();
             LRESULT(0)
         }
         WM_SYSKEYDOWN => DefWindowProcW(hwnd, msg, wp, lp),
@@ -1612,8 +1944,29 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let vk = VIRTUAL_KEY(wp.0 as u16);
             let ctrl = tecla_abajo(VK_CONTROL);
             let shift = tecla_abajo(VK_SHIFT);
+            // Dibujando una firma, el teclado es solo para el recuadro.
+            if con(|v| v.lienzo.is_some()).unwrap_or(false) {
+                firmas::tecla(vk, ctrl, shift);
+                return LRESULT(0);
+            }
+            // Los atajos que cambian de tarea dan por terminado el texto que se escribia.
+            if (ctrl && matches!(vk, VK_F | VK_G | VK_P)) || matches!(vk, VK_F1 | VK_F3 | VK_F11) {
+                navegar::terminar_texto();
+            }
             let foco = con(|v| v.foco.clone()).unwrap_or(Foco::Doc);
             match vk {
+                VK_Z | VK_Y if ctrl && matches!(foco, Foco::Doc | Foco::Texto) => {
+                    navegar::deshacer(vk == VK_Y || shift);
+                    return LRESULT(0);
+                }
+                VK_E if ctrl => {
+                    navegar::alternar_edicion();
+                    return LRESULT(0);
+                }
+                VK_S if ctrl && !shift => {
+                    navegar::guardar();
+                    return LRESULT(0);
+                }
                 VK_F if ctrl => {
                     editar(Foco::Buscar);
                     return LRESULT(0);
@@ -1654,6 +2007,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             if foco != Foco::Doc {
                 match vk {
+                    VK_ESCAPE if foco == Foco::Texto => {
+                        navegar::cancelar_texto();
+                        pintar();
+                    }
                     VK_ESCAPE if foco != Foco::Clave => {
                         con(|v| v.foco = Foco::Doc);
                         pintar();
@@ -1662,7 +2019,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     _ => {
                         let (at, _) = con(|v| {
                             v.cursor_vis = true;
-                            v.campo.tecla(vk, ctrl, shift, hwnd)
+                            let antes = v.campo.clone();
+                            let r = v.campo.tecla(vk, ctrl, shift, hwnd);
+                            navegar::anotar_texto(v, antes);
+                            r
                         })
                         .unwrap_or((false, false));
                         if at {
@@ -1678,6 +2038,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             })
             .unwrap_or((600.0, false));
             match vk {
+                VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if mover::flecha(vk, shift) => pintar(),
+                VK_DELETE if mover::quitar() => pintar(),
+                VK_ESCAPE if mover::soltar_eleccion() => pintar(),
                 VK_DOWN => desplazar(60.0),
                 VK_UP => desplazar(-60.0),
                 VK_RIGHT if completa => pagina_paso(1),
@@ -1726,9 +2089,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 VK_F9 => clic(Zona::Menu),
                 VK_D if ctrl => alternar_oscuro(),
                 VK_ESCAPE if completa => alternar_completa(),
-                VK_W if ctrl => {
-                    let _ = DestroyWindow(hwnd);
-                }
+                VK_ESCAPE if con(|v| v.editando).unwrap_or(false) => navegar::alternar_edicion(),
+                VK_BACK => navegar::volver(),
                 _ => return DefWindowProcW(hwnd, msg, wp, lp),
             }
             LRESULT(0)
@@ -1756,6 +2118,8 @@ fn menu_en_cursor() {
 fn menu_barra(hwnd: HWND, k: u8, pt: POINT) {
     let tr = crate::i18n::tr;
     let (oscuro, lateral, hay) = con(|v| (v.oscuro, v.lateral, matches!(v.estado, Estado::Listo))).unwrap_or((false, false, false));
+    let (atras, adelante) = con(|v| v.historia).unwrap_or((0, 0));
+    let (editando, cambios, dentro) = con(|v| (v.editando, v.cambios, !v.pila.is_empty())).unwrap_or((false, false, false));
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
         let item = |id: usize, t: &str, activo: bool, marcado: bool| {
@@ -1775,7 +2139,8 @@ fn menu_barra(hwnd: HWND, k: u8, pt: POINT) {
             0 => {
                 item(1, tr("Abrir…\tCtrl+O"), true, false);
                 sep();
-                item(30, tr("Guardar una copia…\tCtrl+S"), hay, false);
+                item(47, tr("Guardar\tCtrl+S"), hay && cambios, false);
+                item(30, tr("Guardar una copia…\tCtrl+Shift+S"), hay, false);
                 item(31, tr("Exportar como texto (.txt)…"), hay, false);
                 item(32, tr("Exportar página como imagen (.png)…"), hay, false);
                 item(43, tr("Exportar página como PDF…"), hay, false);
@@ -1788,6 +2153,11 @@ fn menu_barra(hwnd: HWND, k: u8, pt: POINT) {
                 item(35, tr("Cerrar\tCtrl+W"), true, false);
             }
             1 => {
+                item(49, tr("Deshacer\tCtrl+Z"), atras > 0, false);
+                item(50, tr("Rehacer\tCtrl+Y"), adelante > 0, false);
+                sep();
+                item(46, tr("Editar texto\tCtrl+E"), hay, editando);
+                sep();
                 item(36, tr("Copiar texto de la página"), hay, false);
                 item(12, tr("Copiar ruta del archivo"), hay, false);
                 sep();
@@ -1795,6 +2165,8 @@ fn menu_barra(hwnd: HWND, k: u8, pt: POINT) {
                 item(2, tr("Ir a la página…\tCtrl+G"), hay, false);
             }
             2 => {
+                item(48, tr("Volver al documento anterior\tRetroceso"), dentro, false);
+                sep();
                 item(37, tr("Acercar\tCtrl++"), hay, false);
                 item(38, tr("Alejar\tCtrl+-"), hay, false);
                 item(6, tr("Tamaño real\tCtrl+0"), hay, false);
@@ -1807,16 +2179,17 @@ fn menu_barra(hwnd: HWND, k: u8, pt: POINT) {
                 item(10, tr("Pantalla completa\tF11"), true, false);
             }
             _ => {
-                item(40, tr("Girar esta página y guardar"), hay, false);
-                item(41, tr("Girar todas las páginas y guardar"), hay, false);
+                item(40, tr("Girar esta página"), hay, false);
+                item(41, tr("Girar todas las páginas"), hay, false);
                 item(42, tr("Eliminar esta página…"), hay, false);
                 sep();
                 item(43, tr("Extraer esta página a un PDF…"), hay, false);
                 item(45, tr("Extraer desde esta página hasta el final…"), hay, false);
                 item(44, tr("Unir con otro PDF…"), hay, false);
+                item(79, tr("Guardar más liviano…"), hay, false);
             }
         }
-        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, 0, hwnd, None);
+        let r = BOOL(crate::menu::seguir_con(m, pt.x, pt.y, hwnd, &[], false) as i32);
         let _ = DestroyMenu(m);
         accion(r.0);
     }
@@ -1824,15 +2197,15 @@ fn menu_barra(hwnd: HWND, k: u8, pt: POINT) {
 
 /// Elige donde guardar (con el Explorador de Vantel; si no, el dialogo de Windows).
 fn elegir_destino(sufijo: &str, ext: &str) -> Option<PathBuf> {
-    let (h, ruta) = con(|v| (v.hwnd, v.ruta.clone())).unwrap_or_default();
-    let ruta = ruta?;
+    let (h, ruta, real) = con(|v| (v.hwnd, v.ruta.clone(), navegar::archivo_real(v))).unwrap_or_default();
+    let (ruta, real) = (ruta?, real?);
     let base = ruta.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "documento".into());
     let nombre = format!("{base}{sufijo}.{ext}");
-    match crate::explorador::elegir(h, true, ruta.parent().map(|p| p.to_path_buf()), Some(nombre.clone())) {
+    match crate::explorador::elegir(h, true, real.parent().map(|p| p.to_path_buf()), Some(nombre.clone())) {
         Some(r) => r,
         None => {
             // Sin el Explorador de Vantel: junto al original.
-            ruta.parent().map(|p| p.join(nombre))
+            real.parent().map(|p| p.join(nombre))
         }
     }
 }
@@ -1883,9 +2256,20 @@ fn imprimir() {
 fn accion(id: i32) {
     let pag = con(|v| pagina_actual(v)).unwrap_or(0);
     match id {
+        79 => {
+            navegar::terminar_texto();
+            if let Some(d) = elegir_destino(crate::i18n::tr(" (liviano)"), "pdf") {
+                operar(motor::Op::Aligerar(d));
+            }
+        }
         30 => {
-            let Some(orig) = con(|v| v.ruta.clone()).flatten() else { return };
+            navegar::terminar_texto();
+            let Some((Some(orig), cambios)) = con(|v| (v.ruta.clone(), v.cambios)) else { return };
             if let Some(d) = elegir_destino(" (copia)", "pdf") {
+                if cambios {
+                    operar(motor::Op::Copia(d));
+                    return;
+                }
                 let r = std::fs::copy(&orig, &d);
                 con(|v| avisar(v, if r.is_ok() { crate::i18n::tr("Copia guardada").into() } else { crate::i18n::tr("No se pudo guardar la copia").into() }));
                 pintar();
@@ -1903,7 +2287,7 @@ fn accion(id: i32) {
         }
         33 => imprimir(),
         34 => {
-            if let Some(r) = con(|v| v.ruta.clone()).flatten() {
+            if let Some(r) = con(|v| navegar::archivo_real(v)).flatten() {
                 if let Ok(exe) = std::env::current_exe() {
                     let _ = std::process::Command::new(exe.with_file_name("vantel.exe")).arg("--propiedades").arg(r).spawn();
                 }
@@ -1915,20 +2299,23 @@ fn accion(id: i32) {
             }
         },
         36 => operar(motor::Op::CopiarTexto(pag)),
+        46 => navegar::alternar_edicion(),
+        47 => {
+            navegar::guardar();
+        }
+        48 => navegar::volver(),
+        49 => navegar::deshacer(false),
+        50 => navegar::deshacer(true),
         37 => zoom_paso(true),
         38 => zoom_paso(false),
         40 | 41 => {
-            if let Some(d) = elegir_destino("", "pdf") {
-                operar(motor::Op::Girar { pag: (id == 40).then_some(pag), destino: d });
-            }
+            operar(motor::Op::Girar((id == 40).then_some(pag)));
         }
         42 => {
             let h = con(|v| v.hwnd).unwrap_or_default();
-            let si = unsafe { MessageBoxW(h, &HSTRING::from(crate::i18n::fmt("¿Eliminar la página {}? Luego eliges dónde guardar el PDF sin ella.", &[&(pag + 1).to_string()])), w!("Vantel PDF"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK };
+            let si = unsafe { MessageBoxW(h, &HSTRING::from(crate::i18n::fmt("¿Eliminar la página {}? El archivo no cambia hasta que guardes.", &[&(pag + 1).to_string()])), w!("Vantel PDF"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK };
             if si {
-                if let Some(d) = elegir_destino("", "pdf") {
-                    operar(motor::Op::Eliminar { pag, destino: d });
-                }
+                operar(motor::Op::Eliminar(pag));
             }
         }
         43 => {
@@ -1943,7 +2330,7 @@ fn accion(id: i32) {
             }
         }
         44 => {
-            let (h, ruta) = con(|v| (v.hwnd, v.ruta.clone())).unwrap_or_default();
+            let (h, ruta) = con(|v| (v.hwnd, navegar::archivo_real(v))).unwrap_or_default();
             let otro = match crate::explorador::elegir(h, false, ruta.as_ref().and_then(|r| r.parent().map(|p| p.to_path_buf())), None) {
                 Some(r) => r,
                 None => None,
@@ -1984,7 +2371,7 @@ fn menu(hwnd: HWND, pt: POINT) {
             item(11, tr("Mostrar en la carpeta"), false);
             item(12, tr("Copiar ruta"), false);
         }
-        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, None);
+        let r = BOOL(crate::menu::seguir_con(m, pt.x, pt.y, hwnd, &[], false) as i32);
         let _ = DestroyMenu(m);
         accion(r.0);
     }
@@ -2007,12 +2394,12 @@ fn accion_vieja(id: i32) {
             9 => alternar_oscuro(),
             10 => alternar_completa(),
             11 => {
-                if let Some(r) = con(|v| v.ruta.clone()).flatten() {
+                if let Some(r) = con(|v| navegar::archivo_real(v)).flatten() {
                     crate::abrir_ubicacion(&r.to_string_lossy());
                 }
             }
             12 => {
-                if let Some(r) = con(|v| v.ruta.clone()).flatten() {
+                if let Some(r) = con(|v| navegar::archivo_real(v)).flatten() {
                     crate::explorador::ops::texto_poner(&r.display().to_string());
                     con(|v| avisar(v, crate::i18n::tr("Ruta copiada").into()));
                     pintar();

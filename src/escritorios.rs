@@ -191,3 +191,36 @@ pub fn cerrar_actual() {
         atajo(&[VK_F4]);
     }
 }
+
+/// Cierra el escritorio `i` sin quedarse en el: Windows solo deja cerrar el actual, asi que se
+/// va hasta el, se cierra (sus ventanas pasan al vecino) y se vuelve al que estabas.
+pub fn cerrar(i: usize) {
+    let e = estado();
+    let n = e.nombres.len();
+    if n <= 1 || i >= n {
+        return;
+    }
+    if i == e.actual {
+        cerrar_actual();
+        return;
+    }
+    let orig = e.actual;
+    std::thread::spawn(move || {
+        let pausa = || std::thread::sleep(std::time::Duration::from_millis(260));
+        let pasos = |desde: usize, hasta: usize| {
+            let (vk, k) = if hasta > desde { (VK_RIGHT, hasta - desde) } else { (VK_LEFT, desde - hasta) };
+            for _ in 0..k {
+                atajo(&[vk]);
+                pausa();
+            }
+        };
+        pasos(orig, i);
+        atajo(&[VK_F4]);
+        pausa();
+        // Al cerrar, Windows pasa al de la izquierda (o al nuevo primero si era el primero).
+        let ahora = i.saturating_sub(1);
+        let destino = if orig < i { orig } else { orig - 1 };
+        pasos(ahora, destino);
+        CAMBIO.store(true, Ordering::SeqCst);
+    });
+}

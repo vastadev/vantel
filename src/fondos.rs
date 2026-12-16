@@ -117,6 +117,25 @@ fn ruta_para(e: &mut Estado, f: &Fondos, forzar_siguiente: bool) -> String {
     }
 }
 
+/// Lo que se ve de fondo con Vantel: la imagen actual, o los colores del fondo generado.
+pub fn fuente_color() -> Option<Result<String, Vec<String>>> {
+    let e = estado();
+    let f = e.cfg.as_ref()?;
+    if !f.activo {
+        return None;
+    }
+    match f.tipo.as_str() {
+        "imagen" => Some(Ok(f.archivo.clone())),
+        "carpeta" if !e.actual.is_empty() => Some(Ok(e.actual.clone())),
+        "video" => None,
+        _ => {
+            let mut v = f.colores.clone();
+            v.push(f.color_fondo.clone());
+            Some(Err(v))
+        }
+    }
+}
+
 /// Aplica la config: al iniciar y cada vez que cambia. Solo toca el fondo si algo cambio.
 pub fn aplicar(f: &Fondos) {
     let f = &efectivo(f);

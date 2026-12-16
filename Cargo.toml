@@ -8,14 +8,34 @@ publish = false
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 windows-core = "0.58"
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
-eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow"] }
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "clipboard"] }
 # Verificacion de la firma Ed25519 de las actualizaciones.
 ed25519-dalek = "2"
 base64 = "0.22"
+# Descargas: trozos de video HLS cifrados con AES-128 (ya venia con zip).
+aes = "0.8"
 zip = { version = "2", default-features = false, features = ["deflate", "aes-crypto"] }
+webp-lossy = "0.2"
+ravif = { version = "0.13", default-features = false, features = ["threading"] }
+sevenz-rust2 = { version = "0.28.0", default-features = false, features = ["compress", "aes256", "util"] }
+zstd = { version = "0.13", default-features = false, features = ["zstdmt"] }
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
+calamine = "0.40.0"
+rust_xlsxwriter = "0.106.0"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+quick-xml = "0.42"
+gif = "0.14"
+# Las usa el lector de documentos de RustyFiles (src/convertir/rusty).
+anyhow = "1"
+markdown = "1"
+roxmltree = "0.20"
+webview2-com = "0.33.0"
+librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "time"] }
 
 [dependencies.windows]
 version = "0.58"
@@ -60,6 +80,18 @@ features = [
   "Win32_Devices_Bluetooth",
   "Devices_Enumeration",
   "Media_Control",
+  "Media",
+  "Storage",
+  "Win32_System_WinRT",
+  "Media_Ocr",
+  "Graphics",
+  "Graphics_Capture",
+  "Graphics_DirectX",
+  "Graphics_DirectX_Direct3D11",
+  "Win32_System_WinRT_Direct3D11",
+  "Win32_System_WinRT_Graphics_Capture",
+  "Graphics_Imaging",
+  "Globalization",
   "Data_Xml_Dom",
   "Storage_Streams",
   "Win32_Graphics_Imaging",

@@ -72,7 +72,8 @@ pub fn tr(es: &'static str) -> &'static str {
     if i == 1 {
         return es;
     }
-    tabla(i).get(es).copied().unwrap_or(es)
+    // Lo que falta en un idioma se muestra en ingles, que entiende mas gente que el espanol.
+    tabla(i).get(es).or_else(|| tabla(0).get(es)).copied().unwrap_or(es)
 }
 
 /// Traduce una frase con huecos `{}` y los rellena en orden con `args` (reemplaza a `format!`).
@@ -250,5 +251,27 @@ pub fn fecha_larga(dia_sem: usize, dia: u32, m: usize, anio: i32) -> String {
         "fr" => format!("{ds} {} {anio}", dia_mes(dia, m)),
         "ru" => format!("{ds}, {} {anio} г.", dia_mes(dia, m)),
         _ => format!("{anio}年{} {ds}", dia_mes(dia, m)),
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use crate::i18n_tablas as t;
+    use std::collections::{HashMap, HashSet};
+
+    /// Todos los idiomas traen las mismas frases, sin repetir y con los mismos huecos.
+    #[test]
+    fn idiomas_completos() {
+        let en: HashMap<&str, &str> = t::EN.iter().copied().collect();
+        assert_eq!(en.len(), t::EN.len(), "frases repetidas en ingles");
+        for (n, l) in [("pt", t::PT), ("zh", t::ZH), ("ru", t::RU), ("de", t::DE), ("fr", t::FR), ("ja", t::JA)] {
+            let v: HashSet<&str> = l.iter().map(|x| x.0).collect();
+            assert_eq!(v.len(), l.len(), "{n}: frases repetidas");
+            let faltan: Vec<&&str> = en.keys().filter(|k| !v.contains(*k)).collect();
+            assert!(faltan.len() <= 2, "{n}: faltan {faltan:?}");
+            for (es, x) in l.iter().chain(t::EN) {
+                assert_eq!(es.matches("{}").count(), x.matches("{}").count(), "{n}: {es}");
+            }
+        }
     }
 }

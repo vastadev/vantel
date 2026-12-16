@@ -40,7 +40,9 @@ const T_CURSOR: usize = 4;
 /// Ventana (logica): cabe el widget mas grande con su escala.
 const VENTANA_W: f32 = 820.0;
 const VENTANA_H: f32 = 960.0;
+/// Alto de la fila de grupos y, si el grupo abierto tiene varias pestañas, el de la segunda fila.
 const PESTANAS: f32 = 46.0;
+const SUBPESTANAS: f32 = 30.0;
 
 static SOLO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -82,6 +84,7 @@ struct Isla {
     mezcla: Resorte,
     /// Indicador de la pestaña elegida (x del centro).
     tab_x: Resorte,
+    tab_w: Resorte,
     abierto: bool,
     pestana: String,
     sobre: bool,
@@ -108,6 +111,7 @@ struct Sondeo {
     volumen: Option<(f32, bool)>,
     vol_hasta: Option<Instant>,
     cancion: String,
+    suena: bool,
     can_hasta: Option<Instant>,
     aviso: u32,
     aviso_hasta: Option<Instant>,
@@ -185,7 +189,24 @@ pub fn sincronizar() {
 fn migrar() {
     crate::con_app(|a| {
         let n = &mut a.cfg.notch;
+        if n.widgets_v >= 3 {
+            return;
+        }
+        // Dispositivos Bluetooth (una vez; si se quita, no vuelve).
+        if !n.widgets.iter().any(|w| w == "bluetooth_nt") {
+            let i = n.widgets.iter().position(|w| w == "interruptores" || w == "control").map(|i| i + 1).unwrap_or(0);
+            n.widgets.insert(i, "bluetooth_nt".into());
+        }
+        if n.widgets_v == 1 {
+            // Escritorios virtuales en el notch (una vez; si se quitan, no vuelven).
+            if !n.widgets.iter().any(|w| w == "escritorios_nt") {
+                let i = n.widgets.iter().position(|w| w == "selector").map(|i| i + 1).unwrap_or(n.widgets.len());
+                n.widgets.insert(i, "escritorios_nt".into());
+            }
+        }
         if n.widgets_v >= 1 {
+            n.widgets_v = 3;
+            crate::guardar_cfg(a);
             return;
         }
         for w in n.widgets.iter_mut() {
@@ -202,19 +223,111 @@ fn migrar() {
         if !n.widgets.iter().any(|w| w == "selector") {
             n.widgets.insert(2.min(n.widgets.len()), "selector".into());
         }
+        if !n.widgets.iter().any(|w| w == "escritorios_nt") {
+            n.widgets.insert(3.min(n.widgets.len()), "escritorios_nt".into());
+        }
         if !n.widgets.iter().any(|w| w == "mas") {
             n.widgets.push("mas".into());
         }
-        n.widgets_v = 1;
+        n.widgets_v = 3;
+        crate::guardar_cfg(a);
+    });
+}
+
+/// El aviso de un dispositivo Bluetooth esta a la vista en esta isla (tiene boton para silenciarlo).
+fn aviso_bt(isla: &Isla) -> bool {
+    isla.vista == Vista::Dispositivo && SONDEO.with(|s| s.try_borrow().is_ok_and(|s| s.disp.0 == "bluetooth"))
+}
+
+/// Silencia (o vuelve a activar) los avisos de conexion de un dispositivo Bluetooth.
+fn alternar_avisos_bt(nombre: &str) {
+    crate::con_app(|a| {
+        let v = &mut a.cfg.notch.disp_silenciados;
+        match v.iter().position(|x| x == nombre) {
+            Some(i) => {
+                v.remove(i);
+            }
+            None => v.push(nombre.to_string()),
+        }
         crate::guardar_cfg(a);
     });
 }
 
 /// Siempre encima de la barra (la barra se reordena sola y podria taparlo) y escondido junto con
 /// ella cuando hay una app en pantalla completa en ese monitor.
+/// Un menu de Windows (clase #32768) o el propio de Vantel.
+unsafe fn es_menu(h: HWND) -> bool {
+    let mut c = [0u16; 32];
+    let n = GetClassNameW(h, &mut c);
+    matches!(String::from_utf16_lossy(&c[..n.max(0) as usize]).as_str(), "#32768" | "Vantel_Menu")
+}
+
+/// ¿Hay alguna ventana visible y siempre-encima por delante de `h` que la toque?
+unsafe fn encima_de_todo(h: HWND) -> bool {
+    let mut r = RECT::default();
+    let _ = GetWindowRect(h, &mut r);
+    let mut w = GetWindow(h, GW_HWNDPREV).unwrap_or_default();
+    while !w.0.is_null() {
+        // Un desplegable o menu nuestro va encima del notch: subir el notch lo taparia, y el clic
+        // siguiente contaria como «fuera» y lo cerraria.
+        if IsWindowVisible(w).as_bool() && !crate::es_panel(w) && !es_menu(w) {
+            let mut q = RECT::default();
+            let _ = GetWindowRect(w, &mut q);
+            let toca = q.left < r.right && q.right > r.left && q.top < r.bottom && q.bottom > r.top;
+            if toca {
+                return false;
+            }
+        }
+        w = GetWindow(w, GW_HWNDPREV).unwrap_or_default();
+    }
+    true
+}
+
+pub fn monitores() -> Vec<RECT> {
+    con_islas(|v| v.iter().map(|i| i.monitor).collect()).unwrap_or_default()
+}
+
+pub fn ventanas() -> Vec<HWND> {
+    con_islas(|v| v.iter().map(|i| i.hwnd).collect()).unwrap_or_default()
+}
+
+pub fn ordenar_ya() {
+    ordenar();
+}
+
 fn ordenar() {
-    let ocultos: Vec<RECT> = crate::con_app(|a| a.bars.iter().filter(|b| b.panel.is_none() && b.oculta).map(|b| b.monitor).collect()).unwrap_or_default();
-    let v: Vec<(HWND, bool)> = con_islas(|v| v.iter().map(|i| (i.hwnd, ocultos.contains(&i.monitor))).collect()).unwrap_or_default();
+    // Se compara por la esquina: el rect del monitor de la barra y el del notch pueden no ser
+    // identicos (area de trabajo vs monitor) y antes nunca coincidian.
+    let mut ocultos: Vec<RECT> = crate::LLENOS.lock().map(|l| l.clone()).unwrap_or_default();
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    // Ademas, la ventana activa: si tapa entero el monitor (video, juego, presentacion), el
+    // notch de ese monitor se esconde aunque la revision general no lo haya visto.
+    unsafe {
+        let fg = GetForegroundWindow();
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        if !fg.0.is_null() && pid != std::process::id() && !IsIconic(fg).as_bool() {
+            let mut clase = [0u16; 64];
+            let n = GetClassNameW(fg, &mut clase);
+            let clase = String::from_utf16_lossy(&clase[..n.max(0) as usize]);
+            let mut r = RECT::default();
+            if !matches!(clase.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd") && GetWindowRect(fg, &mut r).is_ok() {
+                let hm = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+                let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+                if GetMonitorInfoW(hm, &mut mi).as_bool() {
+                    let m = mi.rcMonitor;
+                    // Chrome y otros dejan la ventana "maximizada" al pasar a pantalla completa: lo que
+                    // la distingue es que ya no tiene barra de titulo.
+                    let estilo = GetWindowLongPtrW(fg, GWL_STYLE) as u32;
+                    let sin_titulo = estilo & WS_CAPTION.0 != WS_CAPTION.0;
+                    if r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom && (!IsZoomed(fg).as_bool() || sin_titulo) {
+                        ocultos.push(m);
+                    }
+                }
+            }
+        }
+    }
+    let v: Vec<(HWND, bool)> = con_islas(|v| v.iter().map(|i| (i.hwnd, ocultos.iter().any(|m| m.left == i.monitor.left && m.top == i.monitor.top))).collect()).unwrap_or_default();
     for (h, oculto) in v {
         unsafe {
             let visible = IsWindowVisible(h).as_bool();
@@ -222,9 +335,26 @@ fn ordenar() {
                 let _ = ShowWindow(h, SW_HIDE);
             } else if !oculto {
                 if !visible {
+                    // Vuelve como una gota: parte chica y los resortes la llevan a su tamaño.
+                    con_islas(|v| {
+                        if let Some(i) = v.iter_mut().find(|i| i.hwnd == h) {
+                            i.w.x *= 0.35;
+                            i.h.x = (i.h.x * 0.2).max(2.0);
+                            i.w.v = 0.0;
+                            i.h.v = 0.0;
+                            i.ultimo = Instant::now();
+                            i.sucio = true;
+                        }
+                    });
                     let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+                    pintar(h);
                 }
-                let _ = SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                // Solo si algo quedo encima (antes se reafirmaba en cada vuelta y peleaba con la
+                // barra: el notch parpadeaba delante y detras).
+                if !encima_de_todo(h) {
+                    let _ = SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
+                    crate::barras_bajo_notch();
+                }
             }
         }
     }
@@ -264,6 +394,7 @@ fn crear(m: RECT) {
                 m
             },
             tab_x: Resorte::en(0.0, 600.0, 38.0),
+            tab_w: Resorte::en(0.0, 600.0, 38.0),
             abierto: false,
             pestana: String::new(),
             sobre: false,
@@ -341,7 +472,12 @@ pub(crate) fn fmt(a: &App, tam: f32, peso: i32) -> Option<IDWriteTextFormat> {
 }
 
 fn sonando(a: &App) -> Option<crate::media::Media> {
-    a.media.leer().filter(|m| m.reproduciendo)
+    de_interes(a).filter(|m| m.reproduciendo)
+}
+
+/// Lo que suena, si le toca al notch mostrarlo (con «Solo música», los videos de redes no).
+fn de_interes(a: &App) -> Option<crate::media::Media> {
+    a.media.leer().filter(|m| m.musica || !a.cfg.notch.solo_musica)
 }
 
 /// Ancho y alto que debe tener la forma en cada vista.
@@ -370,25 +506,56 @@ fn objetivo(a: &App, isla: &Isla) -> (f32, f32) {
         (w + 36.0 * d).max(96.0 * d)
     };
     match isla.vista {
+        // Escondido: queda una franja invisible de 2 px, justo para sentir el mouse en el borde.
+        Vista::Reposo if n.ocultar && !isla.sobre => (reposo_w, 2.0 * d),
         Vista::Reposo => {
             let s = if isla.sobre { 1.0 } else { 0.0 };
             (reposo_w + 18.0 * d * s, h0 + 5.0 * d * s)
         }
         Vista::Volumen | Vista::Brillo => (reposo_w.max(270.0 * d), h0),
-        Vista::Dispositivo => (reposo_w.max(330.0 * d), h0),
+        Vista::Dispositivo => (reposo_w.max(if aviso_bt(isla) { 450.0 } else { 330.0 } * d), h0),
         Vista::Cancion => (380.0 * d, h0 + 74.0 * d),
         Vista::Aviso => (400.0 * d, h0 + 62.0 * d),
         Vista::Abierto => {
-            let (ww, wh) = tamano_tab(a, &isla.pestana, d);
-            let tabs = n.widgets.len().max(1) as f32 * 46.0 * d + 28.0 * d;
-            (ww.max(tabs).min(VENTANA_W * d - 60.0 * d), (h0 + PESTANAS * d + wh).min(VENTANA_H * d - 20.0 * d))
+            let (ww, wh) = tamano_tab(a, &isla.pestana, d, cabe_tab(a, isla, h0, d)).0;
+            (ww, (h0 + alto_pestanas(a, &isla.pestana, d) + wh).min(alto_ventana(isla, d) - 20.0 * d))
         }
     }
 }
 
 /// Tamaño del contenido de una pestaña: las vistas propias del notch o el widget de Vantel.
-fn tamano_tab(a: &App, id: &str, d: f32) -> (f32, f32) {
-    crate::notch_vistas::tamano(a, id, d).unwrap_or_else(|| crate::desplegables::tamano(a, id, escala_panel(a, d)))
+/// Si el widget no cabe en el alto disponible, se achica su escala para que se vea entero.
+/// Devuelve el tamaño y la escala con la que hay que dibujarlo.
+fn tamano_tab(a: &App, id: &str, d: f32, cabe: f32) -> ((f32, f32), f32) {
+    // El contenido ocupa todo el ancho del notch (que al menos mide lo que sus pestañas): asi el
+    // margen es el mismo a los lados y abajo.
+    let tabs = ancho_pestanas(a, id, d) + 24.0 * d;
+    let ancho = |w: f32| w.max(tabs).min(VENTANA_W * d - 60.0 * d);
+    let base = if id == "selector" { 440.0 } else { 420.0 } * d;
+    if let Some(h) = crate::notch_vistas::alto(a, id, ancho(base), d) {
+        return ((ancho(base), h), escala_panel(a, d));
+    }
+    let panel = |dp: f32| {
+        let (w, h) = crate::desplegables::tamano(a, id, dp);
+        // Ya dibujado una vez: se usa el alto real de su contenido mas su margen lateral.
+        (ancho(w), crate::desplegables::medido(id).map(|(abajo, margen)| (abajo + margen) * dp).unwrap_or(h))
+    };
+    let dp = escala_panel(a, d);
+    let (w, h) = panel(dp);
+    if h > cabe && cabe > 50.0 {
+        let dp2 = dp * cabe / h;
+        return (panel(dp2), dp2);
+    }
+    ((w, h), dp)
+}
+
+fn alto_ventana(isla: &Isla, d: f32) -> f32 {
+    (VENTANA_H * d).min((isla.monitor.bottom - isla.monitor.top) as f32)
+}
+
+/// Alto libre para el contenido de una pestaña (bajo la barra y las pestañas).
+fn cabe_tab(a: &App, isla: &Isla, h0: f32, d: f32) -> f32 {
+    alto_ventana(isla, d) - 20.0 * d - h0 - alto_pestanas(a, &isla.pestana, d)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -423,7 +590,7 @@ pub fn tic() {
     let Some((n, media, hora, bt, usb)) = crate::con_app(|a| {
         let bt: Vec<String> = a.bt.leer().into_iter().filter(|d| d.conectado).map(|d| d.nombre).collect();
         let usb: Vec<String> = a.sis.d.discos.iter().filter(|k| k.tipo == 2).map(|k| format!("{}|{}", k.letra, k.nombre)).collect();
-        (a.cfg.notch.clone(), a.media.leer(), texto_hora(a), bt, usb)
+        (a.cfg.notch.clone(), de_interes(a), texto_hora(a), bt, usb)
     }) else {
         return;
     };
@@ -433,10 +600,16 @@ pub fn tic() {
         let v = c.get().wrapping_add(1);
         c.set(v);
         v % 8 == 0
-    }) {
+    }) && {
+        crate::colores_auto::revisar(n.colores_auto, n.auto_notch || n.auto_barra || n.auto_dock);
+        true
+    } || crate::LLENOS.lock().map(|l| !l.is_empty()).unwrap_or(false)
+    {
         ordenar();
     }
     let mut repintar = false;
+    // Con el mouse encima, el aviso de Bluetooth se queda (para alcanzar a tocar su boton).
+    let retenido = con_islas(|v| v.iter().any(|i| i.sobre && aviso_bt(i))).unwrap_or(false);
     SONDEO.with(|s| {
         let mut g = s.borrow_mut();
         let s = &mut *g;
@@ -455,6 +628,13 @@ pub fn tic() {
                 s.can_hasta = Some(ahora + dur + Duration::from_millis(600));
             }
             s.cancion = clave;
+            repintar = true;
+        }
+        // Pausar o seguir la misma cancion tambien cambia el ancho (caratula y ondas). Sin esto se
+        // dibujaban encima de la fecha hasta que algo mas hiciera medir de nuevo.
+        let suena = media.as_ref().is_some_and(|m| m.reproduciendo);
+        if suena != s.suena {
+            s.suena = suena;
             repintar = true;
         }
         if n.avisos {
@@ -478,11 +658,12 @@ pub fn tic() {
         if n.dispositivos {
             // Bluetooth: alguno se conecto o se desconecto.
             if s.iniciado {
-                if let Some(nuevo) = bt.iter().find(|x| !s.bt.contains(x)) {
+                let avisa = |x: &String| !n.disp_silenciados.contains(x);
+                if let Some(nuevo) = bt.iter().find(|x| !s.bt.contains(x) && avisa(x)) {
                     s.disp = ("bluetooth".into(), nuevo.clone(), crate::i18n::tr("Conectado").into());
                     s.disp_hasta = Some(ahora + dur + Duration::from_millis(500));
                     repintar = true;
-                } else if let Some(ido) = s.bt.iter().find(|x| !bt.contains(x)) {
+                } else if let Some(ido) = s.bt.iter().find(|x| !bt.contains(x) && avisa(x)) {
                     s.disp = ("bluetooth".into(), ido.clone(), crate::i18n::tr("Desconectado").into());
                     s.disp_hasta = Some(ahora + dur);
                     repintar = true;
@@ -501,6 +682,9 @@ pub fn tic() {
         if hora != s.hora {
             s.hora = hora;
             repintar = true;
+        }
+        if retenido {
+            s.disp_hasta = s.disp_hasta.map(|t| t.max(ahora + Duration::from_millis(900)));
         }
         // Lo momentaneo que vencio vuelve a reposo.
         for t in [&mut s.vol_hasta, &mut s.can_hasta, &mut s.aviso_hasta, &mut s.bri_hasta, &mut s.disp_hasta] {
@@ -571,10 +755,10 @@ fn actualizar_vistas() {
 
 /// Hay algo moviendose (el ciclo principal sigue dibujando a ritmo de pantalla).
 pub fn animando() -> bool {
-    let musica = crate::con_app(|a| a.cfg.notch.ondas && sonando(a).is_some()).unwrap_or(false);
+    let musica = crate::con_app(|a| a.cfg.notch.ondas && !a.cfg.notch.ocultar && sonando(a).is_some()).unwrap_or(false);
     con_islas(|v| {
         v.iter().any(|i| {
-            !(i.w.quieto() && i.h.quieto() && i.rb.quieto() && i.oreja.quieto() && i.mezcla.quieto() && i.sobre_k.quieto() && i.tab_x.quieto())
+            !(i.w.quieto() && i.h.quieto() && i.rb.quieto() && i.oreja.quieto() && i.mezcla.quieto() && i.sobre_k.quieto() && i.tab_x.quieto() && i.tab_w.quieto())
                 || (musica && i.vista == Vista::Reposo)
         })
     })
@@ -600,6 +784,7 @@ pub fn cuadro() -> bool {
                     r.paso(dt, 0.002);
                 }
                 i.tab_x.paso(dt, 0.05);
+                i.tab_w.paso(dt, 0.05);
                 if i.mezcla.quieto() {
                     i.anterior = None;
                 }
@@ -779,13 +964,13 @@ fn pintar_en(a: &App, isla: &mut Isla, surf: &mut Surface, ww: u32, wh: u32) {
     // 1) El widget abierto se dibuja primero en su propio lienzo (fuera del cuadro principal).
     let mut zonas: Vec<(String, D2D_RECT_F)> = Vec::new();
     let en_abierto = isla.vista == Vista::Abierto || isla.anterior == Some(Vista::Abierto);
-    let dp = escala_panel(a, d);
-    let (cw, ch) = tamano_tab(a, &isla.pestana, d);
+    let ((cw, ch), dp) = tamano_tab(a, &isla.pestana, d, cabe_tab(a, isla, h0, d));
+    let mut remedir = false;
     let redibujar = isla.sucio || isla.lienzo.is_none();
     if en_abierto && !isla.pestana.is_empty() && !redibujar {
         // El widget no cambio: se reusa su lienzo y sus zonas (no se redibuja en cada cuadro).
         let ox = ww as f32 / 2.0 - cw / 2.0;
-        let oy = h0 + PESTANAS * d;
+        let oy = h0 + alto_pestanas(a, &isla.pestana, d);
         zonas.extend(isla.zonas_widget.iter().map(|(k, r)| (k.clone(), rect(r.left + ox, r.top + oy, r.right + ox, r.bottom + oy))));
     }
     if en_abierto && !isla.pestana.is_empty() && redibujar {
@@ -809,9 +994,18 @@ fn pintar_en(a: &App, isla: &mut Isla, surf: &mut Surface, ww: u32, wh: u32) {
             };
             isla.zonas_widget = z.clone();
             let ox = ww as f32 / 2.0 - cw / 2.0;
-            let oy = h0 + PESTANAS * d;
+            let oy = h0 + alto_pestanas(a, &isla.pestana, d);
             zonas.extend(z.into_iter().map(|(k, r)| (k, rect(r.left + ox, r.top + oy, r.right + ox, r.bottom + oy))));
             let _ = surf.bind();
+        }
+        // Al dibujarlo se supo su alto real: si cambio, la forma va hacia el y se redibuja.
+        let ((nw, nh), _) = tamano_tab(a, &isla.pestana, d, cabe_tab(a, isla, h0, d));
+        remedir = (nw - cw).abs() > 0.5 || (nh - ch).abs() > 0.5;
+        // (Siempre: tambien cambia si llega o se borra algo con el notch abierto.)
+        if isla.vista == Vista::Abierto {
+            let (ow, oh) = objetivo(a, isla);
+            isla.w.ir(ow);
+            isla.h.ir(oh);
         }
     }
 
@@ -853,8 +1047,7 @@ fn pintar_en(a: &App, isla: &mut Isla, surf: &mut Surface, ww: u32, wh: u32) {
             }
         }
         // La forma negra.
-        let op = n.opacidad.clamp(0.5, 1.0);
-        if let Ok(b) = render::pincel(&dc, &rgba(0.0, 0.0, 0.0, op)) {
+        if let Ok(b) = render::pincel(&dc, &color_fondo(a)) {
             dc.FillGeometry(&geo, &b, None);
         }
         // Borde de luz muy sutil (se nota al estar abierto).
@@ -885,6 +1078,10 @@ fn pintar_en(a: &App, isla: &mut Isla, surf: &mut Surface, ww: u32, wh: u32) {
         });
         isla.blur = blur;
         dc.PopLayer();
+        // Escondido del todo: no se ve nada, pero la franja del borde sigue sintiendo el mouse.
+        if isla.h.objetivo <= 2.5 * d && isla.h.x <= 6.0 * d {
+            dc.Clear(Some(&rgba(0.0, 0.0, 0.0, 0.0)));
+        }
         let _ = dc.EndDraw(None, None);
         let _ = surf.present();
         // Zonas: el cuerpo entero (abre) y lo que dibujo la vista.
@@ -925,12 +1122,26 @@ fn pintar_en(a: &App, isla: &mut Isla, surf: &mut Surface, ww: u32, wh: u32) {
             let _ = SetWindowRgn(isla.hwnd, rgn, false);
         }
     }
-    isla.sucio = false;
+    isla.sucio = remedir;
 }
 
 /// La forma del notch: orejas concavas que lo unen al borde, costados, esquinas de abajo y un
 /// borde inferior que puede combearse (`comba`, en pixeles, positivo hacia abajo).
-fn forma(dc: &ID2D1DeviceContext, x0: f32, w: f32, h: f32, r: f32, rb: f32, comba: f32) -> Option<ID2D1Geometry> {
+/// Color de relleno del notch (el dock con forma de notch usa el mismo para que combinen).
+pub(crate) fn color_fondo(a: &App) -> D2D1_COLOR_F {
+    let n = &a.cfg.notch;
+    let op = n.opacidad.clamp(0.3, 1.0);
+    // Tinte automatico: negro con un toque del color del fondo de pantalla.
+    if n.auto_notch {
+        if let Some(c) = crate::colores_auto::oscuro(op) {
+            return c;
+        }
+    }
+    let (r, g, b) = crate::config::color(if n.color.is_empty() { "#000000" } else { &n.color });
+    rgba(r * op, g * op, b * op, op)
+}
+
+pub(crate) fn forma(dc: &ID2D1DeviceContext, x0: f32, w: f32, h: f32, r: f32, rb: f32, comba: f32) -> Option<ID2D1Geometry> {
     unsafe {
         let fab = dc.GetFactory().ok()?;
         let geo = fab.CreatePathGeometry().ok()?;
@@ -967,7 +1178,7 @@ fn contenido(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, vista: &Vista, b
     let cx = bx + bw / 2.0;
     let estilo = a.cfg.iconos.estilo.clone();
     let icono = |tam: f32| render::icon_format(&a.gpu, &estilo, tam).ok();
-    let media = a.media.leer();
+    let media = de_interes(a);
     match vista {
         Vista::Reposo | Vista::Abierto => {
             // Fila: [caratula] hora [ondas], centrada.
@@ -978,8 +1189,10 @@ fn contenido(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, vista: &Vista, b
             piezas += hw;
             let suena = media.as_ref().filter(|m| m.reproduciendo);
             let lado = (h0 - y_barra - 12.0 * d).max(12.0 * d);
-            let con_art = suena.is_some() && n.caratula;
-            let con_ondas = suena.is_some() && n.ondas;
+            // Mientras la forma crece no caben: aparecen cuando hay lugar, nunca sobre la hora.
+            let cabe = |art: bool, on: bool| *vista == Vista::Abierto || hw + if art { 2.0 * (lado + 18.0 * d) } else if on { 2.0 * 40.0 * d } else { 0.0 } <= bw;
+            let con_art = suena.is_some() && n.caratula && cabe(true, false);
+            let con_ondas = suena.is_some() && n.ondas && cabe(n.caratula, true);
             if con_art {
                 piezas += lado + 12.0 * d;
             }
@@ -1020,28 +1233,14 @@ fn contenido(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, vista: &Vista, b
                 ondas(a, dc, ox, ym, 22.0 * d, lado * 0.7, d);
             }
             if *vista == Vista::Abierto {
-                pestanas(a, isla, dc, bx, bw, h0, ancho_v, zonas);
+                pestanas(a, isla, dc, h0, ancho_v, zonas);
                 // El widget elegido, ya dibujado en su lienzo.
                 if let Some((bmp, _, _)) = isla.lienzo.as_ref() {
                     let ox = ancho_v / 2.0 - cw / 2.0;
-                    let oy = h0 + PESTANAS * d;
+                    let oy = h0 + alto_pestanas(a, &isla.pestana, d);
                     let r = rect(ox, oy, ox + cw, oy + ch);
                     unsafe {
                         dc.DrawBitmap(bmp, Some(&r), 1.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None);
-                    }
-                }
-                // Tooltip: el nombre de la pestaña bajo el mouse, en una pastilla clara (como en el Mac).
-                if let Some(id) = isla.zona.as_deref().and_then(|z| z.strip_prefix("nt:tab:")) {
-                    let clave = format!("nt:tab:{id}");
-                    if let (Some(rt), Some(f)) = (zonas.iter().find(|(k, _)| *k == clave).map(|(_, r)| *r), fmt(a, 11.5 * d, 600)) {
-                        let nombre = crate::notch_vistas::nombre(id);
-                        let tw = 16.0 * d + nombre.chars().count() as f32 * 6.6 * d;
-                        let cx = (rt.left + rt.right) / 2.0;
-                        let tt = rect(cx - tw / 2.0, rt.bottom + 4.0 * d, cx + tw / 2.0, rt.bottom + 26.0 * d);
-                        if let Ok(b) = render::pincel(dc, &rgba(0.93, 0.93, 0.95, 0.97)) {
-                            unsafe { dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: tt, radiusX: 7.0 * d, radiusY: 7.0 * d }, &b) };
-                        }
-                        texto(dc, &f, &nombre, tt, rgba(0.1, 0.1, 0.12, 1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
                     }
                 }
             }
@@ -1052,11 +1251,26 @@ fn contenido(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, vista: &Vista, b
             if let Some(fi) = icono(16.0 * d) {
                 render::draw_icono(dc, &a.gpu.dwrite, &fi, &crate::iconos::glifo(&estilo, &ic).to_string(), rect(bx + 14.0 * d, ym - 10.0 * d, bx + 36.0 * d, ym + 10.0 * d), crate::tema::acento_a(1.0));
             }
+            // Bluetooth: boton para que ese dispositivo no avise mas.
+            let mut der = bx + bw - 14.0 * d;
+            if ic == "bluetooth" {
+                let r = rect(der - 116.0 * d, ym - 11.0 * d, der, ym + 11.0 * d);
+                let enc = isla.zona.as_deref() == Some("nt:btno");
+                if let Ok(b) = render::pincel(dc, &blanco(if enc { 0.26 } else { 0.14 })) {
+                    unsafe { dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: 11.0 * d, radiusY: 11.0 * d }, &b) };
+                }
+                if let Some(f) = fmt(a, 11.5 * d, 600) {
+                    texto(dc, &f, crate::i18n::tr("No mostrar más"), rect(r.left + 6.0 * d, r.top, r.right - 6.0 * d, r.bottom), blanco(0.95), DWRITE_TEXT_ALIGNMENT_CENTER);
+                }
+                zonas.push(("nt:btno".into(), r));
+                der = r.left - 10.0 * d;
+            }
+            let det_w = if ic == "campana" { 150.0 * d } else { 96.0 * d };
             if let Some(f) = fmt(a, 13.0 * d, 650) {
-                texto(dc, &f, &titulo, rect(bx + 44.0 * d, fila.top, bx + bw - 110.0 * d, fila.bottom), blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+                texto(dc, &f, &titulo, rect(bx + 44.0 * d, fila.top, der - det_w - 4.0 * d, fila.bottom), blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
             }
             if let Some(f) = fmt(a, 12.0 * d, 500) {
-                texto(dc, &f, &detalle, rect(bx + bw - 110.0 * d, fila.top, bx + bw - 16.0 * d, fila.bottom), blanco(0.55), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                texto(dc, &f, &detalle, rect(der - det_w, fila.top, der, fila.bottom), blanco(0.55), DWRITE_TEXT_ALIGNMENT_TRAILING);
             }
         }
         Vista::Volumen | Vista::Brillo => {
@@ -1153,50 +1367,100 @@ fn ondas(a: &App, dc: &ID2D1DeviceContext, x: f32, ym: f32, ancho: f32, alto: f3
     }
 }
 
-/// Fila de pestañas del notch abierto: el indicador se desliza como una gota entre ellas.
-#[allow(clippy::too_many_arguments)]
-fn pestanas(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, bx: f32, bw: f32, h0: f32, ancho_v: f32, zonas: &mut Vec<(String, D2D_RECT_F)>) {
+/// Medidas de un grupo en la primera fila y de una pestaña en la segunda.
+const G_TAM: f32 = 12.5;
+const G_AIRE: f32 = 26.0;
+const S_TAM: f32 = 11.5;
+const S_AIRE: f32 = 20.0;
+
+fn anchos(a: &App, nombres: &[String], tam: f32, aire: f32, d: f32) -> Vec<f32> {
+    let Some(f) = fmt(a, tam * d, 600) else { return vec![60.0 * d; nombres.len()] };
+    nombres.iter().map(|n| render::medir(&a.gpu.dwrite, &f, n) + aire * d).collect()
+}
+
+/// Las pestañas del grupo abierto, si son varias (una sola no necesita segunda fila).
+fn hermanas(a: &App, id: &str) -> Vec<String> {
+    let g = crate::notch_vistas::grupo(id);
+    crate::notch_vistas::grupos(&a.cfg.notch.widgets).into_iter().find(|x| x.0 == g).map(|x| x.1).filter(|l| l.len() > 1).unwrap_or_default()
+}
+
+fn alto_pestanas(a: &App, id: &str, d: f32) -> f32 {
+    (PESTANAS + if hermanas(a, id).is_empty() { 0.0 } else { SUBPESTANAS }) * d
+}
+
+fn ancho_pestanas(a: &App, id: &str, d: f32) -> f32 {
+    let g: Vec<String> = crate::notch_vistas::grupos(&a.cfg.notch.widgets).iter().map(|x| crate::i18n::tr(x.0).to_string()).collect();
+    let s: Vec<String> = hermanas(a, id).iter().map(|x| crate::notch_vistas::corto(x)).collect();
+    anchos(a, &g, G_TAM, G_AIRE, d).iter().sum::<f32>().max(anchos(a, &s, S_TAM, S_AIRE, d).iter().sum())
+}
+
+/// Pestañas del notch abierto: arriba los grupos por su nombre (el indicador se desliza como una
+/// gota entre ellos) y, debajo, lo que hay dentro del grupo abierto.
+fn pestanas(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, h0: f32, ancho_v: f32, zonas: &mut Vec<(String, D2D_RECT_F)>) {
     let d = isla.d;
-    let lista = &a.cfg.notch.widgets;
-    if lista.is_empty() {
+    let grupos = crate::notch_vistas::grupos(&a.cfg.notch.widgets);
+    if grupos.is_empty() {
         return;
     }
-    let paso = 46.0 * d;
-    let total = paso * lista.len() as f32;
+    let abierto = crate::notch_vistas::grupo(&isla.pestana);
+    let nombres: Vec<String> = grupos.iter().map(|g| crate::i18n::tr(g.0).to_string()).collect();
+    let an = anchos(a, &nombres, G_TAM, G_AIRE, d);
+    let total: f32 = an.iter().sum();
     let x0 = ancho_v / 2.0 - total / 2.0;
-    let y = h0 + 4.0 * d;
-    let alto = PESTANAS * d - 10.0 * d;
-    let _ = (bx, bw);
-    let estilo = a.cfg.iconos.estilo.clone();
-    let Ok(fi) = render::icon_format(&a.gpu, &estilo, 17.0 * d) else { return };
-    // El indicador (pastilla) va al centro de la pestaña elegida, con su resorte.
-    if let Some(i) = lista.iter().position(|w| *w == isla.pestana) {
-        let objetivo = x0 + paso * i as f32 + paso / 2.0;
-        if isla.tab_x.x == 0.0 {
-            isla.tab_x.fijar(objetivo);
+    let (y, alto) = (h0 + 6.0 * d, 30.0 * d);
+    let pastilla = |r: D2D_RECT_F, al: f32| {
+        if let Ok(b) = render::pincel(dc, &rgba(1.0, 1.0, 1.0, al)) {
+            let rad = (r.bottom - r.top) / 2.0;
+            unsafe { dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: rad, radiusY: rad }, &b) };
         }
-        isla.tab_x.ir(objetivo);
-        let v = isla.tab_x.v.abs();
+    };
+    pastilla(rect(x0 - 2.0 * d, y - 2.0 * d, x0 + total + 2.0 * d, y + alto + 2.0 * d), 0.07);
+    if let Some(i) = grupos.iter().position(|g| g.0 == abierto) {
+        let centro = x0 + an[..i].iter().sum::<f32>() + an[i] / 2.0;
+        if isla.tab_x.x == 0.0 {
+            isla.tab_x.fijar(centro);
+            isla.tab_w.fijar(an[i]);
+        }
+        isla.tab_x.ir(centro);
+        isla.tab_w.ir(an[i]);
         // Mientras viaja se alarga y se afina un poco: se lee como liquido.
-        let ancho_ind = (paso - 8.0 * d) + (v * 0.025).min(26.0 * d);
-        let alto_ind = alto - (v * 0.004).min(6.0 * d);
-        let cxi = isla.tab_x.x;
-        let yi = y + (alto - alto_ind) / 2.0;
-        if let Ok(b) = render::pincel(dc, &rgba(1.0, 1.0, 1.0, 0.12)) {
-            unsafe {
-                dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(cxi - ancho_ind / 2.0, yi, cxi + ancho_ind / 2.0, yi + alto_ind), radiusX: alto_ind / 2.0, radiusY: alto_ind / 2.0 }, &b);
+        let v = isla.tab_x.v.abs();
+        let (w, h) = (isla.tab_w.x + (v * 0.025).min(20.0 * d), alto - (v * 0.004).min(6.0 * d));
+        let (cx, cy) = (isla.tab_x.x, y + alto / 2.0);
+        pastilla(rect((cx - w / 2.0).max(x0), cy - h / 2.0, (cx + w / 2.0).min(x0 + total), cy + h / 2.0), 0.17);
+    }
+    let sobre = isla.zona.clone().unwrap_or_default();
+    let tinte = |elegida: bool, k: &str| rgba(1.0, 1.0, 1.0, if elegida { 1.0 } else if sobre == k { 0.9 } else { 0.58 });
+    let mut x = x0;
+    for ((g, n), w) in grupos.iter().zip(&nombres).zip(&an) {
+        let r = rect(x, y, x + w, y + alto);
+        let k = format!("nt:grupo:{}", g.0);
+        if let Some(f) = fmt(a, G_TAM * d, 600) {
+            texto(dc, &f, n, r, tinte(g.0 == abierto, &k), DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+        zonas.push((k, r));
+        x += w;
+    }
+    let subs = hermanas(a, &isla.pestana);
+    let nombres: Vec<String> = subs.iter().map(|s| crate::notch_vistas::corto(s)).collect();
+    let an = anchos(a, &nombres, S_TAM, S_AIRE, d);
+    let mut x = ancho_v / 2.0 - an.iter().sum::<f32>() / 2.0;
+    let y = h0 + (PESTANAS - 2.0) * d;
+    for ((id, n), w) in subs.iter().zip(&nombres).zip(&an) {
+        let r = rect(x, y, x + w, y + 24.0 * d);
+        let k = format!("nt:tab:{id}");
+        let elegida = *id == isla.pestana;
+        if let Some(f) = fmt(a, S_TAM * d, 600) {
+            texto(dc, &f, n, r, tinte(elegida, &k), DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+        if elegida {
+            if let Ok(b) = render::pincel(dc, &crate::tema::acento_a(1.0)) {
+                let (cx, m) = ((r.left + r.right) / 2.0, (w - S_AIRE * d) / 2.0);
+                unsafe { dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(cx - m, r.bottom - 2.0 * d, cx + m, r.bottom), radiusX: d, radiusY: d }, &b) };
             }
         }
-    }
-    for (i, id) in lista.iter().enumerate() {
-        let x = x0 + paso * i as f32;
-        let r = rect(x, y, x + paso, y + alto);
-        let clave = crate::notch_vistas::icono(id);
-        let elegida = *id == isla.pestana;
-        let sobre = isla.zona.as_deref() == Some(format!("nt:tab:{id}").as_str());
-        let al = if elegida { 1.0 } else if sobre { 0.85 } else { 0.55 };
-        render::draw_icono(dc, &a.gpu.dwrite, &fi, &crate::iconos::glifo(&estilo, clave).to_string(), r, rgba(1.0, 1.0, 1.0, al));
-        zonas.push((format!("nt:tab:{id}"), r));
+        zonas.push((k, r));
+        x += w;
     }
 }
 
@@ -1343,6 +1607,15 @@ fn cursor_dentro(hwnd: HWND) -> bool {
 }
 
 fn clic(hwnd: HWND, zona: &str, x: f32) {
+    if let Some(g) = zona.strip_prefix("nt:grupo:") {
+        // El grupo que ya esta abierto se queda donde esta.
+        let actual = con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).map(|i| i.pestana.clone())).flatten().unwrap_or_default();
+        let destino = crate::con_app(|a| crate::notch_vistas::grupos(&a.cfg.notch.widgets).into_iter().find(|x| x.0 == g).and_then(|x| if x.1.contains(&actual) { None } else { x.1.first().cloned() })).flatten();
+        if let Some(id) = destino {
+            clic(hwnd, &format!("nt:tab:{id}"), x);
+        }
+        return;
+    }
     if let Some(id) = zona.strip_prefix("nt:tab:") {
         con_islas(|v| {
             if let Some(i) = v.iter_mut().find(|i| i.hwnd == hwnd) {
@@ -1353,7 +1626,35 @@ fn clic(hwnd: HWND, zona: &str, x: f32) {
         pintar(hwnd);
         return;
     }
+    // Aviso de Bluetooth: «No mostrar más» para ese dispositivo.
+    if zona == "nt:btno" {
+        let nombre = SONDEO.with(|s| s.borrow().disp.1.clone());
+        if !crate::con_app(|a| a.cfg.notch.disp_silenciados.contains(&nombre)).unwrap_or(true) {
+            alternar_avisos_bt(&nombre);
+        }
+        SONDEO.with(|s| {
+            let mut s = s.borrow_mut();
+            s.disp = ("campana".into(), nombre, crate::i18n::tr("Ya no avisará").into());
+            s.disp_hasta = Some(Instant::now() + Duration::from_millis(1800));
+        });
+        actualizar_vistas();
+        pintar_todo();
+        return;
+    }
+    if let Some(nombre) = zona.strip_prefix("nt:btav:") {
+        alternar_avisos_bt(nombre);
+        refrescar(hwnd);
+        return;
+    }
     if zona == "nt:cuerpo" {
+        // Clic en el aviso de Bluetooth: se abre en la pestaña de dispositivos.
+        con_islas(|v| {
+            if let Some(i) = v.iter_mut().find(|i| i.hwnd == hwnd) {
+                if !i.abierto && aviso_bt(i) {
+                    i.pestana = "bluetooth_nt".into();
+                }
+            }
+        });
         let (abierto, modo) = (con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).map(|i| i.abierto)).flatten().unwrap_or(false), crate::con_app(|a| a.cfg.notch.abrir.clone()).unwrap_or_default());
         if !abierto {
             abrir(hwnd);
@@ -1361,6 +1662,28 @@ fn clic(hwnd: HWND, zona: &str, x: f32) {
             // Clic en la franja de arriba (la hora) lo recoge.
             cerrar(hwnd);
         }
+        return;
+    }
+    // Escritorios virtuales: «×» de una tarjeta.
+    if let Some(i) = zona.strip_prefix("nt:escx:").and_then(|i| i.parse::<usize>().ok()) {
+        crate::escritorios::cerrar(i);
+        std::thread::sleep(Duration::from_millis(250));
+        refrescar(hwnd);
+        return;
+    }
+    if let Some(k) = zona.strip_prefix("nt:esc:") {
+        match k {
+            "nuevo" => crate::escritorios::crear(),
+            "cerrar" => crate::escritorios::cerrar_actual(),
+            i => {
+                if let Ok(i) = i.parse::<usize>() {
+                    crate::escritorios::ir(i);
+                }
+            }
+        }
+        // El registro tarda un momento en anotar el cambio.
+        std::thread::sleep(Duration::from_millis(250));
+        refrescar(hwnd);
         return;
     }
     // Interruptores rapidos.
@@ -1393,8 +1716,17 @@ fn clic(hwnd: HWND, zona: &str, x: f32) {
             "activo" => crate::alternar_activo(),
             "captura" => {
                 cerrar(hwnd);
-                crate::abrir("ms-screenclip:", "");
+                crate::recorte::abrir_con_demora();
                 return;
+            }
+            "grabar" => {
+                if crate::grabar::grabando() {
+                    crate::grabar::parar();
+                } else {
+                    cerrar(hwnd);
+                    crate::recorte::grabar_con_demora();
+                    return;
+                }
             }
             "lanzador" => {
                 cerrar(hwnd);
@@ -1470,7 +1802,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let (x, y) = xy();
             match con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).and_then(|i| zona_en(i, x, y))).flatten() {
                 Some(z) if z.starts_with("nt:item:bandeja:") => crate::bandeja::clic(&z["nt:item:bandeja:".len()..], true),
-                _ => crate::abrir_menu_barra(),
+                _ => {
+                    // El notch se recoge para no quedar delante del menu.
+                    let m = con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).map(|i| i.monitor)).flatten().unwrap_or_default();
+                    let _ = KillTimer(hwnd, T_ESPERA);
+                    cerrar(hwnd);
+                    crate::abrir_menu_barra(m);
+                }
             }
             LRESULT(0)
         }
@@ -1507,9 +1845,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 return LRESULT(0);
             }
             let modo = crate::con_app(|a| a.cfg.notch.abrir.clone()).unwrap_or_default();
-            let (entro, cambio) = con_islas(|v| {
-                let Some(i) = v.iter_mut().find(|i| i.hwnd == hwnd) else { return (false, false) };
-                let z = zona_en(i, x, y);
+            let (entro, cambio, aviso) = con_islas(|v| {
+                let Some(i) = v.iter_mut().find(|i| i.hwnd == hwnd) else { return (false, false, false) };
+                // Escondido, la franja del borde cuenta como el notch.
+                let z = zona_en(i, x, y).or_else(|| (y <= 3.0 * i.d).then(|| "nt:cuerpo".to_string()));
                 let entro = !i.sobre && z.is_some();
                 if z.is_some() {
                     i.sobre = true;
@@ -1521,11 +1860,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     i.sucio = true;
                 }
                 i.zona = z;
-                (entro, cambio)
+                (entro, cambio, aviso_bt(i))
             })
-            .unwrap_or((false, false));
+            .unwrap_or((false, false, false));
             let _ = KillTimer(hwnd, T_CERRAR);
-            if entro {
+            // Sobre el aviso de Bluetooth no se abre solo: taparia el boton «No mostrar más».
+            if entro && !aviso {
                 match modo.as_str() {
                     "hover" => abrir(hwnd),
                     "espera" => {
@@ -1613,5 +1953,75 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use windows::Win32::Graphics::Direct2D::{D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_CPU_READ, D2D1_MAP_OPTIONS_READ};
+
+    /// Dibuja las pestañas del notch en PNG, para mirarlas sin abrir Vantel. Con APPDATA en otra
+    /// carpeta no toca los datos de verdad:
+    /// APPDATA=<carpeta> VANTEL_FOTOS=<carpeta> cargo test foto_del_notch -- --ignored
+    #[test]
+    #[ignore]
+    fn foto_del_notch() {
+        let Some(sale) = std::env::var_os("VANTEL_FOTOS").map(std::path::PathBuf::from) else { return };
+        unsafe {
+            let _ = windows::Win32::System::Ole::OleInitialize(None);
+        }
+        let cfg = crate::config::cargar();
+        let mas = ["control", "bluetooth_nt", "interruptores", "reloj", "alarmas", "tareas", "selector", "escritorios_nt", "estante", "cpu", "ram", "discos", "sonido", "musica", "mas"];
+        crate::app_de_prueba(cfg);
+        crate::con_app(|a| {
+            a.cfg.notch.widgets = mas.iter().map(|s| s.to_string()).collect();
+            a.tareas.escribir(None, "Llamar al contador");
+            let _ = a.cfg.alarmas.alarmas.pop();
+            a.cfg.alarmas.alarmas.push(crate::config::Alarma { nombre: "Trabajo".into(), ..Default::default() });
+            std::thread::sleep(Duration::from_millis(4000));
+            let d = 1.5;
+            let (w, h) = (900u32, 900u32);
+            let dc = unsafe { a.gpu.d2d.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE) }.unwrap();
+            let hoja = |w: u32, h: u32, op: D2D1_BITMAP_OPTIONS| {
+                let p = D2D1_BITMAP_PROPERTIES1 { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, bitmapOptions: op, colorContext: std::mem::ManuallyDrop::new(None) };
+                unsafe { dc.CreateBitmap(D2D_SIZE_U { width: w, height: h }, None, 0, &p) }.unwrap()
+            };
+            registrar();
+            crear(RECT { left: -30000, top: -30000, right: -28000, bottom: -28500 });
+            let mut isla = con_islas(|v| v.pop()).flatten().unwrap();
+            isla.d = d;
+            for (id, zona) in [("control", "nt:cc:grabar"), ("interruptores", ""), ("reloj", ""), ("musica", "nt:grupo:Agenda"), ("mas", "")] {
+                isla.pestana = id.into();
+                isla.zona = Some(zona.into());
+                isla.tab_x.fijar(0.0);
+                let ((cw, ch), dp) = tamano_tab(a, id, d, 800.0);
+                let (bw, bh) = (cw as u32, ch as u32);
+                let lienzo = hoja(bw, bh, D2D1_BITMAP_OPTIONS_TARGET);
+                unsafe { dc.SetTarget(&lienzo) };
+                if crate::notch_vistas::es_especial(id) {
+                    crate::notch_vistas::dibujar(a, &dc, id, cw, ch, d, Some(zona), &Default::default(), &mut Default::default());
+                } else {
+                    crate::desplegables::dibujar_incrustado(a, &dc, id, cw, ch, dp, None);
+                }
+                let todo = hoja(w, h, D2D1_BITMAP_OPTIONS_TARGET);
+                let y = alto_pestanas(a, id, d);
+                unsafe {
+                    dc.SetTarget(&todo);
+                    dc.BeginDraw();
+                    dc.Clear(Some(&rgba(0.0, 0.0, 0.0, 1.0)));
+                    pestanas(a, &mut isla, &dc, 0.0, w as f32, &mut Vec::new());
+                    let x = (w as f32 - cw) / 2.0;
+                    dc.DrawBitmap(&lienzo, Some(&rect(x, y, x + cw, y + ch)), 1.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None);
+                    dc.EndDraw(None, None).unwrap();
+                    let lee = hoja(w, h, D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW);
+                    lee.CopyFromBitmap(None, &todo, None).unwrap();
+                    let m = lee.Map(D2D1_MAP_OPTIONS_READ).unwrap();
+                    let px: Vec<u8> = (0..h).flat_map(|f| std::slice::from_raw_parts(m.bits.add((f * m.pitch) as usize), w as usize * 4).to_vec()).collect();
+                    let _ = lee.Unmap();
+                    crate::imagenes::guardar_png(&sale.join(format!("{id}.png")), w, h, &px).unwrap();
+                }
+            }
+        });
     }
 }

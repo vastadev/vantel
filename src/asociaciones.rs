@@ -24,6 +24,22 @@ const APP: &str = "Software\\Vantel\\Capabilities";
 /// Extensiones de texto que ofrece Vantel Notas.
 pub const TEXTO: &[&str] = &["txt", "log", "md", "markdown", "ini", "cfg", "conf", "json", "jsonc", "xml", "csv", "tsv", "yaml", "yml", "toml", "srt", "vtt", "nfo", "diz"];
 pub const PDF: &[&str] = &["pdf"];
+pub const PROGID_VIDEO: &str = "Vantel.Video";
+pub const PROGID_MUSICA: &str = "Vantel.Musica";
+pub const PROGID_DESCARGAS: &str = "Vantel.Torrent";
+/// Enlaces «magnet:» (en Windows, un protocolo se registra como un tipo mas).
+const PROGID_MAGNET: &str = "Vantel.Magnet";
+pub const TORRENT: &[&str] = &["torrent"];
+pub const VIDEO: &[&str] = &["mp4", "mkv", "webm", "mov", "avi", "m4v", "wmv", "mpg", "mpeg", "ts", "m2ts", "3gp"];
+pub const MUSICA: &[&str] = &["mp3", "flac", "m4a", "aac", "wav", "wma", "ogg", "opus"];
+/// (progid, descripcion, nombre de la app, exe, extensiones).
+pub const TIPOS: [(&str, &str, &str, &str, &[&str]); 5] = [
+    (PROGID_TEXTO, "Documento de texto (Vantel Notas)", "Vantel Notas", EXE_NOTAS, TEXTO),
+    (PROGID_PDF, "Documento PDF (Vantel PDF)", "Vantel PDF", EXE_PDF, PDF),
+    (PROGID_VIDEO, "Video (Vantel Video)", "Vantel Video", EXE_VIDEO, VIDEO),
+    (PROGID_MUSICA, "Música (Vantel Música)", "Vantel Música", EXE_MUSICA, MUSICA),
+    (PROGID_DESCARGAS, "Torrent (Vantel Descargas)", "Vantel Descargas", EXE_DESCARGAS, TORRENT),
+];
 
 fn exe() -> String {
     std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default()
@@ -38,18 +54,81 @@ pub const EXE_ARCHIVOS: &str = "VantelArchivos.exe";
 pub const EXE_TAREAS: &str = "VantelTareas.exe";
 pub const EXE_DESINSTALADOR: &str = "VantelDesinstalador.exe";
 pub const EXE_ACTUALIZADOR: &str = "VantelActualizador.exe";
+pub const EXE_DESCARGAS: &str = "VantelDescargas.exe";
+pub const EXE_VIDEO: &str = "VantelVideo.exe";
+pub const EXE_MUSICA: &str = "VantelMusica.exe";
 
 /// Cada app de la suite corre con su propio nombre de exe (enlace duro a vantel.exe): asi la
 /// barra, el dock y el administrador de tareas la muestran aparte y con su icono.
 /// (bandera, exe, recurso de icono, id de app para Windows, icono RGBA 96x96)
-pub const APPS: [(&str, &str, u16, &str, &[u8]); 6] = [
+pub const APPS: [(&str, &str, u16, &str, &[u8]); 9] = [
     ("--explorador", EXE_ARCHIVOS, 2, "Capataz.Vantel.Archivos", include_bytes!("../assets/logo/apps/rgba/vantel-explorador-96.rgba")),
     ("--notas", EXE_NOTAS, 3, "Capataz.Vantel.Notas", include_bytes!("../assets/logo/apps/rgba/vantel-notas-96.rgba")),
     ("--pdf", EXE_PDF, 4, "Capataz.Vantel.PDF", include_bytes!("../assets/logo/apps/rgba/vantel-pdf-96.rgba")),
     ("--tareas", EXE_TAREAS, 5, "Capataz.Vantel.Tareas", include_bytes!("../assets/logo/apps/rgba/vantel-tareas-96.rgba")),
     ("--desinstalador", EXE_DESINSTALADOR, 6, "Capataz.Vantel.Desinstalador", include_bytes!("../assets/logo/apps/rgba/vantel-desinstalador-96.rgba")),
     ("--actualizador", EXE_ACTUALIZADOR, 7, "Capataz.Vantel.Actualizador", include_bytes!("../assets/logo/apps/rgba/vantel-actualizador-96.rgba")),
+    ("--descargas", EXE_DESCARGAS, 8, "Capataz.Vantel.Descargas", include_bytes!("../assets/logo/apps/rgba/vantel-descargas-96.rgba")),
+    ("--video", EXE_VIDEO, 9, "Capataz.Vantel.Video", include_bytes!("../assets/logo/apps/rgba/vantel-video-96.rgba")),
+    ("--musica", EXE_MUSICA, 10, "Capataz.Vantel.Musica", include_bytes!("../assets/logo/apps/rgba/vantel-musica-96.rgba")),
 ];
+
+/// Nombre de cada app de la suite, como debe verse en Windows.
+pub fn nombre_app(exe: &str) -> Option<&'static str> {
+    let n = std::path::Path::new(exe).file_name()?.to_string_lossy().to_lowercase();
+    [(EXE_PDF, "Vantel PDF"), (EXE_NOTAS, "Vantel Notas"), (EXE_ARCHIVOS, "Vantel Archivos"), (EXE_TAREAS, "Vantel Tareas"), (EXE_DESINSTALADOR, "Vantel Desinstalador"), (EXE_ACTUALIZADOR, "Vantel Actualizador"), (EXE_DESCARGAS, "Vantel Descargas"), (EXE_VIDEO, "Vantel Video"), (EXE_MUSICA, "Vantel Música")].into_iter().find(|a| n == a.0.to_lowercase() || n == a.0.to_lowercase().trim_end_matches(".exe")).map(|a| a.1)
+}
+
+/// Donde esta el icono de un lanzador, como lo pide el registro. Todos son el mismo archivo con los
+/// iconos de todas las apps: el «,0» de antes daba siempre el de Vantel. En negativo va el recurso.
+fn icono_registro(exe: &str) -> String {
+    let l = lanzador(exe).map(|p| p.display().to_string()).unwrap_or_default();
+    format!("\"{l}\",-{}", APPS.iter().find(|a| a.1 == exe).map_or(1, |a| a.2))
+}
+
+/// La app de Vantel (su exe) que abre hoy esa extension al hacer doble clic, si es una de las nuestras.
+pub fn app_que_abre(ext: &str) -> Option<&'static str> {
+    use windows::Win32::UI::Shell::{AssocQueryStringW, ASSOCF_NONE, ASSOCSTR_PROGID};
+    let x = HSTRING::from(format!(".{ext}"));
+    let mut buf = [0u16; 512];
+    let mut n = buf.len() as u32;
+    unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_PROGID, &x, None, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).ok().ok()? };
+    let p = String::from_utf16_lossy(&buf[..n.saturating_sub(1) as usize]);
+    // Elegida en «Abrir con», Windows la anota como «Applications\VantelVideo.exe».
+    TIPOS.iter().find(|t| t.0 == p || p.strip_prefix("Applications\\").is_some_and(|e| e.eq_ignore_ascii_case(t.3))).map(|t| t.3)
+}
+
+/// Le dice a Windows como se llama cada app («Abrir con»). Todas son el mismo archivo con otro
+/// nombre, y sin esto salian todas como «Vantel».
+fn nombrar_lanzadores() {
+    for (_, exe, ..) in APPS {
+        let ap = format!("Software\\Classes\\Applications\\{exe}");
+        if let Some(n) = nombre_app(exe) {
+            let icono = icono_registro(exe);
+            if leer(&ap, "FriendlyAppName").as_deref() != Some(n) || leer(&format!("{ap}\\DefaultIcon"), "").as_deref() != Some(icono.as_str()) {
+                poner(&ap, "FriendlyAppName", n);
+                poner(&format!("{ap}\\DefaultIcon"), "", &icono);
+            }
+        }
+    }
+}
+
+/// El nombre e icono de una ventana de la suite en la barra de tareas de Windows.
+pub fn nombrar_ventana(h: windows::Win32::Foundation::HWND) {
+    use windows::core::{GUID, PROPVARIANT};
+    use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow, PROPERTYKEY};
+    let Some(app) = app_de_este_proceso() else { return };
+    let (Some(nombre), Ok(exe)) = (nombre_app(app.1), std::env::current_exe()) else { return };
+    unsafe {
+        let Ok(ps) = SHGetPropertyStoreForWindow::<_, IPropertyStore>(h) else { return };
+        let clave = |pid: u32| PROPERTYKEY { fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3), pid };
+        // 2 = orden para abrirla, 4 = nombre, 5 = id de la app (va al final: con el se aplican las otras).
+        for (pid, v) in [(2, format!("\"{}\" {}", exe.display(), app.0)), (4, nombre.to_string()), (5, app.3.to_string())] {
+            let _ = ps.SetValue(&clave(pid), &PROPVARIANT::from(v.as_str()));
+        }
+        let _ = ps.Commit();
+    }
+}
 
 /// Icono RGBA 96x96 de Vantel (para lo que no es una app de la suite).
 pub const RGBA_VANTEL: &[u8] = include_bytes!("../assets/logo/apps/rgba/vantel-vantel-96.rgba");
@@ -195,7 +274,7 @@ fn avisar_a_windows() {
 /// ¿Esta registrado Vantel con sus tipos (aparece en "Abrir con")?
 pub fn registrado() -> bool {
     let Some(l) = lanzador(EXE_NOTAS) else { return false };
-    leer("Software\\RegisteredApplications", "Vantel").is_some() && leer(&format!("Software\\Classes\\{PROGID_TEXTO}\\shell\\open\\command"), "").map(|c| c.contains(&l.display().to_string())).unwrap_or(false)
+    leer("Software\\RegisteredApplications", "Vantel").is_some() && leer("Software\\RegisteredApplications", "Vantel Descargas").is_some() && leer(&format!("Software\\Classes\\{PROGID_DESCARGAS}\\DefaultIcon"), "").as_deref() == Some(icono_registro(EXE_DESCARGAS).as_str()) && leer(&format!("Software\\Classes\\{PROGID_TEXTO}\\shell\\open\\command"), "").map(|c| c.contains(&l.display().to_string())).unwrap_or(false)
 }
 
 /// Registra Vantel Notas y Vantel PDF para sus extensiones (no cambia la predeterminada).
@@ -207,11 +286,11 @@ pub fn registrar() -> bool {
     let mut ok = true;
     // Registro viejo (un solo exe para todo): se quita.
     borrar_arbol("Software\\Classes\\Applications\\vantel.exe");
-    for (progid, nombre, app, lanz, lista) in [(PROGID_TEXTO, "Documento de texto (Vantel Notas)", "Vantel Notas", EXE_NOTAS, TEXTO), (PROGID_PDF, "Documento PDF (Vantel PDF)", "Vantel PDF", EXE_PDF, PDF)] {
+    for (progid, nombre, app, lanz, lista) in TIPOS {
         let l = lanzador(lanz).map(|p| p.display().to_string()).unwrap_or_default();
         let base = format!("Software\\Classes\\{progid}");
         ok &= poner(&base, "", crate::i18n::tr(nombre));
-        ok &= poner(&format!("{base}\\DefaultIcon"), "", &format!("\"{l}\",0"));
+        ok &= poner(&format!("{base}\\DefaultIcon"), "", &icono_registro(lanz));
         ok &= poner(&format!("{base}\\Application"), "ApplicationName", app);
         ok &= poner(&format!("{base}\\Application"), "ApplicationCompany", "Vantel");
         ok &= poner(&format!("{base}\\shell\\open"), "FriendlyAppName", app);
@@ -219,7 +298,7 @@ pub fn registrar() -> bool {
         // "Abrir con" > Vantel Notas / Vantel PDF (por nombre de exe) y la ficha de la aplicacion.
         let ap = format!("Software\\Classes\\Applications\\{lanz}");
         ok &= poner(&ap, "FriendlyAppName", app);
-        ok &= poner(&format!("{ap}\\DefaultIcon"), "", &format!("\"{l}\",0"));
+        ok &= poner(&format!("{ap}\\DefaultIcon"), "", &icono_registro(lanz));
         ok &= poner(&format!("{ap}\\shell\\open\\command"), "", &format!("\"{l}\" \"%1\""));
         let cap = format!("Software\\Vantel\\{}\\Capabilities", lanz.trim_end_matches(".exe"));
         ok &= poner(&cap, "ApplicationName", app);
@@ -232,39 +311,82 @@ pub fn registrar() -> bool {
         }
         ok &= poner("Software\\RegisteredApplications", app, &cap);
     }
+    // Enlaces magnet: de las paginas.
+    if let Some(l) = lanzador(EXE_DESCARGAS) {
+        let base = format!("Software\\Classes\\{PROGID_MAGNET}");
+        ok &= poner(&base, "", crate::i18n::tr("Enlace magnet (Vantel Descargas)"));
+        ok &= poner(&base, "URL Protocol", "");
+        ok &= poner(&format!("{base}\\DefaultIcon"), "", &icono_registro(EXE_DESCARGAS));
+        ok &= poner(&format!("{base}\\shell\\open\\command"), "", &format!("\"{}\" \"%1\"", l.display()));
+        let cap = format!("Software\\Vantel\\{}\\Capabilities", EXE_DESCARGAS.trim_end_matches(".exe"));
+        ok &= poner(&format!("{cap}\\URLAssociations"), "magnet", PROGID_MAGNET);
+        // Si nadie los abre hoy, los toma Vantel. Si ya hay un programa, se respeta.
+        if sin_dueno("magnet") {
+            for (n, v) in [("", "URL:Magnet"), ("URL Protocol", "")] {
+                ok &= poner("Software\\Classes\\magnet", n, v);
+            }
+            ok &= poner("Software\\Classes\\magnet\\shell\\open\\command", "", &format!("\"{}\" \"%1\"", l.display()));
+        }
+        if sin_dueno(".torrent") {
+            ok &= poner("Software\\Classes\\.torrent", "", PROGID_DESCARGAS);
+        }
+    }
     ok &= poner(APP, "ApplicationName", "Vantel");
-    ok &= poner(APP, "ApplicationDescription", crate::i18n::tr("Barra, explorador de archivos, notas y visor de PDF."));
+    ok &= poner(APP, "ApplicationDescription", crate::i18n::tr("Barra, explorador de archivos, notas y PDF."));
     ok &= poner("Software\\RegisteredApplications", "Vantel", APP);
     avisar_a_windows();
     ok
 }
 
+/// Nadie en este equipo abre esa extension o protocolo.
+fn sin_dueno(clase: &str) -> bool {
+    let k = HSTRING::from(if clase.starts_with('.') { clase.to_string() } else { format!("{clase}\\shell\\open\\command") });
+    unsafe {
+        let mut b = [0u16; 400];
+        let mut n = std::mem::size_of_val(&b) as u32;
+        let r = RegGetValueW(HKEY_CLASSES_ROOT, &k, PCWSTR::null(), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr() as *mut _), Some(&mut n));
+        r.is_err() || b[0] == 0 || String::from_utf16_lossy(&b).contains("Vantel")
+    }
+}
+
 /// Si ya estaba registrado, rehace lanzadores y rutas (por si Vantel se actualizo o se movio).
 pub fn revisar_al_iniciar() {
-    if leer("Software\\RegisteredApplications", "Vantel").is_some() && !registrado() {
+    // La primera vez se ofrece solo en «Abrir con» (no cambia que programa abre cada cosa). Si la
+    // persona lo quita despues en Ajustes, no se vuelve a poner.
+    let nunca = leer("Software\\Vantel", "Ofrecido").is_none();
+    if (nunca || leer("Software\\RegisteredApplications", "Vantel").is_some()) && !registrado() {
         registrar();
+        poner("Software\\Vantel", "Ofrecido", "1");
     } else {
         // Los lanzadores tambien dan nombre e icono propio a cada app de la suite.
         asegurar_lanzadores();
     }
+    nombrar_lanzadores();
 }
 
 /// Quita el registro de tipos (Windows vuelve a ofrecer la aplicacion anterior).
 pub fn quitar_tipos() {
-    for (progid, lista) in [(PROGID_TEXTO, TEXTO), (PROGID_PDF, PDF)] {
+    for (progid, _, _, _, lista) in TIPOS {
         borrar_arbol(&format!("Software\\Classes\\{progid}"));
         for x in lista {
             borrar_valor(&format!("Software\\Classes\\.{x}\\OpenWithProgids"), progid);
         }
     }
     borrar_arbol("Software\\Classes\\Applications\\vantel.exe");
-    for (lanz, app) in [(EXE_NOTAS, "Vantel Notas"), (EXE_PDF, "Vantel PDF")] {
+    for (_, _, app, lanz, _) in TIPOS {
         borrar_arbol(&format!("Software\\Classes\\Applications\\{lanz}"));
         borrar_arbol(&format!("Software\\Vantel\\{}", lanz.trim_end_matches(".exe")));
         borrar_valor("Software\\RegisteredApplications", app);
         if let Some(l) = lanzador(lanz) {
             let _ = std::fs::remove_file(l);
         }
+    }
+    borrar_arbol(&format!("Software\\Classes\\{PROGID_MAGNET}"));
+    if leer("Software\\Classes\\magnet\\shell\\open\\command", "").is_some_and(|c| c.contains("VantelDescargas")) {
+        borrar_arbol("Software\\Classes\\magnet");
+    }
+    if leer("Software\\Classes\\.torrent", "").as_deref() == Some(PROGID_DESCARGAS) {
+        borrar_valor("Software\\Classes\\.torrent", "");
     }
     borrar_arbol("Software\\Vantel\\Capabilities");
     borrar_valor("Software\\RegisteredApplications", "Vantel");
@@ -273,16 +395,12 @@ pub fn quitar_tipos() {
 
 /// ¿Que aplicacion abre hoy una extension? (texto para mostrar; "Vantel" si es la nuestra).
 pub fn quien_abre(ext: &str) -> String {
-    use windows::Win32::UI::Shell::{AssocQueryStringW, ASSOCF_NONE, ASSOCSTR_FRIENDLYAPPNAME, ASSOCSTR_PROGID};
+    use windows::Win32::UI::Shell::{AssocQueryStringW, ASSOCF_NONE, ASSOCSTR_FRIENDLYAPPNAME};
     unsafe {
         let x = HSTRING::from(format!(".{ext}"));
         let mut buf = vec![0u16; 512];
-        let mut n = buf.len() as u32;
-        if AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_PROGID, &x, None, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok() {
-            let p = String::from_utf16_lossy(&buf[..n.saturating_sub(1) as usize]);
-            if p == PROGID_TEXTO || p == PROGID_PDF {
-                return "Vantel".into();
-            }
+        if app_que_abre(ext).is_some() {
+            return "Vantel".into();
         }
         let mut n = buf.len() as u32;
         if AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_FRIENDLYAPPNAME, &x, None, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok() {
@@ -307,7 +425,7 @@ pub fn elegir_predeterminada(ext: &str) {
 }
 
 fn urlencode(s: &str) -> String {
-    s.replace(' ', "%20")
+    crate::clima::codificar(s)
 }
 
 /// Abre la pagina de Vantel en Configuracion > Aplicaciones > Aplicaciones predeterminadas.
@@ -315,7 +433,7 @@ pub fn abrir_pagina_windows(app: &str) {
     if !registrado() {
         registrar();
     }
-    crate::abrir("explorer.exe", &format!("ms-settings:defaultapps?registeredAppUser={}", urlencode(app)));
+    crate::abrir(&format!("ms-settings:defaultapps?registeredAppUser={}", urlencode(app)), "");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -373,6 +491,9 @@ pub fn fijar_carpetas_predeterminadas(si: bool) {
 
 /// Deshace todo lo de este modulo (desinstalar o `--restaurar`).
 pub fn quitar_todo() {
+    for (_, exe, ..) in APPS {
+        borrar_arbol(&format!("Software\\Classes\\Applications\\{exe}"));
+    }
     fijar_carpetas_predeterminadas(false);
     fijar_menu_carpetas(false);
     quitar_tipos();

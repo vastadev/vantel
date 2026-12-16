@@ -5,6 +5,7 @@
 //! - Texto y codigo: las primeras lineas en letra monoespaciada (lee hasta 256 KB).
 //! - Todo lo demas (fotos, videos, PDF, documentos): la miniatura grande que da Windows, que
 //!   entiende los mismos formatos que el Explorador (incluye HEIC o RAW si hay codecs).
+//! - Comprimidos: la lista de lo que traen. Word, planillas y Markdown: su texto.
 //! - Carpetas: cuantos elementos tiene.
 
 use std::io::Read;
@@ -31,6 +32,8 @@ pub(super) enum Contenido {
 
 pub(super) struct Previa {
     pub ruta: PathBuf,
+    /// El elemento de la lista: dentro de un comprimido, `ruta` es una copia.
+    pub de: PathBuf,
     pub item: Item,
     pub contenido: Contenido,
     /// Miniatura ya cargada (o None si Windows no dio ninguna) y su parte util.
@@ -80,15 +83,44 @@ fn leer_texto(ruta: &Path) -> Vec<String> {
     texto.lines().take(MAX_LINEAS).map(|l| l.replace('\t', "    ")).collect()
 }
 
+/// Comprimidos, Word y planillas como lineas de texto. None si no es uno de ellos o no se pudo leer.
+fn otros(it: &Item) -> Option<Vec<String>> {
+    // Los muy grandes tardarian en abrir y la vista previa tiene que ser inmediata.
+    let ext = it.ext.to_lowercase();
+    if matches!(ext.as_str(), "zip" | "7z" | "001") || (matches!(ext.as_str(), "tar" | "gz" | "tgz" | "zst") && it.tam < 60 << 20) {
+        let v = super::empaque::contenido(&it.ruta, MAX_LINEAS)?;
+        let mut l = vec![crate::i18n::fmt(if v.len() == MAX_LINEAS { "Los primeros {} elementos:" } else { "{} elementos:" }, &[&v.len()]), String::new()];
+        l.extend(v.into_iter().map(|(n, t)| match t {
+            Some(t) => format!("{n}   ·   {}", datos::tamano(t)),
+            None => n,
+        }));
+        return Some(l);
+    }
+    if matches!(ext.as_str(), "xlsx" | "xls" | "ods" | "xlsm") && it.tam < 8 << 20 {
+        let t = crate::convertir::tabla::abrir(&it.ruta).ok()?;
+        let b = crate::convertir::tabla::escribir(&t.into_iter().take(MAX_LINEAS).collect(), crate::convertir::tabla::Formato::Tsv, "").ok()?;
+        return Some(String::from_utf8_lossy(&b).lines().map(|l| l.replace('\t', "  |  ")).collect());
+    }
+    if ext == "docx" && it.tam < 20 << 20 {
+        return Some(crate::convertir::documento::a_texto(&it.ruta)?.lines().take(MAX_LINEAS).map(str::to_string).collect());
+    }
+    None
+}
+
 fn preparar(it: &Item) -> Previa {
+    // De un comprimido se muestra una copia, si no es muy pesada.
+    let copia = if !it.dir && it.tam < 60 << 20 && super::dentro::adentro(&it.ruta) { super::dentro::sacar(&[it.ruta.clone()]).ok().and_then(|v| super::datos::item_de(&v[0])) } else { None };
+    let it = copia.as_ref().unwrap_or(it);
     let contenido = if it.dir {
         Contenido::Carpeta(std::fs::read_dir(&it.ruta).map(|r| r.count()).unwrap_or(0))
+    } else if let Some(l) = otros(it) {
+        Contenido::Texto(l)
     } else if es_texto(it) {
         Contenido::Texto(leer_texto(&it.ruta))
     } else {
         Contenido::Imagen
     };
-    Previa { ruta: it.ruta.clone(), item: it.clone(), contenido, imagen: None }
+    Previa { ruta: it.ruta.clone(), item: it.clone(), contenido, imagen: None, de: PathBuf::new() }
 }
 
 /// Abre (o actualiza) la vista previa con el elemento que tiene el foco.
@@ -98,10 +130,11 @@ pub(super) fn mostrar() {
         cerrar();
         return;
     };
-    if con(|e| e.previa.as_ref().map(|p| p.ruta == it.ruta)).flatten() == Some(true) {
+    if con(|e| e.previa.as_ref().map(|p| p.ruta == it.ruta || p.de == it.ruta)).flatten() == Some(true) {
         return;
     }
-    let p = preparar(&it);
+    let mut p = preparar(&it);
+    p.de = it.ruta.clone();
     con(|e| e.previa = Some(p));
     pintar();
 }

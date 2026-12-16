@@ -3,6 +3,7 @@
 //!   como barras grandes que se arrastran, y atajos).
 //! - "musica": reproductor con la caratula difuminada de fondo, avance que se arrastra y botones.
 //! - "selector": las ventanas abiertas con su miniatura en vivo.
+//! - "bluetooth_nt": dispositivos Bluetooth con su estado, conectar y silenciar sus avisos.
 //! - "mas": lo que tiene la barra (widgets y la bandeja del sistema), para cuando no hay barra.
 //!
 //! Las zonas usan los mismos nombres que los desplegables cuando la accion es la misma
@@ -18,7 +19,7 @@ use crate::render::{self, rect, rgba};
 use crate::App;
 
 /// (id, nombre, icono)
-pub const ESPECIALES: [(&str, &str, &str); 5] = [("control", "Centro de control", "deslizadores"), ("interruptores", "Interruptores", "rayo"), ("musica", "Música", "musica"), ("selector", "Ventanas", "ventana"), ("mas", "Todo lo de la barra", "cuadricula")];
+pub const ESPECIALES: [(&str, &str, &str); 7] = [("control", "Centro de control", "deslizadores"), ("interruptores", "Interruptores", "rayo"), ("bluetooth_nt", "Dispositivos Bluetooth", "bluetooth"), ("musica", "Música", "musica"), ("selector", "Ventanas", "ventana"), ("escritorios_nt", "Escritorios", "monitor"), ("mas", "Todo lo de la barra", "cuadricula")];
 
 pub fn es_especial(id: &str) -> bool {
     ESPECIALES.iter().any(|e| e.0 == id)
@@ -30,6 +31,54 @@ pub fn icono(id: &str) -> &'static str {
 
 pub fn nombre(id: &str) -> String {
     ESPECIALES.iter().find(|e| e.0 == id).map(|e| crate::i18n::tr(e.1).to_string()).or_else(|| crate::config::CATALOGO.iter().find(|c| c.id == id).map(|c| crate::i18n::tr(c.nombre).to_string())).unwrap_or_else(|| id.to_string())
+}
+
+/// Grupo al que pertenece una pestaña. Son pocos y con nombre: una fila de quince iconos sin texto
+/// obligaba a adivinar.
+pub fn grupo(id: &str) -> &'static str {
+    match id {
+        "control" | "interruptores" | "bluetooth_nt" | "bluetooth" | "wifi" | "red" | "energia" | "bateria" | "brillo" => "Controles",
+        "reloj" | "alarmas" | "tareas" | "notas" | "clima" | "cuenta" => "Agenda",
+        "selector" | "escritorios_nt" | "estante" | "portapapeles" => "Ventanas",
+        "cpu" | "gpu" | "ram" | "discos" | "procesos" | "usb" => "Equipo",
+        "musica" | "media" | "sonido" | "microfono" => "Música",
+        _ => "Más",
+    }
+}
+
+/// Las pestañas elegidas, por grupo: en el orden en que aparecen y con «Más» al final.
+pub fn grupos(widgets: &[String]) -> Vec<(&'static str, Vec<String>)> {
+    let mut v: Vec<(&'static str, Vec<String>)> = Vec::new();
+    for w in widgets {
+        let g = grupo(w);
+        match v.iter_mut().find(|x| x.0 == g) {
+            Some(x) => x.1.push(w.clone()),
+            None => v.push((g, vec![w.clone()])),
+        }
+    }
+    v.sort_by_key(|x| x.0 == "Más");
+    // El grupo abre en su primera pestaña: en Música, el reproductor antes que el volumen.
+    for x in v.iter_mut() {
+        x.1.sort_by_key(|w| w != "musica" && x.0 == "Música");
+    }
+    v
+}
+
+/// Nombre corto de una pestaña, para la segunda fila.
+pub fn corto(id: &str) -> String {
+    let tr = crate::i18n::tr;
+    match id {
+        "control" => tr("Principal").into(),
+        "bluetooth_nt" => "Bluetooth".into(),
+        "reloj" => tr("Calendario").into(),
+        "alarmas" => tr("Alarmas").into(),
+        "tareas" => tr("Pendientes").into(),
+        "cpu" => tr("Procesador").into(),
+        "ram" => tr("Memoria").into(),
+        "estante" => tr("Estante").into(),
+        "sonido" => tr("Sonido").into(),
+        _ => nombre(id).split([' ', '（']).next().filter(|_| nombre(id).contains(['(', '（'])).map(str::to_string).unwrap_or_else(|| nombre(id)),
+    }
 }
 
 /// Lo que se esta arrastrando (zona y posicion 0 a 1), para dibujarlo al instante.
@@ -46,27 +95,102 @@ pub struct Cache {
 }
 
 const MAX_VENTANAS: usize = 6;
+const MAX_BT: usize = 9;
 
-/// Tamaño (en pixeles) de una vista propia.
-pub fn tamano(a: &App, id: &str, d: f32) -> Option<(f32, f32)> {
-    Some(match id {
-        "control" => (380.0 * d, 372.0 * d),
-        "musica" => (420.0 * d, 254.0 * d),
-        "interruptores" => (420.0 * d, (6.0 + 3.0 * 92.0 + 4.0) * d),
+/// Margen de las vistas propias: el mismo a los lados y abajo.
+const MARGEN: f32 = 14.0;
+
+/// Notificaciones a la vista en la pestaña principal.
+const MAX_NOTIS: usize = 3;
+
+/// Alto (logico) de las notificaciones en la pestaña principal, con su separacion.
+fn alto_notis() -> f32 {
+    match crate::notificaciones::lista().len().min(MAX_NOTIS) {
+        0 => 44.0,
+        n => 24.0 + n as f32 * 56.0 + 4.0,
+    }
+}
+
+/// Las ultimas notificaciones: clic las abre, la «×» las borra.
+fn notis(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, z: &mut Vec<(String, D2D_RECT_F)>) {
+    let tr = crate::i18n::tr;
+    let p = MARGEN * d;
+    let lista = crate::notificaciones::lista();
+    if lista.is_empty() {
+        let r = rect(p, 4.0 * d, w - p, 38.0 * d);
+        tarjeta(dc, r, 14.0 * d, false);
+        ico(a, dc, "campana", rect(r.left + 12.0 * d, r.top, r.left + 32.0 * d, r.bottom), 13.0 * d, blanco(0.4));
+        let t = if crate::notificaciones::sin_acceso() { tr("Windows no dejó leer las notificaciones.") } else { tr("Sin notificaciones.") };
+        txt(a, dc, t, rect(r.left + 40.0 * d, r.top, r.right - 12.0 * d, r.bottom), 11.5 * d, 500, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+        return;
+    }
+    let titulo = if lista.len() > MAX_NOTIS { format!("{} ({})", tr("Notificaciones"), lista.len()) } else { tr("Notificaciones").to_string() };
+    txt(a, dc, &titulo, rect(p + 4.0 * d, 2.0 * d, w / 2.0, 22.0 * d), 11.5 * d, 650, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
+    let rt = rect(w - p - 110.0 * d, 2.0 * d, w - p, 22.0 * d);
+    txt(a, dc, tr("Borrar todo"), rect(rt.left, rt.top, rt.right - 4.0 * d, rt.bottom), 11.0 * d, 600, blanco(if sobre(hover, "noti:todas") { 1.0 } else { 0.6 }), DWRITE_TEXT_ALIGNMENT_TRAILING);
+    z.push(("noti:todas".into(), rt));
+    for (i, n) in lista.iter().take(MAX_NOTIS).enumerate() {
+        let y = (24.0 + 56.0 * i as f32) * d;
+        let r = rect(p, y, w - p, y + 50.0 * d);
+        let (ka, kb) = (format!("noti:abrir:{}", n.id), format!("noti:borrar:{}", n.id));
+        tarjeta(dc, r, 14.0 * d, sobre(hover, &ka));
+        ico(a, dc, "campana", rect(r.left + 12.0 * d, r.top, r.left + 34.0 * d, r.bottom), 15.0 * d, crate::tema::acento_a(1.0));
+        let rx = rect(r.right - 34.0 * d, r.top, r.right - 6.0 * d, r.bottom);
+        txt(a, dc, "×", rx, 15.0 * d, 600, blanco(if sobre(hover, &kb) { 1.0 } else { 0.5 }), DWRITE_TEXT_ALIGNMENT_CENTER);
+        let (x0, medio) = (r.left + 44.0 * d, r.right - 170.0 * d);
+        let cuerpo = n.cuerpo.replace(['\r', '\n'], " ");
+        let (t1, t2) = if n.titulo.trim().is_empty() { (n.app.as_str(), cuerpo.as_str()) } else { (n.titulo.as_str(), cuerpo.as_str()) };
+        txt(a, dc, t1, rect(x0, r.top + 6.0 * d, medio - 6.0 * d, r.top + 25.0 * d), 12.5 * d, 650, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+        txt(a, dc, &format!("{} · {}", n.app, crate::notificaciones::hace(n.llegada)), rect(medio, r.top + 6.0 * d, rx.left - 2.0 * d, r.top + 25.0 * d), 10.5 * d, 500, blanco(0.45), DWRITE_TEXT_ALIGNMENT_TRAILING);
+        txt(a, dc, t2, rect(x0, r.top + 25.0 * d, rx.left - 2.0 * d, r.bottom - 6.0 * d), 11.5 * d, 450, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
+        // La «×» va antes: gana la primera zona que calza.
+        z.push((kb, rx));
+        z.push((ka, r));
+    }
+}
+
+/// Cuantos iconos de la bandeja caben por fila.
+fn bandeja_por_fila(w: f32, d: f32) -> usize {
+    (((w / d - 2.0 * MARGEN + 2.0) / 38.0) as usize).max(1)
+}
+
+/// Alto (en pixeles) de una vista propia de `w` pixeles de ancho: su contenido mas el margen.
+pub fn alto(a: &App, id: &str, w: f32, d: f32) -> Option<f32> {
+    let contenido = match id {
+        "control" => 344.0 + alto_notis(),
+        "musica" => {
+            if a.media.leer().is_some() {
+                215.0
+            } else {
+                180.0
+            }
+        }
+        "escritorios_nt" => {
+            let n = crate::escritorios::estado().nombres.len().max(1) + 1;
+            6.0 + n.div_ceil(4) as f32 * 96.0 - 8.0
+        }
+        "interruptores" => 6.0 + crate::interruptores::LISTA.len().div_ceil(4) as f32 * 92.0 - 8.0,
+        "bluetooth_nt" => 58.0 + a.bt.leer().len().clamp(1, MAX_BT) as f32 * 62.0 - 8.0,
         "selector" => {
-            let n = crate::desplegables::ventanas_selector(a).len().clamp(1, MAX_VENTANAS);
-            let filas = n.div_ceil(2) as f32;
-            let (_, ch) = tarjeta_ventana(440.0 * d, d);
-            (440.0 * d, 14.0 * d + filas * (ch + 10.0 * d) + 4.0 * d)
+            let n = crate::desplegables::ventanas_selector(a).len().min(MAX_VENTANAS);
+            if n == 0 {
+                60.0
+            } else {
+                6.0 + n.div_ceil(2) as f32 * (tarjeta_ventana(w, d).1 / d + 10.0) - 10.0
+            }
         }
         "mas" => {
             let (chips, bandeja) = items_mas(a);
-            let filas = chips.len().div_ceil(4).max(1) as f32;
-            let tray = if bandeja.is_empty() { 0.0 } else { 26.0 + (bandeja.len().div_ceil(10) as f32) * 42.0 };
-            (420.0 * d, (14.0 + filas * 78.0 + tray + 10.0) * d)
+            let filas = 6.0 + chips.len().div_ceil(4).max(1) as f32 * 78.0;
+            if bandeja.is_empty() {
+                filas - 8.0
+            } else {
+                filas + 28.0 + bandeja.len().div_ceil(bandeja_por_fila(w, d)) as f32 * 42.0 - 6.0
+            }
         }
         _ => return None,
-    })
+    };
+    Some((contenido + MARGEN) * d)
 }
 
 fn tarjeta_ventana(w: f32, d: f32) -> (f32, f32) {
@@ -96,6 +220,14 @@ fn items_mas(a: &App) -> (Vec<crate::Item>, Vec<crate::Item>) {
 fn rr(dc: &ID2D1DeviceContext, r: D2D_RECT_F, rad: f32, c: D2D1_COLOR_F) {
     if let Ok(b) = render::pincel(dc, &c) {
         unsafe { dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: rad, radiusY: rad }, &b) };
+    }
+}
+
+/// Modulo del Centro de Control del Mac: gris translucido con un borde de luz de un pelo.
+fn tarjeta(dc: &ID2D1DeviceContext, r: D2D_RECT_F, rad: f32, hover: bool) {
+    rr(dc, r, rad, blanco(if hover { 0.15 } else { 0.105 }));
+    if let Ok(b) = render::pincel(dc, &blanco(0.07)) {
+        unsafe { dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), radiusX: rad, radiusY: rad }, &b, 1.0, None) };
     }
 }
 
@@ -146,7 +278,7 @@ fn portada(cache: &mut Cache, dc: &ID2D1DeviceContext, m: &crate::media::Media) 
 fn barra_grande(a: &App, dc: &ID2D1DeviceContext, r: D2D_RECT_F, v: f32, icono: &str, activo: bool, d: f32) {
     // Como el Centro de Control del Mac: tarjeta con titulo y valor, barra fina con perilla.
     let v = v.clamp(0.0, 1.0);
-    rr(dc, r, 18.0 * d, blanco(if activo { 0.15 } else { 0.11 }));
+    tarjeta(dc, r, 16.0 * d, activo);
     let titulo = if icono == "brillo" { crate::i18n::tr("Pantalla") } else { crate::i18n::tr("Sonido") };
     txt(a, dc, titulo, rect(r.left + 14.0 * d, r.top + 4.0 * d, r.right - 60.0 * d, r.top + 20.0 * d), 11.5 * d, 600, blanco(0.9), DWRITE_TEXT_ALIGNMENT_LEADING);
     txt(a, dc, &format!("{} %", (v * 100.0).round()), rect(r.right - 70.0 * d, r.top + 4.0 * d, r.right - 14.0 * d, r.top + 20.0 * d), 11.0 * d, 500, blanco(0.5), DWRITE_TEXT_ALIGNMENT_TRAILING);
@@ -171,11 +303,13 @@ pub fn dibujar(a: &App, dc: &ID2D1DeviceContext, id: &str, w: f32, h: f32, d: f3
         dc.Clear(Some(&rgba(0.0, 0.0, 0.0, 0.0)));
     }
     match id {
-        "control" => control(a, dc, w, d, hover, arr, cache, &mut z),
+        "control" => control(a, dc, w, d, hover, arr, &mut z),
         "musica" => musica(a, dc, w, h, d, hover, arr, cache, &mut z),
         "selector" => ventanas(a, dc, w, d, hover, &mut z),
         "mas" => mas(a, dc, w, d, hover, cache, &mut z),
         "interruptores" => interruptores(a, dc, w, d, hover, &mut z),
+        "bluetooth_nt" => bluetooth(a, dc, w, d, hover, &mut z),
+        "escritorios_nt" => escritorios(a, dc, w, d, hover, &mut z),
         _ => {}
     }
     unsafe {
@@ -185,94 +319,85 @@ pub fn dibujar(a: &App, dc: &ID2D1DeviceContext, id: &str, w: f32, h: f32, d: f3
 }
 
 #[allow(clippy::too_many_arguments)]
-fn control(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, arr: &Arrastre, cache: &mut Cache, z: &mut Vec<(String, D2D_RECT_F)>) {
+fn control(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, arr: &Arrastre, z: &mut Vec<(String, D2D_RECT_F)>) {
+    // Medidas del Centro de Control de macOS: modulos de radio 16, separacion 10, filas de 26.
     let p = 14.0 * d;
     let g = 10.0 * d;
     let mitad = (w - 2.0 * p - g) / 2.0;
     let acento = crate::tema::acento_a(1.0);
-    // Tarjeta de conexiones, como el Centro de Control del Mac: filas con circulo, nombre y estado.
-    let c1 = rect(p, 6.0 * d, p + mitad, 6.0 * d + 150.0 * d);
-    rr(dc, c1, 18.0 * d, blanco(0.11));
+    let alto1 = 140.0 * d;
+    let tr = crate::i18n::tr;
+
+    // Arriba, las notificaciones; debajo, los controles.
+    notis(a, dc, w, d, hover, z);
+    let y0 = (4.0 + alto_notis()) * d;
+    // Conexiones: filas con circulo, nombre y estado.
+    let c1 = rect(p, y0, p + mitad, y0 + alto1);
+    tarjeta(dc, c1, 16.0 * d, false);
     let r = a.radios.leer();
     let nm = crate::notificaciones::no_molestar(a.cfg.notificaciones.no_molestar);
     let mic = crate::audio::leer(true);
     let mic_mudo = mic.is_some_and(|m| m.1);
-    let tr = crate::i18n::tr;
     let filas = [
         ("nt:cc:wifi", "wifi", "Wi-Fi", r.wifi, r.hay_wifi, if r.wifi { tr("Activado") } else { tr("Desactivado") }),
         ("nt:cc:bt", "bluetooth", "Bluetooth", r.bt, r.hay_bt, if r.bt { tr("Activado") } else { tr("Desactivado") }),
         ("nt:cc:mic", if mic_mudo { "microfono_mute" } else { "microfono" }, tr("Micrófono"), mic_mudo, mic.is_some(), if mic_mudo { tr("Silenciado") } else { tr("Activado") }),
         ("nt:cc:nomolestar", "luna", tr("No molestar"), nm, true, if nm { tr("Activado") } else { tr("Desactivado") }),
     ];
-    let fh = (c1.bottom - c1.top - 12.0 * d) / 4.0;
+    let fh = (alto1 - 12.0 * d) / 4.0;
     for (i, (k, ic, nombre, on, hay, estado)) in filas.iter().enumerate() {
         let top = c1.top + 6.0 * d + fh * i as f32;
-        let fila = rect(c1.left + 6.0 * d, top, c1.right - 6.0 * d, top + fh);
+        let fila = rect(c1.left + 5.0 * d, top, c1.right - 5.0 * d, top + fh);
         if *hay && sobre(hover, k) {
-            rr(dc, fila, 10.0 * d, blanco(0.07));
+            rr(dc, fila, 9.0 * d, blanco(0.07));
         }
         let rad = 13.0 * d;
-        let (cx, cy) = (fila.left + 8.0 * d + rad, top + fh / 2.0);
+        let (cx, cy) = (fila.left + 7.0 * d + rad, top + fh / 2.0);
         let fondo = if !hay {
             blanco(0.06)
         } else if *on {
             match *k {
-                "nt:cc:nomolestar" => rgba(0.42, 0.36, 0.95, 1.0),
+                "nt:cc:nomolestar" => rgba(0.37, 0.36, 0.90, 1.0),
                 "nt:cc:mic" => rgba(1.0, 0.27, 0.23, 1.0),
                 _ => acento,
             }
         } else {
-            blanco(0.18)
+            blanco(0.16)
         };
         circ(dc, cx, cy, rad, fondo);
-        ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 14.0 * d, blanco(if *hay { 1.0 } else { 0.3 }));
+        ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 13.0 * d, blanco(if *hay { 1.0 } else { 0.3 }));
         let tx = cx + rad + 9.0 * d;
-        txt(a, dc, nombre, rect(tx, cy - 15.0 * d, fila.right - 4.0 * d, cy + 1.0 * d), 12.0 * d, 600, blanco(if *hay { 0.95 } else { 0.4 }), DWRITE_TEXT_ALIGNMENT_LEADING);
-        txt(a, dc, estado, rect(tx, cy, fila.right - 4.0 * d, cy + 15.0 * d), 10.5 * d, 450, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+        txt(a, dc, nombre, rect(tx, cy - 14.0 * d, fila.right - 4.0 * d, cy + 1.0 * d), 12.0 * d, 600, blanco(if *hay { 0.95 } else { 0.4 }), DWRITE_TEXT_ALIGNMENT_LEADING);
+        txt(a, dc, estado, rect(tx, cy, fila.right - 4.0 * d, cy + 14.0 * d), 10.5 * d, 450, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
         if *hay {
             z.push((k.to_string(), fila));
         }
     }
-    // Tarjeta de musica.
-    let c2 = rect(p + mitad + g, 6.0 * d, w - p, 6.0 * d + 150.0 * d);
-    rr(dc, c2, 18.0 * d, blanco(0.11));
-    match a.media.leer() {
-        Some(m) => {
-            let lado = 52.0 * d;
-            let ar = rect(c2.left + 14.0 * d, c2.top + 14.0 * d, c2.left + 14.0 * d + lado, c2.top + 14.0 * d + lado);
-            match portada(cache, dc, &m) {
-                Some(b) => render::dibujar_imagen(dc, &b, ar, 10.0 * d),
-                None => {
-                    rr(dc, ar, 10.0 * d, blanco(0.1));
-                    ico(a, dc, "musica", ar, 20.0 * d, blanco(0.6));
-                }
-            }
-            txt(a, dc, &m.titulo, rect(c2.left + 14.0 * d, ar.bottom + 8.0 * d, c2.right - 12.0 * d, ar.bottom + 28.0 * d), 13.0 * d, 650, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
-            txt(a, dc, &m.artista, rect(c2.left + 14.0 * d, ar.bottom + 27.0 * d, c2.right - 12.0 * d, ar.bottom + 45.0 * d), 11.5 * d, 450, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
-            let by = ar.top + lado / 2.0;
-            for (k, ic, cx) in [("media:play", if m.reproduciendo { "pausa" } else { "play" }, c2.right - 62.0 * d), ("media:next", "siguiente", c2.right - 28.0 * d)] {
-                let rad = 15.0 * d;
-                if sobre(hover, k) {
-                    circ(dc, cx, by, rad, blanco(0.14));
-                }
-                ico(a, dc, ic, rect(cx - rad, by - rad, cx + rad, by + rad), 16.0 * d, blanco(0.95));
-                z.push((k.to_string(), rect(cx - rad, by - rad, cx + rad, by + rad)));
-            }
+
+    // Hoy: clima, lo que viene, la alarma y los pendientes. Cada fila abre lo suyo.
+    let c2 = rect(p + mitad + g, y0, w - p, y0 + alto1);
+    tarjeta(dc, c2, 16.0 * d, false);
+    for (i, (k, ic, titulo, detalle)) in hoy(a).iter().enumerate() {
+        let top = c2.top + 6.0 * d + fh * i as f32;
+        let fila = rect(c2.left + 5.0 * d, top, c2.right - 5.0 * d, top + fh);
+        if sobre(hover, k) {
+            rr(dc, fila, 9.0 * d, blanco(0.07));
         }
-        None => {
-            ico(a, dc, "musica", rect(c2.left, c2.top + 30.0 * d, c2.right, c2.top + 80.0 * d), 26.0 * d, blanco(0.35));
-            txt(a, dc, crate::i18n::tr("Nada sonando"), rect(c2.left, c2.top + 86.0 * d, c2.right, c2.top + 110.0 * d), 12.5 * d, 500, blanco(0.45), DWRITE_TEXT_ALIGNMENT_CENTER);
-        }
+        let rad = 13.0 * d;
+        let (cx, cy) = (fila.left + 7.0 * d + rad, top + fh / 2.0);
+        circ(dc, cx, cy, rad, blanco(0.16));
+        ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 13.0 * d, blanco(1.0));
+        let tx = cx + rad + 9.0 * d;
+        txt(a, dc, titulo, rect(tx, cy - 14.0 * d, fila.right - 4.0 * d, cy + 1.0 * d), 12.0 * d, 600, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+        txt(a, dc, detalle, rect(tx, cy, fila.right - 4.0 * d, cy + 14.0 * d), 10.5 * d, 450, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+        z.push((k.to_string(), fila));
     }
-    // Volumen y brillo: barras grandes que se arrastran.
+
+    // Pantalla y Sonido (en ese orden, como en el Mac).
     let arrastrando = |k: &str| (arr.zona.as_deref() == Some(k)).then_some(arr.frac);
-    let (vol, mudo) = crate::audio::leer(false).map(|(v, m)| (v / 100.0, m)).unwrap_or((0.0, false));
-    let vol = arrastrando("slider:nt:vol").unwrap_or(vol);
-    let rv = rect(p, 168.0 * d, w - p, 168.0 * d + 50.0 * d);
-    barra_grande(a, dc, rv, vol, if mudo { "volumen_mute" } else { "volumen" }, arrastrando("slider:nt:vol").is_some(), d);
-    z.push(("slider:nt:vol".into(), rv));
+    let y2 = c1.bottom + g;
     let bri = crate::brillo::interno().map(|v| v as f32 / 100.0).or_else(|| a.brillo.leer().first().map(|m| m.porcentaje() / 100.0));
-    let rb = rect(p, 228.0 * d, w - p, 228.0 * d + 50.0 * d);
+    let rb = rect(p, y2, w - p, y2 + 52.0 * d);
     match bri {
         Some(b) => {
             let b = arrastrando("slider:nt:bri").unwrap_or(b);
@@ -280,21 +405,110 @@ fn control(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>
             z.push(("slider:nt:bri".into(), rb));
         }
         None => {
-            rr(dc, rb, 25.0 * d, blanco(0.05));
-            txt(a, dc, crate::i18n::tr("Este monitor no deja cambiar el brillo"), rb, 12.0 * d, 500, blanco(0.4), DWRITE_TEXT_ALIGNMENT_CENTER);
+            tarjeta(dc, rb, 16.0 * d, false);
+            txt(a, dc, tr("Este monitor no deja cambiar el brillo"), rb, 11.5 * d, 500, blanco(0.4), DWRITE_TEXT_ALIGNMENT_CENTER);
         }
     }
-    // Atajos.
-    let atajos = [("nt:cc:activo", "sol", crate::i18n::tr("Activo"), crate::mantener_activo()), ("nt:cc:captura", "camara", crate::i18n::tr("Captura"), false), ("nt:cc:lanzador", "cuadricula", "Apps", false), ("nt:cc:ajustes", "ajustes", crate::i18n::tr("Ajustes"), false)];
+    let (vol, mudo) = crate::audio::leer(false).map(|(v, m)| (v / 100.0, m)).unwrap_or((0.0, false));
+    let vol = arrastrando("slider:nt:vol").unwrap_or(vol);
+    let rv = rect(p, rb.bottom + g, w - p, rb.bottom + g + 52.0 * d);
+    barra_grande(a, dc, rv, vol, if mudo { "volumen_mute" } else { "volumen" }, arrastrando("slider:nt:vol").is_some(), d);
+    z.push(("slider:nt:vol".into(), rv));
+
+    // Atajos: cuatro modulos pequenos con circulo e etiqueta.
+    let atajos = [("nt:cc:activo", "sol", tr("Activo"), crate::mantener_activo()), ("nt:cc:captura", "camara", tr("Captura"), false), ("nt:cc:lanzador", "cuadricula", "Apps", false), ("nt:cc:ajustes", "ajustes", tr("Ajustes"), false)];
     let aw = (w - 2.0 * p - 3.0 * g) / 4.0;
+    let y3 = rv.bottom + g;
     for (i, (k, ic, nombre, on)) in atajos.iter().enumerate() {
         let x = p + i as f32 * (aw + g);
-        let r = rect(x, 290.0 * d, x + aw, 290.0 * d + 72.0 * d);
-        rr(dc, r, 18.0 * d, if *on { acento } else { blanco(if sobre(hover, k) { 0.17 } else { 0.11 }) });
-        ico(a, dc, ic, rect(r.left, r.top + 8.0 * d, r.right, r.top + 40.0 * d), 19.0 * d, blanco(0.92));
-        txt(a, dc, nombre, rect(r.left + 4.0 * d, r.top + 42.0 * d, r.right - 4.0 * d, r.bottom - 8.0 * d), 11.0 * d, 550, blanco(0.75), DWRITE_TEXT_ALIGNMENT_CENTER);
+        let r = rect(x, y3, x + aw, y3 + 66.0 * d);
+        let rad = 14.0 * d;
+        if *k == "nt:cc:captura" {
+            // Dos botones en uno: foto y video. Grabando, el de video lo detiene.
+            tarjeta(dc, r, 16.0 * d, false);
+            let cy = r.top + 10.0 * d + rad;
+            let medio = (r.left + r.right) / 2.0;
+            let graba = crate::grabar::grabando();
+            for (k, ic, cx, caja) in [("nt:cc:captura", "camara", medio - 18.0 * d, rect(r.left, r.top, medio, r.bottom)), ("nt:cc:grabar", if graba { "detener" } else { "video" }, medio + 18.0 * d, rect(medio, r.top, r.right, r.bottom))] {
+                let rojo = graba && k == "nt:cc:grabar";
+                circ(dc, cx, cy, rad, if rojo { rgba(1.0, 0.27, 0.23, 1.0) } else { blanco(if sobre(hover, k) { 0.30 } else { 0.16 }) });
+                ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 13.0 * d, blanco(1.0));
+                z.push((k.to_string(), caja));
+            }
+            let t = if sobre(hover, "nt:cc:grabar") || graba { if graba { tr("Detener") } else { tr("Grabar") } } else { nombre };
+            txt(a, dc, t, rect(r.left + 4.0 * d, cy + rad + 3.0 * d, r.right - 4.0 * d, r.bottom - 4.0 * d), 10.5 * d, 550, blanco(0.8), DWRITE_TEXT_ALIGNMENT_CENTER);
+            continue;
+        }
+        tarjeta(dc, r, 16.0 * d, sobre(hover, k));
+        let (cx, cy) = ((r.left + r.right) / 2.0, r.top + 10.0 * d + rad);
+        circ(dc, cx, cy, rad, if *on { acento } else { blanco(0.16) });
+        ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 13.0 * d, blanco(1.0));
+        txt(a, dc, nombre, rect(r.left + 4.0 * d, cy + rad + 3.0 * d, r.right - 4.0 * d, r.bottom - 4.0 * d), 10.5 * d, 550, blanco(0.8), DWRITE_TEXT_ALIGNMENT_CENTER);
         z.push((k.to_string(), r));
     }
+}
+
+/// Las cuatro filas de la tarjeta «Hoy»: (zona, icono, titulo, detalle).
+fn hoy(a: &App) -> [(&'static str, &'static str, String, String); 4] {
+    let tr = crate::i18n::tr;
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let (anio, mes, dia) = (t.wYear as i32, t.wMonth as i32, t.wDay as u32);
+    let ahora = format!("{:02}:{:02}", t.wHour, t.wMinute);
+
+    let clima = match a.clima.leer() {
+        Some(c) => {
+            let (desc, ic) = crate::clima::estado(c.codigo, c.es_dia);
+            let rango = c.dias.first().map(|x| format!(" · {}° / {}°", x.max.round(), x.min.round())).unwrap_or_default();
+            ("nt:item:clima", ic, format!("{}° {}", c.temp.round(), tr(desc)), format!("{}{rango}", c.ciudad))
+        }
+        None => ("nt:item:clima", "nube_sol", tr("Clima").into(), tr("Sin datos").into()),
+    };
+
+    a.google.ver_mes(anio, mes);
+    let fecha = format!("{anio}-{mes:02}-{dia:02}");
+    let evento = a.google.estado.lock().ok().and_then(|e| proximo(&e.eventos, &fecha, &ahora));
+    let evento = match evento {
+        Some((titulo, hora)) => ("nt:item:reloj", "calendario", titulo, hora.unwrap_or_else(|| tr("Todo el día").into())),
+        None => ("nt:item:reloj", "calendario", crate::i18n::dia_mes(dia, mes as usize - 1), tr("Sin eventos hoy").into()),
+    };
+
+    // La cuenta atras que corre gana a la proxima alarma.
+    let alarma = if let Some(c) = a.reloj.temporizador.as_ref() {
+        ("nt:item:alarmas", "cronometro", crate::alarmas::reloj_mm_ss(c.restante()), tr("Temporizador").into())
+    } else {
+        match alarma_proxima(&a.cfg.alarmas.alarmas, (t.wDayOfWeek as u32 + 6) % 7, t.wHour as u32 * 60 + t.wMinute as u32) {
+            Some((al, faltan, dia)) => {
+                let cuando = if faltan == 0 { tr("Hoy") } else { crate::i18n::dia_largo(dia as usize) };
+                ("nt:item:alarmas", "alarma", format!("{:02}:{:02}", al.hora, al.minuto), format!("{} · {cuando}", al.nombre))
+            }
+            None => ("nt:item:alarmas", "alarma", tr("Alarmas").into(), tr("Sin alarmas").into()),
+        }
+    };
+
+    let tarea = match a.tareas.siguiente() {
+        Some(x) => ("nt:item:tareas", "nota", x.texto.clone(), format!("{}: {}", tr("Pendientes"), a.tareas.pendientes())),
+        None => ("nt:item:tareas", "nota", tr("Pendientes").into(), tr("Sin tareas pendientes").into()),
+    };
+    [clima, evento, alarma, tarea]
+}
+
+/// El evento de hoy que sigue (o el que esta pasando); si no queda ninguno con hora, uno de todo el dia.
+fn proximo(ev: &[crate::google::Evento], fecha: &str, ahora: &str) -> Option<(String, Option<String>)> {
+    let de_hoy = || ev.iter().filter(|e| e.fecha == fecha);
+    let sigue = de_hoy().filter(|e| e.hora.is_some()).filter(|e| e.fin_fecha.as_str() > fecha || e.fin_hora.as_deref().or(e.hora.as_deref()) >= Some(ahora)).min_by(|x, y| x.hora.cmp(&y.hora));
+    sigue.or_else(|| de_hoy().find(|e| e.hora.is_none())).map(|e| (e.titulo.clone(), e.hora.clone()))
+}
+
+/// La proxima alarma activa: (alarma, dias que faltan, dia de la semana con lunes = 0).
+fn alarma_proxima(l: &[crate::config::Alarma], hoy: u32, minuto: u32) -> Option<(&crate::config::Alarma, u32, u32)> {
+    l.iter()
+        .filter(|x| x.activa)
+        .filter_map(|x| {
+            let m = x.hora * 60 + x.minuto;
+            (0..=7).find(|f| (*f > 0 || m > minuto) && (x.dias.is_empty() || x.dias.contains(&(((hoy + f) % 7) as u8)))).map(|f| (f * 1440 + m, x, f))
+        })
+        .min_by_key(|k| k.0)
+        .map(|(_, x, f)| (x, f, (hoy + f) % 7))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -325,9 +539,14 @@ fn musica(a: &App, dc: &ID2D1DeviceContext, w: f32, h: f32, d: f32, hover: Optio
                         let sd = 38.0 * d;
                         let _ = e.SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &sd.to_le_bytes());
                         if let Ok(img) = e.GetOutput() {
+                            // Recortado a una tarjeta redondeada con margen: antes llenaba el
+                            // rectangulo entero, con esquinas rectas que no seguian las del notch
+                            // y tocando el borde de abajo.
+                            let caja = D2D1_ROUNDED_RECT { rect: rect(8.0 * d, 0.0, w - 8.0 * d, h - 8.0 * d), radiusX: 18.0 * d, radiusY: 18.0 * d };
+                            let mascara: Option<ID2D1Geometry> = dc.GetFactory().ok().and_then(|f| f.CreateRoundedRectangleGeometry(&caja).ok()).and_then(|g| windows::core::Interface::cast(&g).ok());
                             let p = D2D1_LAYER_PARAMETERS1 {
                                 contentBounds: rect(0.0, 0.0, w, h),
-                                geometricMask: std::mem::ManuallyDrop::new(None),
+                                geometricMask: std::mem::ManuallyDrop::new(mascara),
                                 maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                                 maskTransform: windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 },
                                 opacity: 0.42,
@@ -458,9 +677,10 @@ fn mas(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, ca
     let y0 = 6.0 * d + chips.len().div_ceil(4).max(1) as f32 * (chh + g) + 4.0 * d;
     txt(a, dc, crate::i18n::tr("Bandeja del sistema"), rect(p + 4.0 * d, y0, w - p, y0 + 20.0 * d), 11.0 * d, 650, blanco(0.45), DWRITE_TEXT_ALIGNMENT_LEADING);
     let lado = 36.0 * d;
+    let por_fila = bandeja_por_fila(w, d);
     for (i, it) in bandeja.iter().enumerate() {
-        let x = p + (i % 10) as f32 * (lado + 2.0 * d);
-        let y = y0 + 24.0 * d + (i / 10) as f32 * (lado + 6.0 * d);
+        let x = p + (i % por_fila) as f32 * (lado + 2.0 * d);
+        let y = y0 + 24.0 * d + (i / por_fila) as f32 * (lado + 6.0 * d);
         let k = format!("nt:item:{}", it.id);
         let r = rect(x, y, x + lado, y + lado);
         if sobre(hover, &k) {
@@ -483,6 +703,119 @@ fn mas(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, ca
 }
 
 /// Interruptores rapidos: mosaicos con circulo (azul si esta prendido), icono y nombre.
+/// Escritorios virtuales: una tarjeta por escritorio (el actual con el acento), y un «+» para
+/// sumar otro. Clic cambia; el botón de abajo cierra el actual.
+fn escritorios(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, z: &mut Vec<(String, D2D_RECT_F)>) {
+    let e = crate::escritorios::estado();
+    let p = 14.0 * d;
+    let g = 8.0 * d;
+    let tw = (w - 2.0 * p - 3.0 * g) / 4.0;
+    let th = 88.0 * d;
+    let acento = crate::tema::acento_a(1.0);
+    let n = e.nombres.len().max(1);
+    for i in 0..=n {
+        let x = p + (i % 4) as f32 * (tw + g);
+        let y = 6.0 * d + (i / 4) as f32 * (th + g);
+        let r = rect(x, y, x + tw, y + th);
+        if i == n {
+            let k = "nt:esc:nuevo".to_string();
+            tarjeta(dc, r, 16.0 * d, sobre(hover, &k));
+            txt(a, dc, "+", rect(r.left, r.top + 8.0 * d, r.right, r.top + 52.0 * d), 30.0 * d, 300, blanco(0.85), DWRITE_TEXT_ALIGNMENT_CENTER);
+            txt(a, dc, crate::i18n::tr("Agregar"), rect(r.left, r.bottom - 30.0 * d, r.right, r.bottom - 8.0 * d), 11.0 * d, 550, blanco(0.7), DWRITE_TEXT_ALIGNMENT_CENTER);
+            z.push((k, r));
+            continue;
+        }
+        let k = format!("nt:esc:{i}");
+        let actual = i == e.actual;
+        if actual {
+            rr(dc, r, 16.0 * d, D2D1_COLOR_F { a: 0.9, ..acento });
+        } else {
+            tarjeta(dc, r, 16.0 * d, sobre(hover, &k));
+        }
+        // Miniatura simbolica de pantalla.
+        let m = rect(r.left + 14.0 * d, r.top + 12.0 * d, r.right - 14.0 * d, r.top + 50.0 * d);
+        rr(dc, m, 8.0 * d, if actual { rgba(0.0, 0.0, 0.0, 0.25) } else { blanco(0.10) });
+        txt(a, dc, &(i + 1).to_string(), m, 17.0 * d, 700, if actual { rgba(0.0, 0.0, 0.0, 0.85) } else { blanco(0.9) }, DWRITE_TEXT_ALIGNMENT_CENTER);
+        // «×» en la esquina para cerrarlo sin entrar.
+        if n > 1 {
+            let kx = format!("nt:escx:{i}");
+            let xr = rect(r.right - 26.0 * d, r.top + 6.0 * d, r.right - 6.0 * d, r.top + 26.0 * d);
+            let sobre_x = sobre(hover, &kx);
+            if sobre_x || sobre(hover, &k) || actual {
+                circ(dc, (xr.left + xr.right) / 2.0, (xr.top + xr.bottom) / 2.0, 10.0 * d, if sobre_x { rgba(1.0, 0.27, 0.23, 0.95) } else if actual { rgba(0.0, 0.0, 0.0, 0.25) } else { blanco(0.18) });
+                txt(a, dc, "×", xr, 14.0 * d, 600, if actual && !sobre_x { rgba(0.0, 0.0, 0.0, 0.8) } else { blanco(0.95) }, DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+            z.push((kx, xr));
+        }
+        let nombre = e.nombres.get(i).filter(|x| !x.is_empty()).cloned().unwrap_or_else(|| crate::i18n::fmt("Escritorio {}", &[&(i + 1)]));
+        txt(a, dc, &nombre, rect(r.left + 4.0 * d, r.bottom - 30.0 * d, r.right - 4.0 * d, r.bottom - 8.0 * d), 11.0 * d, 600, if actual { rgba(0.0, 0.0, 0.0, 0.85) } else { blanco(0.82) }, DWRITE_TEXT_ALIGNMENT_CENTER);
+        z.push((k, r));
+    }
+}
+
+/// Dispositivos Bluetooth: estado, conectar o desconectar, y la campana que silencia sus avisos.
+fn bluetooth(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, z: &mut Vec<(String, D2D_RECT_F)>) {
+    let tr = crate::i18n::tr;
+    let p = 14.0 * d;
+    let acento = crate::tema::acento_a(1.0);
+    let on = a.radios.leer().bt;
+    // Arriba: encender o apagar, y vincular uno nuevo.
+    let cab = rect(p, 4.0 * d, w - p, 50.0 * d);
+    let medio = (cab.left + cab.right) / 2.0;
+    let estado = if on { tr("Activado") } else { tr("Desactivado") };
+    for (k, ic, nombre, activo, r) in [("nt:cc:bt", "bluetooth", format!("Bluetooth · {estado}"), on, rect(cab.left, cab.top, medio - 4.0 * d, cab.bottom)), ("bt:agregar", "mas", tr("Agregar dispositivo").to_string(), false, rect(medio + 4.0 * d, cab.top, cab.right, cab.bottom))] {
+        tarjeta(dc, r, 16.0 * d, sobre(hover, k));
+        let rad = 13.0 * d;
+        let (cx, cy) = (r.left + 12.0 * d + rad, (r.top + r.bottom) / 2.0);
+        circ(dc, cx, cy, rad, if activo { acento } else { blanco(0.16) });
+        ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 13.0 * d, blanco(1.0));
+        txt(a, dc, &nombre, rect(cx + rad + 8.0 * d, r.top, r.right - 8.0 * d, r.bottom), 11.5 * d, 600, blanco(0.9), DWRITE_TEXT_ALIGNMENT_LEADING);
+        z.push((k.to_string(), r));
+    }
+    let lista = a.bt.leer();
+    if lista.is_empty() {
+        txt(a, dc, tr("No hay dispositivos vinculados."), rect(p, 58.0 * d, w - p, 112.0 * d), 12.0 * d, 500, blanco(0.45), DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+    for (i, dv) in lista.iter().take(MAX_BT).enumerate() {
+        let y = (58.0 + 62.0 * i as f32) * d;
+        let r = rect(p, y, w - p, y + 54.0 * d);
+        tarjeta(dc, r, 16.0 * d, false);
+        let cy = (r.top + r.bottom) / 2.0;
+        let rad = 16.0 * d;
+        let cx = r.left + 12.0 * d + rad;
+        circ(dc, cx, cy, rad, if dv.conectado { acento } else { blanco(0.16) });
+        ico(a, dc, "bluetooth", rect(cx - rad, cy - rad, cx + rad, cy + rad), 15.0 * d, blanco(if dv.conectado { 1.0 } else { 0.6 }));
+        // Campana: encendida avisa; apagada, ese dispositivo no muestra avisos.
+        let avisa = !a.cfg.notch.disp_silenciados.contains(&dv.nombre);
+        let kc = format!("nt:btav:{}", dv.nombre);
+        let (bx, br) = (r.right - 26.0 * d, 14.0 * d);
+        let rc = rect(bx - br, cy - br, bx + br, cy + br);
+        circ(dc, bx, cy, br, blanco(if sobre(hover, &kc) { 0.26 } else { 0.12 }));
+        ico(a, dc, "campana", rc, 13.0 * d, blanco(if avisa { 0.95 } else { 0.4 }));
+        if !avisa {
+            if let Ok(b) = render::pincel(dc, &rgba(1.0, 0.27, 0.23, 1.0)) {
+                let s = 7.0 * d;
+                unsafe { dc.DrawLine(D2D_POINT_2F { x: bx - s, y: cy - s }, D2D_POINT_2F { x: bx + s, y: cy + s }, &b, 1.8 * d, None) };
+            }
+        }
+        z.push((kc, rc));
+        // Conectar o desconectar.
+        let k = format!("btdev:{i}");
+        let rb = rect(rc.left - 104.0 * d, cy - 13.0 * d, rc.left - 8.0 * d, cy + 13.0 * d);
+        rr(dc, rb, 13.0 * d, blanco(if sobre(hover, &k) { 0.26 } else { 0.14 }));
+        let accion = if dv.pendiente.is_some() { "…" } else if dv.conectado { tr("Desconectar") } else { tr("Conectar") };
+        txt(a, dc, accion, rb, 11.0 * d, 600, blanco(0.92), DWRITE_TEXT_ALIGNMENT_CENTER);
+        z.push((k, rb));
+        let tx = cx + rad + 10.0 * d;
+        let mut det = if dv.conectado { tr("Conectado") } else { tr("Desconectado") }.to_string();
+        if !avisa {
+            det = format!("{det} · {}", tr("Sin avisos"));
+        }
+        txt(a, dc, &dv.nombre, rect(tx, cy - 18.0 * d, rb.left - 6.0 * d, cy), 12.5 * d, 620, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+        txt(a, dc, &det, rect(tx, cy, rb.left - 6.0 * d, cy + 16.0 * d), 10.5 * d, 450, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+    }
+}
+
 fn interruptores(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, z: &mut Vec<(String, D2D_RECT_F)>) {
     let p = 14.0 * d;
     let g = 8.0 * d;
@@ -495,13 +828,44 @@ fn interruptores(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option
         let k = format!("nt:sw:{id}");
         let r = rect(x, y, x + tw, y + th);
         let on = !accion && crate::interruptores::estado(a, id);
-        rr(dc, r, 16.0 * d, blanco(if sobre(hover, &k) { 0.15 } else { 0.10 }));
-        let rad = 17.0 * d;
+        tarjeta(dc, r, 16.0 * d, sobre(hover, &k));
+        let rad = 16.0 * d;
         let (cx, cy) = ((r.left + r.right) / 2.0, r.top + 12.0 * d + rad);
         let fondo = if on { if *id == "mic" { rgba(1.0, 0.27, 0.23, 1.0) } else { acento } } else { blanco(0.16) };
         circ(dc, cx, cy, rad, fondo);
         ico(a, dc, icono, rect(cx - rad, cy - rad, cx + rad, cy + rad), 15.0 * d, blanco(if on { 1.0 } else { 0.88 }));
         txt(a, dc, crate::i18n::tr(nombre), rect(r.left + 4.0 * d, cy + rad + 4.0 * d, r.right - 4.0 * d, r.bottom - 4.0 * d), 10.5 * d, 550, blanco(0.82), DWRITE_TEXT_ALIGNMENT_CENTER);
         z.push((k, r));
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn pestanas_en_grupos() {
+        let w: Vec<String> = ["control", "mas", "reloj", "cpu", "alarmas", "musica"].iter().map(|s| s.to_string()).collect();
+        let g = grupos(&w);
+        assert_eq!(g.iter().map(|x| x.0).collect::<Vec<_>>(), ["Controles", "Agenda", "Equipo", "Música", "Más"]);
+        assert_eq!(g[1].1, ["reloj", "alarmas"]);
+        // Ninguna pestaña elegida se pierde.
+        assert_eq!(g.iter().map(|x| x.1.len()).sum::<usize>(), w.len());
+    }
+
+    #[test]
+    fn que_viene_hoy() {
+        let al = |hora, dias: &[u8]| crate::config::Alarma { hora, minuto: 0, dias: dias.to_vec(), ..Default::default() };
+        // Lunes 08:00: la de las 7 de hoy ya paso, toca la del martes.
+        let l = [al(7, &[0, 1]), al(9, &[2])];
+        let (x, f, d) = alarma_proxima(&l, 0, 480).unwrap();
+        assert_eq!((x.hora, f, d), (7, 1, 1));
+        // Solo los lunes y ya paso: el lunes que viene.
+        assert_eq!(alarma_proxima(&[al(7, &[0])], 0, 480).unwrap().1, 7);
+        let ev = |t: &str, h: Option<&str>, f: Option<&str>| crate::google::Evento { titulo: t.into(), fecha: "2026-12-16".into(), fin_fecha: "2026-12-16".into(), hora: h.map(Into::into), fin_hora: f.map(Into::into), ..Default::default() };
+        let e = [ev("feriado", None, None), ev("antes", Some("09:00"), Some("10:00")), ev("ahora", Some("11:00"), Some("12:00"))];
+        assert_eq!(proximo(&e, "2026-12-16", "11:30").unwrap().0, "ahora");
+        assert_eq!(proximo(&e, "2026-12-16", "13:00").unwrap().0, "feriado");
+        assert!(proximo(&e, "2026-12-17", "13:00").is_none());
     }
 }
