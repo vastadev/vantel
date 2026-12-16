@@ -44,6 +44,8 @@ struct Buscador {
     texto: String,
     cursor: bool,
     lista: Vec<Entrada>,
+    /// Version del indice con que se armo `lista`.
+    version: u64,
     sel: usize,
     /// Primera fila visible (para bajar con las flechas en listas largas).
     desde: usize,
@@ -112,6 +114,7 @@ pub fn alternar() {
                 texto: String::new(),
                 cursor: true,
                 lista: Vec::new(),
+                version: 0,
                 sel: 0,
                 desde: 0,
                 hover: None,
@@ -155,9 +158,11 @@ fn frecuentes() -> Vec<Entrada> {
 
 fn actualizar_lista() {
     let texto = con(|b| b.texto.clone()).unwrap_or_default();
+    let version = indice::version();
     let lista = if texto.trim().is_empty() { frecuentes() } else { indice::buscar(&texto, 40) };
     con(|b| {
         b.lista = lista;
+        b.version = version;
         b.sel = 0;
         b.desde = 0;
         b.hover = None;
@@ -473,14 +478,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_TIMER if wp.0 == TIMER_INDICE => {
-            // Si el indice se estaba armando al abrir, se rehace la lista cuando llega.
+            // Mientras esta abierto: si cambian las apps o los archivos se rehace la lista, sin
+            // perder lo que estaba elegido.
+            indice::refrescar_apps();
+            let version = indice::version();
             let (_, _, indexando, _) = indice::estado();
-            let listo = !indexando;
-            if listo {
-                let _ = KillTimer(hwnd, TIMER_INDICE);
-            }
-            if con(|b| b.lista.is_empty()).unwrap_or(false) {
+            if con(|b| b.version != version || (indexando && b.lista.is_empty())).unwrap_or(false) {
+                let antes = con(|b| (b.lista.get(b.sel).map(|e| e.ruta.clone()), b.desde)).unwrap_or_default();
                 actualizar_lista();
+                con(|b| {
+                    if let Some(i) = antes.0.and_then(|r| b.lista.iter().position(|e| e.ruta == r)) {
+                        b.sel = i;
+                        b.desde = antes.1.min(i).max((i + 1).saturating_sub(MAX_FILAS));
+                    }
+                });
                 pintar();
             }
             LRESULT(0)

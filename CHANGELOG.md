@@ -1,5 +1,10 @@
 # Cambios
 
+## 2.0.1 - 2026-12-16 - Instaladores y programas desinstalados
+
+- **Instaladores y apps que se cerraban con Vantel abierto** (issue #1): con el widget Bandeja del sistema activo, el instalador de Discord (Squirrel) y otras apps WPF que usan la barra de tareas fallaban con `NotImplementedException` en `ITaskbarList.HrInit()`. La ventana de bandeja de Vantel ahora apunta a los botones de la barra de Windows, también después de reiniciarse el Explorador.
+- **Programas desinstalados que seguían apareciendo** en el lanzador, el buscador y el menú Inicio: ya no se muestran las apps cuyo programa no existe, aunque el desinstalador haya dejado sus accesos directos (pasa con Discord), ni los archivos borrados del disco de Windows. Con la ventana abierta, lo que se instala o desinstala se actualiza solo en unos segundos.
+
 ## 2.0.0 - 2026-12-16 - Vantel 2: estilo Mac, interruptores y barra viva
 
 Ideas de SketchyBar, Thaw, boring.notch, Atoll y OnlySwitch, reimplementadas en Rust para Windows.

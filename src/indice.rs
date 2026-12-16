@@ -6,7 +6,7 @@
 //! proxima vez la busqueda funcione al instante, mientras se vuelve a indexar.
 
 use std::io::{BufRead, Write};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{OnceLock, RwLock};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -109,8 +109,28 @@ impl Archivos {
 
 #[derive(Default)]
 struct Datos {
-    apps: Vec<(String, Entrada)>,
+    apps: Vec<App>,
+    /// Rutas (en minusculas) de todas las apps instaladas, tambien las de nombre repetido.
+    instaladas: std::collections::HashSet<String>,
     archivos: Archivos,
+}
+
+/// Una app instalada.
+#[derive(Clone)]
+struct App {
+    /// Nombre plegado, para buscar.
+    plegado: String,
+    entrada: Entrada,
+    /// Programa al que apunta, si esta en un disco fijo de este equipo.
+    destino: Option<String>,
+}
+
+impl App {
+    /// False si el programa ya no existe. Algunos desinstaladores (Discord, por ejemplo) dejan sus
+    /// accesos directos, y Windows los sigue entregando como apps instaladas.
+    fn existe(&self) -> bool {
+        self.destino.as_deref().map_or(true, sigue_estando)
+    }
 }
 
 static DATOS: OnceLock<RwLock<Datos>> = OnceLock::new();
@@ -416,6 +436,27 @@ fn url_web(q: &str) -> String {
 static INDEXANDO: AtomicBool = AtomicBool::new(false);
 static APPS_LISTAS: AtomicBool = AtomicBool::new(false);
 static CONTADOS: AtomicUsize = AtomicUsize::new(0);
+/// Sube cada vez que cambian las apps o los archivos.
+static VERSION: AtomicU64 = AtomicU64::new(0);
+
+/// Numero que cambia cuando cambian las apps o los archivos: las ventanas abiertas lo comparan
+/// para mostrar lo nuevo sin tener que cerrarse.
+pub fn version() -> u64 {
+    VERSION.load(Ordering::SeqCst)
+}
+
+/// False solo si es seguro que el archivo ya no esta (sin permiso para mirarlo cuenta como que esta).
+fn no_falta(ruta: &str) -> bool {
+    !matches!(std::fs::metadata(ruta), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Como `no_falta`, pero sin detener la ventana: solo mira el disco de Windows. Los demas pueden
+/// estar dormidos y tardar segundos; esos se revisan en segundo plano.
+fn sigue_estando(ruta: &str) -> bool {
+    static SISTEMA: OnceLock<String> = OnceLock::new();
+    let s = SISTEMA.get_or_init(|| std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()));
+    !ruta.get(..s.len()).is_some_and(|r| r.eq_ignore_ascii_case(s)) || no_falta(ruta)
+}
 /// Tope de archivos en el indice.
 const MAXIMO: usize = 1_500_000;
 
@@ -466,14 +507,15 @@ pub fn iniciar_apps() {
     refrescar_apps();
 }
 
-/// Vuelve a leer las apps instaladas (como mucho cada 20 s, en segundo plano). Asi lo que se
+/// Vuelve a leer las apps instaladas (como mucho cada 3 s, en segundo plano). Asi lo que se
 /// desinstala o se instala aparece o desaparece del menu, el lanzador y el notch sin reiniciar.
+/// Si algo cambio, sube `version`.
 pub fn refrescar_apps() {
     static ULTIMA: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
     static LEYENDO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     {
         let mut u = ULTIMA.lock().unwrap_or_else(|e| e.into_inner());
-        if u.is_some_and(|t| t.elapsed().as_secs() < 20) {
+        if u.is_some_and(|t| t.elapsed().as_secs() < 3) {
             return;
         }
         *u = Some(std::time::Instant::now());
@@ -485,10 +527,18 @@ pub fn refrescar_apps() {
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
         }
-        let apps = unsafe { listar_apps() };
-        if let Ok(mut d) = datos().write() {
-            d.apps = apps;
+        // Si Windows no pudo dar la lista, se conserva la que habia.
+        if let Some((apps, instaladas)) = unsafe { listar_apps() } {
+            if let Ok(mut d) = datos().write() {
+                let iguales = d.instaladas == instaladas && d.apps.len() == apps.len() && d.apps.iter().zip(&apps).all(|(a, b)| a.entrada.ruta == b.entrada.ruta && a.entrada.nombre == b.entrada.nombre);
+                d.apps = apps;
+                d.instaladas = instaladas;
+                if !iguales {
+                    VERSION.fetch_add(1, Ordering::SeqCst);
+                }
+            }
         }
+        unsafe { windows::Win32::System::Com::CoUninitialize() };
         LEYENDO.store(false, Ordering::SeqCst);
     });
 }
@@ -520,6 +570,7 @@ pub fn iniciar() {
                 d.archivos = nuevos;
             }
         }
+        VERSION.fetch_add(1, Ordering::SeqCst);
         INDEXANDO.store(false, Ordering::SeqCst);
     });
 }
@@ -532,24 +583,52 @@ pub fn estado() -> (usize, usize, bool, usize) {
 
 /// Nombre de la app instalada que se abre con `ruta` (por ejemplo "shell:AppsFolder\\...").
 pub fn nombre_de(ruta: &str) -> Option<String> {
-    datos().read().ok()?.apps.iter().find(|(_, e)| e.ruta.eq_ignore_ascii_case(ruta)).map(|(_, e)| e.nombre.clone())
+    datos().read().ok()?.apps.iter().find(|a| a.entrada.ruta.eq_ignore_ascii_case(ruta)).map(|a| a.entrada.nombre.clone())
 }
 
 /// Todas las apps, en orden alfabetico.
 pub fn apps() -> Vec<Entrada> {
     refrescar_apps();
-    datos().read().map(|d| d.apps.iter().map(|(_, e)| e.clone()).collect()).unwrap_or_default()
+    datos().read().map(|d| d.apps.iter().filter(|a| a.existe()).map(|a| a.entrada.clone()).collect()).unwrap_or_default()
+}
+
+/// True si lo que se abre con `ruta` es una app que ya no esta instalada.
+pub fn desinstalada(ruta: &str) -> bool {
+    let r = ruta.to_lowercase();
+    if !r.starts_with("shell:appsfolder\\") {
+        return false;
+    }
+    let Ok(d) = datos().read() else { return false };
+    // Con la lista vacia (recien iniciado) no se puede saber.
+    !d.apps.is_empty() && (!d.instaladas.contains(&r) || d.apps.iter().any(|a| a.entrada.ruta.eq_ignore_ascii_case(ruta) && !a.existe()))
+}
+
+/// Programa al que apunta una app del menu Inicio, si es un archivo en un disco fijo.
+unsafe fn destino_de(it: &windows::Win32::UI::Shell::IShellItem) -> Option<String> {
+    use windows::core::{Interface, GUID, HSTRING};
+    use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
+    // System.Link.TargetParsingPath
+    const DESTINO: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xb9b4b3fc_2b51_4a42_b5d8_324146afcf25), pid: 2 };
+    let p = it.cast::<windows::Win32::UI::Shell::IShellItem2>().ok()?.GetString(&DESTINO).ok()?;
+    let t = p.to_string().ok();
+    windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
+    let t = t?;
+    let b = t.as_bytes();
+    let en_disco = b.len() > 3 && b[0].is_ascii_alphabetic() && &b[1..3] == b":\\";
+    // 3 = disco fijo (los de red o extraibles pueden no estar conectados ahora).
+    (en_disco && windows::Win32::Storage::FileSystem::GetDriveTypeW(&HSTRING::from(&t[..3])) == 3).then_some(t)
 }
 
 /// Apps instaladas, desde "shell:AppsFolder" (las mismas que lista el menu Inicio de Windows).
-unsafe fn listar_apps() -> Vec<(String, Entrada)> {
+/// Deja fuera las que apuntan a un programa borrado. Devuelve las apps y todas las rutas vigentes;
+/// None si Windows no dio la lista.
+unsafe fn listar_apps() -> Option<(Vec<App>, std::collections::HashSet<String>)> {
     use windows::core::w;
-    use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, IBindCtx, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::Com::{CoTaskMemFree, IBindCtx};
     use windows::Win32::UI::Shell::*;
-    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-    let mut v: Vec<(String, Entrada)> = Vec::new();
-    let Ok(carpeta) = SHCreateItemFromParsingName::<_, _, IShellItem>(w!("shell:AppsFolder"), None::<&IBindCtx>) else { return v };
-    let Ok(lista) = carpeta.BindToHandler::<_, IEnumShellItems>(None::<&IBindCtx>, &BHID_EnumItems) else { return v };
+    let mut v: Vec<App> = Vec::new();
+    let carpeta = SHCreateItemFromParsingName::<_, _, IShellItem>(w!("shell:AppsFolder"), None::<&IBindCtx>).ok()?;
+    let lista = carpeta.BindToHandler::<_, IEnumShellItems>(None::<&IBindCtx>, &BHID_EnumItems).ok()?;
     let texto = |it: &IShellItem, s: SIGDN| -> Option<String> {
         let p = it.GetDisplayName(s).ok()?;
         let t = p.to_string().ok();
@@ -567,12 +646,20 @@ unsafe fn listar_apps() -> Vec<(String, Entrada)> {
         if nombre.trim().is_empty() {
             continue;
         }
+        let destino = destino_de(&it);
+        if destino.as_deref().is_some_and(|d| !no_falta(d)) {
+            continue;
+        }
         let e = Entrada { nombre: nombre.clone(), ruta: format!("shell:AppsFolder\\{id}"), detalle: "App".into(), clase: Clase::App };
-        v.push((plegar(&nombre), e));
+        v.push(App { plegado: plegar(&nombre), entrada: e, destino });
     }
-    v.sort_by(|a, b| a.0.cmp(&b.0));
-    v.dedup_by(|a, b| a.0 == b.0);
-    v
+    if v.is_empty() {
+        return None;
+    }
+    let instaladas = v.iter().map(|a| a.entrada.ruta.to_lowercase()).collect();
+    v.sort_by(|a, b| a.plegado.cmp(&b.plegado));
+    v.dedup_by(|a, b| a.plegado == b.plegado);
+    Some((v, instaladas))
 }
 
 fn ruta_cache() -> std::path::PathBuf {
@@ -774,9 +861,9 @@ pub fn buscar(texto: &str, max: usize) -> Vec<Entrada> {
     res.extend(suite.into_iter().map(|x| x.2));
     let Ok(d) = datos().read() else { return res };
     // Apps: mejor coincidencia primero; a igual coincidencia, la mas usada.
-    let mut apps: Vec<(u8, std::cmp::Reverse<u32>, usize, &Entrada)> = d.apps.iter().filter_map(|(m, e)| puntaje(m, &q, &palabras, true).map(|p| (p, std::cmp::Reverse(usos_de(&e.ruta)), m.len(), e))).collect();
+    let mut apps: Vec<(u8, std::cmp::Reverse<u32>, usize, &App)> = d.apps.iter().filter_map(|a| puntaje(&a.plegado, &q, &palabras, true).map(|p| (p, std::cmp::Reverse(usos_de(&a.entrada.ruta)), a.plegado.len(), a))).collect();
     apps.sort_by_key(|x| (x.0, x.1, x.2));
-    res.extend(apps.iter().take(8).map(|x| x.3.clone()));
+    res.extend(apps.iter().filter(|x| x.3.existe()).take(8).map(|x| x.3.entrada.clone()));
     let mut aj: Vec<(u8, usize, Entrada)> = AJUSTES
         .iter()
         .filter_map(|(n, r)| {
@@ -797,12 +884,14 @@ pub fn buscar(texto: &str, max: usize) -> Vec<Entrada> {
                 f.push((p, !it.es_dir, a.carpeta_de(it).len() + it.largo as usize, *it));
                 if f.len() > 4000 {
                     f.sort_by_key(|x| (x.0, x.1, x.2));
-                    f.truncate(quedan);
+                    // Con margen, por si algunos ya se borraron.
+                    f.truncate(quedan * 4);
                 }
             }
         }
         f.sort_by_key(|x| (x.0, x.1, x.2));
-        for (_, _, _, it) in f.into_iter().take(quedan) {
+        // Lo que se borro despues de armar el indice no se muestra.
+        for (_, _, _, it) in f.into_iter().filter(|x| sigue_estando(&a.ruta(&x.3))).take(quedan) {
             res.push(Entrada {
                 nombre: a.nombre(&it).to_string(),
                 ruta: a.ruta(&it),
@@ -848,5 +937,78 @@ mod pruebas_calculo {
         assert_eq!(v("1 gb en mb"), Some(1024.0));
         assert_eq!(v("2 h a min"), Some(120.0));
         assert_eq!(v("1 kg a m"), None);
+    }
+}
+
+#[cfg(test)]
+mod pruebas_apps {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// Espera a que se cumpla, releyendo las apps como lo hacen las ventanas abiertas.
+    fn esperar(que: &str, f: impl Fn() -> bool) {
+        let t = Instant::now();
+        while !f() {
+            assert!(t.elapsed() < Duration::from_secs(40), "no llego: {que}");
+            refrescar_apps();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        println!("{que}: {} ms", t.elapsed().as_millis());
+    }
+
+    /// Instala y desinstala una app de mentira en el menu Inicio de este usuario (y la limpia).
+    /// cargo test apps_al_dia -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn apps_al_dia() {
+        struct Limpiar(std::path::PathBuf, std::path::PathBuf);
+        impl Drop for Limpiar {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+                let _ = std::fs::remove_dir_all(&self.1);
+            }
+        }
+        const NOMBRE: &str = "Vantel Prueba Fantasma";
+        let dir = std::env::temp_dir().join("vantel-prueba-fantasma");
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("fantasma.exe");
+        let lnk = std::path::Path::new(&std::env::var("APPDATA").unwrap()).join(format!("Microsoft\\Windows\\Start Menu\\Programs\\{NOMBRE}.lnk"));
+        let _l = Limpiar(lnk.clone(), dir.clone());
+        let origen = std::path::Path::new(&std::env::var("WINDIR").unwrap()).join("System32\\where.exe");
+        std::fs::copy(&origen, &exe).unwrap();
+
+        let t = Instant::now();
+        iniciar_apps();
+        while apps().is_empty() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        println!("primera lectura: {} ms, {} apps", t.elapsed().as_millis(), apps().len());
+        let muertas: Vec<String> = datos().read().unwrap().apps.iter().filter(|a| a.destino.as_deref().is_some_and(|d| !no_falta(d))).map(|a| a.entrada.nombre.clone()).collect();
+        assert!(muertas.is_empty(), "{muertas:?}");
+        println!("Discord en la lista: {}", apps().iter().any(|e| e.nombre == "Discord"));
+
+        let esta = || apps().iter().any(|e| e.nombre == NOMBRE);
+        let en_busqueda = || buscar(NOMBRE, 40).iter().any(|e| e.clase == Clase::App && e.nombre == NOMBRE);
+        let antes = version();
+        let orden = format!("$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';$s.Save()", lnk.display(), exe.display());
+        assert!(std::process::Command::new("powershell").args(["-NoProfile", "-Command", &orden]).status().unwrap().success());
+        esperar("instalada, aparece", || esta() && en_busqueda());
+        assert!(version() > antes, "las ventanas abiertas se enteran");
+        let ruta = apps().into_iter().find(|e| e.nombre == NOMBRE).unwrap().ruta;
+        assert!(!desinstalada(&ruta));
+
+        // Desinstalador que deja el acceso directo, como el de Discord: desaparece en el acto.
+        let antes = version();
+        std::fs::remove_file(&exe).unwrap();
+        let t = Instant::now();
+        assert!(!esta() && !en_busqueda() && desinstalada(&ruta));
+        println!("borrado el programa, desaparece: {} ms", t.elapsed().as_millis());
+        esperar("y avisa a las ventanas abiertas", || version() > antes);
+
+        // Se reinstala, y despues un desinstalador normal que quita el acceso directo.
+        std::fs::copy(&origen, &exe).unwrap();
+        esperar("reinstalada, vuelve", &esta);
+        std::fs::remove_file(&lnk).unwrap();
+        esperar("quitado el acceso directo, desaparece", || !esta() && desinstalada(&ruta));
     }
 }

@@ -77,6 +77,8 @@ struct Menu {
     texto: String,
     resultados: Vec<Entrada>,
     apps: Vec<Entrada>,
+    /// Version del indice con que se armo `apps`.
+    version: u64,
     ancladas: Vec<Entrada>,
     recientes: Vec<(Entrada, String)>,
     vista: Vista,
@@ -506,6 +508,8 @@ fn ancladas(apps: &[Entrada]) -> Vec<Entrada> {
     let mut v: Vec<(u32, usize, Entrada)> = lista
         .iter()
         .enumerate()
+        // Lo desinstalado no se muestra, pero sigue guardado: si se reinstala, vuelve a su lugar.
+        .filter(|(_, x)| !crate::indice::desinstalada(&x.ruta))
         .map(|(i, x)| {
             // El nombre real de la app (por ejemplo "WhatsApp" y no "Whatsapp.root").
             let nombre = if let Some(s) = SUITE.iter().find(|s| s.0 == x.ruta) {
@@ -699,6 +703,7 @@ pub fn alternar(ancla: Option<Ancla>) {
         };
         let x = x.clamp(mon.left + 8, (mon.right - w - 8).max(mon.left));
         let y = y.clamp(mon.top + 8, (mon.bottom - h - 8).max(mon.top));
+        let version = indice::version();
         let apps = indice::apps();
         MENU.with(|m| {
             *m.borrow_mut() = Some(Menu {
@@ -709,6 +714,7 @@ pub fn alternar(ancla: Option<Ancla>) {
                 resultados: Vec::new(),
                 ancladas: ancladas(&apps),
                 apps,
+                version,
                 recientes: recientes(),
                 vista: Vista::Inicio,
                 sel: 0,
@@ -1635,17 +1641,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_TIMER if wp.0 == TIMER_INDICE => {
-            // Mientras se arma el indice, se actualizan las apps y los resultados.
+            // Mientras esta abierto: lo que se instala o desinstala se muestra al momento, y los
+            // resultados siguen al indice mientras se arma.
+            indice::refrescar_apps();
+            let version = indice::version();
             let (_, _, indexando, _) = indice::estado();
-            con_menu(|m| {
-                if m.apps.is_empty() {
-                    m.apps = indice::apps();
-                    if m.ancladas.is_empty() {
-                        m.ancladas = ancladas(&m.apps);
-                    }
+            let cambio = con_menu(|m| {
+                if m.version == version {
+                    return false;
                 }
-            });
-            if indexando && con_menu(|m| !m.texto.trim().is_empty()).unwrap_or(false) {
+                m.version = version;
+                m.apps = indice::apps();
+                m.ancladas = ancladas(&m.apps);
+                true
+            })
+            .unwrap_or(false);
+            if (indexando || cambio) && con_menu(|m| !m.texto.trim().is_empty()).unwrap_or(false) {
                 let sel = con_menu(|m| m.sel).unwrap_or(0);
                 con_menu(|m| m.resultados = indice::buscar(&m.texto, 40));
                 con_menu(|m| m.sel = sel.min(m.resultados.len().saturating_sub(1)));

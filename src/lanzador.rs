@@ -49,6 +49,8 @@ struct Lanzador {
     surface: Option<Surface>,
     dpi: f32,
     apps: Vec<Entrada>,
+    /// Version del indice con que se armo `apps`.
+    version: u64,
     /// Indices de `apps` que pasan el filtro del buscador.
     visibles: Vec<usize>,
     texto: String,
@@ -116,6 +118,7 @@ pub fn alternar() {
         let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
         let Ok(hwnd) = CreateWindowExW(ex, CLASE, crate::i18n::w("Lanzador de Vantel"), WS_POPUP, m.left, m.top, m.right - m.left, m.bottom - m.top, None, None, hinst, None) else { return };
         let d = (GetDpiForWindow(hwnd) as f32 / 96.0).max(1.0);
+        let version = indice::version();
         let apps = ordenadas(indice::apps());
         let visibles = (0..apps.len()).collect();
         L.with(|l| {
@@ -124,6 +127,7 @@ pub fn alternar() {
                 surface: None,
                 dpi: d,
                 apps,
+                version,
                 visibles,
                 texto: String::new(),
                 cursor: true,
@@ -612,20 +616,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_TIMER if wp.0 == TIMER_APPS => {
-            // El indice puede estar armandose todavia: cuando llegan las apps se muestran.
-            let listo = con(|l| {
-                if l.apps.is_empty() {
-                    l.apps = ordenadas(indice::apps());
-                    filtrar(l);
+            // Mientras esta abierto: si se instala o desinstala algo, se muestra al momento.
+            indice::refrescar_apps();
+            let version = indice::version();
+            let cambio = con(|l| {
+                if l.version == version {
                     return false;
                 }
+                l.version = version;
+                l.apps = ordenadas(indice::apps());
+                // Se queda en la misma pagina si todavia existe.
+                let pagina = l.pagina;
+                filtrar(l);
+                l.pagina = pagina;
                 true
             })
-            .unwrap_or(true);
-            if listo {
-                let _ = KillTimer(hwnd, TIMER_APPS);
+            .unwrap_or(false);
+            if cambio {
+                animar();
             }
-            pintar();
             LRESULT(0)
         }
         WM_CHAR => {

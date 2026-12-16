@@ -12,6 +12,11 @@
 //!
 //! Los clics se le pasan a la app igual que lo hace Windows: al mensaje que la app pidio, con la
 //! version del protocolo que la app eligio.
+//!
+//! Las apps que usan la barra de tareas (ITaskbarList: progreso, miniaturas, botones) tambien buscan
+//! la primera "Shell_TrayWnd" y le piden la propiedad "TaskbandHWND"; sin ella, HrInit falla con
+//! E_NOTIMPL y algunas apps se cierran (los instaladores Squirrel, como el de Discord). Por eso la
+//! ventana de Vantel lleva siempre una copia de esa propiedad, que apunta a la barra de Windows.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
@@ -25,6 +30,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const CLASE: PCWSTR = w!("Shell_TrayWnd");
 /// Firma de los datos de la bandeja dentro de WM_COPYDATA.
 const FIRMA: u32 = 0x3475_3423;
+/// Propiedad de la barra de Windows con la ventana que atiende a ITaskbarList.
+const PROP_BARRA: PCWSTR = w!("TaskbandHWND");
 const TIMER_ENCIMA: usize = 1;
 const TIMER_LIMPIEZA: usize = 2;
 /// Aviso interno: algo cambio y hay que redibujar (se atiende despues, fuera del mensaje de la app).
@@ -146,15 +153,51 @@ pub fn detener() {
     });
 }
 
-/// La bandeja de Windows (la otra ventana "Shell_TrayWnd").
-fn bandeja_windows() -> Option<HWND> {
-    let propia = HWND(ventana() as *mut _);
+/// La ventana de botones de una barra, si la tiene y sigue viva.
+fn botones_de(barra: HWND) -> Option<HWND> {
     unsafe {
-        let mut h = FindWindowExW(None, None, CLASE, PCWSTR::null()).ok()?;
+        let h = HWND(GetPropW(barra, PROP_BARRA).0);
+        (!h.is_invalid() && IsWindow(h).as_bool()).then_some(h)
+    }
+}
+
+/// La bandeja de Windows: otra ventana "Shell_TrayWnd" que no es `propia`. Si hay varias (otra barra
+/// alternativa abierta), se prefiere la que tiene los botones de la barra de tareas.
+fn bandeja_windows(propia: HWND) -> Option<HWND> {
+    let mut primera = None;
+    let mut h = HWND::default();
+    // Con tope: el orden de las ventanas puede cambiar mientras se recorren.
+    for _ in 0..16 {
+        h = match unsafe { FindWindowExW(None, h, CLASE, PCWSTR::null()) } {
+            Ok(h) if !h.is_invalid() => h,
+            _ => break,
+        };
         if h == propia {
-            h = FindWindowExW(None, propia, CLASE, PCWSTR::null()).ok()?;
+            continue;
         }
-        (h != propia && !h.is_invalid()).then_some(h)
+        if botones_de(h).is_some() {
+            return Some(h);
+        }
+        primera = primera.or(Some(h));
+    }
+    primera
+}
+
+/// Copia en la ventana propia la "TaskbandHWND" de la barra de Windows, para que ITaskbarList
+/// funcione en las demas apps. Se renueva al reiniciarse el Explorador y se quita si no hay barra.
+fn copiar_botones(propia: HWND) {
+    let real = bandeja_windows(propia).and_then(botones_de);
+    unsafe {
+        let actual = HWND(GetPropW(propia, PROP_BARRA).0);
+        match real {
+            Some(h) if h != actual => {
+                let _ = SetPropW(propia, PROP_BARRA, HANDLE(h.0));
+            }
+            None if !actual.is_invalid() => {
+                let _ = RemovePropW(propia, PROP_BARRA);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -164,6 +207,8 @@ fn encima() {
     if propia.is_invalid() {
         return;
     }
+    // Antes de quedar primera: nadie debe encontrarla sin la propiedad.
+    copiar_botones(propia);
     unsafe {
         if FindWindowW(CLASE, PCWSTR::null()).ok() != Some(propia) {
             let _ = SetWindowPos(propia, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -312,7 +357,7 @@ pub fn tip(clave: &str) -> Option<String> {
 
 /// Reenvia un mensaje a la bandeja de Windows y devuelve su respuesta.
 fn reenviar(msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
-    let destino = bandeja_windows()?;
+    let destino = bandeja_windows(HWND(ventana() as *mut _))?;
     let mut r: usize = 0;
     let ok = unsafe { SendMessageTimeoutW(destino, msg, wp, lp, SMTO_ABORTIFHUNG, 3000, Some(&mut r)) };
     (ok.0 != 0).then_some(LRESULT(r as isize))
@@ -320,6 +365,14 @@ fn reenviar(msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
 
 unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_CREATE => {
+            copiar_botones(hwnd);
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            let _ = RemovePropW(hwnd, PROP_BARRA);
+            LRESULT(0)
+        }
         WM_COPYDATA => {
             let cds = &*(lp.0 as *const COPYDATASTRUCT);
             let mut cambio = false;
@@ -372,5 +425,117 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         // Otros mensajes para la barra de Windows (de apps que le hablan directo): se reenvian.
         m if m >= WM_USER => reenviar(m, wp, lp).unwrap_or(LRESULT(0)),
         _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn CreateDesktopW(nombre: PCWSTR, disp: *const u16, modo: *const u8, flags: u32, acceso: u32, sa: *const u8) -> isize;
+        fn SetThreadDesktop(h: isize) -> i32;
+    }
+
+    unsafe extern "system" fn simple(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        DefWindowProcW(h, m, w, l)
+    }
+
+    unsafe fn crear(clase: PCWSTR) -> HWND {
+        CreateWindowExW(WS_EX_TOOLWINDOW, clase, w!(""), WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap()
+    }
+
+    /// ITaskbarList.HrInit, lo que llama WPF al mostrar una ventana con TaskbarItemInfo.
+    fn hr_init() -> windows::core::Result<()> {
+        unsafe {
+            let t: ITaskbarList = CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)?;
+            t.HrInit()
+        }
+    }
+
+    /// En un escritorio aparte, con una barra de Windows simulada: no toca la sesion del usuario.
+    #[test]
+    fn barra_de_tareas_disponible_para_otras_apps() {
+        std::thread::spawn(|| unsafe {
+            let esc = CreateDesktopW(w!("VantelPruebaBandeja"), std::ptr::null(), std::ptr::null(), 0, 0x1000_0000, std::ptr::null());
+            assert!(esc != 0 && SetThreadDesktop(esc) != 0);
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            // La clase real la registra el Explorador en su proceso; aqui se simula con otro modulo.
+            let otro = GetModuleHandleW(w!("ole32.dll")).unwrap();
+            let wc = WNDCLASSW { lpfnWndProc: Some(simple), hInstance: otro.into(), lpszClassName: CLASE, ..Default::default() };
+            assert!(RegisterClassW(&wc) != 0, "{:?}", GetLastError());
+            let barra = || {
+                let b = CreateWindowExW(WS_EX_TOOLWINDOW, CLASE, w!(""), WS_POPUP, 0, 0, 0, 0, None, None, otro, None).unwrap();
+                let botones = crear(w!("STATIC"));
+                SetPropW(b, PROP_BARRA, HANDLE(botones.0)).unwrap();
+                (b, botones)
+            };
+            let (b1, t1) = barra();
+            iniciar();
+            let propia = HWND(ventana() as *mut _);
+            assert_eq!(FindWindowW(CLASE, PCWSTR::null()).unwrap(), propia, "la de Vantel queda primera");
+            assert_eq!(botones_de(propia), Some(t1));
+            hr_init().expect("HrInit con Vantel");
+
+            // Sin la propiedad (como hasta la 2.0.0) falla: comprueba que la prueba detecta el error.
+            let _ = RemovePropW(propia, PROP_BARRA);
+            assert_eq!(hr_init().unwrap_err().code(), E_NOTIMPL);
+            encima();
+            hr_init().expect("HrInit tras renovar");
+
+            // Otra barra alternativa sin botones, por delante de la de Windows: no confunde.
+            let ajena = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, CLASE, w!(""), WS_POPUP, 0, 0, 0, 0, None, None, otro, None).unwrap();
+            assert_eq!(bandeja_windows(propia), Some(b1));
+            DestroyWindow(ajena).unwrap();
+
+            // El Explorador se cierra y vuelve con ventanas nuevas.
+            let _ = RemovePropW(b1, PROP_BARRA);
+            DestroyWindow(b1).unwrap();
+            DestroyWindow(t1).unwrap();
+            encima();
+            assert!(GetPropW(propia, PROP_BARRA).is_invalid());
+            let (b2, t2) = barra();
+            encima();
+            assert_eq!(botones_de(propia), Some(t2));
+            hr_init().expect("HrInit tras reiniciar el Explorador");
+
+            detener();
+            assert_eq!(FindWindowW(CLASE, PCWSTR::null()).unwrap(), b2);
+            hr_init().expect("HrInit sin Vantel");
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// Con la sesion real: mantiene la ventana primera SEGUNDOS (VANTEL_SEGUNDOS, 30) para probar otras apps.
+    /// cargo test bandeja_en_vivo -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn bandeja_en_vivo() {
+        let seg = std::env::var("VANTEL_SEGUNDOS").ok().and_then(|s| s.parse().ok()).unwrap_or(30);
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            iniciar();
+            println!("HrInit: {:?}", hr_init());
+            let fin = std::time::Instant::now() + std::time::Duration::from_secs(seg);
+            let mut m = MSG::default();
+            while std::time::Instant::now() < fin {
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&m);
+                }
+                encima();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            println!("iconos: {}", iconos().len());
+            for i in iconos() {
+                println!("  {}", i.tip.replace('\n', " "));
+            }
+            detener();
+            // Cualquier Vantel abierto recupera los iconos que cambiaron mientras tanto.
+            let _ = PostMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+        }
     }
 }
