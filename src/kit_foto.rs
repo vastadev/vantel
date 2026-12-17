@@ -175,3 +175,15 @@ fn foto_ventanas_de_siempre() {
     crate::ajustes::foto("notched");
     crate::tareas::foto("notched");
 }
+
+/// Ningun simbolo de los textos sale como rectangulo.
+#[test]
+fn simbolos_con_dibujo() {
+    let mut faltan: Vec<char> = Vec::new();
+    foto("simbolos", 620, 60, "notched", |ui| {
+        let id = egui::FontId::proportional(14.0);
+        faltan = "⇧✓✔✕✘⚠↶↗▾☐♪⚙●■←↑→↓📁📎🔑…·×".chars().filter(|c| !ui.ctx().fonts_mut(|f| f.has_glyph(&id, *c))).collect();
+        ui.label(egui::RichText::new("Windows + ⇧ Shift + S  ✓ Listo  ✔ ✘ ✕ ⚠ ← ↑ → ↓ ↗ ↶ ▾ ☐ ♪ ⚙ ● ■ 📁 📎 🔑").size(17.0));
+    });
+    assert!(faltan.is_empty(), "sin dibujo: {faltan:?}");
+}

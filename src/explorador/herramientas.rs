@@ -53,6 +53,9 @@ fn bajo(z: &Zona) -> (i32, i32) {
 
 pub(super) fn accion(id: u8) {
     let (hwnd, dir, mut sel) = seleccion_actual();
+    if papelera::mirando() && matches!(id, 5 | 7 | 42..=45) {
+        return avisar(crate::i18n::tr("Está en la papelera: restáuralo primero."), false);
+    }
     if dentro::mirando(&dir) {
         match id {
             1 | 41 => return copiar(false),
@@ -136,6 +139,26 @@ pub(super) fn alternar_detalles() {
     });
     guardar_preferencias();
     pintar();
+}
+
+/// Terminal con permisos de administrador (Windows pide confirmarlo).
+pub(super) fn terminal_admin(dir: &Path) {
+    if vistas::es_virtual(dir) || dentro::mirando(dir) {
+        return;
+    }
+    let d = dir.display().to_string();
+    // Con la barra final, la comilla de cierre quedaria escapada.
+    let d = if d.ends_with('\\') { format!("{d}.") } else { d };
+    unsafe {
+        use windows::core::w;
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        let r = ShellExecuteW(None, w!("runas"), w!("wt.exe"), &HSTRING::from(format!("-d \"{d}\"")), None, SW_SHOWNORMAL);
+        // 2 y 3: no esta instalado. Otro error es que la persona dijo que no.
+        if matches!(r.0 as usize, 2 | 3) {
+            let orden = format!("-NoExit -Command \"Set-Location -LiteralPath '{}'\"", d.replace('\'', "''"));
+            ShellExecuteW(None, w!("runas"), w!("powershell.exe"), &HSTRING::from(orden), None, SW_SHOWNORMAL);
+        }
+    }
 }
 
 fn terminal(dir: &Path) {
@@ -496,7 +519,10 @@ fn menu_mas() {
         7 => empezar_renombrar(),
         8 => accion(20),
         9 => terminal(&dir),
-        10 => crate::abrir("explorer.exe", &format!("\"{}\"", dir.display())),
+        10 => {
+            crate::asociaciones::permitir_explorador_windows();
+            crate::abrir("explorer.exe", &format!("\"{}\"", dir.display()))
+        }
         11 => {
             if let Ok(exe) = std::env::current_exe() {
                 let _ = std::process::Command::new(exe).arg("--configurar").spawn();

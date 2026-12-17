@@ -18,6 +18,24 @@ static ABIERTA: AtomicBool = AtomicBool::new(false);
 /// Combinaciones que se pueden elegir: (clave, texto visible).
 pub const OPCIONES: [(&str, &str); 3] = [("ctrl_alt_k", "Ctrl + Alt + K"), ("win_f1", "Windows + F1"), ("ninguno", "Ninguna")];
 
+/// Combinaciones para el buscador flotante: (clave, texto visible, modificadores, tecla).
+pub const BUSCADOR: [(&str, &str, HOT_KEY_MODIFIERS, VIRTUAL_KEY); 6] = [
+    ("alt_espacio", "Alt + Espacio", MOD_ALT, VK_SPACE),
+    ("ctrl_espacio", "Ctrl + Espacio", MOD_CONTROL, VK_SPACE),
+    ("ctrl_shift_espacio", "Ctrl + Shift + Espacio", HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_SHIFT.0), VK_SPACE),
+    ("ctrl_alt_espacio", "Ctrl + Alt + Espacio", HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0), VK_SPACE),
+    ("alt_shift_espacio", "Alt + Shift + Espacio", HOT_KEY_MODIFIERS(MOD_ALT.0 | MOD_SHIFT.0), VK_SPACE),
+    ("ninguno", "Ninguna", HOT_KEY_MODIFIERS(0), VIRTUAL_KEY(0)),
+];
+
+/// La que esta puesta (lugar en `BUSCADOR`): la lista de atajos se pide desde otros hilos.
+pub static BUSCADOR_PUESTO: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// La combinacion elegida (una clave desconocida cuenta como la de fabrica).
+pub fn buscador(eleccion: &str) -> &'static (&'static str, &'static str, HOT_KEY_MODIFIERS, VIRTUAL_KEY) {
+    BUSCADOR.iter().find(|b| b.0 == eleccion).unwrap_or(&BUSCADOR[0])
+}
+
 /// ¿La tecla `vk` (recien apretada) con los modificadores actuales es la combinacion elegida?
 pub fn coincide(eleccion: &str, vk: u32, win: bool, shift: bool, ctrl: bool, alt: bool) -> bool {
     match eleccion {
@@ -38,7 +56,7 @@ fn grupos() -> Vec<(&'static str, Vec<(String, &'static str)>)> {
         (
             "Vantel",
             vec![
-                ("Alt + Espacio".into(), tr("Buscador de apps y archivos")),
+                (tr(BUSCADOR[BUSCADOR_PUESTO.load(Ordering::Relaxed)].1).into(), tr("Buscador de apps y archivos")),
                 ("Windows".into(), tr("Menú Inicio de Vantel")),
                 ("Windows + ⇧ Shift + S".into(), tr("Recorte de pantalla")),
                 ("Imp Pant".into(), tr("Recorte de pantalla")),

@@ -6,7 +6,21 @@ use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 
+/// Control de volumen del dispositivo predeterminado. El notch lo consulta varias veces por segundo
+/// y crearlo cada vez era caro: se recuerda dos segundos (por si cambia el dispositivo).
 fn control(flujo: EDataFlow) -> Option<IAudioEndpointVolume> {
+    type Visto = Option<(std::time::Instant, IAudioEndpointVolume)>;
+    thread_local!(static VISTOS: std::cell::RefCell<[Visto; 2]> = const { std::cell::RefCell::new([None, None]) });
+    let i = (flujo == eCapture) as usize;
+    if let Some(c) = VISTOS.with(|v| v.borrow()[i].as_ref().filter(|x| x.0.elapsed().as_secs() < 2).map(|x| x.1.clone())) {
+        return Some(c);
+    }
+    let c = control_nuevo(flujo);
+    VISTOS.with(|v| v.borrow_mut()[i] = c.clone().map(|c| (std::time::Instant::now(), c)));
+    c
+}
+
+fn control_nuevo(flujo: EDataFlow) -> Option<IAudioEndpointVolume> {
     unsafe {
         let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
         let d = e.GetDefaultAudioEndpoint(flujo, eConsole).ok()?;

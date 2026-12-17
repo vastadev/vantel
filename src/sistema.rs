@@ -100,6 +100,8 @@ pub struct Sistema {
 
 struct Pdh {
     q: isize,
+    /// Consulta aparte para la tarjeta grafica: Windows la arma por cada proceso que la usa.
+    q_gpu: isize,
     gpu: Option<isize>,
     vram: Option<isize>,
     rendimiento: Option<isize>,
@@ -114,6 +116,9 @@ fn ft(f: FILETIME) -> u64 {
     ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64
 }
 
+/// Quien mira la tarjeta grafica: 2 = hay un panel abierto, 1 = solo el widget, 0 = nadie.
+pub static INTERES: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+
 /// Ultima medicion hecha en segundo plano: (datos, volumen, microfono).
 pub type Muestra = std::sync::Arc<std::sync::Mutex<Option<(Datos, Option<(f32, bool)>, Option<(f32, bool)>)>>>;
 
@@ -122,7 +127,7 @@ pub type Muestra = std::sync::Arc<std::sync::Mutex<Option<(Datos, Option<(f32, b
 pub fn medir_en_segundo_plano() -> Muestra {
     let m: Muestra = Default::default();
     let m2 = m.clone();
-    std::thread::spawn(move || {
+    crate::hilo("mediciones", move || {
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
         }
@@ -193,7 +198,12 @@ impl Sistema {
             }
 
             if let Some(p) = &self.pdh {
-                if PdhCollectQueryData(p.q) == 0 {
+                let cada = match INTERES.load(std::sync::atomic::Ordering::Relaxed) {
+                    2 => 1,
+                    1 => 3,
+                    _ => 15,
+                };
+                if self.ticks % cada == 0 && PdhCollectQueryData(p.q_gpu) == 0 {
                     self.d.gpu = p.gpu.and_then(|c| sumar(c)).map(|v| (v as f32).clamp(0.0, 100.0));
                     if let Some(v) = p.vram.and_then(|c| sumar(c)) {
                         self.d.vram_usada_gb = (v / 1_073_741_824.0) as f32;
@@ -205,6 +215,8 @@ impl Sistema {
                     self.d.gpu_decodif = pct(p.decodif);
                     self.d.gpu_codif = pct(p.codif);
                     self.d.gpu_copia = pct(p.copia);
+                }
+                if PdhCollectQueryData(p.q) == 0 {
                     self.d.cpu_temp = p.temp.and_then(maximo).and_then(crate::temperatura::cpu_desde_kelvin_decimas);
                     if let Some(v) = p.rendimiento.and_then(|c| sumar(c)) {
                         self.d.cpu_ghz = (v as f32 / 100.0) * self.d.cpu_base_mhz as f32 / 1000.0;
@@ -332,22 +344,29 @@ fn abrir_pdh() -> Option<Pdh> {
         if PdhOpenQueryW(None, 0, &mut q) != 0 {
             return None;
         }
-        let agregar = |ruta: windows::core::PCWSTR| -> Option<isize> {
+        let mut q_gpu = 0isize;
+        if PdhOpenQueryW(None, 0, &mut q_gpu) != 0 {
+            return None;
+        }
+        let agregar_a = |q: isize, ruta: windows::core::PCWSTR| -> Option<isize> {
             let mut c = 0isize;
             (PdhAddEnglishCounterW(q, ruta, 0, &mut c) == 0).then_some(c)
         };
+        let agregar = |ruta| agregar_a(q_gpu, ruta);
         let p = Pdh {
             q,
+            q_gpu,
             gpu: agregar(w!("\\GPU Engine(*engtype_3D)\\Utilization Percentage")),
             vram: agregar(w!("\\GPU Adapter Memory(*)\\Dedicated Usage")),
-            rendimiento: agregar(w!("\\Processor Information(_Total)\\% Processor Performance")),
+            rendimiento: agregar_a(q, w!("\\Processor Information(_Total)\\% Processor Performance")),
             compartida: agregar(w!("\\GPU Adapter Memory(*)\\Shared Usage")),
             decodif: agregar(w!("\\GPU Engine(*engtype_VideoDecode)\\Utilization Percentage")),
             codif: agregar(w!("\\GPU Engine(*engtype_VideoEncode)\\Utilization Percentage")),
             copia: agregar(w!("\\GPU Engine(*engtype_Copy)\\Utilization Percentage")),
-            temp: agregar(w!("\\Thermal Zone Information(*)\\High Precision Temperature")),
+            temp: agregar_a(q, w!("\\Thermal Zone Information(*)\\High Precision Temperature")),
         };
         let _ = PdhCollectQueryData(q);
+        let _ = PdhCollectQueryData(q_gpu);
         Some(p)
     }
 }
@@ -630,15 +649,23 @@ pub fn activar_plan(g: &GUID) {
 
 /// Expulsa una unidad extraible de forma segura (igual que el menu "Expulsar" del Explorador).
 pub fn expulsar(letra: &str) {
-    let script = format!("(New-Object -ComObject Shell.Application).Namespace(17).ParseName('{letra}').InvokeVerb('Eject')");
-    let mut cmd = std::process::Command::new("powershell.exe");
-    cmd.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    let _ = cmd.spawn();
+    let raiz = std::path::PathBuf::from(format!("{}\\", letra.trim_end_matches('\\')));
+    crate::hilo("expulsar", move || unsafe {
+        let _ = windows::Win32::System::Ole::OleInitialize(None);
+        if !crate::explorador::verbo_de_windows(&raiz, "eject") {
+            crate::config::log("No se pudo expulsar la unidad.");
+        }
+        // Windows termina de expulsar (y avisa si algo la esta usando) desde este mismo hilo.
+        let t = std::time::Instant::now();
+        let mut m = windows::Win32::UI::WindowsAndMessaging::MSG::default();
+        while t.elapsed().as_secs() < 15 {
+            while windows::Win32::UI::WindowsAndMessaging::PeekMessageW(&mut m, None, 0, 0, windows::Win32::UI::WindowsAndMessaging::PM_REMOVE).as_bool() {
+                windows::Win32::UI::WindowsAndMessaging::DispatchMessageW(&m);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        windows::Win32::System::Ole::OleUninitialize();
+    });
 }
 
 /// (nucleos fisicos, cache L3 en MB)

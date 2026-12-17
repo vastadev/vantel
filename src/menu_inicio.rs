@@ -209,6 +209,23 @@ unsafe extern "system" fn gancho(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 return LRESULT(1);
             }
         }
+        // Win+E: el explorador de Vantel, si reemplaza al de Windows.
+        if abajo && k.vkCode == 'E' as u32 && crate::explorador_windows::win_e() {
+            let pulsada = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) as u16 & 0x8000 != 0;
+            if (pulsada(VK_LWIN) || pulsada(VK_RWIN)) && !pulsada(VK_SHIFT) && !pulsada(VK_CONTROL) && !pulsada(VK_MENU) {
+                // Manteniendola apretada no se abren mas ventanas.
+                if TRAGAR_ARRIBA.swap(k.vkCode, Ordering::Relaxed) != k.vkCode {
+                    COMBINADA.store(true, Ordering::Relaxed);
+                    let t = |arriba: bool| INPUT {
+                        r#type: INPUT_KEYBOARD,
+                        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(TECLA_MUDA), dwFlags: if arriba { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() } },
+                    };
+                    SendInput(&[t(false), t(true)], std::mem::size_of::<INPUT>() as i32);
+                    crate::explorador_windows::abrir_por_win_e();
+                }
+                return LRESULT(1);
+            }
+        }
         if !abajo && TRAGAR_ARRIBA.load(Ordering::Relaxed) == k.vkCode && !RECORTE.load(Ordering::Relaxed) {
             TRAGAR_ARRIBA.store(0, Ordering::Relaxed);
             return LRESULT(1);
@@ -294,16 +311,16 @@ unsafe extern "system" fn gancho(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 /// Apps de la suite de Vantel: (ruta, nombre, icono). Se anclan de fabrica, siempre van primero
 /// y se pueden desanclar como cualquier otra.
 const SUITE: [(&str, &str, &str); 10] = [
-    ("vantel:archivos", "Archivos", "carpeta"),
-    ("vantel:notas", "Notas", "nota"),
+    ("vantel:archivos", "Vantel Archivos", "carpeta"),
+    ("vantel:notas", "Vantel Notas", "nota"),
     ("vantel:pdf", "Vantel PDF", "documento"),
-    ("vantel:tareas", "Tareas", "tareas"),
-    ("vantel:desinstalador", "Desinstalador", "basura"),
-    ("vantel:actualizador", "Actualizador", "subida"),
+    ("vantel:tareas", "Vantel Monitor", "tareas"),
+    ("vantel:desinstalador", "Vantel Desinstalador", "basura"),
+    ("vantel:actualizador", "Vantel Actualizador", "subida"),
     ("vantel:descargas", "Vantel Descargas", "bajada"),
     ("vantel:video", "Vantel Video", "video"),
     ("vantel:musica", "Vantel Música", "musica"),
-    ("vantel:configurar", "Ajustes", "deslizadores"),
+    ("vantel:configurar", "Vantel Ajustes", "deslizadores"),
 ];
 
 /// Una sola vez: la suite de Vantel se ancla arriba (tambien en configuraciones antiguas).
@@ -320,7 +337,7 @@ pub(crate) fn asegurar_suite(a: &mut crate::App) {
             let l = &mut a.cfg.inicio.ancladas;
             if !l.iter().any(|x| x.ruta == "vantel:actualizador") {
                 let i = l.iter().position(|x| x.ruta == "vantel:desinstalador").map(|i| i + 1).unwrap_or(0);
-                l.insert(i, crate::config::Entrada { nombre: crate::i18n::tr("Actualizador").into(), ruta: "vantel:actualizador".into(), icono: "subida".into() });
+                l.insert(i, crate::config::Entrada { nombre: crate::i18n::tr("Vantel Actualizador").into(), ruta: "vantel:actualizador".into(), icono: "subida".into() });
             }
             crate::guardar_cfg(a);
         }
@@ -1358,7 +1375,8 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
                     let lado = px(52.0);
                     let iq = rect((q.left + q.right - lado) / 2.0, q.top + px(10.0), (q.left + q.right + lado) / 2.0, q.top + px(10.0) + lado);
                     icono(iq, e);
-                    l.texto(&f_nombre_n, &l.cabe(&f_nombre_n, &e.nombre, q.right - q.left - px(8.0)), rect(q.left + px(2.0), iq.bottom + px(8.0), q.right - px(2.0), iq.bottom + px(30.0)), t(0.94), DWRITE_TEXT_ALIGNMENT_CENTER);
+                    l.texto(&f_nombre_n, // La franja ya se titula «Vantel»: basta la segunda palabra, que cabe entera.
+                        &l.cabe(&f_nombre_n, e.nombre.strip_prefix("Vantel ").unwrap_or(&e.nombre), q.right - q.left - px(8.0)), rect(q.left + px(2.0), iq.bottom + px(8.0), q.right - px(2.0), iq.bottom + px(30.0)), t(0.94), DWRITE_TEXT_ALIGNMENT_CENTER);
                     zonas.push((k, q));
                 }
                 y += px(SUITE_H) + px(18.0);
@@ -1464,7 +1482,7 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
         }
         let botones: [(&str, &str, &str); 5] = [
             ("sis:activo", "sol", crate::i18n::tr("Mantener activo")),
-            ("sis:vantel", "estrella", crate::i18n::tr("Configurar Vantel")),
+            ("sis:vantel", "estrella", crate::i18n::tr("Vantel Ajustes")),
             ("sis:ajustes", "ajustes", crate::i18n::tr("Configuración")),
             ("sis:archivos", "carpeta", crate::i18n::tr("Archivos")),
             ("energia", "apagar", crate::i18n::tr("Energía")),

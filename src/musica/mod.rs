@@ -141,12 +141,14 @@ fn archivo() -> PathBuf {
 }
 
 pub fn ejecutar() {
+    // De aqui salen el idioma y el nombre de su ventana.
+    let _ = crate::config::cargar();
     let pedidos: Vec<String> = std::env::args().skip(1).map(|a| a.trim_matches('"').to_string()).filter(|a| !a.starts_with("--")).collect();
     if !kit::unica("musica", &pedidos) {
         return;
     }
     let g: Guardado = std::fs::read(archivo()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    kit::abrir("Vantel Música", include_bytes!("../../assets/logo/apps/rgba/vantel-musica-96.rgba"), [1120.0, 720.0], [760.0, 480.0], move |ctx| {
+    kit::abrir(crate::i18n::tr("Vantel Música"), include_bytes!("../../assets/logo/apps/rgba/vantel-musica-96.rgba"), [1120.0, 720.0], [760.0, 480.0], move |ctx| {
         let mut a = App::nueva(ctx, g, biblioteca::guardada());
         kit::vigilar("musica", ctx, a.entrantes.clone());
         for _ in 0..3 {

@@ -283,7 +283,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
     }
     if !pdfium::disponible() {
         unsafe {
-            MessageBoxW(None, crate::i18n::w("Falta el motor de PDF (pdfium.dll) junto a Vantel. Reinstala Vantel para recuperarlo."), w!("Vantel PDF"), MB_ICONWARNING | MB_OK);
+            MessageBoxW(None, crate::i18n::w("Falta el motor de PDF (pdfium.dll) junto a Vantel. Reinstala Vantel para recuperarlo."), crate::i18n::w("Vantel PDF"), MB_ICONWARNING | MB_OK);
         }
         return;
     }
@@ -304,7 +304,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         let Ok(hwnd) = CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW | WS_EX_ACCEPTFILES,
             CLASE,
-            w!("Vantel PDF"),
+            crate::i18n::w("Vantel PDF"),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -439,7 +439,7 @@ fn abrir(ruta: PathBuf, clave: String) {
         v.scroll_obj = 0.0;
         v.gen += 1;
         let _ = v.tx.send(Pedido::Abrir { ruta: ruta.clone(), clave });
-        let titulo = format!("{} — Vantel PDF", ruta.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+        let titulo = format!("{} — {}", ruta.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), crate::i18n::tr("Vantel PDF"));
         unsafe {
             let _ = SetWindowTextW(v.hwnd, &HSTRING::from(titulo));
         }
@@ -2313,7 +2313,7 @@ fn accion(id: i32) {
         }
         42 => {
             let h = con(|v| v.hwnd).unwrap_or_default();
-            let si = unsafe { MessageBoxW(h, &HSTRING::from(crate::i18n::fmt("¿Eliminar la página {}? El archivo no cambia hasta que guardes.", &[&(pag + 1).to_string()])), w!("Vantel PDF"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK };
+            let si = unsafe { MessageBoxW(h, &HSTRING::from(crate::i18n::fmt("¿Eliminar la página {}? El archivo no cambia hasta que guardes.", &[&(pag + 1).to_string()])), crate::i18n::w("Vantel PDF"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK };
             if si {
                 operar(motor::Op::Eliminar(pag));
             }

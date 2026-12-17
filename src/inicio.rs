@@ -70,19 +70,19 @@ fn explorador_predeterminado() -> Option<String> {
     None
 }
 
-fn ejecutar(cmd: &str) {
-    let mut c = std::process::Command::new("cmd.exe");
-    c.arg("/c");
-    #[cfg(windows)]
-    {
-        // raw_arg: cmd.exe recibe el comando tal cual, con sus comillas.
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000);
-        c.raw_arg(cmd);
-    }
-    #[cfg(not(windows))]
-    c.arg(cmd);
-    let _ = c.spawn();
+/// `shutdown.exe` con cada lista de opciones, una despues de la otra y sin consola a la vista.
+fn apagado(pasos: &'static [&'static str], segundos: Option<u64>) {
+    use std::os::windows::process::CommandExt;
+    std::thread::spawn(move || {
+        for p in pasos {
+            let mut c = std::process::Command::new("shutdown.exe");
+            c.args(p.split(' ')).creation_flags(0x0800_0000);
+            if let Some(s) = segundos.filter(|_| p.ends_with("/t")) {
+                c.arg(s.to_string());
+            }
+            let _ = c.status();
+        }
+    });
 }
 
 fn shell(archivo: &str, args: &str) {
@@ -125,7 +125,8 @@ pub fn abrir(ruta: &str, explorador: &str) {
             } else {
                 format!("{cmd} {entre}")
             };
-            ejecutar(&format!("start \"\" {final_}"));
+            let (programa, args) = crate::desinstalador::partir(&crate::desinstalador::expandir(&final_));
+            shell(&programa, &args);
             return;
         }
     }
@@ -148,18 +149,18 @@ pub fn energia(e: Energia) {
         Energia::Suspender => unsafe {
             let _ = windows::Win32::System::Power::SetSuspendState(false, false, false);
         },
-        Energia::Reiniciar => ejecutar("shutdown /r /t 0"),
-        Energia::Apagar => ejecutar("shutdown /s /t 0"),
-        Energia::CerrarSesion => ejecutar("shutdown /l"),
+        Energia::Reiniciar => apagado(&["/r /t 0"], None),
+        Energia::Apagar => apagado(&["/s /t 0"], None),
+        Energia::CerrarSesion => apagado(&["/l"], None),
     }
 }
 
 /// Programa el apagado en `minutos` (lo cancela un nuevo llamado a `cancelar_apagado`).
 pub fn apagar_en(minutos: u32) {
-    // En un solo comando: si fueran dos procesos, el /a podria cancelar el /s recien programado.
-    ejecutar(&format!("shutdown /a & shutdown /s /t {}", minutos as u64 * 60));
+    // Uno espera al otro: si corrieran a la vez, el /a podria cancelar el /s recien programado.
+    apagado(&["/a", "/s /t"], Some(minutos as u64 * 60));
 }
 
 pub fn cancelar_apagado() {
-    ejecutar("shutdown /a");
+    apagado(&["/a"], None);
 }

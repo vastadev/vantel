@@ -189,7 +189,7 @@ unsafe fn hilo(video: bool) {
     let clase = w!("VantelRecorte");
     let wc = WNDCLASSW { lpfnWndProc: Some(proc_), hInstance: hinst.into(), lpszClassName: clase, hCursor: LoadCursorW(None, IDC_CROSS).unwrap_or_default(), ..Default::default() };
     RegisterClassW(&wc);
-    let Ok(hwnd) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, clase, w!("Recorte de Vantel"), WS_POPUP, ox, oy, w, h, None, None, hinst, None) else {
+    let Ok(hwnd) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, clase, crate::i18n::w("Vantel Recorte"), WS_POPUP, ox, oy, w, h, None, None, hinst, None) else {
         return;
     };
     let s = GetDpiForWindow(hwnd) as f32 / 96.0;

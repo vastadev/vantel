@@ -427,6 +427,8 @@ pub struct Inicio {
     pub recorte_propio: bool,
     /// Combinacion que abre la lista de atajos (ver `atajos::OPCIONES`).
     pub atajo_lista: String,
+    /// Combinacion que abre el buscador flotante (ver `atajos::BUSCADOR`).
+    pub atajo_buscador: String,
     /// Apps y accesos anclados al menu Inicio (aparte de los del dock).
     pub ancladas: Vec<Entrada>,
     /// Ya se armo la lista de ancladas de fabrica (si el usuario las quita todas, no vuelven).
@@ -458,6 +460,7 @@ impl Default for Inicio {
             reemplazar_tecla_windows: true,
             recorte_propio: true,
             atajo_lista: "ctrl_alt_k".into(),
+            atajo_buscador: "alt_espacio".into(),
             ancladas: Vec::new(),
             ancladas_iniciadas: false,
             suite_iniciada: false,
@@ -512,6 +515,8 @@ pub struct Notificaciones {
     pub segundos: u32,
     /// No molestar propio de Vantel (se usa solo si no se pudo cambiar el de Windows).
     pub no_molestar: bool,
+    /// Windows no saca su propio aviso: cada notificacion se ve solo en Vantel (ver `banners`).
+    pub solo_vantel: bool,
     /// Lista de las ultimas notificaciones en el panel del reloj.
     pub en_reloj: bool,
     /// Sonido al llegar un aviso: "ninguno", "predeterminado", "correo", "mensaje", "recordatorio"
@@ -523,7 +528,7 @@ pub struct Notificaciones {
 
 impl Default for Notificaciones {
     fn default() -> Self {
-        Self { capsula: true, segundos: 7, no_molestar: false, en_reloj: true, sonido: "predeterminado".into(), sonido_archivo: String::new() }
+        Self { capsula: true, segundos: 7, no_molestar: false, solo_vantel: false, en_reloj: true, sonido: "predeterminado".into(), sonido_archivo: String::new() }
     }
 }
 
@@ -646,6 +651,8 @@ impl Default for PdfCfg {
 pub struct Explorador {
     /// Abrir las carpetas (desde Vantel, el dock y el menu Inicio) con el explorador de Vantel.
     pub predeterminado: bool,
+    /// Usar Vantel en lugar del Explorador de Windows en todo el equipo.
+    pub reemplazar: bool,
     /// "compacta", "normal" o "comoda".
     pub densidad: String,
     pub ocultos: bool,
@@ -663,11 +670,13 @@ pub struct Explorador {
     pub detalles: bool,
     /// Sin carpeta pedida, abrir «Este equipo» (si no, la carpeta personal).
     pub inicio_equipo: bool,
+    /// Calcular solo el tamaño de las carpetas que se ven.
+    pub tam_auto: bool,
 }
 
 impl Default for Explorador {
     fn default() -> Self {
-        Self { predeterminado: false, densidad: "normal".into(), ocultos: false, extensiones: true, carpetas_primero: true, iconos: false, doble: false, indice_extra: Vec::new(), tam_icono: 96.0, detalles: true, inicio_equipo: true }
+        Self { predeterminado: false, reemplazar: false, densidad: "normal".into(), ocultos: false, extensiones: true, carpetas_primero: true, iconos: false, doble: false, indice_extra: Vec::new(), tam_icono: 96.0, detalles: true, inicio_equipo: true, tam_auto: false }
     }
 }
 
@@ -745,7 +754,7 @@ impl Default for Notch {
             dispositivos: true,
             disp_silenciados: Vec::new(),
             duracion: 2.5,
-            widgets: vec!["control".into(), "interruptores".into(), "bluetooth_nt".into(), "musica".into(), "selector".into(), "reloj".into(), "alarmas".into(), "estante".into(), "mas".into()],
+            widgets: vec!["control".into(), "interruptores".into(), "bluetooth_nt".into(), "musica".into(), "selector".into(), "reloj".into(), "alarmas".into(), "portapapeles_nt".into(), "estante".into(), "mas".into()],
             widgets_v: 1,
             fuente: "Inter".into(),
             opacidad: 0.94,
@@ -912,6 +921,9 @@ pub struct Config {
     pub version: u32,
     /// Idioma de la interfaz (1.0.0): "en", "es", "pt", "zh", "ru", "de", "fr" o "ja". Vacio = el de Windows.
     pub idioma: String,
+    /// Las apps se llaman «Notas» en vez de «Vantel Notas».
+    #[serde(default)]
+    pub nombres_cortos: bool,
     pub barra: Barra,
     pub reloj: Reloj,
     pub iconos: Iconos,
@@ -939,6 +951,28 @@ pub struct Config {
     pub fondos: Fondos,
     /// Barra de tareas propia de Vantel (todavia no existe: solo se guardan las opciones).
     pub barra_tareas: BarraTareas,
+    /// Tamaño propio de cada desplegable (1 = el general). Se cambia arrastrando su borde de abajo.
+    #[serde(default)]
+    pub tamanos: std::collections::BTreeMap<String, f32>,
+}
+
+impl Config {
+    /// Escala del desplegable `id`: la general por la suya.
+    pub fn escala_panel(&self, id: &str) -> f32 {
+        self.barra.escala_paneles.clamp(0.8, 1.6) * self.tamanos.get(clave_panel(id)).copied().unwrap_or(1.0).clamp(PANEL_MIN, PANEL_MAX)
+    }
+}
+
+pub const PANEL_MIN: f32 = 0.5;
+pub const PANEL_MAX: f32 = 2.0;
+
+/// Todas las vistas previas de apps comparten su tamaño.
+pub fn clave_panel(id: &str) -> &str {
+    if id.starts_with("app:") {
+        "app"
+    } else {
+        id
+    }
 }
 
 /// Opciones de la futura barra de tareas de Vantel. Tema, letra, iconos y colores se comparten
@@ -1713,7 +1747,7 @@ pub fn fabrica() -> &'static Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let mut c = Self { version: 0, idioma: String::new(), barra: Barra::default(), reloj: Reloj::default(), iconos: Iconos::default(), energia: Energia::default(), clima: Clima::default(), cuenta: Cuenta::default(), multimedia: Multimedia::default(), visualizador: Visualizador::default(), ventana: Ventana::default(), inicio: Inicio::default(), alarmas: Alarmas::default(), portapapeles: Portapapeles::default(), estante: EstanteCfg::default(), paquetes: Paquetes::default(), notch: Notch::default(), explorador: Explorador::default(), notas: NotasCfg::default(), pdf: PdfCfg::default(), google: Google::default(), animacion: Animacion::default(), notificaciones: Notificaciones::default(), widgets: Vec::new(), fondos: Fondos::default(), barra_tareas: BarraTareas::default() };
+        let mut c = Self { nombres_cortos: false, tamanos: Default::default(), version: 0, idioma: String::new(), barra: Barra::default(), reloj: Reloj::default(), iconos: Iconos::default(), energia: Energia::default(), clima: Clima::default(), cuenta: Cuenta::default(), multimedia: Multimedia::default(), visualizador: Visualizador::default(), ventana: Ventana::default(), inicio: Inicio::default(), alarmas: Alarmas::default(), portapapeles: Portapapeles::default(), estante: EstanteCfg::default(), paquetes: Paquetes::default(), notch: Notch::default(), explorador: Explorador::default(), notas: NotasCfg::default(), pdf: PdfCfg::default(), google: Google::default(), animacion: Animacion::default(), notificaciones: Notificaciones::default(), widgets: Vec::new(), fondos: Fondos::default(), barra_tareas: BarraTareas::default() };
         c.normalizar();
         c
     }
@@ -1867,6 +1901,7 @@ pub fn cargar() -> Config {
         .filter(|cod| crate::i18n::indice_de(cod).is_some());
     crate::i18n::fijar(del_instalador.as_deref().unwrap_or(""));
     let mut c = cargar_archivo();
+    crate::i18n::fijar_cortos(c.nombres_cortos);
     if let Some(cod) = del_instalador {
         c.idioma = cod;
         guardar(&c);
@@ -1898,6 +1933,13 @@ fn cargar_archivo() -> Config {
                         guardar(&c);
                     }
                 }
+                let marca = exe.with_file_name("sin-ubicacion");
+                if marca.exists() {
+                    c.clima.automatico = false;
+                    if std::fs::remove_file(&marca).is_ok() {
+                        guardar(&c);
+                    }
+                }
             }
             c
         }
@@ -1923,6 +1965,10 @@ fn cargar_archivo() -> Config {
             if let Ok(exe) = std::env::current_exe() {
                 if exe.with_file_name("sin-actualizaciones-auto").exists() {
                     c.barra.actualizaciones_auto = false;
+                }
+                // Lo mismo con «usar mi ubicacion aproximada»: el clima espera a que se elija una ciudad.
+                if exe.with_file_name("sin-ubicacion").exists() {
+                    c.clima.automatico = false;
                 }
             }
             guardar(&c);

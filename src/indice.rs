@@ -821,16 +821,16 @@ fn puntaje(nombre: &str, q: &str, palabras: &[&str], iniciales: bool) -> Option<
 /// Busca en apps, ajustes y archivos. Devuelve primero las apps, despues ajustes y al final archivos.
 /// Apps de Vantel para el buscador: (ruta, nombre, otros nombres con que se buscan, separados por |).
 const SUITE_BUSQUEDA: [(&str, &str, &str); 10] = [
-    ("vantel:archivos", "Archivos", "explorador|explorador de archivos|vantel archivos|carpetas"),
-    ("vantel:notas", "Notas", "vantel notas|bloc de notas|notepad|editor de texto|texto"),
+    ("vantel:archivos", "Vantel Archivos", "archivos|explorador|explorador de archivos|vantel archivos|carpetas"),
+    ("vantel:notas", "Vantel Notas", "notas|vantel notas|bloc de notas|notepad|editor de texto|texto"),
     ("vantel:pdf", "Vantel PDF", "pdf|visor pdf|lector pdf|firmar|firma"),
-    ("vantel:tareas", "Tareas", "administrador de tareas|procesos|task manager"),
-    ("vantel:desinstalador", "Desinstalador", "desinstalar|desinstalar programas|quitar programas"),
+    ("vantel:tareas", "Vantel Monitor", "tareas|monitor|administrador de tareas|procesos|task manager"),
+    ("vantel:desinstalador", "Vantel Desinstalador", "desinstalador|desinstalar|desinstalar programas|quitar programas"),
     ("vantel:descargas", "Vantel Descargas", "descargas|gestor de descargas|bajar|download"),
     ("vantel:video", "Vantel Video", "video|reproductor de video|pelicula|player"),
     ("vantel:musica", "Vantel Música", "musica|reproductor de musica|canciones|music"),
-    ("vantel:actualizador", "Actualizador", "actualizar|actualizaciones|actualizar programas|updates|winget"),
-    ("vantel:configurar", "Ajustes de Vantel", "ajustes|configuracion|configurar vantel|vantel"),
+    ("vantel:actualizador", "Vantel Actualizador", "actualizador|actualizar|actualizaciones|actualizar programas|updates|winget"),
+    ("vantel:configurar", "Vantel Ajustes", "ajustes de vantel|ajustes|configuracion|configurar vantel|vantel"),
 ];
 
 pub fn buscar(texto: &str, max: usize) -> Vec<Entrada> {

@@ -2435,11 +2435,33 @@ fn tick() {
         ubicar();
     }
     pantalla_completa();
+    let firma = {
+        use std::hash::{Hash, Hasher};
+        let mut s = std::collections::hash_map::DefaultHasher::new();
+        fg.hash(&mut s);
+        ATENCION.with(|a| {
+            let mut v: Vec<isize> = a.borrow().iter().copied().collect();
+            v.sort_unstable();
+            v.hash(&mut s);
+        });
+        con_dock(|k| {
+            for e in &k.elems {
+                (&e.clave, &e.ventanas, e.minimizadas, e.saliendo).hash(&mut s);
+            }
+        });
+        s.finish()
+    };
+    thread_local!(static FIRMAS: RefCell<std::collections::HashMap<isize, u64>> = RefCell::new(Default::default()));
+    let h = hwnd_dock().map_or(0, |h| h.0 as isize);
+    let igual = FIRMAS.with(|f| f.borrow_mut().insert(h, firma)) == Some(firma);
     if ocultar && ticks % 5 == 0 {
         // Explorer a veces vuelve a mostrar su barra: se oculta de nuevo.
         barra_windows(true);
     }
-    pedir_cuadro();
+    // Quieto no se dibuja; cada 2 segundos si, por lo que cambia sin avisar (iconos, papelera).
+    if !igual || ticks % 5 == 0 {
+        pedir_cuadro();
+    }
 }
 
 /// Dock que se oculta solo: aparece al tocar el borde de abajo y se esconde poco despues de que

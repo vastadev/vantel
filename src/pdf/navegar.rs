@@ -267,7 +267,7 @@ fn ir_a_web(u: &str) {
     }
     let h = con(|v| v.hwnd).unwrap_or_default();
     let t = crate::i18n::fmt("Este enlace sale del documento:\n\n{}\n\n¿Abrirlo?", &[&u]);
-    if unsafe { MessageBoxW(h, &HSTRING::from(t), w!("Vantel PDF"), MB_OKCANCEL | MB_ICONQUESTION) } == IDOK {
+    if unsafe { MessageBoxW(h, &HSTRING::from(t), crate::i18n::w("Vantel PDF"), MB_OKCANCEL | MB_ICONQUESTION) } == IDOK {
         crate::abrir(u, "");
     }
 }
@@ -294,7 +294,7 @@ pub fn guardar() -> bool {
     }
     if firmado {
         let t = crate::i18n::w("Este documento está firmado digitalmente. Si lo guardas con cambios, la firma deja de ser válida.\n\n¿Guardar igual? (Con «Guardar una copia» conservas el original.)");
-        if unsafe { MessageBoxW(h, t, w!("Vantel PDF"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } != IDOK {
+        if unsafe { MessageBoxW(h, t, crate::i18n::w("Vantel PDF"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } != IDOK {
             return false;
         }
     }
@@ -321,7 +321,7 @@ pub fn guardar() -> bool {
 pub fn permitir_salir() -> bool {
     terminar_texto();
     let Some((h, true)) = con(|v| (v.hwnd, v.cambios)) else { return true };
-    let r = unsafe { MessageBoxW(h, crate::i18n::w("Este documento tiene cambios sin guardar. ¿Guardarlos?"), w!("Vantel PDF"), MB_YESNOCANCEL | MB_ICONQUESTION) };
+    let r = unsafe { MessageBoxW(h, crate::i18n::w("Este documento tiene cambios sin guardar. ¿Guardarlos?"), crate::i18n::w("Vantel PDF"), MB_YESNOCANCEL | MB_ICONQUESTION) };
     if r == IDYES {
         guardar()
     } else if r == IDNO {

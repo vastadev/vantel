@@ -76,8 +76,8 @@ impl Entrada {
     }
 
     /// Detalle bajo el titulo.
-    pub fn detalle(&self) -> String {
-        if !self.archivos.is_empty() && !self.existe() {
+    pub fn detalle(&self, existe: bool) -> String {
+        if !existe {
             return crate::i18n::tr("Ya no está en su carpeta").into();
         }
         let carpeta = || self.archivos.first().and_then(|a| Path::new(a).parent()).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
@@ -114,6 +114,61 @@ pub struct Historial {
     /// Imagen guardada por nosotros mientras se espera que la herramienta de recortes guarde la suya.
     pendiente: Option<(Instant, SystemTime, String)>,
     miniaturas: RefCell<HashMap<String, Option<ID2D1Bitmap1>>>,
+    /// Si cada archivo sigue en su lugar, y cuando se miro (dibujar no puede ir al disco cada vez).
+    vistos: RefCell<HashMap<String, (Instant, bool)>>,
+}
+
+/// Lo que hay que escribir en el disco: la lista, o nada (borrar el archivo).
+enum Escribir {
+    Lista(Option<Vec<Entrada>>),
+    /// Avisa cuando ya se escribio todo lo anterior.
+    Fin(std::sync::mpsc::Sender<()>),
+}
+
+/// Escribe el historial en otro hilo: con textos largos eran varios MB por cada copia.
+fn escritor() -> &'static std::sync::mpsc::Sender<Escribir> {
+    static E: std::sync::OnceLock<std::sync::mpsc::Sender<Escribir>> = std::sync::OnceLock::new();
+    E.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        crate::hilo("portapapeles", move || {
+            while let Ok(p) = rx.recv() {
+                let (mut ultima, mut fines) = (None, Vec::new());
+                // De varias copias seguidas solo importa la ultima.
+                for p in std::iter::once(p).chain(rx.try_iter()) {
+                    match p {
+                        Escribir::Lista(l) => ultima = Some(l),
+                        Escribir::Fin(f) => fines.push(f),
+                    }
+                }
+                match ultima {
+                    Some(Some(l)) => {
+                        // Primero aparte: si se corta a la mitad, queda el anterior entero.
+                        let nueva = ruta().with_extension("nueva");
+                        let _ = std::fs::create_dir_all(crate::config::carpeta());
+                        if serde_json::to_string(&l).is_ok_and(|t| std::fs::write(&nueva, t).is_ok()) {
+                            let _ = std::fs::rename(&nueva, ruta());
+                        }
+                    }
+                    Some(None) => {
+                        let _ = std::fs::remove_file(ruta());
+                    }
+                    None => {}
+                }
+                for f in fines {
+                    let _ = f.send(());
+                }
+            }
+        });
+        tx
+    })
+}
+
+/// Al salir de Vantel: espera a que quede escrito.
+pub fn terminar() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    if escritor().send(Escribir::Fin(tx)).is_ok() {
+        let _ = rx.recv_timeout(Duration::from_secs(2));
+    }
 }
 
 fn ruta() -> PathBuf {
@@ -132,14 +187,22 @@ impl Historial {
     }
 
     pub fn guardar(&self, cfg: &crate::config::Portapapeles) {
-        if !cfg.guardar {
-            let _ = std::fs::remove_file(ruta());
-            return;
+        let _ = escritor().send(Escribir::Lista(cfg.guardar.then(|| self.lista.clone())));
+    }
+
+    /// Los archivos de la entrada siguen en su lugar (se mira como mucho cada 3 segundos).
+    pub fn existe(&self, e: &Entrada) -> bool {
+        let Some(r) = e.archivos.first() else { return true };
+        let mut v = self.vistos.borrow_mut();
+        if let Some((_, si)) = v.get(r).filter(|x| x.0.elapsed() < Duration::from_secs(3)) {
+            return *si;
         }
-        let _ = std::fs::create_dir_all(crate::config::carpeta());
-        if let Ok(t) = serde_json::to_string(&self.lista) {
-            let _ = std::fs::write(ruta(), t);
+        if v.len() > 200 {
+            v.clear();
         }
+        let si = e.existe();
+        v.insert(r.clone(), (Instant::now(), si));
+        si
     }
 
     /// Indices de `lista` en el orden en que se muestran: fijadas primero.
@@ -307,10 +370,12 @@ impl Historial {
         if cache.len() > 64 {
             cache.clear();
         }
-        let b = if !Path::new(ruta).exists() {
+        let b = if !self.existe(e) {
             None
         } else if e.tipo == Tipo::Imagen {
-            miniatura_imagen(dc, ruta, 96).or_else(|| icono_archivo(dc, ruta))
+            // Abrir una foto grande toma su tiempo: se achica en otro hilo y mientras va un icono.
+            let Some(m) = pedir_miniatura(ruta) else { return None };
+            m.and_then(|(w, h, px)| crate::render::bitmap_bgra(dc, w, h, &px)).or_else(|| icono_archivo(dc, ruta))
         } else {
             icono_archivo(dc, ruta)
         };
@@ -526,12 +591,41 @@ pub(crate) unsafe fn decodificar(f: &IWICImagingFactory, ruta: &str, max: u32) -
     conv.cast().ok()
 }
 
-fn miniatura_imagen(dc: &ID2D1DeviceContext, ruta: &str, max: u32) -> Option<ID2D1Bitmap1> {
-    unsafe {
-        let f = wic()?;
-        let s = decodificar(&f, ruta, max)?;
-        dc.CreateBitmapFromWicBitmap(&s, None).ok()
+type Pixeles = Option<(u32, u32, Vec<u8>)>;
+
+/// Miniatura de una imagen hecha en otro hilo. None = todavia no esta; Some(None) = no se pudo.
+#[allow(clippy::option_option)]
+fn pedir_miniatura(ruta: &str) -> Option<Pixeles> {
+    static M: std::sync::Mutex<Option<HashMap<String, Option<Pixeles>>>> = std::sync::Mutex::new(None);
+    let mut g = M.lock().ok()?;
+    let m = g.get_or_insert_with(HashMap::new);
+    match m.get(ruta) {
+        Some(Some(_)) => return m.remove(ruta).flatten(),
+        Some(None) => return None,
+        None => {}
     }
+    m.insert(ruta.to_string(), None);
+    drop(g);
+    let r = ruta.to_string();
+    std::thread::spawn(move || unsafe {
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let px = (|| {
+            let s = decodificar(&wic()?, &r, 96)?;
+            let (mut w, mut h) = (0u32, 0u32);
+            s.GetSize(&mut w, &mut h).ok()?;
+            let mut v = vec![0u8; (w * h * 4) as usize];
+            s.CopyPixels(std::ptr::null(), w * 4, &mut v).ok()?;
+            Some((w, h, v))
+        })();
+        CoUninitialize();
+        if let Ok(mut g) = M.lock() {
+            if let Some(m) = g.as_mut() {
+                m.insert(r, Some(px));
+            }
+        }
+    });
+    None
 }
 
 pub(crate) fn icono_archivo(dc: &ID2D1DeviceContext, ruta: &str) -> Option<ID2D1Bitmap1> {

@@ -1636,7 +1636,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             }
             None => {
                 let y = l.encabezado("nube", crate::i18n::tr("Clima"), "");
-                l.texto(crate::i18n::tr("Obteniendo el clima…"), M, y, ancho, 24.0, 12.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto(crate::i18n::tr(if crate::lugar(&app.cfg).consulta() { "Obteniendo el clima…" } else { "Elige una ciudad en Ajustes para ver el clima." }), M, y, ancho, 24.0, 12.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
             }
         },
         "media" => match app.media.leer() {
@@ -2118,7 +2118,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 let (kf, kb) = (format!("pp:fijar:{i}"), format!("pp:borrar:{i}"));
                 let fila_h = PP_FILA - 6.0;
                 let sobre = [k.as_str(), kf.as_str(), kb.as_str()].contains(&hover.unwrap_or(""));
-                let existe = e.existe();
+                let existe = h.existe(e);
                 l.caja(M, y, ancho, fila_h, 10.0, if sobre && existe { blanco(0.1) } else { blanco(0.045) });
                 // Vista previa: miniatura, icono del archivo o icono del tipo.
                 let (px, py, pt) = (M + 6.0, y + 5.0, fila_h - 10.0);
@@ -2149,7 +2149,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 let tx = M + ancho - 76.0 - tx0;
                 let color = if e.tipo == crate::portapapeles::Tipo::Enlace { crate::tema::estado(crate::tema::Estado::Info) } else { blanco(0.95) };
                 l.texto(&e.titulo(), tx0, y + 5.0, tx, 20.0, 12.5, false, if existe { color } else { blanco(0.4) }, DWRITE_TEXT_ALIGNMENT_LEADING);
-                l.texto(&e.detalle(), tx0, y + 24.0, tx, 18.0, 10.5, false, if existe { blanco(0.45) } else { crate::tema::estado_a(crate::tema::Estado::Peligro, 0.8) }, DWRITE_TEXT_ALIGNMENT_LEADING);
+                l.texto(&e.detalle(existe), tx0, y + 24.0, tx, 18.0, 10.5, false, if existe { blanco(0.45) } else { crate::tema::estado_a(crate::tema::Estado::Peligro, 0.8) }, DWRITE_TEXT_ALIGNMENT_LEADING);
                 let bx = M + ancho - 70.0;
                 for (j, (kk, ic, on)) in [(&kf, "estrella", e.fijada), (&kb, "basura", false)].iter().enumerate() {
                     let x = bx + j as f32 * 34.0;
@@ -2473,7 +2473,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 y += PROC_FILA;
             }
             y += 6.0;
-            l.boton("pr:taskmgr", crate::i18n::tr("Abrir Administrador de tareas"), M, y, ancho, false, hover, &mut zonas);
+            l.boton("pr:taskmgr", crate::i18n::tr("Abrir Vantel Monitor"), M, y, ancho, false, hover, &mut zonas);
         }
         "paquetes" => {
             use crate::paquetes::{self as pq, Resultado};
@@ -2599,6 +2599,12 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
     if incrustado {
         let (abajo, izq) = l.extremos.get();
         MEDIDOS.with(|m| m.borrow_mut().insert(id.to_string(), (abajo, izq.clamp(8.0, M))));
+    }
+    // Marca de la esquina que se arrastra para cambiar el tamaño.
+    if !incrustado && (tiene(id) || id.starts_with("app:")) {
+        for (x, y) in [(8.0, 8.0), (12.5, 8.0), (8.0, 12.5)] {
+            l.circulo(w / d - x, h / d - y, 1.0, blanco(0.3));
+        }
     }
     // Desplegable fijado: un punto de acento arriba a la derecha.
     if FIJADO.load(std::sync::atomic::Ordering::Relaxed) {
@@ -2768,8 +2774,8 @@ const MENU_BORDE: f32 = 6.0;
 /// Filas del menu del clic derecho: (zona, icono, texto, peligrosa). Zona vacia = separador.
 fn filas_menu(app: &App) -> Vec<(&'static str, &'static str, String, bool)> {
     let mut v = vec![
-        ("sis:vas7ab", "deslizadores", crate::i18n::tr("Configurar Vantel").to_string(), false),
-        ("sis:tareas", "tareas", crate::i18n::tr("Administrador de tareas").to_string(), false),
+        ("sis:vas7ab", "deslizadores", crate::i18n::tr("Vantel Ajustes").to_string(), false),
+        ("sis:tareas", "tareas", crate::i18n::tr("Vantel Monitor").to_string(), false),
         ("sis:desinstalar", "basura", crate::i18n::tr("Desinstalar programas").to_string(), false),
         ("sis:ajustes", "ajustes", crate::i18n::tr("Configuración de Windows").to_string(), false),
         ("", "", String::new(), false),
@@ -3217,7 +3223,8 @@ fn notis_reloj(l: &Lienzo, app: &App, hover: Option<&str>, zonas: &mut Vec<(Stri
             l.texto(t, M, y + 2.0, ancho, 20.0, 11.5, false, blanco(0.45), DWRITE_TEXT_ALIGNMENT_LEADING);
             y += 26.0;
         }
-        for n in lista.iter().take(NOTI_MAX) {
+        let (desde, visibles) = crate::notificaciones::pagina(NOTI_MAX);
+        for n in &visibles {
             let ka = format!("noti:abrir:{}", n.id);
             let kb = format!("noti:borrar:{}", n.id);
             let fh = NOTI_FILA - 6.0;
@@ -3238,7 +3245,7 @@ fn notis_reloj(l: &Lienzo, app: &App, hover: Option<&str>, zonas: &mut Vec<(Stri
         }
         if !lista.is_empty() {
             let resto = lista.len().saturating_sub(NOTI_MAX);
-            let t = if resto > 0 { crate::i18n::fmt("Borrar todas ({})", &[&lista.len()]) } else { crate::i18n::tr("Borrar todas").to_string() };
+            let t = if resto > 0 { format!("{}  ·  {}–{} / {}", crate::i18n::tr("Borrar todas"), desde + 1, desde + visibles.len(), lista.len()) } else { crate::i18n::tr("Borrar todas").to_string() };
             l.boton("noti:todas", &t, M, y, ancho, false, hover, zonas);
             y += 34.0;
         }

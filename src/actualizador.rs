@@ -40,10 +40,12 @@ struct App {
 }
 
 fn titulo() -> &'static str {
-    tr("Actualizador de Vantel")
+    tr("Vantel Actualizador")
 }
 
 pub fn ejecutar() {
+    // De aqui salen el idioma y el nombre de su ventana.
+    let cfg = crate::config::cargar();
     // Una sola ventana: si ya esta abierta, se trae al frente.
     unsafe {
         use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
@@ -51,7 +53,7 @@ pub fn ejecutar() {
         use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE};
         if let Ok(m) = CreateMutexW(None, true, windows::core::w!("Local\\Vantel_actualizador")) {
             if GetLastError() == ERROR_ALREADY_EXISTS {
-                if let Ok(h) = FindWindowW(None, &windows::core::HSTRING::from(titulo())) {
+                if let Ok(h) = FindWindowW(windows::core::w!("Window Class"), &windows::core::HSTRING::from(titulo())) {
                     let _ = ShowWindow(h, SW_RESTORE);
                     let _ = SetForegroundWindow(h);
                 }
@@ -60,7 +62,6 @@ pub fn ejecutar() {
             std::mem::forget(m);
         }
     }
-    let cfg = crate::config::cargar();
     let mut c = cfg.paquetes.clone();
     // Los avisos los da la barra; aqui no se instala nada sin que se pida.
     c.avisar = false;

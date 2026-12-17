@@ -3,12 +3,16 @@
 //!
 //! Se leen con la API oficial de Windows (UserNotificationListener), que da acceso a las apps
 //! de escritorio sin pedir permiso. Un hilo las vuelve a pedir cuando Windows avisa un cambio,
-//! cuando cambia la carpeta donde las guarda, o cada segundo y medio como respaldo.
+//! cuando cambia la carpeta donde las guarda, o cada poco menos de un segundo como respaldo.
+//!
+//! Vantel guarda su propio historial: las apps retiran sus avisos al abrirlas o cuando vencen, y
+//! antes desaparecian tambien de aqui. Quedan hasta que la persona las borra, o tres dias (lo mismo
+//! que las guarda Windows).
 //!
 //! "No molestar" es el de Windows (el mismo interruptor del centro de notificaciones). Si
 //! Windows no deja cambiarlo, queda un "No molestar" propio de Vantel que solo calla la capsula.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -18,7 +22,7 @@ use windows::UI::Notifications::Management::{UserNotificationListener, UserNotif
 use windows::UI::Notifications::{KnownNotificationBindings, NotificationKinds, UserNotification};
 
 /// Una notificacion tal como se muestra.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Noti {
     pub id: u32,
     /// Nombre de la app que la envio.
@@ -35,6 +39,12 @@ pub struct Noti {
 struct Estado {
     /// La mas nueva primero.
     lista: Vec<Noti>,
+    /// Las que Windows todavia tiene (las demas son historial): de aqui salen las insignias del dock.
+    vivas: HashSet<u32>,
+    /// Llegaron juntas y esperan su turno en la capsula.
+    cola: VecDeque<Noti>,
+    /// Cuantas se saltaron con la rueda al mirar la lista.
+    desde: usize,
     /// La ultima que llego mientras Vantel corre, y cuando llego.
     capsula: Option<(Noti, Instant)>,
     /// La ultima que se mostro en la capsula (para dibujarla mientras se recoge).
@@ -86,6 +96,57 @@ pub fn lista() -> Vec<Noti> {
     estado().lock().map(|e| e.lista.clone()).unwrap_or_default()
 }
 
+/// Las `max` que tocan segun lo desplazado con la rueda, y el lugar de la primera.
+pub fn pagina(max: usize) -> (usize, Vec<Noti>) {
+    let Ok(mut e) = estado().lock() else { return (0, Vec::new()) };
+    e.desde = e.desde.min(e.lista.len().saturating_sub(max));
+    (e.desde, e.lista.iter().skip(e.desde).take(max).cloned().collect())
+}
+
+/// Rueda sobre la lista: hacia las mas antiguas (1) o las mas nuevas (-1).
+pub fn desplazar(paso: i32) {
+    if let Ok(mut e) = estado().lock() {
+        e.desde = e.desde.saturating_add_signed(paso as isize).min(e.lista.len());
+    }
+}
+
+const MAXIMO: usize = 100;
+/// Tres dias, en centesimas de microsegundo.
+const DURA: i64 = 3 * 24 * 3600 * 10_000_000;
+
+fn archivo() -> std::path::PathBuf {
+    crate::config::carpeta().join("notificaciones.json")
+}
+
+fn guardar(lista: &[Noti]) {
+    if let Ok(t) = serde_json::to_string(lista) {
+        let _ = std::fs::write(archivo(), t);
+    }
+}
+
+/// Lo que Windows tiene ahora mas lo que ya se habia visto. Una app que repite el mismo aviso deja
+/// solo el mas nuevo.
+fn unir(antes: &[Noti], ahora: &[Noti], momento: i64) -> Vec<Noti> {
+    let mut v: Vec<Noti> = ahora.to_vec();
+    v.extend(antes.iter().filter(|a| momento - a.llegada < DURA && !ahora.iter().any(|n| n.id == a.id)).cloned());
+    v.sort_by(|a, b| b.llegada.cmp(&a.llegada));
+    let mut vistas = HashSet::new();
+    v.retain(|n| vistas.insert((n.aumid.clone(), n.titulo.clone(), n.cuerpo.clone())));
+    v.truncate(MAXIMO);
+    v
+}
+
+/// Se vacio el centro de notificaciones de Windows: habia avisos de varias apps y no queda ninguno.
+/// (Una sola app que retira los suyos no cuenta: esos quedan en el historial.)
+fn vaciado(antes: &[Noti], ahora: &[Noti]) -> bool {
+    ahora.is_empty() && antes.iter().map(|n| &n.aumid).collect::<HashSet<_>>().len() > 1
+}
+
+fn ahora_ft() -> i64 {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
+    ((t.dwHighDateTime as i64) << 32) | t.dwLowDateTime as i64
+}
+
 /// Windows no dio acceso a leer las notificaciones.
 pub fn sin_acceso() -> bool {
     estado().lock().map(|e| e.sin_acceso).unwrap_or(false)
@@ -93,8 +154,15 @@ pub fn sin_acceso() -> bool {
 
 /// Notificacion que se esta mostrando en la capsula, con su avance (0 recien llegada, 1 por irse).
 pub fn capsula(segundos: u32) -> Option<(Noti, f32)> {
-    let dur = Duration::from_secs(segundos.clamp(2, 30) as u64);
-    let e = estado().lock().ok()?;
+    let mut e = estado().lock().ok()?;
+    // Con mas esperando, cada una se ve un momento mas corto.
+    let dur = Duration::from_secs(if e.cola.is_empty() { segundos.clamp(2, 30) } else { segundos.clamp(2, 3) } as u64);
+    if e.capsula.as_ref().map_or(true, |(_, t)| t.elapsed() >= dur) {
+        if let Some(n) = e.cola.pop_front() {
+            e.ultima = Some(n.clone());
+            e.capsula = Some((n, Instant::now()));
+        }
+    }
     let (n, t) = e.capsula.as_ref()?;
     let pasado = t.elapsed();
     (pasado < dur).then(|| (n.clone(), pasado.as_secs_f32() / dur.as_secs_f32()))
@@ -156,7 +224,7 @@ pub fn cerrar_capsula() {
 pub fn llegadas_por_app() -> HashMap<String, Vec<i64>> {
     let mut m: HashMap<String, Vec<i64>> = HashMap::new();
     if let Ok(e) = estado().lock() {
-        for n in &e.lista {
+        for n in e.lista.iter().filter(|n| e.vivas.contains(&n.id)) {
             m.entry(n.aumid.to_lowercase()).or_default().push(n.llegada);
             m.entry(format!("nombre:{}", n.app.to_lowercase())).or_default().push(n.llegada);
         }
@@ -173,6 +241,8 @@ pub fn borrar(id: u32) {
             orden = Orden::Borrar(id, n.aumid.clone(), n.titulo.clone(), n.cuerpo.clone());
         }
         e.lista.retain(|n| n.id != id);
+        e.cola.retain(|n| n.id != id);
+        guardar(&e.lista);
         if e.capsula.as_ref().is_some_and(|(n, _)| n.id == id) {
             e.capsula = None;
         }
@@ -196,6 +266,8 @@ pub fn borrar_todas() {
         }
         e.descartadas.extend(ids);
         e.lista.clear();
+        e.cola.clear();
+        guardar(&e.lista);
         e.capsula = None;
     }
     VERSION.fetch_add(1, Ordering::Relaxed);
@@ -207,9 +279,7 @@ pub fn borrar_todas() {
 
 /// Texto corto de cuanto hace que llego: "ahora", "hace 5 min", "hace 2 h", "ayer".
 pub fn hace(llegada: i64) -> String {
-    let ahora = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
-    let ahora = ((ahora.dwHighDateTime as i64) << 32) | ahora.dwLowDateTime as i64;
-    let min = ((ahora - llegada).max(0) / 10_000_000 / 60) as u64;
+    let min = ((ahora_ft() - llegada).max(0) / 10_000_000 / 60) as u64;
     match min {
         0 => crate::i18n::tr("ahora").into(),
         1..=59 => crate::i18n::fmt("hace {} min", &[&min]),
@@ -336,7 +406,14 @@ fn ciclo() {
             crate::config::log(&format!("Windows no da el aviso de notificaciones nuevas: {e}"));
         }
     }
+    // Lo que quedo de la vez anterior.
+    if let Some(v) = std::fs::read_to_string(archivo()).ok().and_then(|t| serde_json::from_str::<Vec<Noti>>(&t).ok()) {
+        if let Ok(mut e) = estado().lock() {
+            e.lista = unir(&v, &[], ahora_ft());
+        }
+    }
     let mut vistos: HashSet<u32> = HashSet::new();
+    let mut en_windows: Vec<Noti> = Vec::new();
     let mut primera = true;
     loop {
         // Ordenes pendientes.
@@ -364,21 +441,33 @@ fn ciclo() {
             let mut lista: Vec<Noti> = v.into_iter().filter_map(|u| leer(&u)).filter(|n| !descartadas.contains(&n.id)).collect();
             lista.sort_by(|a, b| b.llegada.cmp(&a.llegada));
             let ids: HashSet<u32> = lista.iter().map(|n| n.id).collect();
-            let nueva = if primera { None } else { lista.iter().find(|n| !vistos.contains(&n.id)).cloned() };
-            let cambio_lista = ids != vistos;
+            // La mas antigua primero: se muestran en el orden en que llegaron.
+            let nuevas: Vec<Noti> = if primera { Vec::new() } else { lista.iter().rev().filter(|n| !vistos.contains(&n.id)).cloned().collect() };
+            // (Tambien si una app cambia el texto de un aviso que ya estaba.)
+            let cambio_lista = primera || lista != en_windows;
+            let vacio = !primera && vaciado(&en_windows, &lista);
+            en_windows = lista.clone();
             vistos = ids;
             primera = false;
             if let Ok(mut e) = estado().lock() {
-                // Si la que se muestra se borro (en Windows o la app que la envio), se recoge ya.
-                if e.capsula.as_ref().is_some_and(|(n, _)| n.id != u32::MAX && !vistos.contains(&n.id)) {
-                    e.capsula = None;
-                    VERSION.fetch_add(1, Ordering::Relaxed);
+                e.vivas = vistos.clone();
+                if cambio_lista {
+                    // Entre medio se pudo borrar alguna desde Vantel.
+                    let lista: Vec<Noti> = lista.into_iter().filter(|n| !e.descartadas.contains(&n.id)).collect();
+                    e.lista = if vacio { Vec::new() } else { unir(&e.lista, &lista, ahora_ft()) };
+                    guardar(&e.lista);
                 }
-                e.lista = lista;
-                if let Some(n) = nueva {
-                    e.ultima = Some(n.clone());
-                    e.capsula = Some((n, Instant::now()));
+                if !nuevas.is_empty() {
+                    e.desde = 0;
                 }
+                e.cola.extend(nuevas.iter().cloned());
+                // Tras una rafaga larga no se quedan avisos viejos esperando: estan en la lista.
+                while e.cola.len() > 5 {
+                    e.cola.pop_front();
+                }
+            }
+            for n in &nuevas {
+                crate::banners::vista(&n.aumid);
             }
             if cambio_lista {
                 VERSION.fetch_add(1, Ordering::Relaxed);
@@ -397,7 +486,7 @@ fn ciclo() {
                 std::thread::sleep(Duration::from_secs(5));
                 continue;
             }
-            let r = WaitForMultipleObjects(&esperar, false, if con_aviso { 60_000 } else { 1_500 });
+            let r = WaitForMultipleObjects(&esperar, false, if con_aviso { 60_000 } else { 800 });
             if cambio.is_some() && r == WAIT_OBJECT_0 {
                 // Windows escribe en rafagas: se espera un poco para leer todo de una vez.
                 std::thread::sleep(Duration::from_millis(80));
@@ -461,5 +550,35 @@ pub fn fijar_no_molestar(activo: bool) -> bool {
         false
     } else {
         activo
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    fn n(id: u32, app: &str, titulo: &str, llegada: i64) -> Noti {
+        Noti { id, app: app.into(), aumid: app.into(), titulo: titulo.into(), cuerpo: String::new(), llegada }
+    }
+
+    #[test]
+    fn lo_retirado_por_la_app_queda() {
+        let (a, b) = (n(1, "discord", "Hola", 10), n(2, "correo", "Factura", 20));
+        assert_eq!(unir(&[b.clone(), a.clone()], &[b.clone()], 30), vec![b.clone(), a.clone()]);
+        // Vencidas a los tres dias, y sin repetir el mismo aviso.
+        assert_eq!(unir(&[a.clone()], &[], DURA + 11), vec![]);
+        assert_eq!(unir(&[a.clone()], &[n(3, "discord", "Hola", 25)], 30), vec![n(3, "discord", "Hola", 25)]);
+        // El texto nuevo de un aviso que ya estaba manda.
+        assert_eq!(unir(&[a.clone()], &[n(1, "discord", "Hola (2)", 10)], 30)[0].titulo, "Hola (2)");
+        let muchas: Vec<Noti> = (0..150).map(|i| n(i, "x", &i.to_string(), i as i64)).collect();
+        assert_eq!(unir(&[], &muchas, 200).len(), MAXIMO);
+    }
+
+    #[test]
+    fn vaciar_en_windows_vacia_aqui() {
+        let (a, b, c) = (n(1, "discord", "Hola", 10), n(2, "discord", "Otra", 20), n(3, "correo", "Factura", 20));
+        assert!(!vaciado(&[a.clone(), b.clone()], &[]));
+        assert!(vaciado(&[a.clone(), c.clone()], &[]));
+        assert!(!vaciado(&[a, b], &[c]));
     }
 }

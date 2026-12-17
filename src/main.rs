@@ -1,9 +1,10 @@
 //! Vantel: barra superior para Windows 10 y 11.
-//! Vantel by capataz.cl. Copyright (c) 2026 capataz.cl. Todos los derechos reservados.
+//! Vantel by capataz.cl. Copyright (c) 2026 capataz.cl. Licencia GPL-3.0-or-later (ver LICENSE).
 
 #![windows_subsystem = "windows"]
 
 mod ajustes;
+mod ajustes_indice;
 mod kit;
 mod descargas;
 mod video;
@@ -40,6 +41,7 @@ mod fondos;
 mod fondo_vivo;
 mod lanzador;
 mod explorador;
+mod explorador_windows;
 mod pdf;
 mod buscador;
 mod escritorios;
@@ -51,6 +53,7 @@ mod iconos;
 mod inicio;
 mod media;
 mod notificaciones;
+mod banners;
 mod bandeja;
 mod notas;
 mod editor;
@@ -63,6 +66,7 @@ mod apps;
 mod procesos;
 mod campo;
 mod portapapeles;
+mod cierre;
 mod radios;
 mod red;
 mod render;
@@ -81,7 +85,7 @@ mod tinte;
 mod espacio;
 mod ayuda;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::time::SystemTime;
 
 use config::Config;
@@ -507,7 +511,8 @@ pub(crate) fn guardar_cfg(app: &mut App) {
 }
 
 pub(crate) fn lugar(c: &Config) -> clima::Lugar {
-    clima::Lugar { automatico: c.clima.automatico, ciudad: c.clima.ciudad.clone(), lat: c.clima.latitud, lon: c.clima.longitud }
+    let activo = c.notch.activo || c.widgets.iter().any(|w| w.id == "clima" && w.activo);
+    clima::Lugar { activo, automatico: c.clima.automatico, ciudad: c.clima.ciudad.clone(), lat: c.clima.latitud, lon: c.clima.longitud }
 }
 
 thread_local! {
@@ -553,6 +558,11 @@ fn correr() -> Result<()> {
         // Windows no la agrupa con Vantel y le pone su icono.
         let id = asociaciones::app_de_este_proceso().map(|a| a.3).unwrap_or("Capataz.Vantel");
         let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(&windows::core::HSTRING::from(id));
+    }
+    // Lo usa el desinstalador antes de quitar los archivos.
+    if std::env::args().any(|a| a == "--cerrar") {
+        cierre::cerrar_vantel();
+        return Ok(());
     }
     // Modo rescate (lo usa tambien el desinstalador): devuelve la barra de tareas de Windows
     // tal como estaba, quita el autoinicio y sale, sin abrir guardian ni barra.
@@ -677,7 +687,7 @@ fn correr() -> Result<()> {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let _m = CreateMutexW(None, true, w!("Local\\Vantel_ajustes"))?;
             if GetLastError() == ERROR_ALREADY_EXISTS {
-                if let Ok(h) = FindWindowW(None, crate::i18n::w("Configuración de Vantel")) {
+                if let Ok(h) = FindWindowW(w!("Window Class"), crate::i18n::w("Vantel Ajustes")) {
                     let _ = ShowWindow(h, SW_RESTORE);
                     let _ = SetForegroundWindow(h);
                 }
@@ -711,7 +721,12 @@ fn correr() -> Result<()> {
         let _ = windows::Win32::System::Ole::OleInitialize(None);
         // Primera instalacion (aun no hay config): autoinicio activado de fabrica (recomendado).
         let es_nuevo = !config::ruta().exists();
-        let cfg = config::cargar();
+        let mut cfg = config::cargar();
+        // La opcion vieja del doble clic en carpetas pasa a ser el reemplazo completo.
+        if asociaciones::quitar_carpetas_predeterminadas() && !cfg.explorador.reemplazar {
+            cfg.explorador.reemplazar = true;
+            config::guardar(&cfg);
+        }
         marca("config");
         estante::iniciar(cfg.estante.vaciar_al_cerrar);
         paquetes::configurar(&cfg.paquetes, cfg.widgets.iter().any(|w| w.id == "paquetes" && w.activo));
@@ -765,6 +780,8 @@ fn correr() -> Result<()> {
         marca("inicio");
         // Menu propio del clic derecho en el escritorio (si esta activo).
         escritorio_menu::sincronizar(con_app(|a| a.cfg.fondos.menu_propio).unwrap_or(false));
+        // Vantel en lugar del Explorador de Windows (si esta activo).
+        explorador_windows::sincronizar(con_app(|a| a.cfg.explorador.reemplazar).unwrap_or(false));
         // Fondo de pantalla de Vantel (si esta activo).
         if let Some(f) = con_app(|a| a.cfg.fondos.clone()) {
             fondos::aplicar(&f);
@@ -773,6 +790,7 @@ fn correr() -> Result<()> {
         marca("fondo");
         indice::iniciar_apps();
         notificaciones::iniciar();
+        con_app(|a| banners::sincronizar(&a.cfg));
         marca("notis");
         if app_bandeja_activa() {
             bandeja::iniciar();
@@ -789,9 +807,7 @@ fn correr() -> Result<()> {
         if RegisterHotKey(None, HOTKEY_FRENTE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'B' as u32).is_err() {
             config::log("No se pudo registrar Ctrl+Alt+B (otra app ya lo usa).");
         }
-        if RegisterHotKey(None, HOTKEY_BUSCAR, MOD_ALT | MOD_NOREPEAT, VK_SPACE.0 as u32).is_err() {
-            config::log("No se pudo registrar Alt+Espacio (otra app ya lo usa, por ejemplo PowerToys Run).");
-        }
+        registrar_buscador();
 
         // Bucle principal. Con el dock animandose se atiende primero TODO lo pendiente (mouse,
         // teclado, barra, temporizadores) y recien despues se dibuja un cuadro, como en un juego.
@@ -824,6 +840,10 @@ fn correr() -> Result<()> {
         grabar::terminar();
         dock::quitar();
         bandeja::detener();
+        explorador_windows::detener();
+        // Sin Vantel, los avisos los vuelve a mostrar Windows.
+        banners::devolver();
+        portapapeles::terminar();
         // El escritorio vuelve a quedar como estaba: fondo de Windows e iconos a la vista.
         fondo_vivo::quitar();
         fondo_vivo::iconos(true);
@@ -833,6 +853,13 @@ fn correr() -> Result<()> {
         std::process::exit(0);
     }
     Ok(())
+}
+
+/// Hilo con nombre: asi se puede ver cual gasta, con cualquier visor de procesos.
+pub(crate) fn hilo(nombre: &str, f: impl FnOnce() + Send + 'static) {
+    if let Err(e) = std::thread::Builder::new().name(nombre.into()).spawn(f) {
+        config::log(&format!("No se pudo crear el hilo {nombre}: {e}"));
+    }
 }
 
 /// Atiende un mensaje del hilo principal. Devuelve false si hay que salir de Vantel.
@@ -1849,6 +1876,24 @@ fn dias_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146097 + doe - 719468
 }
 
+/// Cada medio minuto sin paneles abiertos, la tarjeta grafica devuelve la memoria que ya no se usa.
+fn soltar_memoria(a: &App, panel: bool) {
+    thread_local!(static SEGUNDOS: Cell<u32> = const { Cell::new(0) });
+    let s = SEGUNDOS.with(|s| {
+        s.set(if panel { 0 } else { s.get() + 1 });
+        s.get()
+    });
+    if s % 30 == 5 {
+        use windows::core::Interface;
+        unsafe {
+            a.gpu.d2d.ClearResources(5000);
+            if let Ok(d) = a.gpu.dxgi.cast::<windows::Win32::Graphics::Dxgi::IDXGIDevice3>() {
+                d.Trim();
+            }
+        }
+    }
+}
+
 fn pintar(hwnd: HWND) {
     APP.with(|a| {
         let Ok(mut guard) = a.try_borrow_mut() else { return };
@@ -2737,6 +2782,197 @@ fn pintar_todo() {
     }
 }
 
+/// Registra la combinacion elegida para el buscador (y suelta la anterior).
+fn registrar_buscador() {
+    thread_local!(static PUESTO: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) });
+    let Some(k) = con_app(|a| a.cfg.inicio.atajo_buscador.clone()) else { return };
+    let b = atajos::buscador(&k);
+    atajos::BUSCADOR_PUESTO.store(atajos::BUSCADOR.iter().position(|x| x.0 == b.0).unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+    if PUESTO.with(|p| p.replace(b.0.to_string())) == b.0 {
+        return;
+    }
+    unsafe {
+        let _ = UnregisterHotKey(None, HOTKEY_BUSCAR);
+        if b.0 != "ninguno" && RegisterHotKey(None, HOTKEY_BUSCAR, b.2 | MOD_NOREPEAT, b.3 .0 as u32).is_err() {
+            config::log(&format!("No se pudo registrar {} (otra app ya lo usa, por ejemplo Flow Launcher o PowerToys Run).", b.1));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tamaño de cada desplegable: se arrastra su borde de abajo y todo lo de adentro crece con el
+// ---------------------------------------------------------------------------------------------
+
+struct Tiron {
+    hwnd: HWND,
+    id: String,
+    /// Centro horizontal y borde de arriba del panel (no se mueven), en pixeles de pantalla.
+    centro: f32,
+    arriba: f32,
+    /// Se tomo una esquina (manda el ancho y el alto) o el borde (solo el alto).
+    esquina: bool,
+    /// Escala sin el tamaño propio del widget.
+    base: f32,
+    /// Lo que separa el punto tomado del borde exacto (para que no salte al empezar).
+    ajuste: f32,
+}
+
+thread_local! {
+    static TIRON: RefCell<Option<Tiron>> = const { RefCell::new(None) };
+    /// Cuando y en que ventana se solto el borde la ultima vez (para el doble clic).
+    static ULTIMO_TIRON: Cell<(isize, u32)> = const { Cell::new((0, 0)) };
+}
+
+fn ajustable(id: &str) -> bool {
+    desplegables::tiene(id) || id.starts_with("app:") || id == "paquetes"
+}
+
+/// El punto (de la ventana) esta en el borde que se arrastra: Some(true) en una esquina.
+fn en_borde(hwnd: HWND, lp: LPARAM) -> Option<bool> {
+    let (x, y) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+    let (d, oreja) = con_app(|a| {
+        let b = a.bars.iter().find(|b| b.hwnd == hwnd && !b.cerrando)?;
+        let id = b.panel.as_deref().filter(|id| ajustable(id))?;
+        Some((b.dpi, if desplegables::es_pegado(a, id) { desplegables::OREJA * b.dpi } else { 0.0 }))
+    })
+    .flatten()?;
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetClientRect(hwnd, &mut r);
+    }
+    let (w, h) = (r.right as f32, r.bottom as f32);
+    if x < oreja || x > w - oreja || y > h {
+        return None;
+    }
+    let (borde, esquina) = ((7.0 * d).max(6.0), (16.0 * d).max(12.0));
+    if y >= h - esquina && (x <= oreja + esquina || x >= w - oreja - esquina) {
+        Some(true)
+    } else {
+        (y >= h - borde).then_some(false)
+    }
+}
+
+/// Escala que pone el borde del panel bajo el mouse.
+fn escala_tiron(a: &App, t: &Tiron, pt: POINT) -> f32 {
+    let (w, h) = desplegables::tamano(a, &t.id, 1.0);
+    let (dx, dy) = ((pt.x as f32 - t.centro).abs(), pt.y as f32 - t.arriba);
+    if t.esquina {
+        // Proyeccion sobre la diagonal: la esquina sigue al mouse sin deformar el panel.
+        (dx * w / 2.0 + dy * h) / (w * w / 4.0 + h * h).max(1.0)
+    } else {
+        dy / h.max(1.0)
+    }
+}
+
+fn empezar_tiron(hwnd: HWND, esquina: bool) {
+    let (mut pt, mut r) = (POINT::default(), RECT::default());
+    let ahora = unsafe {
+        let _ = GetCursorPos(&mut pt);
+        let _ = GetWindowRect(hwnd, &mut r);
+        GetMessageTime() as u32
+    };
+    // Doble clic: vuelve a su tamaño normal.
+    let (antes, cuando) = ULTIMO_TIRON.with(|u| u.replace((hwnd.0 as isize, ahora)));
+    if antes == hwnd.0 as isize && ahora.wrapping_sub(cuando) < unsafe { GetDoubleClickTime() } {
+        fijar_tamano(hwnd, 1.0);
+        con_app(guardar_cfg);
+        return;
+    }
+    let t = con_app(|a| {
+        let b = a.bars.iter().find(|b| b.hwnd == hwnd)?;
+        let id = b.panel.clone()?;
+        let propio = a.cfg.escala_panel(&id) / a.cfg.barra.escala_paneles.clamp(0.8, 1.6);
+        let mut t = Tiron { hwnd, centro: (r.left + r.right) as f32 / 2.0, arriba: r.top as f32, esquina, base: b.dpi / propio, ajuste: 1.0, id };
+        t.ajuste = b.dpi / escala_tiron(a, &t, pt).max(0.01);
+        Some(t)
+    })
+    .flatten();
+    if t.is_some() {
+        TIRON.with(|x| *x.borrow_mut() = t);
+        unsafe {
+            SetCapture(hwnd);
+        }
+    }
+}
+
+/// Sigue al mouse mientras se arrastra el borde. False si no se esta arrastrando.
+fn mover_tiron() -> bool {
+    let mut pt = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut pt);
+    }
+    let r = TIRON.with(|x| {
+        let x = x.borrow();
+        let t = x.as_ref()?;
+        Some((t.hwnd, con_app(|a| escala_tiron(a, t, pt) * t.ajuste / t.base)?))
+    });
+    let Some((hwnd, k)) = r else { return false };
+    fijar_tamano(hwnd, k);
+    true
+}
+
+fn soltar_tiron() -> bool {
+    if TIRON.with(|x| x.borrow_mut().take()).is_none() {
+        return false;
+    }
+    con_app(guardar_cfg);
+    true
+}
+
+/// Cambia el tamaño propio del panel abierto: la ventana, la letra, los iconos y las zonas a la vez.
+fn fijar_tamano(hwnd: HWND, k: f32) {
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(hwnd, &mut r);
+    }
+    let centro = (r.left + r.right) as f32 / 2.0;
+    let nuevo = con_app(|a| {
+        let i = a.bars.iter().position(|b| b.hwnd == hwnd)?;
+        let (id, m, antes) = (a.bars[i].panel.clone()?, a.bars[i].monitor, a.bars[i].dpi);
+        let general = a.cfg.barra.escala_paneles.clamp(0.8, 1.6);
+        let base = antes / (a.cfg.escala_panel(&id) / general);
+        // Nunca mas grande que el monitor.
+        let (w1, h1) = desplegables::tamano(a, &id, 1.0);
+        let cabe = ((m.right - m.left) as f32 * 0.96 / w1).min((m.bottom - r.top) as f32 * 0.98 / h1) / base;
+        let k = k.min(cabe).clamp(config::PANEL_MIN, config::PANEL_MAX);
+        let k = (k * 100.0).round() / 100.0;
+        let clave = config::clave_panel(&id).to_string();
+        if (k - 1.0).abs() < 0.005 {
+            a.cfg.tamanos.remove(&clave);
+        } else {
+            a.cfg.tamanos.insert(clave, k);
+        }
+        let d = base * k;
+        a.bars[i].dpi = d;
+        let (w, h) = desplegables::tamano(a, &id, d);
+        let pegado = desplegables::es_pegado(a, &id);
+        let oreja = if pegado { desplegables::OREJA * d } else { 0.0 };
+        let x = (centro - w / 2.0).clamp(m.left as f32 + 6.0, (m.right as f32 - w - 6.0).max(m.left as f32 + 6.0));
+        let barra = a.bars.iter().find(|b| b.panel.is_none() && b.monitor == m).map(|b| (b.hwnd, b.dpi));
+        let x = match barra {
+            Some((h, db)) if pegado => {
+                let mut wr = RECT::default();
+                unsafe {
+                    let _ = GetWindowRect(h, &mut wr);
+                }
+                limitar_pegado(a, &wr, x, w, oreja, db)
+            }
+            _ => x,
+        };
+        a.alto_objetivo = h.round() as i32;
+        Some(((x - oreja) as i32, (w + 2.0 * oreja) as i32, h.round() as i32))
+    })
+    .flatten();
+    let Some((x, w, h)) = nuevo else { return };
+    if (x, w, h) != (r.left, r.right - r.left, r.bottom - r.top) {
+        unsafe {
+            let _ = KillTimer(hwnd, TIMER_ALTO);
+            // WM_SIZE repinta en el mismo paso: el contenido nunca queda atras del borde.
+            let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, r.top, w, h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOCOPYBITS);
+        }
+    }
+}
+
 /// Recarga la configuracion si el archivo cambio.
 fn revisar_config() {
     let nuevo = config::modificado();
@@ -2744,6 +2980,9 @@ fn revisar_config() {
         return;
     }
     let cfg = config::cargar();
+    if con_app(|a| a.cfg.nombres_cortos != cfg.nombres_cortos || a.cfg.idioma != cfg.idioma).unwrap_or(false) {
+        std::thread::spawn(asociaciones::nombrar_lanzadores);
+    }
     // Lo que cambia el tamano de los widgets. Si solo cambio un color, los anchos se mantienen
     // y la barra no salta.
     let firma = |c: &Config| {
@@ -2783,11 +3022,14 @@ fn revisar_config() {
     if let Some((p, activo)) = con_app(|a| (a.cfg.paquetes.clone(), a.cfg.widgets.iter().any(|w| w.id == "paquetes" && w.activo))) {
         paquetes::configurar(&p, activo);
     }
+    registrar_buscador();
+    con_app(|a| banners::sincronizar(&a.cfg));
     notch::sincronizar();
     // El dock se crea, se mueve o se quita segun la barra de tareas en la config.
     dock::sincronizar();
     menu_inicio::sincronizar();
     escritorio_menu::sincronizar(con_app(|a| a.cfg.fondos.menu_propio).unwrap_or(false));
+    explorador_windows::sincronizar(con_app(|a| a.cfg.explorador.reemplazar).unwrap_or(false));
     // Fondo de pantalla: solo cambia algo si cambio su configuracion.
     if let Some(f) = con_app(|a| a.cfg.fondos.clone()) {
         fondos::aplicar(&f);
@@ -3017,7 +3259,7 @@ fn abrir_panel(barra: HWND, id: &str) {
         let r_menu = D2D_RECT_F { left: x_menu, top: 0.0, right: x_menu, bottom: 0.0 };
         let r = if id == ID_MENU { r_menu } else { b.zonas.iter().find(|(z, _)| z == id).or_else(|| b.zonas.iter().find(|(z, _)| z == ID_FLECHA))?.1 };
         // Los desplegables usan su propia escala (mas grandes y faciles de leer); la flecha sigue a la barra.
-        let d = if id == ID_FLECHA { b.dpi } else { b.dpi * a.cfg.barra.escala_paneles.clamp(0.8, 1.6) };
+        let d = if id == ID_FLECHA { b.dpi } else { b.dpi * a.cfg.escala_panel(id) };
         let (w, h) = if id == ID_FLECHA { (ancho_panel(a, d), (a.cfg.barra.alto as f32 * d).max(30.0 * d)) } else { desplegables::tamano(a, id, d) };
         let mut wr = RECT::default();
         unsafe {
@@ -3131,6 +3373,9 @@ fn abrir_aviso() {
 
 /// Ajusta el alto del desplegable abierto si cambio su contenido, con una animacion corta.
 fn redimensionar_panel() {
+    if TIRON.with(|t| t.borrow().is_some()) {
+        return;
+    }
     let Some(h) = panel_hwnd() else { return };
     let Some(id) = panel_id().filter(|p| p != ID_FLECHA) else { return };
     let d = con_app(|a| a.bars.iter().find(|b| b.hwnd == h).map(|b| b.dpi).unwrap_or(1.0)).unwrap_or(1.0);
@@ -3356,6 +3601,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         a.sis.mic = mic;
                     }
                     a.sis.red.actualizar();
+                    // Leer la tarjeta grafica es lo mas caro: solo seguido si se esta mirando.
+                    let panel = a.bars.iter().any(|b| b.panel.is_some() && !b.cerrando) || notch::hay_abierto();
+                    sistema::INTERES.store(if panel { 2 } else if a.cfg.widgets.iter().any(|w| w.id == "gpu" && w.activo) { 1 } else { 0 }, std::sync::atomic::Ordering::Relaxed);
+                    soltar_memoria(a, panel);
                     desplegables::sincronizar_editor(a);
                     if wifi_abierto {
                         a.sis.red.listar();
@@ -3385,11 +3634,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         }
                     }
                     if actualizacion::salida_pendiente() {
-                        // El .bat de la actualizacion espera a que Vantel cierre para poner el exe nuevo.
+                        // El instalador espera a que Vantel cierre para poner el exe nuevo.
                         let fin_auto = !actualizacion::estado().auto || matches!(actualizacion::cuenta_regresiva(), Some(0));
                         if fin_auto {
-                            actualizacion::lanzar_bat();
-                            unsafe { windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(0) };
+                            if actualizacion::abrir_instalador() {
+                                unsafe { windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(0) };
+                            }
+                            cambio = true;
                         } else {
                             cambio = true;
                         }
@@ -3643,6 +3894,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     pintar(p);
                 }
             }
+            // 25 veces por segundo solo mientras el visualizador se mueve.
+            thread_local!(static RITMO: Cell<u32> = const { Cell::new(40) });
+            let ritmo = if animar { 40 } else { 120 };
+            if RITMO.with(|r| r.replace(ritmo)) != ritmo {
+                SetTimer(hwnd, TIMER_VIS, ritmo, None);
+            }
             if animar || cambio_ventana {
                 let hwnds: Vec<HWND> = con_app(|a| a.bars.iter().filter(|b| b.panel.is_none() && !b.oculta).map(|b| b.hwnd).collect()).unwrap_or_default();
                 for h in hwnds {
@@ -3681,7 +3938,27 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 LRESULT(HTCLIENT as isize)
             }
         }
+        WM_SETCURSOR => {
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            let _ = ScreenToClient(hwnd, &mut pt);
+            let lpc = LPARAM(((pt.y as u16 as isize) << 16) | pt.x as u16 as isize);
+            match en_borde(hwnd, lpc) {
+                Some(esquina) => {
+                    let izq = con_app(|a| a.bars.iter().find(|b| b.hwnd == hwnd).map(|b| b.dpi)).flatten().is_some_and(|d| (pt.x as f32) < 40.0 * d);
+                    let c = if !esquina { IDC_SIZENS } else if izq { IDC_SIZENESW } else { IDC_SIZENWSE };
+                    if let Ok(c) = LoadCursorW(None, c) {
+                        SetCursor(c);
+                    }
+                    LRESULT(1)
+                }
+                None => DefWindowProcW(hwnd, msg, wp, lp),
+            }
+        }
         WM_MOUSEMOVE => {
+            if mover_tiron() {
+                return LRESULT(0);
+            }
             // Fila del estante tomada: al alejarse unos pixeles empieza el arrastre hacia otra ventana.
             if estante::mover(hwnd, (lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32) {
                 refrescar_estante();
@@ -3744,6 +4021,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_LBUTTONDOWN => {
             // Un clic nuevo: si quedo marcado un arrastre sin su soltar, ya no aplica.
             let _ = estante::tras_arrastre();
+            if let Some(esquina) = en_borde(hwnd, lp) {
+                empezar_tiron(hwnd, esquina);
+                return LRESULT(0);
+            }
             if let Some(i) = zona_en(hwnd, lp).and_then(|z| z.strip_prefix("es:abrir:").and_then(|x| x.parse::<usize>().ok())) {
                 estante::tomar(i, (lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32);
                 SetCapture(hwnd);
@@ -3756,6 +4037,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_LBUTTONUP => {
+            if soltar_tiron() {
+                let _ = ReleaseCapture();
+                return LRESULT(0);
+            }
+            if en_borde(hwnd, lp).is_some() {
+                return LRESULT(0);
+            }
             if estante::soltar_toma() {
                 let _ = ReleaseCapture();
             }
@@ -3800,6 +4088,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_CAPTURECHANGED => {
+            let _ = soltar_tiron();
             ARRASTRE.with(|a| *a.borrow_mut() = None);
             LRESULT(0)
         }
@@ -3808,6 +4097,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let _ = ScreenToClient(hwnd, &mut pt);
             let lpc = LPARAM(((pt.y as u16 as isize) << 16) | pt.x as u16 as isize);
             let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32 / 120.0;
+            // Rueda sobre las notificaciones: pasa a las anteriores.
+            if wp.0 & 0x0008 == 0 && zona_en(hwnd, lpc).is_some_and(|z| z.starts_with("noti:")) {
+                notificaciones::desplazar(if delta > 0.0 { -1 } else { 1 });
+                pintar(hwnd);
+                return LRESULT(0);
+            }
+            // Ctrl + rueda: agranda o achica el desplegable.
+            let ctrl = wp.0 & 0x0008 != 0;
+            if let Some(id) = con_app(|a| a.bars.iter().find(|b| b.hwnd == hwnd).and_then(|b| b.panel.clone())).flatten().filter(|id| ctrl && ajustable(id)) {
+                let k = con_app(|a| a.cfg.tamanos.get(config::clave_panel(&id)).copied().unwrap_or(1.0)).unwrap_or(1.0);
+                fijar_tamano(hwnd, k + 0.05 * delta);
+                con_app(guardar_cfg);
+                return LRESULT(0);
+            }
             let objetivo = zona_en(hwnd, lpc).map(|z| z.trim_start_matches("slider:").to_string());
             if let Some(z) = objetivo.as_deref().and_then(|z| z.strip_prefix("paso:")) {
                 let z = z.to_string();

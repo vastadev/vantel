@@ -319,6 +319,10 @@ pub fn quitar(hwnd: HWND) {
 /// Empieza a arrastrar los archivos marcados. Bloquea hasta que se sueltan (Windows atiende los
 /// mensajes mientras tanto). Devuelve el efecto que eligio el destino.
 pub fn arrastrar(hwnd: HWND, archivos: &[PathBuf]) -> DROPEFFECT {
+    // De la papelera se sale restaurando: sus archivos tienen otro nombre.
+    if archivos.iter().any(|a| super::papelera::adentro(a)) {
+        return DROPEFFECT_NONE;
+    }
     // Lo de un comprimido se saca antes, y solo se copia.
     let de_comprimido = archivos.iter().any(|a| super::dentro::adentro(a));
     let Some(archivos) = ops::listos(hwnd, archivos) else { return DROPEFFECT_NONE };

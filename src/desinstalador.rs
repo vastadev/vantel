@@ -349,7 +349,7 @@ impl Clave {
     }
 }
 
-fn expandir(s: &str) -> String {
+pub(crate) fn expandir(s: &str) -> String {
     use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
     if !s.contains('%') {
         return s.to_string();
@@ -365,7 +365,7 @@ fn expandir(s: &str) -> String {
 }
 
 /// Separa una linea de comando en (ejecutable, argumentos).
-fn partir(cmd: &str) -> (String, String) {
+pub(crate) fn partir(cmd: &str) -> (String, String) {
     let c = cmd.trim();
     if let Some(r) = c.strip_prefix('"') {
         if let Some(f) = r.find('"') {
@@ -662,9 +662,23 @@ fn cerrar_procesos_en(dirs: &[String]) {
     if dirs.is_empty() {
         return;
     }
-    let lista = dirs.iter().map(|d| format!("'{}\\*'", d.replace('\'', "''"))).collect::<Vec<_>>().join(",");
-    let ps = format!("$l=@({lista}); Get-Process | Where-Object {{ $p=$_.Path; $p -and ($l | Where-Object {{ $p -like $_ }}) }} | Stop-Process -Force");
-    lanzar_y_esperar("powershell.exe", &format!("-NoProfile -WindowStyle Hidden -Command \"{ps}\""), None, true);
+    crate::cierre::cerrar_en(&dirs);
+}
+
+/// Quita una app de la Microsoft Store con la API de Windows (lo mismo que hace Configuracion).
+fn quitar_de_la_tienda(paquete: &str) -> windows::core::Result<()> {
+    use windows::Management::Deployment::PackageManager;
+    let paquete = HSTRING::from(paquete);
+    // En su propio hilo: esperar el resultado desde un hilo con ventanas lo dejaria trabado.
+    std::thread::spawn(move || {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let r = PackageManager::new()?.RemovePackageAsync(&paquete)?.get()?;
+        r.ExtendedErrorCode()?.ok()
+    })
+    .join()
+    .unwrap_or_else(|_| Err(windows::Win32::Foundation::E_FAIL.into()))
 }
 
 fn desinstalar_uno(p: &Prog, silencioso: bool) -> bool {
@@ -684,8 +698,9 @@ fn desinstalar_uno(p: &Prog, silencioso: bool) -> bool {
         cerrar_procesos_en(&dirs);
     }
     if p.origen == Origen::Tienda {
-        let cmd = format!("Remove-AppxPackage -Package '{}'", p.clave.replace('\'', "''"));
-        lanzar_y_esperar("powershell.exe", &format!("-NoProfile -NonInteractive -Command \"{cmd}\""), None, true);
+        if let Err(e) = quitar_de_la_tienda(&p.clave) {
+            crate::config::log(&format!("Desinstalador: {}: {e}", p.nombre));
+        }
         return !existe(p);
     }
     let (exe, args) = if p.msi && p.clave.starts_with('{') {
@@ -1303,12 +1318,8 @@ fn borrar_restos(c: &Arc<Comp>, restos: Vec<Resto>) {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let carpetas: Vec<PathBuf> = restos.iter().filter(|r| r.carpeta).map(|r| PathBuf::from(&r.ruta)).collect();
         // Cierra lo que siga corriendo desde esas carpetas (si no, Windows no deja moverlas).
-        let dirs: Vec<String> = carpetas.iter().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().replace('\'', "''")).collect();
-        if !dirs.is_empty() {
-            let lista = dirs.iter().map(|d| format!("'{d}\\*'")).collect::<Vec<_>>().join(",");
-            let ps = format!("$l=@({lista}); Get-Process | Where-Object {{ $p=$_.Path; $p -and ($l | Where-Object {{ $p -like $_ }}) }} | Stop-Process -Force");
-            lanzar_y_esperar("powershell.exe", &format!("-NoProfile -WindowStyle Hidden -Command \"{ps}\""), None, true);
-        }
+        let dirs: Vec<String> = carpetas.iter().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().to_string()).collect();
+        crate::cierre::cerrar_en(&dirs);
         let mut fallas = 0;
         if !carpetas.is_empty() && crate::explorador::ops::papelera_sin_dialogo(&carpetas).is_err() {
             fallas += carpetas.iter().filter(|p| p.exists()).count();
@@ -1391,7 +1402,7 @@ pub fn ejecutar() {
     cargar(&c);
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(tr("Desinstalador de Vantel"))
+            .with_title(tr("Vantel Desinstalador"))
             .with_icon(egui::IconData { rgba: include_bytes!("../assets/logo/apps/rgba/vantel-desinstalador-96.rgba").to_vec(), width: 96, height: 96 })
             .with_inner_size([1060.0, 700.0])
             .with_min_inner_size([760.0, 460.0]),
@@ -1518,7 +1529,7 @@ impl eframe::App for App {
                         (crate::i18n::tr("Restos"), crate::i18n::tr("Carpetas y claves del registro que quedaron. Desmarca lo que quieras conservar: las carpetas van a la papelera y el registro se respalda antes.")),
                         (crate::i18n::tr("Quitar entrada"), crate::i18n::tr("Borra de la lista un programa roto (no toca archivos).")),
                         (crate::i18n::tr("Etiqueta naranja"), crate::i18n::tr("Sistema, componente o controlador: mejor no tocarlo.")),
-                        (crate::i18n::tr("Clic derecho"), crate::i18n::tr("Abrir la carpeta en el Explorador de Vantel, copiar el nombre o desinstalar.")),
+                        (crate::i18n::tr("Clic derecho"), crate::i18n::tr("Abrir la carpeta en Vantel Archivos, copiar el nombre o desinstalar.")),
                     ],
                 );
                 self.ayuda = a;
@@ -1881,5 +1892,14 @@ impl App {
                 self.confirmar = Some(Confirmar::BorrarRestos);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod pruebas_tienda {
+    /// No quita nada: comprueba que la API de Windows responde y que su error llega hasta aqui.
+    #[test]
+    fn un_paquete_que_no_existe_da_error() {
+        assert!(super::quitar_de_la_tienda("Vantel.NoExiste_1.0.0.0_x64__8wekyb3d8bbwe").is_err());
     }
 }

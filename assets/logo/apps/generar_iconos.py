@@ -194,13 +194,24 @@ def video():
     L.guardar("video")
 
 
+def elipse(cx, cy, a, b, giro, pasos=90):
+    """Puntos de una elipse inclinada (grados)."""
+    g = math.radians(giro)
+    return [(cx + a * math.cos(t) * math.cos(g) - b * math.sin(t) * math.sin(g),
+             cy + a * math.cos(t) * math.sin(g) + b * math.sin(t) * math.cos(g))
+            for t in (2 * math.pi * k / pasos for k in range(pasos))]
+
+
 def musica():
+    # Dos corcheas: cabezas llenas e inclinadas, plicas finas y una barra gruesa que las une.
     L = Lienzo((190, 235, 92, 255))
-    L.trazo([(424, 704), (424, 318)], w=60)
-    L.trazo([(424, 318), (728, 258)], w=60)
-    L.trazo([(728, 258), (728, 640)], w=60)
-    L.circulo(346, 704, 78, w=60)
-    L.circulo(650, 640, 78, w=60)
+    w = 42
+    izq, der, baja = 420, 724, 62          # plicas y cuanto sube la barra hacia la derecha
+    arriba, alto = 330, 92
+    L.relleno(redondear([(izq - w / 2, arriba), (der + w / 2, arriba - baja), (der + w / 2, arriba - baja + alto), (izq - w / 2, arriba + alto)], 24))
+    for x, y in ((izq, 700), (der, 700 - baja)):
+        L.relleno([(x - w / 2, arriba + 30 if x == izq else arriba - baja + 30), (x + w / 2, arriba + 30 if x == izq else arriba - baja + 30), (x + w / 2, y), (x - w / 2, y)])
+        L.relleno(elipse(x + w / 2 - 86, y, 88, 66, -20))
     L.guardar("musica")
 
 

@@ -68,6 +68,7 @@ pub fn ejecutar() {
             if pidio_salir || bien || GetSystemMetrics(SM_SHUTTINGDOWN) != 0 {
                 return;
             }
+            crate::explorador_windows::mostrar_todas();
             let ahora = Instant::now();
             caidas.retain(|t| ahora.duration_since(*t) < VENTANA);
             caidas.push(ahora);
@@ -78,6 +79,7 @@ pub fn ejecutar() {
                 // Si la barra no logra quedar estable, el escritorio no puede quedar sin la
                 // barra de tareas de Windows: se devuelve como estaba.
                 crate::dock::restaurar_barra_windows();
+                crate::banners::devolver();
                 return;
             }
             // Cada caida espera un poco mas, por si el problema es pasajero (por ejemplo, el driver de video).

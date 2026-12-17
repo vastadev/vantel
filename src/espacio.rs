@@ -449,7 +449,7 @@ pub fn ejecutar(ruta: Option<PathBuf>, duplicados: bool) {
     let raiz = ruta.filter(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from("C:\\"));
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(crate::i18n::tr("Uso del disco · Vantel"))
+            .with_title(crate::i18n::tr("Vantel Espacio"))
             .with_icon(egui::IconData { rgba: include_bytes!("../assets/logo/apps/rgba/vantel-explorador-96.rgba").to_vec(), width: 96, height: 96 })
             .with_inner_size([1280.0, 780.0])
             .with_min_inner_size([820.0, 480.0]),
@@ -828,7 +828,7 @@ impl App {
                 (crate::i18n::tr("Uso del disco"), crate::i18n::tr("Muestra qué ocupa más espacio. Elige una unidad o escribe una ruta y presiona Analizar.")),
                 (crate::i18n::tr("Clic en el mapa"), crate::i18n::tr("Entra a la carpeta. Los rectángulos más grandes son lo que más pesa.")),
                 (crate::i18n::tr("Doble clic en la lista"), crate::i18n::tr("Entra a la carpeta.")),
-                (crate::i18n::tr("Clic derecho"), crate::i18n::tr("Abrir, abrir la ubicación en el Explorador de Vantel, copiar la ruta o mandar a la papelera.")),
+                (crate::i18n::tr("Clic derecho"), crate::i18n::tr("Abrir, abrir la ubicación en Vantel Archivos, copiar la ruta o mandar a la papelera.")),
                 (crate::i18n::tr("↑ y la ruta de arriba"), crate::i18n::tr("Vuelven a una carpeta anterior.")),
                 (crate::i18n::tr("Duplicados"), crate::i18n::tr("Busca archivos con el mismo contenido. Marca los que sobran y muévelos a la papelera.")),
                 (crate::i18n::tr("Colores"), crate::i18n::tr("Rojo video · celeste imágenes · rosado música · amarillo comprimidos · índigo programas · verde documentos.")),

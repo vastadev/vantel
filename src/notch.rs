@@ -188,50 +188,70 @@ pub fn sincronizar() {
 /// ventanas y "todo lo de la barra"); "media" pasa a ser el reproductor propio del notch.
 fn migrar() {
     crate::con_app(|a| {
-        let n = &mut a.cfg.notch;
-        if n.widgets_v >= 3 {
-            return;
-        }
-        // Dispositivos Bluetooth (una vez; si se quita, no vuelve).
-        if !n.widgets.iter().any(|w| w == "bluetooth_nt") {
-            let i = n.widgets.iter().position(|w| w == "interruptores" || w == "control").map(|i| i + 1).unwrap_or(0);
-            n.widgets.insert(i, "bluetooth_nt".into());
-        }
-        if n.widgets_v == 1 {
-            // Escritorios virtuales en el notch (una vez; si se quitan, no vuelven).
-            if !n.widgets.iter().any(|w| w == "escritorios_nt") {
-                let i = n.widgets.iter().position(|w| w == "selector").map(|i| i + 1).unwrap_or(n.widgets.len());
-                n.widgets.insert(i, "escritorios_nt".into());
-            }
-        }
-        if n.widgets_v >= 1 {
-            n.widgets_v = 3;
+        if sumar_pestanas(&mut a.cfg.notch) {
             crate::guardar_cfg(a);
-            return;
         }
-        for w in n.widgets.iter_mut() {
-            if w == "media" {
-                *w = "musica".into();
-            }
-        }
-        if !n.widgets.iter().any(|w| w == "control") {
-            n.widgets.insert(0, "control".into());
-        }
-        if !n.widgets.iter().any(|w| w == "musica") {
-            n.widgets.insert(1.min(n.widgets.len()), "musica".into());
-        }
-        if !n.widgets.iter().any(|w| w == "selector") {
-            n.widgets.insert(2.min(n.widgets.len()), "selector".into());
-        }
-        if !n.widgets.iter().any(|w| w == "escritorios_nt") {
-            n.widgets.insert(3.min(n.widgets.len()), "escritorios_nt".into());
-        }
-        if !n.widgets.iter().any(|w| w == "mas") {
-            n.widgets.push("mas".into());
-        }
-        n.widgets_v = 3;
-        crate::guardar_cfg(a);
     });
+}
+
+/// Version de la lista de pestañas. Al agregar una pestaña nueva se sube y se suma su paso abajo.
+const PESTANAS_V: u32 = 4;
+
+fn sumar_pestanas(n: &mut crate::config::Notch) -> bool {
+    if n.widgets_v >= PESTANAS_V {
+        return false;
+    }
+    if n.widgets_v < 3 {
+        hasta_la_3(n);
+    }
+    // 4: el portapapeles, junto al estante. Si alguien habia puesto el panel de la barra, lo reemplaza.
+    let w = &mut n.widgets;
+    w.retain(|x| x != "portapapeles_nt");
+    let lugar = w.iter().position(|x| x == "portapapeles").inspect(|i| drop(w.remove(*i)));
+    let i = lugar.or_else(|| w.iter().position(|x| x == "estante")).or_else(|| w.iter().position(|x| x == "mas")).unwrap_or(w.len());
+    w.insert(i, "portapapeles_nt".into());
+    n.widgets_v = PESTANAS_V;
+    true
+}
+
+fn hasta_la_3(n: &mut crate::config::Notch) {
+    // Dispositivos Bluetooth (una vez; si se quita, no vuelve).
+    if !n.widgets.iter().any(|w| w == "bluetooth_nt") {
+        let i = n.widgets.iter().position(|w| w == "interruptores" || w == "control").map(|i| i + 1).unwrap_or(0);
+        n.widgets.insert(i, "bluetooth_nt".into());
+    }
+    if n.widgets_v == 1 {
+        // Escritorios virtuales en el notch (una vez; si se quitan, no vuelven).
+        if !n.widgets.iter().any(|w| w == "escritorios_nt") {
+            let i = n.widgets.iter().position(|w| w == "selector").map(|i| i + 1).unwrap_or(n.widgets.len());
+            n.widgets.insert(i, "escritorios_nt".into());
+        }
+    }
+    if n.widgets_v >= 1 {
+        n.widgets_v = 3;
+        return;
+    }
+    for w in n.widgets.iter_mut() {
+        if w == "media" {
+            *w = "musica".into();
+        }
+    }
+    if !n.widgets.iter().any(|w| w == "control") {
+        n.widgets.insert(0, "control".into());
+    }
+    if !n.widgets.iter().any(|w| w == "musica") {
+        n.widgets.insert(1.min(n.widgets.len()), "musica".into());
+    }
+    if !n.widgets.iter().any(|w| w == "selector") {
+        n.widgets.insert(2.min(n.widgets.len()), "selector".into());
+    }
+    if !n.widgets.iter().any(|w| w == "escritorios_nt") {
+        n.widgets.insert(3.min(n.widgets.len()), "escritorios_nt".into());
+    }
+    if !n.widgets.iter().any(|w| w == "mas") {
+        n.widgets.push("mas".into());
+    }
+    n.widgets_v = 3;
 }
 
 /// El aviso de un dispositivo Bluetooth esta a la vista en esta isla (tiene boton para silenciarlo).
@@ -436,8 +456,13 @@ fn alto_barra(a: &App, d: f32) -> f32 {
     ((a.cfg.barra.margen_arriba + a.cfg.barra.alto) as f32 * d).max(24.0 * d)
 }
 
-fn escala_panel(a: &App, d: f32) -> f32 {
-    d * a.cfg.barra.escala_paneles.clamp(0.8, 1.6)
+/// Tamaño propio del widget (1 = normal).
+fn propio(a: &App, id: &str) -> f32 {
+    a.cfg.tamanos.get(crate::config::clave_panel(id)).copied().unwrap_or(1.0).clamp(crate::config::PANEL_MIN, crate::config::PANEL_MAX)
+}
+
+fn escala_panel(a: &App, id: &str, d: f32) -> f32 {
+    d * a.cfg.escala_panel(id)
 }
 
 fn texto_hora(a: &App) -> String {
@@ -531,16 +556,22 @@ fn tamano_tab(a: &App, id: &str, d: f32, cabe: f32) -> ((f32, f32), f32) {
     // margen es el mismo a los lados y abajo.
     let tabs = ancho_pestanas(a, id, d) + 24.0 * d;
     let ancho = |w: f32| w.max(tabs).min(VENTANA_W * d - 60.0 * d);
-    let base = if id == "selector" { 440.0 } else { 420.0 } * d;
-    if let Some(h) = crate::notch_vistas::alto(a, id, ancho(base), d) {
-        return ((ancho(base), h), escala_panel(a, d));
+    let base = if id == "selector" { 440.0 } else { 420.0 };
+    let propia = |k: f32| {
+        let dv = d * k;
+        crate::notch_vistas::alto(a, id, ancho(base * dv), dv).map(|h| ((ancho(base * dv), h), dv))
+    };
+    let k = propio(a, id);
+    if let Some(v) = propia(k) {
+        let alto = v.0 .1;
+        return if alto > cabe && cabe > 50.0 { propia(k * cabe / alto).unwrap_or(v) } else { v };
     }
     let panel = |dp: f32| {
         let (w, h) = crate::desplegables::tamano(a, id, dp);
         // Ya dibujado una vez: se usa el alto real de su contenido mas su margen lateral.
         (ancho(w), crate::desplegables::medido(id).map(|(abajo, margen)| (abajo + margen) * dp).unwrap_or(h))
     };
-    let dp = escala_panel(a, d);
+    let dp = escala_panel(a, id, d);
     let (w, h) = panel(dp);
     if h > cabe && cabe > 50.0 {
         let dp2 = dp * cabe / h;
@@ -583,6 +614,11 @@ fn vista_global(a: &App) -> Vista {
 }
 
 /// Revisa (cada ~150 ms) volumen, cancion, avisos y la hora. Cambia de vista o repinta si hace falta.
+/// Algun notch esta abierto.
+pub fn hay_abierto() -> bool {
+    con_islas(|v| v.iter().any(|i| i.abierto)).unwrap_or(false)
+}
+
 pub fn tic() {
     if con_islas(|v| v.is_empty()).unwrap_or(true) {
         return;
@@ -988,7 +1024,7 @@ fn pintar_en(a: &App, isla: &mut Isla, surf: &mut Surface, ww: u32, wh: u32) {
         if let Some((bmp, _, _)) = isla.lienzo.as_ref() {
             unsafe { dc.SetTarget(bmp) };
             let z = if crate::notch_vistas::es_especial(&isla.pestana) {
-                crate::notch_vistas::dibujar(a, &dc, &isla.pestana, cw, ch, d, isla.zona.as_deref(), &isla.arrastre.clone(), &mut isla.vistas)
+                crate::notch_vistas::dibujar(a, &dc, &isla.pestana, cw, ch, dp, isla.zona.as_deref(), &isla.arrastre.clone(), &mut isla.vistas)
             } else {
                 crate::desplegables::dibujar_incrustado(a, &dc, &isla.pestana, cw, ch, dp, isla.zona.as_deref())
             };
@@ -1591,8 +1627,149 @@ fn arrastrando(hwnd: HWND) -> bool {
     con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).is_some_and(|i| i.arrastre.zona.is_some())).unwrap_or(false)
 }
 
+// ---------------------------------------------------------------------------------------------
+// Tamaño de cada widget: se arrastra el borde de abajo del notch abierto
+
+struct Tiron {
+    hwnd: HWND,
+    id: String,
+    esquina: bool,
+    /// Tamaño y medidas del contenido al empezar, y donde se tomo.
+    k: f32,
+    ancho: f32,
+    alto: f32,
+    x: f32,
+    y: f32,
+}
+
+thread_local! {
+    static TIRON: RefCell<Option<Tiron>> = const { RefCell::new(None) };
+    static ULTIMO_TIRON: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// El punto esta en el borde que se arrastra: Some(-1 | 1) en una esquina, Some(0) en el medio.
+fn en_borde(hwnd: HWND, x: f32, y: f32) -> Option<i32> {
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetClientRect(hwnd, &mut r);
+    }
+    con_islas(|v| {
+        let i = v.iter().find(|i| i.hwnd == hwnd && i.abierto && i.vista == Vista::Abierto && !i.pestana.is_empty())?;
+        let (dx, d) = (x - r.right as f32 / 2.0, i.d);
+        if dx.abs() > i.w.x / 2.0 || y > i.h.x + 4.0 * d {
+            return None;
+        }
+        if y > i.h.x - 20.0 * d && dx.abs() > i.w.x / 2.0 - 20.0 * d {
+            Some(dx.signum() as i32)
+        } else {
+            (y > i.h.x - 8.0 * d).then_some(0)
+        }
+    })
+    .flatten()
+}
+
+fn empezar_tiron(hwnd: HWND, lado: i32, x: f32, y: f32) {
+    let Some((id, d, h0)) = crate::con_app(|a| con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).map(|i| (i.pestana.clone(), i.d, alto_barra(a, i.d)))).flatten()).flatten() else { return };
+    let ahora = unsafe { GetMessageTime() } as u32;
+    let antes = ULTIMO_TIRON.with(|u| u.replace(ahora));
+    if ahora.wrapping_sub(antes) < unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() } {
+        // Doble clic: vuelve a su tamaño normal.
+        fijar_tamano(hwnd, &id, 1.0, false);
+        crate::con_app(crate::guardar_cfg);
+        return;
+    }
+    let t = crate::con_app(|a| {
+        let cabe = con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).map(|i| cabe_tab(a, i, h0, d))).flatten()?;
+        let ((w, h), dp) = tamano_tab(a, &id, d, cabe);
+        // Si no cabia entero ya se estaba viendo mas chico de lo pedido.
+        let pedido = if crate::notch_vistas::es_especial(&id) { d * propio(a, &id) } else { escala_panel(a, &id, d) };
+        Some(Tiron { hwnd, esquina: lado != 0, k: propio(a, &id) * dp / pedido, ancho: w, alto: h.max(1.0), x, y, id: id.clone() })
+    })
+    .flatten();
+    if t.is_some() {
+        TIRON.with(|x| *x.borrow_mut() = t);
+        unsafe {
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(hwnd);
+        }
+    }
+}
+
+fn mover_tiron(x: f32, y: f32) -> bool {
+    let Some((hwnd, id, k)) = TIRON.with(|t| {
+        t.borrow().as_ref().map(|t| {
+            let dy = y - t.y;
+            let crece = if t.esquina {
+                // La esquina sigue al mouse sobre la diagonal, sin deformar el contenido.
+                let (m, dx) = (t.ancho / 2.0, (x - t.x) * if t.x > centro(t.hwnd) { 1.0 } else { -1.0 });
+                (dx * m + dy * t.alto) / (m * m + t.alto * t.alto)
+            } else {
+                dy / t.alto
+            };
+            (t.hwnd, t.id.clone(), t.k * (1.0 + crece))
+        })
+    }) else {
+        return false;
+    };
+    fijar_tamano(hwnd, &id, k, true);
+    true
+}
+
+fn centro(hwnd: HWND) -> f32 {
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetClientRect(hwnd, &mut r);
+    }
+    r.right as f32 / 2.0
+}
+
+fn soltar_tiron() -> bool {
+    if TIRON.with(|t| t.borrow_mut().take()).is_none() {
+        return false;
+    }
+    crate::con_app(crate::guardar_cfg);
+    true
+}
+
+/// `pegado`: la forma va justo con el mouse (arrastrando); si no, llega con su resorte.
+fn fijar_tamano(hwnd: HWND, id: &str, k: f32, pegado: bool) {
+    let k = (k.clamp(crate::config::PANEL_MIN, crate::config::PANEL_MAX) * 100.0).round() / 100.0;
+    crate::con_app(|a| {
+        let clave = crate::config::clave_panel(id).to_string();
+        if (k - 1.0).abs() < 0.005 {
+            a.cfg.tamanos.remove(&clave);
+        } else {
+            a.cfg.tamanos.insert(clave, k);
+        }
+        con_islas(|v| {
+            if let Some(i) = v.iter_mut().find(|i| i.hwnd == hwnd) {
+                i.sucio = true;
+                let (w, h) = objetivo(a, i);
+                if pegado {
+                    i.w.fijar(w);
+                    i.h.fijar(h);
+                } else {
+                    i.w.ir(w);
+                    i.h.ir(h);
+                }
+            }
+        });
+    });
+    pintar(hwnd);
+}
+
+/// Ctrl+V en la app que se estaba usando: el notch nunca le quita el foco.
+fn pegar_atras() {
+    std::thread::spawn(|| unsafe {
+        use windows::Win32::UI::Input::KeyboardAndMouse::*;
+        std::thread::sleep(Duration::from_millis(90));
+        let t = |vk: VIRTUAL_KEY, arriba: bool| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: if arriba { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() } } };
+        let v = VIRTUAL_KEY(b'V' as u16);
+        SendInput(&[t(VK_CONTROL, false), t(v, false), t(v, true), t(VK_CONTROL, true)], std::mem::size_of::<INPUT>() as i32);
+    });
+}
+
 fn cursor_dentro(hwnd: HWND) -> bool {
-    if arrastrando(hwnd) {
+    if arrastrando(hwnd) || TIRON.with(|t| t.borrow().is_some()) {
         return true;
     }
     let mut p = POINT::default();
@@ -1696,6 +1873,16 @@ fn clic(hwnd: HWND, zona: &str, x: f32) {
         }
         return;
     }
+    // Portapapeles.
+    if let Some(k) = zona.strip_prefix("nt:pp:") {
+        if crate::con_app(|a| crate::notch_vistas::clic_copias(a, k)).unwrap_or(false) {
+            cerrar(hwnd);
+            pegar_atras();
+        } else {
+            refrescar(hwnd);
+        }
+        return;
+    }
     // Centro de control.
     if let Some(k) = zona.strip_prefix("nt:cc:") {
         match k {
@@ -1784,8 +1971,49 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     let xy = || ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_SETCURSOR => {
+            let mut p = POINT::default();
+            let _ = GetCursorPos(&mut p);
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut p);
+            let Some(lado) = en_borde(hwnd, p.x as f32, p.y as f32) else { return DefWindowProcW(hwnd, msg, wp, lp) };
+            if let Ok(c) = LoadCursorW(None, if lado == 0 { IDC_SIZENS } else if lado < 0 { IDC_SIZENESW } else { IDC_SIZENWSE }) {
+                SetCursor(c);
+            }
+            LRESULT(1)
+        }
+        // Rueda sobre las notificaciones: pasa a las anteriores.
+        WM_MOUSEWHEEL if wp.0 & 0x0008 == 0 && con_islas(|v| v.iter().any(|i| i.hwnd == hwnd && i.zona.as_deref().is_some_and(|z| z.starts_with("noti:")))).unwrap_or(false) => {
+            crate::notificaciones::desplazar(if ((wp.0 >> 16) & 0xFFFF) as i16 > 0 { -1 } else { 1 });
+            refrescar(hwnd);
+            LRESULT(0)
+        }
+        // Rueda en el portapapeles: lo mas antiguo.
+        WM_MOUSEWHEEL if wp.0 & 0x0008 == 0 && con_islas(|v| v.iter().any(|i| i.hwnd == hwnd && i.abierto && i.pestana == "portapapeles_nt")).unwrap_or(false) => {
+            let paso = if ((wp.0 >> 16) & 0xFFFF) as i16 > 0 { -1 } else { 1 };
+            crate::con_app(|a| crate::notch_vistas::desplazar_copias(a, paso));
+            refrescar(hwnd);
+            LRESULT(0)
+        }
+        // Ctrl + rueda: agranda o achica el widget abierto.
+        WM_MOUSEWHEEL if wp.0 & 0x0008 != 0 => {
+            let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32 / 120.0;
+            let id = con_islas(|v| v.iter().find(|i| i.hwnd == hwnd && i.abierto).map(|i| i.pestana.clone())).flatten().filter(|p| !p.is_empty());
+            if let Some((id, k)) = id.and_then(|id| crate::con_app(|a| propio(a, &id)).map(|k| (id, k))) {
+                fijar_tamano(hwnd, &id, k + 0.05 * delta, false);
+                crate::con_app(crate::guardar_cfg);
+            }
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            let _ = soltar_tiron();
+            LRESULT(0)
+        }
         WM_LBUTTONDOWN => {
             let (x, y) = xy();
+            if let Some(lado) = en_borde(hwnd, x, y) {
+                empezar_tiron(hwnd, lado, x, y);
+                return LRESULT(0);
+            }
             let z = con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).and_then(|i| zona_en(i, x, y))).flatten();
             if let Some(z) = z.filter(|z| z.starts_with("slider:")) {
                 con_islas(|v| {
@@ -1839,6 +2067,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_MOUSEMOVE => {
             let (x, y) = xy();
+            if mover_tiron(x, y) {
+                return LRESULT(0);
+            }
             // Arrastrando un slider: sigue al mouse aunque salga del notch, y se ve al instante.
             if con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).is_some_and(|i| i.arrastre.zona.is_some())).unwrap_or(false) {
                 aplicar_arrastre(hwnd, x, false);
@@ -1901,6 +2132,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_LBUTTONUP => {
             let (x, y) = xy();
+            if soltar_tiron() {
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+                return LRESULT(0);
+            }
+            if en_borde(hwnd, x, y).is_some() {
+                return LRESULT(0);
+            }
             if con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).is_some_and(|i| i.arrastre.zona.is_some())).unwrap_or(false) {
                 aplicar_arrastre(hwnd, x, true);
                 con_islas(|v| {
@@ -1959,6 +2197,30 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn pestanas_nuevas_una_sola_vez() {
+        let con = |v: u32, w: &[&str]| crate::config::Notch { widgets_v: v, widgets: w.iter().map(|x| x.to_string()).collect(), ..Default::default() };
+        // Quien ya estaba en la 3 (lo que paso con la primera version de esto).
+        let mut n = con(3, &["control", "reloj", "estante", "mas"]);
+        assert!(sumar_pestanas(&mut n));
+        assert_eq!(n.widgets, ["control", "reloj", "portapapeles_nt", "estante", "mas"]);
+        // Si despues la quita, no vuelve.
+        n.widgets.retain(|x| x != "portapapeles_nt");
+        assert!(!sumar_pestanas(&mut n));
+        assert!(!n.widgets.contains(&"portapapeles_nt".to_string()));
+        // El panel de la barra se reemplaza en su lugar.
+        let mut n = con(3, &["portapapeles", "control"]);
+        sumar_pestanas(&mut n);
+        assert_eq!(n.widgets, ["portapapeles_nt", "control"]);
+        // Alguien nuevo y alguien de una version vieja reciben todo, sin repetidos.
+        for mut n in [crate::config::Notch::default(), con(1, &["control", "selector"]), con(0, &["media"])] {
+            sumar_pestanas(&mut n);
+            for x in ["portapapeles_nt", "escritorios_nt", "bluetooth_nt", "control"] {
+                assert_eq!(n.widgets.iter().filter(|w| *w == x).count(), 1, "{x} en {:?}", n.widgets);
+            }
+        }
+    }
     use windows::Win32::Graphics::Direct2D::{D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_CPU_READ, D2D1_MAP_OPTIONS_READ};
 
     /// Dibuja las pestañas del notch en PNG, para mirarlas sin abrir Vantel. Con APPDATA en otra
@@ -1991,7 +2253,29 @@ mod pruebas {
             crear(RECT { left: -30000, top: -30000, right: -28000, bottom: -28500 });
             let mut isla = con_islas(|v| v.pop()).flatten().unwrap();
             isla.d = d;
-            for (id, zona) in [("control", "nt:cc:grabar"), ("interruptores", ""), ("reloj", ""), ("musica", "nt:grupo:Agenda"), ("mas", "")] {
+            a.portapapeles.lista = [
+                (crate::portapapeles::Tipo::Texto, "Nos juntamos a las 10 en la oficina, lleva el contrato firmado.", "", true),
+                (crate::portapapeles::Tipo::Enlace, "https://github.com/files-community/Files", "", false),
+                (crate::portapapeles::Tipo::Imagen, "", "assets/logo/logo_1024.png", false),
+                (crate::portapapeles::Tipo::Archivos, "", "README.md", false),
+                (crate::portapapeles::Tipo::Texto, "cargo build --release", "", false),
+                (crate::portapapeles::Tipo::Archivos, "", "C:/no/existe.docx", false),
+                (crate::portapapeles::Tipo::Texto, "Séptimo", "", false),
+            ]
+            .map(|(tipo, t, f, fijada)| crate::portapapeles::Entrada { tipo, texto: t.into(), archivos: if f.is_empty() { vec![] } else { vec![std::env::current_dir().unwrap().join(f).display().to_string()] }, fijada })
+            .to_vec();
+            // Las miniaturas se hacen en otro hilo: se piden antes de la foto.
+            for e in a.portapapeles.lista.clone() {
+                let _ = a.portapapeles.miniatura(&dc, &e);
+            }
+            std::thread::sleep(Duration::from_millis(1500));
+            // VANTEL_TAM=0.6: el mismo dibujo con otro tamaño de widget.
+            if let Some(k) = std::env::var("VANTEL_TAM").ok().and_then(|k| k.parse::<f32>().ok()) {
+                for id in ["control", "interruptores", "reloj", "musica", "mas"] {
+                    a.cfg.tamanos.insert(id.into(), k);
+                }
+            }
+            for (id, zona) in [("control", "nt:cc:grabar"), ("interruptores", ""), ("reloj", ""), ("musica", "nt:grupo:Agenda"), ("mas", ""), ("portapapeles_nt", "nt:pp:usar:1")] {
                 isla.pestana = id.into();
                 isla.zona = Some(zona.into());
                 isla.tab_x.fijar(0.0);
@@ -2000,7 +2284,7 @@ mod pruebas {
                 let lienzo = hoja(bw, bh, D2D1_BITMAP_OPTIONS_TARGET);
                 unsafe { dc.SetTarget(&lienzo) };
                 if crate::notch_vistas::es_especial(id) {
-                    crate::notch_vistas::dibujar(a, &dc, id, cw, ch, d, Some(zona), &Default::default(), &mut Default::default());
+                    crate::notch_vistas::dibujar(a, &dc, id, cw, ch, dp, Some(zona), &Default::default(), &mut Default::default());
                 } else {
                     crate::desplegables::dibujar_incrustado(a, &dc, id, cw, ch, dp, None);
                 }

@@ -59,41 +59,111 @@ pub(crate) fn texto() -> Color32 {
     opaco(c32(crate::tema::t().texto))
 }
 
-/// Pestanas de arriba: (icono, nombre, primera seccion que abre).
-const PESTANAS: [(&str, &str, Seccion); 9] = [
-    ("ajustes", "General", Seccion::Bienvenida),
-    ("monitor", "Barra superior", Seccion::Widgets),
-    ("imagen", "Escritorio", Seccion::Fondos),
+/// Pestanas de arriba, por lo que la persona quiere hacer: (icono, nombre, primera seccion que abre).
+const PESTANAS: [(&str, &str, Seccion); 5] = [
+    ("casa", "Inicio", Seccion::Bienvenida),
+    ("imagen", "Apariencia", Seccion::Estilo),
+    ("monitor", "Barra y notch", Seccion::Widgets),
     ("ventana", "Dock", Seccion::Tareas),
-    ("subida", "Actualizador", Seccion::Paquetes),
-    ("carpeta", "Explorador", Seccion::Explorador),
-    ("nota", "Notas", Seccion::Notas),
-    ("hoja", "PDF", Seccion::Pdf),
-    ("corazon", "Otros", Seccion::Apoyar),
+    ("carpeta", "Apps", Seccion::Explorador),
 ];
 
-/// A que pestana pertenece cada seccion (indice en PESTANAS).
+/// Paginas sin pestana: siempre a mano abajo del menu.
+const APARTE: [(Seccion, &str); 3] = [(Seccion::Datos, "Tus datos"), (Seccion::Apoyar, "Apoyar Vantel"), (Seccion::Acerca, "Acerca de")];
+
+thread_local! {
+    /// Opcion elegida en el buscador (texto visible) y cuando se mostro: se lleva a la vista y brilla.
+    static OBJETIVO: std::cell::RefCell<Option<(String, Option<std::time::Instant>)>> = const { std::cell::RefCell::new(None) };
+}
+
+fn es_objetivo(t: &str) -> bool {
+    OBJETIVO.with(|o| o.borrow().as_ref().is_some_and(|x| x.0 == t))
+}
+
+/// Si esta es la opcion buscada, la deja a la vista y la marca un momento.
+fn senalar(ui: &egui::Ui, t: &str, resp: &egui::Response) {
+    if !es_objetivo(t) {
+        return;
+    }
+    const DURA: f32 = 2.6;
+    let pasado = OBJETIVO.with(|o| o.borrow_mut().as_mut().map(|x| x.1.get_or_insert_with(std::time::Instant::now).elapsed().as_secs_f32())).unwrap_or(DURA);
+    if pasado >= DURA {
+        OBJETIVO.with(|o| *o.borrow_mut() = None);
+        return;
+    }
+    // Los primeros cuadros: la pagina recien se esta midiendo.
+    if pasado < 0.25 {
+        resp.scroll_to_me(Some(egui::Align::Center));
+    }
+    let fuerza = ((DURA - pasado) / 0.8).min(1.0);
+    ui.painter().rect_stroke(resp.rect.expand(1.0), CornerRadius::same(12), Stroke::new(2.0, verde().gamma_multiply(fuerza)), egui::StrokeKind::Outside);
+    ui.ctx().request_repaint();
+}
+
+/// Los subtitulos van en mayusculas; en los resultados se leen mejor como una frase.
+fn sin_mayusculas(t: &str) -> String {
+    if t.len() < 5 || t.chars().any(|c| c.is_lowercase()) {
+        return t.to_string();
+    }
+    let t = t.to_lowercase();
+    let mut c = t.chars();
+    c.next().map(|p| p.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// Donde esta cada pagina, para mostrarlo en los resultados: «Barra superior › Widgets».
+fn camino(s: Seccion) -> String {
+    let tr = crate::i18n::tr;
+    let pagina = crate::ajustes_indice::nombre(s);
+    let Some(p) = PESTANAS.get(pestana_de(s)) else { return tr(pagina).to_string() };
+    let pestana = tr(p.1);
+    if pestana == tr(pagina) { pestana.to_string() } else { format!("{pestana} › {}", tr(pagina)) }
+}
+
+/// Opciones que calzan con lo escrito: todas las palabras, en cualquier orden y sin importar
+/// tildes. Primero las que las tienen en el nombre.
+fn buscar_opciones(q: &str) -> Vec<&'static (Seccion, &'static str, &'static str)> {
+    use crate::indice::plegar;
+    let tr = crate::i18n::tr;
+    let q = plegar(q.trim());
+    let palabras: Vec<&str> = q.split_whitespace().collect();
+    if palabras.is_empty() {
+        return Vec::new();
+    }
+    let mut v: Vec<(u8, usize, &(Seccion, &str, &str))> = Vec::new();
+    for (i, o) in crate::ajustes_indice::OPCIONES.iter().enumerate() {
+        let nombre = plegar(tr(o.1));
+        let todo = format!("{nombre} {} {} {} {}", plegar(tr(o.2)), plegar(&camino(o.0)), plegar(tr(crate::ajustes_indice::sinonimos(o.1))), plegar(&format!("{} {}", o.1, crate::ajustes_indice::sinonimos(o.1))));
+        if !palabras.iter().all(|p| todo.contains(p)) {
+            continue;
+        }
+        let orden = if nombre.starts_with(&q) { 0 } else if palabras.iter().all(|p| nombre.contains(p)) { 1 } else if palabras.iter().any(|p| nombre.contains(p)) { 2 } else { 3 };
+        v.push((orden, i, o));
+    }
+    v.sort_by_key(|x| (x.0, x.1));
+    v.into_iter().map(|x| x.2).collect()
+}
+
+/// A que pestana pertenece cada seccion (indice en PESTANAS; las de APARTE quedan fuera).
 fn pestana_de(s: Seccion) -> usize {
     match s {
-        Seccion::Bienvenida | Seccion::Predeterminadas | Seccion::Estilo | Seccion::Apariencia => 0,
-        Seccion::Widgets | Seccion::Notch | Seccion::Iconos | Seccion::Tamano | Seccion::Comportamiento | Seccion::Notificaciones | Seccion::Clima | Seccion::Multimedia | Seccion::Inicio | Seccion::Alarmas | Seccion::Portapapeles | Seccion::CuentaRegresiva | Seccion::Energia => 1,
-        Seccion::Fondos => 2,
+        Seccion::Bienvenida | Seccion::General | Seccion::Atajos => 0,
+        Seccion::Estilo | Seccion::Apariencia | Seccion::Iconos | Seccion::Tamano | Seccion::Fondos => 1,
+        Seccion::Widgets | Seccion::Notch | Seccion::Comportamiento | Seccion::Notificaciones | Seccion::Clima | Seccion::Multimedia | Seccion::Inicio | Seccion::Alarmas | Seccion::Portapapeles | Seccion::CuentaRegresiva | Seccion::Energia => 2,
         Seccion::Tareas => 3,
-        Seccion::Paquetes => 4,
-        Seccion::Explorador => 5,
-        Seccion::Notas => 6,
-        Seccion::Pdf => 7,
-        Seccion::Apoyar | Seccion::Datos | Seccion::Acerca => 8,
+        Seccion::Explorador | Seccion::Notas | Seccion::Pdf | Seccion::Paquetes | Seccion::Predeterminadas => 4,
+        Seccion::Apoyar | Seccion::Datos | Seccion::Acerca => PESTANAS.len(),
     }
 }
 
 #[derive(PartialEq, Clone, Copy)]
-enum Seccion {
+pub(crate) enum Seccion {
     Bienvenida,
+    General,
     Predeterminadas,
     Iconos,
     Estilo,
     Apariencia,
+    Atajos,
     Widgets,
     Notch,
     Tamano,
@@ -133,6 +203,8 @@ struct Ajustes {
     /// Zona a la que se esta agregando un widget (abre la galeria).
     agregando: Option<String>,
     buscar_widget: String,
+    /// Lo escrito en el buscador de ajustes.
+    buscar_ajuste: String,
     /// Pide confirmar antes de restablecer todo.
     confirmar_reset: bool,
     /// Apps abiertas que se pueden anclar al dock: (nombre, clave, que abrir).
@@ -154,7 +226,7 @@ pub fn ejecutar() {
     let seccion_arg: Option<String> = args.iter().position(|a| a == "--seccion").and_then(|i| args.get(i + 1)).map(|s| s.trim_matches('"').to_lowercase());
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(crate::i18n::tr("Configuración de Vantel"))
+            .with_title(crate::i18n::tr("Vantel Ajustes"))
             .with_icon(egui::IconData { rgba: include_bytes!("../assets/logo/apps/rgba/vantel-ajustes-96.rgba").to_vec(), width: 96, height: 96 })
             .with_inner_size([1000.0, 740.0])
             .with_min_inner_size([880.0, 620.0]),
@@ -203,6 +275,9 @@ impl Ajustes {
                         Some("notas") => Seccion::Notas,
                         Some("paquetes") | Some("actualizador") => Seccion::Paquetes,
                         Some("notch") => Seccion::Notch,
+                        Some("atajos") => Seccion::Atajos,
+                        Some("general") | Some("idioma") => Seccion::General,
+                        Some("explorador") => Seccion::Explorador,
                         Some("predeterminadas") => Seccion::Predeterminadas,
                         _ => Seccion::Bienvenida,
                     }
@@ -224,6 +299,7 @@ impl Ajustes {
                 d_con_datos: true,
                 agregando: None,
                 buscar_widget: String::new(),
+                buscar_ajuste: String::new(),
                 confirmar_reset: false,
                 abiertas: Vec::new(),
                 acceso_nombre: String::new(),
@@ -284,6 +360,15 @@ pub(crate) fn estilo_con(ctx: &egui::Context, tema: &str) {
             fonts.font_data.insert(nombre.into(), std::sync::Arc::new(FontData::from_owned(datos)));
             fonts.families.entry(FontFamily::Proportional).or_default().insert(0, nombre.into());
             break;
+        }
+    }
+    // La letra de arriba no trae flechas, vistos ni cruces (⇧ ✓ ✔ ✕ ⚠): salian como un rectangulo.
+    // Va justo despues de ella, para que todos los simbolos tengan el mismo dibujo.
+    if let Ok(datos) = std::fs::read("C:\\Windows\\Fonts\\seguisym.ttf") {
+        fonts.font_data.insert("respaldo".into(), std::sync::Arc::new(FontData::from_owned(datos)));
+        for familia in [FontFamily::Proportional, FontFamily::Monospace] {
+            let f = fonts.families.entry(familia).or_default();
+            f.insert(f.len().min(1), "respaldo".into());
         }
     }
     // 1.0.0: chino y japones necesitan una fuente del sistema como respaldo (la incluida no los trae).
@@ -369,6 +454,7 @@ fn fila(ui: &mut egui::Ui, titulo: &str, ayuda: &str, control: impl FnOnce(&mut 
             });
         });
     ui.ctx().data_mut(|d| d.insert_temp(id, resp.response.rect));
+    senalar(ui, titulo, &resp.response);
     cambio
 }
 
@@ -384,7 +470,8 @@ fn titulo_seccion(ui: &mut egui::Ui, titulo: &str, desc: &str) {
 /// Subtitulo en mayusculas para separar grupos de opciones.
 pub(crate) fn subtitulo(ui: &mut egui::Ui, t: &str) {
     ui.add_space(4.0);
-    ui.label(RichText::new(t).small().strong().color(tenue()));
+    let r = ui.label(RichText::new(t).small().strong().color(tenue()));
+    senalar(ui, t, &r);
 }
 
 /// Recuadro con una explicacion o aviso para el usuario.
@@ -678,6 +765,29 @@ impl Ajustes {
             }
             ch
         });
+        let abrir_lista = es_objetivo(crate::i18n::tr("TAMAÑO DE CADA WIDGET")).then_some(true);
+        subtitulo(ui, crate::i18n::tr("TAMAÑO DE CADA WIDGET"));
+        ui.label(RichText::new(crate::i18n::tr("Se suma al tamaño general. También puedes arrastrar el borde de abajo de un panel abierto, o usar Ctrl + rueda sobre él. Doble clic en el borde vuelve al tamaño normal.")).small().color(tenue()));
+        ui.add_space(4.0);
+        let tamanos = &mut self.cfg.tamanos;
+        egui::CollapsingHeader::new(crate::i18n::tr("Ajustar cada uno")).id_salt("tamanos_widgets").open(abrir_lista).show(ui, |ui| {
+            for w in crate::config::CATALOGO.iter().filter(|w| crate::desplegables::tiene(w.id)) {
+                c |= fila(ui, crate::config::nombre_widget(w.id), "", |ui| {
+                    let mut p = (tamanos.get(w.id).copied().unwrap_or(1.0) * 100.0).round() as u32;
+                    let ch = deslizador(ui, &mut p, 50..=200, " %");
+                    if ch && p == 100 {
+                        tamanos.remove(w.id);
+                    } else if ch {
+                        tamanos.insert(w.id.to_string(), p as f32 / 100.0);
+                    }
+                    ch
+                });
+            }
+            if !tamanos.is_empty() && ui.button(crate::i18n::tr("Volver todos al tamaño normal")).clicked() {
+                tamanos.clear();
+                c = true;
+            }
+        });
         subtitulo(ui, crate::i18n::tr("COLOR DE FONDO"));
         if propio {
             c |= fila(ui, crate::i18n::tr("Color"), "", |ui| {
@@ -700,7 +810,7 @@ impl Ajustes {
                 r
             });
         } else {
-            aviso(ui, &crate::i18n::fmt("El color de la barra lo pone el tema {}. Si quieres elegir tu propio color, usa el tema Vantel en General > Tema.", &[&crate::i18n::tr(tm.nombre)]));
+            aviso(ui, &crate::i18n::fmt("El color de la barra lo pone el tema {}. Si quieres elegir tu propio color, usa el tema Vantel en Apariencia > Tema.", &[&crate::i18n::tr(tm.nombre)]));
         }
         ui.add_space(6.0);
         egui::CollapsingHeader::new(RichText::new(crate::i18n::tr("Opciones avanzadas")).color(tenue())).id_salt("avanzado_tamano").show(ui, |ui| {
@@ -724,14 +834,6 @@ impl Ajustes {
             c |= fila(ui, crate::i18n::tr("No tapar las ventanas"), crate::i18n::tr("Las ventanas maximizadas empiezan debajo de la barra, como pasa con la barra de tareas de Windows."), |ui| interruptor(ui, &mut b.reservar_espacio));
         }
         c |= fila(ui, crate::i18n::tr("Mostrar en todos los monitores"), crate::i18n::tr("Si lo apagas, la barra sale solo en el monitor principal."), |ui| interruptor(ui, &mut b.todos_los_monitores));
-        {
-            let mut auto = crate::config::autoinicio_activo();
-            if fila(ui, crate::i18n::tr("Abrir Vantel al iniciar Windows (recomendado)"), crate::i18n::tr("La barra está lista cada vez que prendes el computador. Puedes apagarlo cuando quieras."), |ui| interruptor(ui, &mut auto)) {
-                crate::config::fijar_autoinicio(auto);
-                crate::config::log(&crate::i18n::fmt("Autoinicio con Windows: {}.", &[&if auto { "activado" } else { "apagado" }]));
-            }
-        }
-        c |= fila(ui, crate::i18n::tr("Actualizaciones automáticas (recomendado)"), crate::i18n::tr("Vantel descarga e instala las versiones nuevas solo, con aviso y cuenta regresiva antes de reiniciarse (puedes posponerlo)."), |ui| interruptor(ui, &mut b.actualizaciones_auto));
         // El espacio para las ventanas se calcula solo: termina justo en el borde de la barra.
         // (Antes habia un "Ajuste del espacio" manual en px.)
         c
@@ -740,21 +842,10 @@ impl Ajustes {
     fn apariencia(&mut self, ui: &mut egui::Ui) -> bool {
         let mut c = false;
         titulo_seccion(ui, crate::i18n::tr("Letra y efectos"), crate::i18n::tr("Vale para la barra superior y el dock."));
-        subtitulo(ui, crate::i18n::tr("IDIOMA"));
-        let mut idioma_cambio = false;
-        c |= fila(ui, crate::i18n::tr("Idioma"), crate::i18n::tr("Idioma de Vantel. Se aplica al elegirlo."), |ui| {
-            idioma_cambio = crate::i18n_ui::selector(ui, &mut self.cfg.idioma);
-            idioma_cambio
-        });
-        if idioma_cambio {
-            crate::i18n::fijar(&self.cfg.idioma);
-            estilo(ui.ctx());
-        }
-        ui.add_space(6.0);
         subtitulo(ui, crate::i18n::tr("LETRA"));
         c |= self.texto(ui);
         ui.add_space(6.0);
-        aviso(ui, crate::i18n::tr("Los íconos se eligen aparte para cada barra: los de la barra superior en Barra superior > Íconos, y los del dock en Barra de tareas > Dock."));
+        aviso(ui, crate::i18n::tr("Los íconos se eligen aparte para cada barra: los de la barra superior en Apariencia > Íconos, y los del dock en la pestaña Dock."));
         ui.add_space(6.0);
         subtitulo(ui, crate::i18n::tr("ANIMACIONES"));
         let a = &mut self.cfg.animacion;
@@ -918,10 +1009,10 @@ impl Ajustes {
         egui::Frame::new().fill(tarjeta()).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             for (t, d) in [
-                (crate::i18n::tr("General"), crate::i18n::tr("Tema, letra y animaciones. Valen para las dos barras.")),
-                (crate::i18n::tr("Barra superior"), crate::i18n::tr("Sus widgets, sus íconos, su tamaño y cómo se comporta con tus ventanas.")),
-                (crate::i18n::tr("Barra de tareas"), crate::i18n::tr("Un dock con tus apps.")),
-                (crate::i18n::tr("Opciones de widgets"), crate::i18n::tr("Ajustes de cada widget, como la ciudad del clima o tus alarmas.")),
+                (crate::i18n::tr("Apariencia"), crate::i18n::tr("Cómo se ve todo: tema, letra, íconos, tamaños y fondo de escritorio.")),
+                (crate::i18n::tr("Barra y notch"), crate::i18n::tr("Qué widgets hay arriba y las opciones de cada uno.")),
+                (crate::i18n::tr("Dock"), crate::i18n::tr("Tus apps abajo de la pantalla.")),
+                (crate::i18n::tr("Apps"), crate::i18n::tr("Explorador, Notas, PDF y el actualizador de programas.")),
                 (crate::i18n::tr("Íconos ocultos"), crate::i18n::tr("Lo que pones ahí se abre al tocar la flecha al final de la barra superior.")),
             ] {
                 ui.horizontal_wrapped(|ui| {
@@ -931,7 +1022,7 @@ impl Ajustes {
             }
         });
         ui.add_space(10.0);
-        ui.label(RichText::new(crate::i18n::tr("Consejo: para volver a esta ventana, haz clic derecho en la barra y elige Configurar Vantel.")).small().color(tenue()));
+        ui.label(RichText::new(crate::i18n::tr("Consejo: para volver a esta ventana, haz clic derecho en la barra y elige Vantel Ajustes.")).small().color(tenue()));
         cambio
     }
 
@@ -1052,7 +1143,7 @@ impl Ajustes {
         let t = &mut self.cfg.barra_tareas;
 
         subtitulo(ui, crate::i18n::tr("ANIMACIONES"));
-        ui.label(RichText::new(crate::i18n::tr("Prueba cada una pasando el mouse por el dock: el cambio se ve al instante. La velocidad se elige en General > Letra, íconos y efectos.")).small().color(tenue()));
+        ui.label(RichText::new(crate::i18n::tr("Prueba cada una pasando el mouse por el dock: el cambio se ve al instante. La velocidad se elige en Apariencia > Letra y efectos.")).small().color(tenue()));
         c |= fila(ui, crate::i18n::tr("Al pasar el mouse"), "", |ui| {
             let mut ch = false;
             let nombre = |k: &str| match k {
@@ -1908,7 +1999,7 @@ impl Ajustes {
         titulo_seccion(ui, crate::i18n::tr("Clima"), crate::i18n::tr("Datos de Open-Meteo. Se actualizan cada 15 minutos."));
         ui.add_space(4.0);
         let cl = &mut self.cfg.clima;
-        c |= fila(ui, crate::i18n::tr("Ubicación automática"), crate::i18n::tr("Según tu conexión a internet."), |ui| interruptor(ui, &mut cl.automatico));
+        c |= fila(ui, crate::i18n::tr("Ubicación automática"), crate::i18n::tr("Estima tu ciudad con tu dirección IP (ip-api.com)."), |ui| interruptor(ui, &mut cl.automatico));
         if !cl.automatico {
             let actual = if cl.ciudad.is_empty() { crate::i18n::tr("Ninguna todavía").to_string() } else { cl.ciudad.clone() };
             fila(ui, crate::i18n::tr("Ciudad elegida"), &actual, |_| false);
@@ -2200,7 +2291,7 @@ impl Ajustes {
 
     fn cuenta_regresiva(&mut self, ui: &mut egui::Ui) -> bool {
         let mut c = false;
-        titulo_seccion(ui, crate::i18n::tr("Cuenta regresiva"), crate::i18n::tr("Para verla en la barra, agrega el widget Cuenta regresiva en Barra superior > Widgets."));
+        titulo_seccion(ui, crate::i18n::tr("Cuenta regresiva"), crate::i18n::tr("Para verla en la barra, agrega el widget Cuenta regresiva en Barra y notch > Widgets."));
         ui.add_space(4.0);
         let cu = &mut self.cfg.cuenta;
         c |= fila(ui, crate::i18n::tr("Nombre"), "", |ui| ui.add(egui::TextEdit::singleline(&mut cu.titulo).desired_width(260.0)).changed());
@@ -2276,6 +2367,111 @@ impl Ajustes {
         c
     }
 
+    fn general(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut c = false;
+        titulo_seccion(ui, crate::i18n::tr("Idioma y arranque"), crate::i18n::tr("Lo básico de Vantel en este equipo."));
+        ui.add_space(4.0);
+        let mut idioma_cambio = false;
+        c |= fila(ui, crate::i18n::tr("Idioma"), crate::i18n::tr("Idioma de Vantel. Se aplica al elegirlo."), |ui| {
+            idioma_cambio = crate::i18n_ui::selector(ui, &mut self.cfg.idioma);
+            idioma_cambio
+        });
+        if idioma_cambio {
+            crate::i18n::fijar(&self.cfg.idioma);
+            estilo(ui.ctx());
+        }
+        let corto = self.cfg.nombres_cortos;
+        c |= fila(ui, crate::i18n::tr("Nombre de las apps"), crate::i18n::tr("Cómo se llaman en el menú Inicio, el buscador, el dock y sus ventanas. Las que ya están abiertas cambian al abrirlas de nuevo."), |ui| {
+            let mut ch = false;
+            for (v, t) in [(false, "Vantel Notas"), (true, "Vantel Notas")] {
+                // Cada boton muestra como quedaria, con el mismo nombre traducido.
+                crate::i18n::fijar_cortos(v);
+                let t = crate::i18n::tr(t);
+                ch |= ui.selectable_value(&mut self.cfg.nombres_cortos, v, t).changed();
+            }
+            crate::i18n::fijar_cortos(self.cfg.nombres_cortos);
+            ch
+        });
+        if corto != self.cfg.nombres_cortos {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(crate::i18n::tr("Vantel Ajustes").into()));
+        }
+        let b = &mut self.cfg.barra;
+        {
+            let mut auto = crate::config::autoinicio_activo();
+            if fila(ui, crate::i18n::tr("Abrir Vantel al iniciar Windows (recomendado)"), crate::i18n::tr("La barra está lista cada vez que prendes el computador. Puedes apagarlo cuando quieras."), |ui| interruptor(ui, &mut auto)) {
+                crate::config::fijar_autoinicio(auto);
+                crate::config::log(&crate::i18n::fmt("Autoinicio con Windows: {}.", &[&if auto { "activado" } else { "apagado" }]));
+            }
+        }
+        c |= fila(ui, crate::i18n::tr("Actualizaciones automáticas (recomendado)"), crate::i18n::tr("Vantel descarga e instala las versiones nuevas solo, con aviso y cuenta regresiva antes de reiniciarse (puedes posponerlo)."), |ui| interruptor(ui, &mut b.actualizaciones_auto));
+        c
+    }
+
+    /// Abre la pagina de una opcion y la señala.
+    fn ir_a(&mut self, o: &(Seccion, &'static str, &'static str)) {
+        self.seccion = o.0;
+        self.agregando = None;
+        self.buscar_ajuste.clear();
+        OBJETIVO.with(|x| *x.borrow_mut() = Some((crate::i18n::tr(o.1).to_string(), None)));
+    }
+
+    fn resultados_ajustes(&mut self, ui: &mut egui::Ui) {
+        let tr = crate::i18n::tr;
+        let v = buscar_opciones(&self.buscar_ajuste);
+        titulo_seccion(ui, tr("Resultados"), &if v.is_empty() { tr("No hay ningún ajuste con esas palabras. Prueba con otra más corta.").to_string() } else { tr("Toca uno para ir directo a él.").to_string() });
+        let mut ir = None;
+        for o in v {
+            let r = egui::Frame::new().fill(tarjeta()).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(16, 10)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add(egui::Label::new(RichText::new(sin_mayusculas(tr(o.1))).strong().color(texto())).selectable(false));
+                ui.add(egui::Label::new(RichText::new(camino(o.0)).small().color(verde())).selectable(false));
+                if !o.2.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(tr(o.2)).small().color(tenue())).selectable(false).wrap());
+                }
+            });
+            let resp = r.response.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if resp.hovered() {
+                ui.painter().rect_stroke(resp.rect, CornerRadius::same(12), Stroke::new(1.5, verde()), egui::StrokeKind::Inside);
+            }
+            if resp.clicked() {
+                ir = Some(o);
+            }
+        }
+        if let Some(o) = ir {
+            self.ir_a(o);
+        }
+    }
+
+    /// Todas las combinaciones de teclas en un solo lugar.
+    fn atajos(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut c = false;
+        titulo_seccion(ui, crate::i18n::tr("Atajos de teclado"), crate::i18n::tr("Las teclas que usa Vantel. Cambia o apaga las que choquen con otro programa."));
+        ui.add_space(4.0);
+        let ini = &mut self.cfg.inicio;
+        c |= fila(ui, crate::i18n::tr("Atajo del buscador"), crate::i18n::tr("Combinación que abre el buscador flotante. Cámbiala o elige «Ninguna» si usas Flow Launcher, PowerToys Run u otro programa con la misma."), |ui| {
+            let mut ch = false;
+            egui::ComboBox::from_id_salt("atajo_buscador").selected_text(crate::i18n::tr(crate::atajos::buscador(&ini.atajo_buscador).1)).width(200.0).show_ui(ui, |ui| {
+                for (k, n, ..) in crate::atajos::BUSCADOR {
+                    ch |= ui.selectable_value(&mut ini.atajo_buscador, k.to_string(), crate::i18n::tr(n)).changed();
+                }
+            });
+            ch
+        });
+        c |= fila(ui, crate::i18n::tr("La tecla Windows abre el menú de Vantel"), crate::i18n::tr("Reemplaza el menú Inicio de Windows por el de Vantel, con su buscador de apps, ajustes y archivos. Los atajos como Windows + E siguen funcionando."), |ui| interruptor(ui, &mut ini.reemplazar_tecla_windows));
+        c |= fila(ui, crate::i18n::tr("Vantel Recorte"), crate::i18n::tr("Windows + ⇧ Shift + S e Imprimir pantalla abren Vantel Recorte: anotar, copiar texto (OCR), fijar en pantalla y guardar."), |ui| interruptor(ui, &mut ini.recorte_propio));
+        c |= fila(ui, crate::i18n::tr("Lista de atajos"), crate::i18n::tr("Combinación que muestra en pantalla todos los atajos de Vantel y de Windows."), |ui| {
+            let mut ch = false;
+            let actual = crate::atajos::texto_combinacion(&ini.atajo_lista);
+            egui::ComboBox::from_id_salt("atajo_lista").selected_text(crate::i18n::tr(actual)).width(200.0).show_ui(ui, |ui| {
+                for (k, n) in crate::atajos::OPCIONES {
+                    ch |= ui.selectable_value(&mut ini.atajo_lista, k.to_string(), crate::i18n::tr(n)).changed();
+                }
+            });
+            ch
+        });
+        c
+    }
+
     fn inicio(&mut self, ui: &mut egui::Ui) -> bool {
         let mut c = false;
         titulo_seccion(ui, crate::i18n::tr("Menú Inicio"), crate::i18n::tr("Accesos que aparecen al hacer clic en el widget Inicio."));
@@ -2298,19 +2494,7 @@ impl Ajustes {
             });
         }
         let ini = &mut self.cfg.inicio;
-        c |= fila(ui, crate::i18n::tr("La tecla Windows abre el menú de Vantel"), crate::i18n::tr("Reemplaza el menú Inicio de Windows por el de Vantel, con su buscador de apps, ajustes y archivos. Los atajos como Windows + E siguen funcionando."), |ui| interruptor(ui, &mut ini.reemplazar_tecla_windows));
-        c |= fila(ui, crate::i18n::tr("Recorte de Vantel"), crate::i18n::tr("Windows + ⇧ Shift + S e Imprimir pantalla abren el recorte de Vantel: anotar, copiar texto (OCR), fijar en pantalla y guardar."), |ui| interruptor(ui, &mut ini.recorte_propio));
-        c |= fila(ui, crate::i18n::tr("Lista de atajos"), crate::i18n::tr("Combinación que muestra en pantalla todos los atajos de Vantel y de Windows."), |ui| {
-            let mut ch = false;
-            let actual = crate::atajos::texto_combinacion(&ini.atajo_lista);
-            egui::ComboBox::from_id_salt("atajo_lista").selected_text(crate::i18n::tr(actual)).width(200.0).show_ui(ui, |ui| {
-                for (k, n) in crate::atajos::OPCIONES {
-                    ch |= ui.selectable_value(&mut ini.atajo_lista, k.to_string(), crate::i18n::tr(n)).changed();
-                }
-            });
-            ch
-        });
-        c |= fila(ui, crate::i18n::tr("Accesos del sistema"), crate::i18n::tr("Configuración de Windows, Administrador de tareas y Vantel."), |ui| interruptor(ui, &mut ini.mostrar_sistema));
+        c |= fila(ui, crate::i18n::tr("Accesos del sistema"), crate::i18n::tr("Configuración de Windows, Vantel Monitor y Vantel Ajustes."), |ui| interruptor(ui, &mut ini.mostrar_sistema));
         c |= fila(ui, crate::i18n::tr("Opciones de energía"), crate::i18n::tr("Bloquear, suspender, reiniciar, apagar y apagado programado."), |ui| interruptor(ui, &mut ini.mostrar_energia));
         c |= fila(ui, crate::i18n::tr("Explorador de archivos"), crate::i18n::tr("Vacío = el predeterminado. Usa {ruta} para la carpeta."), |ui| ui.add(egui::TextEdit::singleline(&mut ini.explorador).desired_width(220.0)).changed());
         ui.add_space(6.0);
@@ -2376,6 +2560,7 @@ impl Ajustes {
         }
         let n = &mut self.cfg.notificaciones;
         c |= fila(ui, crate::i18n::tr("Aviso al llegar"), crate::i18n::tr("Sale de la barra con la misma animación que los paneles. Clic en el aviso para abrir el reloj; clic en la X para cerrarlo."), |ui| interruptor(ui, &mut n.capsula));
+        c |= fila(ui, crate::i18n::tr("Que Windows no las muestre también"), crate::i18n::tr("Evita el aviso doble: cada notificación sale solo en Vantel y queda guardada en Windows. Siguen saliendo en Windows las que necesitan sus botones, como las llamadas del teléfono y los avisos de seguridad. Se deshace al apagarlo o al cerrar Vantel."), |ui| interruptor(ui, &mut n.solo_vantel));
         if n.capsula {
             c |= fila(ui, crate::i18n::tr("Cuánto dura"), crate::i18n::tr("Después se recoge solo hacia la barra."), |ui| deslizador(ui, &mut n.segundos, 3..=20, " s"));
             c |= fila(ui, crate::i18n::tr("Sonido"), crate::i18n::tr("Suena cuando sale el aviso. Con No molestar no suena nada. Windows puede sonar también por su cuenta: eso se ajusta en Configuración de Windows > Notificaciones."), |ui| {
@@ -2602,11 +2787,7 @@ impl Ajustes {
                 false
             });
         }
-        let mut pred = aso::carpetas_predeterminadas();
-        if fila(ui, crate::i18n::tr("Doble clic en una carpeta abre Vantel"), crate::i18n::tr("En el Explorador de Windows, abrir una carpeta la muestra en el explorador de Vantel. Win+E y el escritorio siguen con el de Windows. Se deshace al apagarlo o al desinstalar."), |ui| interruptor(ui, &mut pred)) {
-            aso::fijar_carpetas_predeterminadas(pred);
-        }
-        false
+        explorador_predeterminado(ui, &mut self.cfg.explorador)
     }
 
     /// Bloque comun de Notas y PDF: ofrecer Vantel en «Abrir con» y elegir la predeterminada.
@@ -2644,7 +2825,7 @@ impl Ajustes {
 
     fn notas(&mut self, ui: &mut egui::Ui) -> bool {
         let mut c = false;
-        titulo_seccion(ui, "Vantel Notas", crate::i18n::tr("Un bloc de notas rápido, con pestañas y el estilo de tu tema."));
+        titulo_seccion(ui, crate::i18n::tr("Vantel Notas"), crate::i18n::tr("Un bloc de notas rápido, con pestañas y el estilo de tu tema."));
         ui.add_space(4.0);
         if ui.button(crate::i18n::tr("Abrir Vantel Notas")).clicked() {
             if std::env::current_exe().is_ok() {
@@ -2663,7 +2844,7 @@ impl Ajustes {
 
     fn pdf(&mut self, ui: &mut egui::Ui) -> bool {
         let mut c = false;
-        titulo_seccion(ui, "Vantel PDF", crate::i18n::tr("Abre, edita y firma tus PDF. Liviano, con modo oscuro e índice."));
+        titulo_seccion(ui, crate::i18n::tr("Vantel PDF"), crate::i18n::tr("Abre, edita y firma tus PDF. Liviano, con modo oscuro e índice."));
         ui.add_space(4.0);
         if ui.button(crate::i18n::tr("Abrir Vantel PDF")).clicked() {
             if std::env::current_exe().is_ok() {
@@ -2694,8 +2875,9 @@ impl Ajustes {
         }
         ui.add_space(6.0);
         let x = &mut self.cfg.explorador;
-        c |= fila(ui, crate::i18n::tr("Abrir carpetas con Vantel"), crate::i18n::tr("Las carpetas que abres desde la barra, el dock, el menú Inicio y el buscador se abren en el explorador de Vantel."), |ui| interruptor(ui, &mut x.predeterminado));
+        c |= fila(ui, crate::i18n::tr("Abrir carpetas con Vantel"), crate::i18n::tr("Las carpetas que abres desde la barra, el dock, el menú Inicio y el buscador se abren en Vantel Archivos."), |ui| interruptor(ui, &mut x.predeterminado));
         c |= fila(ui, crate::i18n::tr("Empezar en «Este equipo»"), crate::i18n::tr("Al abrir el explorador sin una carpeta se muestran tus carpetas y todas las unidades con su espacio libre. Apagado, empieza en tu carpeta personal."), |ui| interruptor(ui, &mut x.inicio_equipo));
+        c |= fila(ui, crate::i18n::tr("Calcular solo el tamaño de las carpetas"), crate::i18n::tr("Al entrar a una carpeta se mide cuánto pesa cada subcarpeta, en segundo plano y con prioridad baja. No se hace en unidades de red. Se aplica a las ventanas nuevas."), |ui| interruptor(ui, &mut x.tam_auto));
         c |= fila(ui, crate::i18n::tr("Densidad"), crate::i18n::tr("Alto de cada fila de la lista."), |ui| {
             let mut ch = false;
             let nombre = |d: &str| match d {
@@ -2774,16 +2956,13 @@ impl Ajustes {
 
         // ---- Asociaciones con Windows ----
         subtitulo(ui, crate::i18n::tr("ABRIR ARCHIVOS Y CARPETAS CON VANTEL"));
-        ui.label(RichText::new(crate::i18n::tr("Para abrir archivos de texto o PDF con Vantel, mira las pestañas Notas y PDF.")).color(tenue()));
+        ui.label(RichText::new(crate::i18n::tr("Para abrir archivos de texto o PDF con Vantel, mira Notas y PDF en el menú de la izquierda.")).color(tenue()));
         ui.add_space(4.0);
         let mut menu = crate::asociaciones::menu_carpetas();
-        if fila(ui, crate::i18n::tr("«Abrir con el explorador de Vantel» en las carpetas"), crate::i18n::tr("Agrega la opción al clic derecho de carpetas, unidades y el fondo de cada carpeta en el Explorador de Windows."), |ui| interruptor(ui, &mut menu)) {
+        if fila(ui, crate::i18n::tr("«Abrir con Vantel Archivos» en las carpetas"), crate::i18n::tr("Agrega la opción al clic derecho de carpetas, unidades y el fondo de cada carpeta en el Explorador de Windows."), |ui| interruptor(ui, &mut menu)) {
             crate::asociaciones::fijar_menu_carpetas(menu);
         }
-        let mut pred = crate::asociaciones::carpetas_predeterminadas();
-        if fila(ui, crate::i18n::tr("Doble clic en una carpeta abre Vantel"), crate::i18n::tr("En el Explorador de Windows, abrir una carpeta la muestra en el explorador de Vantel. Win+E y el escritorio siguen con el de Windows. Se deshace al apagarlo o al desinstalar."), |ui| interruptor(ui, &mut pred)) {
-            crate::asociaciones::fijar_carpetas_predeterminadas(pred);
-        }
+        c |= explorador_predeterminado(ui, &mut self.cfg.explorador);
 
         c
     }
@@ -2898,7 +3077,7 @@ impl Ajustes {
             .iter()
             .map(|e| e.0)
             .chain(crate::config::CATALOGO.iter().filter(|d| crate::desplegables::tiene(d.id)).map(|d| d.id))
-            .filter(|id| !n.widgets.iter().any(|w| w == id))
+            .filter(|id| *id != "portapapeles" && !n.widgets.iter().any(|w| w == id))
             .collect();
         if !disponibles.is_empty() {
             egui::ComboBox::from_id_salt("notch_agregar").selected_text(crate::i18n::tr("Agregar…")).width(260.0).show_ui(ui, |ui| {
@@ -2965,7 +3144,7 @@ impl Ajustes {
 
     fn paquetes(&mut self, ui: &mut egui::Ui) -> bool {
         let mut c = false;
-        titulo_seccion(ui, crate::i18n::tr("Actualizar programas"), crate::i18n::tr("Revisa si tus programas tienen versión nueva con winget, Scoop, Chocolatey y pip (Python). Tú eliges qué actualizar desde la app Actualizador; las fuentes que no tengas instaladas se saltan solas."));
+        titulo_seccion(ui, crate::i18n::tr("Actualizar programas"), crate::i18n::tr("Revisa si tus programas tienen versión nueva con winget, Scoop, Chocolatey y pip (Python). Tú eliges qué actualizar desde Vantel Actualizador; las fuentes que no tengas instaladas se saltan solas."));
         ui.add_space(4.0);
         if let Some(w) = self.cfg.widgets.iter_mut().find(|w| w.id == "paquetes") {
             c |= fila(ui, crate::i18n::tr("Activado"), crate::i18n::tr("Muestra el widget en la barra y revisa en segundo plano. Apagado, no revisa nada."), |ui| interruptor(ui, &mut w.activo));
@@ -2993,7 +3172,7 @@ impl Ajustes {
 
         subtitulo(ui, crate::i18n::tr("IGNORADOS"));
         if p.ignorados.is_empty() {
-            ui.label(RichText::new(crate::i18n::tr("Ninguno. En el Actualizador, toca Ignorar en un programa.")).small().color(tenue()));
+            ui.label(RichText::new(crate::i18n::tr("Ninguno. En Vantel Actualizador, toca Ignorar en un programa.")).small().color(tenue()));
         } else {
             let mut quitar = None;
             for (i, k) in p.ignorados.iter().enumerate() {
@@ -3074,7 +3253,7 @@ impl Ajustes {
             boton_copiar(ui, "copiar_codigo_acerca", &crate::soporte::codigo());
         });
         ui.add_space(8.0);
-        ui.label(RichText::new(crate::i18n::tr("© 2026 capataz.cl. Todos los derechos reservados. Código visible bajo la Licencia de Código Visible de Vantel.")).color(tenue()));
+        ui.label(RichText::new(crate::i18n::tr("© 2026 capataz.cl. Software libre bajo la licencia GNU GPL v3.0 o posterior.")).color(tenue()));
         ui.horizontal(|ui| {
             ui.hyperlink_to(crate::i18n::tr("Código fuente"), URL_REPO);
             ui.hyperlink_to(crate::i18n::tr("Apoyar Vantel"), URL_DONAR);
@@ -3159,6 +3338,7 @@ impl eframe::App for Ajustes {
                     if ui.add(b).clicked() && !sel {
                         self.seccion = *primera;
                         self.agregando = None;
+                        self.buscar_ajuste.clear();
                     }
                 }
             });
@@ -3169,37 +3349,60 @@ impl eframe::App for Ajustes {
                 ui.label(self.logo_inicio(26.0));
                 ui.label(RichText::new("Vantel").size(20.0).strong().color(texto()));
             });
-            ui.add_space(16.0);
-            // Menu agrupado: lo comun a las dos barras, lo de cada barra y las opciones de cada widget.
-            let grupos: [(usize, &str, &str, &str, &[(Seccion, &str)]); 11] = [
-                (0, "", "", "", &[(Seccion::Bienvenida, crate::i18n::tr("Empezar aquí")), (Seccion::Predeterminadas, crate::i18n::tr("Apps predeterminadas"))]),
-                (0, crate::i18n::tr("General"), crate::i18n::tr("Para las dos barras"), "ajustes", &[(Seccion::Estilo, crate::i18n::tr("Tema")), (Seccion::Apariencia, crate::i18n::tr("Letra y efectos"))]),
-                (1, crate::i18n::tr("Barra superior"), crate::i18n::tr("Arriba de la pantalla"), "monitor", &[(Seccion::Widgets, "Widgets"), (Seccion::Notch, "Notch"), (Seccion::Iconos, crate::i18n::tr("Íconos")), (Seccion::Tamano, crate::i18n::tr("Tamaño y forma")), (Seccion::Comportamiento, crate::i18n::tr("Comportamiento"))]),
-                (3, crate::i18n::tr("Barra de tareas"), crate::i18n::tr("Abajo, estilo dock"), "ventana", &[(Seccion::Tareas, "Dock")]),
-                (2, crate::i18n::tr("Escritorio"), crate::i18n::tr("Tu fondo de pantalla"), "imagen", &[(Seccion::Fondos, crate::i18n::tr("Fondo de escritorio"))]),
-                (
-                    1,
-                    crate::i18n::tr("Opciones de widgets"),
-                    crate::i18n::tr("Ajustes de cada widget"),
-                    "estrella",
-                    &[
-                        (Seccion::Notificaciones, crate::i18n::tr("Notificaciones")),
-                        (Seccion::Clima, crate::i18n::tr("Clima")),
-                        (Seccion::Multimedia, crate::i18n::tr("Música y sonido")),
-                        (Seccion::Inicio, crate::i18n::tr("Menú Inicio")),
-                        (Seccion::Alarmas, crate::i18n::tr("Alarmas")),
-                        (Seccion::Portapapeles, crate::i18n::tr("Portapapeles")),
-                        (Seccion::CuentaRegresiva, crate::i18n::tr("Cuenta regresiva")),
-                        (Seccion::Energia, crate::i18n::tr("Plan de energía")),
-                    ],
-                ),
-                (4, crate::i18n::tr("Actualizador"), crate::i18n::tr("Tus programas al día"), "subida", &[(Seccion::Paquetes, crate::i18n::tr("Actualizar programas"))]),
-                (5, crate::i18n::tr("Explorador"), crate::i18n::tr("Tus archivos, al estilo Vantel"), "carpeta", &[(Seccion::Explorador, crate::i18n::tr("Explorador de archivos"))]),
-                (6, "Vantel Notas", crate::i18n::tr("Tu bloc de notas"), "nota", &[(Seccion::Notas, crate::i18n::tr("Notas"))]),
-                (7, "Vantel PDF", crate::i18n::tr("Abrir, editar y firmar"), "hoja", &[(Seccion::Pdf, "PDF")]),
-                (8, crate::i18n::tr("Otros"), "", "corazon", &[(Seccion::Apoyar, crate::i18n::tr("Apoyar Vantel")), (Seccion::Datos, crate::i18n::tr("Tus datos")), (Seccion::Acerca, crate::i18n::tr("Acerca de"))]),
+            ui.add_space(10.0);
+            let caja = ui.add(egui::TextEdit::singleline(&mut self.buscar_ajuste).hint_text(crate::i18n::tr("Buscar un ajuste")).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 8)));
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+                caja.request_focus();
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.buscar_ajuste.clear();
+            }
+            if caja.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                if let Some(o) = buscar_opciones(&self.buscar_ajuste).first() {
+                    self.ir_a(o);
+                }
+            }
+            ui.add_space(6.0);
+            let grupos: [(usize, &str, &str, &str, &[(Seccion, &str)]); 6] = [
+                (0, "", "", "", &[
+                    (Seccion::Bienvenida, crate::i18n::tr("Empezar aquí")),
+                    (Seccion::General, crate::i18n::tr("Idioma y arranque")),
+                    (Seccion::Atajos, crate::i18n::tr("Atajos de teclado")),
+                ]),
+                (1, "", "", "", &[
+                    (Seccion::Estilo, crate::i18n::tr("Tema")),
+                    (Seccion::Apariencia, crate::i18n::tr("Letra y efectos")),
+                    (Seccion::Iconos, crate::i18n::tr("Íconos")),
+                    (Seccion::Tamano, crate::i18n::tr("Tamaño y forma")),
+                    (Seccion::Fondos, crate::i18n::tr("Fondo de escritorio")),
+                ]),
+                (2, crate::i18n::tr("Barra superior"), crate::i18n::tr("Arriba de la pantalla"), "monitor", &[
+                    (Seccion::Widgets, crate::i18n::tr("Widgets")),
+                    (Seccion::Notch, crate::i18n::tr("Notch")),
+                    (Seccion::Comportamiento, crate::i18n::tr("Comportamiento")),
+                ]),
+                (2, crate::i18n::tr("Opciones de widgets"), crate::i18n::tr("Ajustes de cada widget"), "estrella", &[
+                    (Seccion::Notificaciones, crate::i18n::tr("Notificaciones")),
+                    (Seccion::Clima, crate::i18n::tr("Clima")),
+                    (Seccion::Multimedia, crate::i18n::tr("Música y sonido")),
+                    (Seccion::Inicio, crate::i18n::tr("Menú Inicio")),
+                    (Seccion::Alarmas, crate::i18n::tr("Alarmas")),
+                    (Seccion::Portapapeles, crate::i18n::tr("Portapapeles")),
+                    (Seccion::CuentaRegresiva, crate::i18n::tr("Cuenta regresiva")),
+                    (Seccion::Energia, crate::i18n::tr("Plan de energía")),
+                ]),
+                (3, "", "", "", &[
+                    (Seccion::Tareas, crate::i18n::tr("Dock")),
+                ]),
+                (4, "", "", "", &[
+                    (Seccion::Explorador, crate::i18n::tr("Explorador de archivos")),
+                    (Seccion::Notas, crate::i18n::tr("Notas")),
+                    (Seccion::Pdf, crate::i18n::tr("PDF")),
+                    (Seccion::Paquetes, crate::i18n::tr("Actualizar programas")),
+                    (Seccion::Predeterminadas, crate::i18n::tr("Apps predeterminadas")),
+                ]),
             ];
-            let alto_reset = if self.confirmar_reset { 96.0 } else { 44.0 };
+            let alto_reset = if self.confirmar_reset { 168.0 } else { 116.0 };
             egui::ScrollArea::vertical().max_height((ui.available_height() - alto_reset).max(100.0)).auto_shrink([false, false]).show(ui, |ui| {
                 for (_, grupo, sub, icono, secciones) in grupos.into_iter().filter(|g| g.0 == pestana) {
                     let activo = secciones.iter().any(|(s, _)| *s == self.seccion);
@@ -3207,22 +3410,22 @@ impl eframe::App for Ajustes {
                     egui::Frame::new()
                         .fill(Color32::TRANSPARENT)
                         .corner_radius(CornerRadius::same(12))
-                        .inner_margin(Margin::same(if grupo.is_empty() { 0 } else { 6 }))
+                        .inner_margin(if grupo.is_empty() { Margin::ZERO } else { Margin::symmetric(6, 0) })
                         .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     if !grupo.is_empty() {
                         ui.horizontal(|ui| {
                             ui.add_space(2.0);
                             ui.label(self.icono_txt(icono, 18.0).color(if activo { verde() } else { tenue() }));
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 0.0;
-                                ui.label(RichText::new(grupo).size(14.5).strong().color(texto()));
-                                if !sub.is_empty() {
-                                    ui.label(RichText::new(sub).size(10.5).color(tenue()));
-                                }
-                            });
+                            ui.add(egui::Label::new(RichText::new(grupo).size(13.5).strong().color(texto())).truncate()).on_hover_text(sub);
                         });
                         ui.add_space(2.0);
+                    }
+                    if !grupo.is_empty() {
+                        // Con dos grupos, la lista entera tiene que caber sin desplazarse.
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.spacing_mut().interact_size.y = 24.0;
+                        ui.spacing_mut().button_padding.y = 2.0;
                     }
                     for &(s, n) in secciones {
                         let sel = self.seccion == s;
@@ -3231,19 +3434,21 @@ impl eframe::App for Ajustes {
                             .wrap_mode(egui::TextWrapMode::Truncate)
                             .fill(if sel { mezcla(crate::kit::lateral(), texto(), 0.10) } else { Color32::TRANSPARENT })
                             .stroke(Stroke::NONE)
-                            .min_size(egui::vec2(ui.available_width(), 30.0));
+                            .min_size(egui::vec2(ui.available_width(), if grupo.is_empty() { 30.0 } else { 24.0 }));
                         let r = ui.add(btn);
                         if r.clicked() {
                             self.seccion = s;
                             self.agregando = None;
+                            self.buscar_ajuste.clear();
                         }
                     }
                         });
-                    ui.add_space(6.0);
+                    ui.add_space(2.0);
                 }
             });
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                 let ancho = ui.available_width();
+                ui.spacing_mut().item_spacing.y = 3.0;
                 if self.confirmar_reset {
                     // En un layout de abajo hacia arriba, lo primero que se agrega queda abajo.
                     if ui.add(egui::Button::new(crate::i18n::tr("Cancelar")).min_size(egui::vec2(ancho, 28.0))).clicked() {
@@ -3258,18 +3463,35 @@ impl eframe::App for Ajustes {
                 } else if ui.add(egui::Button::new(crate::i18n::tr("Restablecer todo")).min_size(egui::vec2(ancho, 32.0))).on_hover_text(crate::i18n::tr("Vuelve todos los ajustes a como venían de fábrica")).clicked() {
                     self.confirmar_reset = true;
                 }
+                ui.spacing_mut().button_padding.y = 2.0;
+                for (s, n) in APARTE.iter().rev() {
+                    let sel = self.seccion == *s;
+                    let txt = RichText::new(crate::i18n::tr(n)).size(12.5).color(if sel { texto() } else { tenue() });
+                    let b = egui::Button::new(txt).fill(if sel { mezcla(crate::kit::lateral(), texto(), 0.10) } else { Color32::TRANSPARENT }).stroke(Stroke::NONE).min_size(egui::vec2(ancho, 23.0));
+                    if ui.add(b).clicked() {
+                        self.seccion = *s;
+                        self.agregando = None;
+                        self.buscar_ajuste.clear();
+                    }
+                }
             });
         });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(fondo()).inner_margin(Margin::same(22))).show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            if !self.buscar_ajuste.trim().is_empty() {
+                egui::ScrollArea::vertical().id_salt("resultados").auto_shrink([false, false]).show(ui, |ui| self.resultados_ajustes(ui));
+                return;
+            }
+            egui::ScrollArea::vertical().id_salt(self.seccion as u8).auto_shrink([false, false]).show(ui, |ui| {
                 cambio |= match self.seccion {
                     Seccion::Bienvenida => self.bienvenida(ui),
+                    Seccion::General => self.general(ui),
                     Seccion::Predeterminadas => self.predeterminadas(ui),
                     Seccion::Estilo => self.estilo_barra(ui),
                     Seccion::Apariencia => self.apariencia(ui),
+                    Seccion::Atajos => self.atajos(ui),
                     Seccion::Widgets => self.widgets(ui),
                     Seccion::Iconos => {
-                        titulo_seccion(ui, crate::i18n::tr("Íconos de la barra superior"), crate::i18n::tr("El estilo, el tamaño y el color de los íconos de arriba. Los del dock se cambian aparte, en Barra de tareas > Dock."));
+                        titulo_seccion(ui, crate::i18n::tr("Íconos de la barra superior"), crate::i18n::tr("El estilo, el tamaño y el color de los íconos de arriba. Los del dock se cambian aparte, en la pestaña Dock."));
                         self.iconos(ui)
                     }
                     Seccion::Tamano => self.tamano(ui),
@@ -3370,7 +3592,7 @@ fn cantidad_iconos(ruta: &str) -> u32 {
 /// lineas si no caben. Para opciones largas (varios botones o colores).
 fn fila_abajo(ui: &mut egui::Ui, titulo: &str, ayuda: &str, control: impl FnOnce(&mut egui::Ui) -> bool) -> bool {
     let mut cambio = false;
-    egui::Frame::new()
+    let resp = egui::Frame::new()
         .fill(Color32::from_rgb(26, 26, 31))
         .stroke(Stroke::new(1.0, Color32::from_rgb(40, 40, 47)))
         .corner_radius(CornerRadius::same(12))
@@ -3386,6 +3608,7 @@ fn fila_abajo(ui: &mut egui::Ui, titulo: &str, ayuda: &str, control: impl FnOnce
                 cambio = control(ui);
             });
         });
+    senalar(ui, titulo, &resp.response);
     cambio
 }
 
@@ -3674,7 +3897,7 @@ fn elegir_guardar() -> Option<String> {
     use windows::Win32::UI::Shell::{FileSaveDialog, IFileSaveDialog, SIGDN_FILESYSPATH};
     unsafe {
         let d: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        let f = [COMDLG_FILTERSPEC { pszName: crate::i18n::w("Configuración de Vantel"), pszSpec: w!("*.vantel") }];
+        let f = [COMDLG_FILTERSPEC { pszName: crate::i18n::w("Vantel Ajustes"), pszSpec: w!("*.vantel") }];
         let _ = d.SetFileTypes(&f);
         let _ = d.SetDefaultExtension(w!("vantel"));
         let _ = d.SetFileName(&HSTRING::from("mi-vantel.vantel"));
@@ -3710,7 +3933,7 @@ fn elegir_archivo_vantel() -> Option<String> {
     use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
     unsafe {
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        let f = [COMDLG_FILTERSPEC { pszName: crate::i18n::w("Configuración de Vantel"), pszSpec: w!("*.vantel") }];
+        let f = [COMDLG_FILTERSPEC { pszName: crate::i18n::w("Vantel Ajustes"), pszSpec: w!("*.vantel") }];
         let _ = d.SetFileTypes(&f);
         d.Show(None).ok()?;
         let r = d.GetResult().ok()?;
@@ -3813,12 +4036,43 @@ fn nombre_zona(z: &str) -> &'static str {
 
 #[cfg(test)]
 pub(crate) fn foto(tema: &str) {
-    for sec in ["tema", "dock", "notch", "bienvenida"] {
+    for sec in ["tema", "dock", "notch", "bienvenida", "atajos", "buscando", "tamano", "general", "explorador", "widgets", "datos"] {
         let mut a = Ajustes::nuevo(None, Some(sec));
         a.cfg.barra.estilo = tema.into();
+        if sec == "buscando" {
+            a.buscar_ajuste = "calendario".into();
+        }
+        if sec == "tamano" {
+            OBJETIVO.with(|x| *x.borrow_mut() = Some((crate::i18n::tr("TAMAÑO DE CADA WIDGET").to_string(), None)));
+        }
         crate::kit_foto::foto(&format!("ajustes-{sec}-{tema}"), 1040, 720, tema, |ui| {
             a.pendiente = false;
             eframe::App::ui(&mut a, ui, &mut eframe::Frame::_new_kittest());
         });
     }
+}
+
+#[cfg(test)]
+mod pruebas_buscador {
+    use super::*;
+
+    #[test]
+    fn encuentra_como_habla_la_gente() {
+        let primera = |q: &str| buscar_opciones(q).first().map(|o| o.1);
+        assert_eq!(primera("flow launcher"), Some("Atajo del buscador"));
+        assert_eq!(primera("tamano calendario"), Some("TAMAÑO DE CADA WIDGET"));
+        assert_eq!(primera("autoinicio"), Some("Abrir Vantel al iniciar Windows (recomendado)"));
+        assert!(buscar_opciones("atajo").iter().any(|o| o.1 == "Atajo del buscador"));
+        assert!(buscar_opciones("  ").is_empty() && buscar_opciones("zzzz").is_empty());
+    }
+}
+
+/// Interruptor para usar el explorador de Vantel en lugar del de Windows. True si cambio la config.
+fn explorador_predeterminado(ui: &mut egui::Ui, x: &mut crate::config::Explorador) -> bool {
+    if !crate::explorador::disponible() {
+        return false;
+    }
+    let c = fila(ui, crate::i18n::tr("Usar Vantel como explorador de archivos"), crate::i18n::tr("Reemplaza al Explorador de Windows en todo el equipo: doble clic en carpetas, Win+E, la barra de tareas y las carpetas que abren otros programas. El Panel de control y los teléfonos siguen en el de Windows. Se deshace al apagarlo o al desinstalar."), |ui| interruptor(ui, &mut x.reemplazar));
+    ui.label(RichText::new(crate::i18n::tr("Windows no incluye los exploradores de archivos en «Aplicaciones predeterminadas»: se elige aquí.")).color(tenue()));
+    c
 }

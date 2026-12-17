@@ -8,9 +8,8 @@
 //!   Windows ("¿Como quieres abrir los archivos .txt?" con "Usar siempre"), o en la pagina de
 //!   Vantel en Configuracion > Aplicaciones predeterminadas. Windows protege esa eleccion con un
 //!   hash: ningun programa puede (ni debe) escribirla por su cuenta.
-//! - Carpetas: una entrada "Abrir con el explorador de Vantel" en el menu de las carpetas, y
-//!   (opcional, apagado de fabrica) hacerla la accion principal al hacer doble clic en una
-//!   carpeta desde el Explorador de Windows. Win+E y el escritorio siguen abriendo el de Windows.
+//! - Carpetas: una entrada "Abrir con Vantel Archivos" en el menu de las carpetas. Usar
+//!   Vantel en lugar del Explorador de Windows: ver `explorador_windows`.
 //! - `quitar_todo` deshace todo (lo llama el desinstalador con `--restaurar`).
 
 use windows::core::{HSTRING, PCWSTR};
@@ -76,7 +75,7 @@ pub const APPS: [(&str, &str, u16, &str, &[u8]); 9] = [
 /// Nombre de cada app de la suite, como debe verse en Windows.
 pub fn nombre_app(exe: &str) -> Option<&'static str> {
     let n = std::path::Path::new(exe).file_name()?.to_string_lossy().to_lowercase();
-    [(EXE_PDF, "Vantel PDF"), (EXE_NOTAS, "Vantel Notas"), (EXE_ARCHIVOS, "Vantel Archivos"), (EXE_TAREAS, "Vantel Tareas"), (EXE_DESINSTALADOR, "Vantel Desinstalador"), (EXE_ACTUALIZADOR, "Vantel Actualizador"), (EXE_DESCARGAS, "Vantel Descargas"), (EXE_VIDEO, "Vantel Video"), (EXE_MUSICA, "Vantel Música")].into_iter().find(|a| n == a.0.to_lowercase() || n == a.0.to_lowercase().trim_end_matches(".exe")).map(|a| a.1)
+    [(EXE_PDF, "Vantel PDF"), (EXE_NOTAS, "Vantel Notas"), (EXE_ARCHIVOS, "Vantel Archivos"), (EXE_TAREAS, "Vantel Monitor"), (EXE_DESINSTALADOR, "Vantel Desinstalador"), (EXE_ACTUALIZADOR, "Vantel Actualizador"), (EXE_DESCARGAS, "Vantel Descargas"), (EXE_VIDEO, "Vantel Video"), (EXE_MUSICA, "Vantel Música")].into_iter().find(|a| n == a.0.to_lowercase() || n == a.0.to_lowercase().trim_end_matches(".exe")).map(|a| crate::i18n::tr(a.1))
 }
 
 /// Donde esta el icono de un lanzador, como lo pide el registro. Todos son el mismo archivo con los
@@ -100,7 +99,7 @@ pub fn app_que_abre(ext: &str) -> Option<&'static str> {
 
 /// Le dice a Windows como se llama cada app («Abrir con»). Todas son el mismo archivo con otro
 /// nombre, y sin esto salian todas como «Vantel».
-fn nombrar_lanzadores() {
+pub fn nombrar_lanzadores() {
     for (_, exe, ..) in APPS {
         let ap = format!("Software\\Classes\\Applications\\{exe}");
         if let Some(n) = nombre_app(exe) {
@@ -362,6 +361,13 @@ pub fn revisar_al_iniciar() {
         asegurar_lanzadores();
     }
     nombrar_lanzadores();
+    // El texto del clic derecho en carpetas sigue el nombre de la app y el idioma.
+    let texto = crate::i18n::tr("Abrir con Vantel Archivos");
+    for k in [MENU_CARPETA, MENU_UNIDAD, MENU_FONDO] {
+        if leer(k, "").is_some_and(|t| t != texto) {
+            poner(k, "", texto);
+        }
+    }
 }
 
 /// Quita el registro de tipos (Windows vuelve a ofrecer la aplicacion anterior).
@@ -448,17 +454,17 @@ pub fn menu_carpetas() -> bool {
     leer(&format!("{MENU_CARPETA}\\command"), "").is_some()
 }
 
-/// Agrega (o quita) "Abrir con el explorador de Vantel" al menu de carpetas y unidades.
+/// Agrega (o quita) "Abrir con Vantel Archivos" al menu de carpetas y unidades.
 pub fn fijar_menu_carpetas(si: bool) {
     if si {
         let e = exe();
         for (k, arg) in [(MENU_CARPETA, "%1"), (MENU_UNIDAD, "%1"), (MENU_FONDO, "%V")] {
-            poner(k, "", crate::i18n::tr("Abrir con el explorador de Vantel"));
+            poner(k, "", crate::i18n::tr("Abrir con Vantel Archivos"));
             poner(k, "Icon", &format!("\"{e}\",0"));
             poner(&format!("{k}\\command"), "", &format!("\"{e}\" --explorador \"{arg}\""));
         }
     } else {
-        fijar_carpetas_predeterminadas(false);
+        quitar_carpetas_predeterminadas();
         for k in [MENU_CARPETA, MENU_UNIDAD, MENU_FONDO] {
             borrar_arbol(k);
         }
@@ -466,27 +472,86 @@ pub fn fijar_menu_carpetas(si: bool) {
     avisar_a_windows();
 }
 
-pub fn carpetas_predeterminadas() -> bool {
-    leer("Software\\Classes\\Directory\\shell", "").as_deref() == Some("VantelExplorador")
-}
-
-/// Hace que el doble clic en una carpeta (desde el Explorador de Windows) abra el de Vantel.
-/// Solo cambia la accion principal de carpetas y unidades del usuario; se deshace al apagarlo.
-pub fn fijar_carpetas_predeterminadas(si: bool) {
-    if si {
-        if !menu_carpetas() {
-            fijar_menu_carpetas(true);
-        }
-        poner("Software\\Classes\\Directory\\shell", "", "VantelExplorador");
-        poner("Software\\Classes\\Drive\\shell", "", "VantelExplorador");
-    } else {
-        for k in ["Software\\Classes\\Directory\\shell", "Software\\Classes\\Drive\\shell"] {
-            if leer(k, "").as_deref() == Some("VantelExplorador") {
-                borrar_valor(k, "");
-            }
+/// Hasta la 2.0.1 el doble clic en carpetas se tomaba cambiando su accion principal. Eso bloqueaba
+/// unos 20 segundos a los programas con «Mostrar en la carpeta» y perdia el archivo marcado. Lo
+/// quita si esta puesto (true) y lo reemplaza `explorador_windows`.
+pub fn quitar_carpetas_predeterminadas() -> bool {
+    let mut estaba = false;
+    for k in ["Software\\Classes\\Directory\\shell", "Software\\Classes\\Drive\\shell"] {
+        if leer(k, "").as_deref() == Some("VantelExplorador") {
+            borrar_valor(k, "");
+            estaba = true;
         }
     }
-    avisar_a_windows();
+    if estaba {
+        avisar_a_windows();
+    }
+    estaba
+}
+
+/// Lo que Windows ejecuta para abrir una carpeta y para abrir el explorador sin carpeta.
+const ORDENES: [(&str, bool); 3] = [("Folder\\shell\\open", true), ("Folder\\shell\\explore", true), ("CLSID\\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\\shell\\opennewwindow", false)];
+/// Lo que habia antes en esas ordenes (por ejemplo, otro explorador).
+const PREVIAS: &str = "Software\\Vantel\\CarpetasAntes";
+
+/// Vantel abre las carpetas en lugar del Explorador de Windows. Va en las clases del usuario, que
+/// tapan las de Windows sin tocarlas: al quitarlas vuelve el de siempre. `--de-windows` le avisa al
+/// explorador que tiene que responder (ver `explorador::responder`).
+pub fn fijar_reemplazo(si: bool) {
+    let e = exe_para("--explorador").display().to_string();
+    let mut cambio = false;
+    for (i, (k, carpeta)) in ORDENES.iter().enumerate() {
+        let k = format!("Software\\Classes\\{k}\\command");
+        let hoy = leer(&k, "").filter(|h| !h.is_empty());
+        let quiero = format!("\"{e}\" --de-windows --explorador{}", if *carpeta { " \"%1\"" } else { "" });
+        let nuestra = hoy.as_deref().is_some_and(|h| h.contains("--de-windows"));
+        if si && hoy.as_deref() != Some(quiero.as_str()) {
+            if let Some(h) = hoy.filter(|_| !nuestra) {
+                poner(PREVIAS, &i.to_string(), &h);
+            }
+            // DelegateExecute vacio a proposito: con el de Windows se ignoraria la orden.
+            if !(poner(&k, "DelegateExecute", "") && poner(&k, "", &quiero)) {
+                crate::config::log("Asociaciones: no se pudo reemplazar el Explorador de Windows");
+            }
+            cambio = true;
+        } else if !si && nuestra {
+            match leer(PREVIAS, &i.to_string()) {
+                Some(antes) => {
+                    poner(&k, "", &antes);
+                }
+                None => borrar_arbol(&k),
+            }
+            borrar_valor(PREVIAS, &i.to_string());
+            cambio = true;
+        }
+    }
+    if cambio {
+        avisar_a_windows();
+    }
+}
+
+/// ¿Se le paso esta misma carpeta al Explorador de Windows hace un momento?
+pub fn repetida(pedido: &str) -> bool {
+    let antes = leer("Software\\Vantel", "UltimaWindows").unwrap_or_default();
+    poner("Software\\Vantel", "UltimaWindows", &format!("{}|{pedido}", ahora_ms()));
+    antes.split_once('|').is_some_and(|(t, p)| p == pedido && ahora_ms().saturating_sub(t.parse().unwrap_or(0)) < 2000)
+}
+
+fn ahora_ms() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
+}
+
+/// La persona pidio el Explorador de Windows desde Vantel: la proxima ventana suya se respeta
+/// aunque Vantel lo este reemplazando (ver `explorador_windows`).
+pub fn permitir_explorador_windows() {
+    poner("Software\\Vantel", "DejarWindows", &ahora_ms().to_string());
+}
+
+/// Gasta ese permiso (dura unos segundos y sirve una vez).
+pub fn usar_permiso_windows() -> bool {
+    let Some(t) = leer("Software\\Vantel", "DejarWindows").and_then(|t| t.parse::<u128>().ok()) else { return false };
+    borrar_valor("Software\\Vantel", "DejarWindows");
+    ahora_ms().saturating_sub(t) < 8000
 }
 
 /// Deshace todo lo de este modulo (desinstalar o `--restaurar`).
@@ -494,7 +559,10 @@ pub fn quitar_todo() {
     for (_, exe, ..) in APPS {
         borrar_arbol(&format!("Software\\Classes\\Applications\\{exe}"));
     }
-    fijar_carpetas_predeterminadas(false);
+    crate::banners::devolver();
+    fijar_reemplazo(false);
+    crate::explorador_windows::mostrar_todas();
+    quitar_carpetas_predeterminadas();
     fijar_menu_carpetas(false);
     quitar_tipos();
 }

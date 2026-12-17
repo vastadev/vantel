@@ -2,7 +2,8 @@
 //! Las versiones salen de los releases publicados en GitHub (vastadev/vantel); la app revisa al
 //! abrir y cada 4 horas, sin token (GitHub permite 60 consultas por hora por IP) y sin mandar
 //! ningun dato propio. Si GitHub no responde o limita (403), no se muestra nada.
-//! Al instalar, un .bat espera a que Vantel cierre, pone el exe nuevo y lo vuelve a abrir.
+//! Al instalar, Vantel comprueba el instalador, lo abre y se cierra. El instalador espera ese cierre,
+//! pone la version nueva y vuelve a abrir Vantel (ver `EsActualizacion` en installer/vantel.iss).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -21,11 +22,11 @@ pub struct Info {
 }
 
 static INFO: OnceLock<Mutex<Info>> = OnceLock::new();
-/// (url del instalador, url de su .sig, -, version) de la descarga pendiente.
+/// (url del instalador, url de su .sig, sha256 ya verificado, version) de la descarga pendiente.
 static DESTINO: OnceLock<Mutex<(String, String, String, String)>> = OnceLock::new();
 static CAMBIO: AtomicBool = AtomicBool::new(false);
 static INICIADO: AtomicBool = AtomicBool::new(false);
-/// El .bat de instalacion ya quedo listo: hay que cerrar Vantel para que lo cambie.
+/// El instalador ya quedo listo y verificado: hay que cerrar Vantel para que lo cambie.
 static SALIDA: AtomicBool = AtomicBool::new(false);
 /// Fin de la cuenta regresiva del reinicio automatico (epoch; 0 = sin cuenta).
 static CUENTA_FIN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -51,6 +52,10 @@ pub fn iniciar() {
         return;
     }
     std::thread::spawn(|| loop {
+        // Lo que dejo la actualizacion anterior (el instalador, o el .bat de las versiones viejas).
+        if !salida_pendiente() {
+            let _ = std::fs::remove_dir_all(carpeta_descarga());
+        }
         revisar();
         std::thread::sleep(std::time::Duration::from_secs(4 * 3600));
     });
@@ -202,6 +207,15 @@ fn lanzar_descarga() {
     });
 }
 
+fn carpeta_descarga() -> std::path::PathBuf {
+    crate::config::carpeta().join("actualizacion")
+}
+
+fn sha256_de(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn instalar_trabajo() -> Result<(), String> {
     let (url, url_sig, _, ver) = destino().lock().map(|g| g.clone()).unwrap_or_default();
     if url.is_empty() || url_sig.is_empty() {
@@ -218,13 +232,16 @@ fn instalar_trabajo() -> Result<(), String> {
         return Err(crate::i18n::tr("La actualizacion no trae una verificacion valida. Intenta mas tarde.").into());
     }
     let ver = ver_sig;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let dir = crate::config::carpeta().join("actualizacion");
-    let _ = std::fs::create_dir_all(&dir);
-    let setup = dir.join("vantel-setup.exe");
+    // La firma Ed25519 de la release se comprueba antes de bajar el instalador: la hace el autor en su
+    // PC con installer/firmar-release.py y la clave privada solo esta ahi. Sin firma valida sobre
+    // "vantel-release|<version>|stable|<sha256>" no se instala nada: aunque alguien tome la cuenta de
+    // GitHub, no puede hacer que las apps instalen un exe suyo.
+    if !firma_valida(&ver, &sha, &firma) {
+        return Err(crate::i18n::tr("La actualizacion no trae una firma valida. Avisa a soporte.").into());
+    }
     let r = ureq::get(&url).set("User-Agent", "Vantel").timeout(std::time::Duration::from_secs(120)).call()
         .map_err(|_| "No se pudo bajar la actualizacion. Revisa tu internet.".to_string())?;
-    // Tope de tamano: el instalador pesa ~5 MB; nada de llenar la memoria con una descarga enorme.
+    // Tope de tamano: el instalador pesa ~13 MB; nada de llenar la memoria con una descarga enorme.
     const MAX_DESCARGA: u64 = 100 * 1024 * 1024;
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut std::io::Read::take(r.into_reader(), MAX_DESCARGA + 1), &mut bytes).map_err(|e| e.to_string())?;
@@ -234,44 +251,18 @@ fn instalar_trabajo() -> Result<(), String> {
     if bytes.len() < 100_000 {
         return Err(crate::i18n::tr("La descarga llego incompleta. Intenta mas tarde.").into());
     }
-    std::fs::write(&setup, &bytes).map_err(|e| e.to_string())?;
-    // Verifica el sha256 que trae el .sig (con certutil de Windows): igualdad exacta
-    // contra la linea del hash, no "contiene".
-    let salida = std::process::Command::new("certutil")
-        .args(["-hashfile", &setup.to_string_lossy(), "SHA256"])
-        .output()
-        .map_err(|e| e.to_string())?;
-    let calza = String::from_utf8_lossy(&salida.stdout)
-        .lines()
-        .map(|l| l.replace(' ', "").trim().to_lowercase())
-        .any(|l| es_sha256(&l) && l == sha);
-    if !calza {
-        let _ = std::fs::remove_file(&setup);
+    // Se compara en memoria: al disco solo llega un instalador que ya calza con lo firmado.
+    if sha256_de(&bytes) != sha {
         return Err(crate::i18n::tr("El archivo llego corrupto (no coincide el sha256).").into());
     }
-    // Firma Ed25519 de la release: la hace el autor en su PC con installer/firmar-release.py
-    // y la clave privada solo esta ahi. Sin firma valida sobre "vantel-release|<version>|stable|<sha256>"
-    // no se instala nada: aunque alguien tome la cuenta de GitHub, no puede hacer que las apps
-    // instalen un exe suyo.
-    if !firma_valida(&ver, &sha, &firma) {
-        let _ = std::fs::remove_file(&setup);
-        return Err(crate::i18n::tr("La actualizacion no trae una firma valida. Avisa a soporte.").into());
+    let dir = carpeta_descarga();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(ASSET), &bytes).map_err(|e| e.to_string())?;
+    if let Ok(mut g) = destino().lock() {
+        g.2 = sha;
     }
-    // .bat: espera a que Vantel cierre, corre el instalador en silencio y vuelve a abrir Vantel.
-    // lo que se baja es el instalador (Vantel-Setup.exe);
-    // antes el .bat lo movia encima de vantel.exe y Vantel quedaba reemplazado por el instalador.
-    // El instalador deja Vantel en su carpeta de siempre (%LOCALAPPDATA%\Programs\Vantel); se abre
-    // ese, y si no existe (por ejemplo, una copia de desarrollo), el exe que estaba corriendo.
-    let instalado = std::env::var("LOCALAPPDATA").map(|l| std::path::Path::new(&l).join("Programs").join("Vantel").join("vantel.exe")).unwrap_or_else(|_| exe.clone());
-    let bat = dir.join("actualizar.bat");
-    let contenido = format!(
-        // espera como maximo ~60 s (por ejemplo si Configurar quedo abierto)
-        // y despues cierra lo que quede de Vantel del usuario, igual que el desinstalador.
-        "@echo off\r\nset /a n=0\r\n:espera\r\ntasklist /FI \"IMAGENAME eq vantel.exe\" /FI \"USERNAME eq %USERNAME%\" /NH | find /I \"vantel.exe\" >nul\r\nif errorlevel 1 goto listo\r\nset /a n+=1\r\nif %n% GEQ 60 (taskkill /F /IM vantel.exe /FI \"USERNAME eq %USERNAME%\" >nul 2>&1 & timeout /t 2 /nobreak >nul & goto listo)\r\ntimeout /t 1 /nobreak >nul\r\ngoto espera\r\n:listo\r\n\"{setup}\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART\r\nif exist \"{inst}\" (start \"\" \"{inst}\") else (start \"\" \"{exe}\")\r\ndel \"{setup}\"\r\ndel \"%~f0\"\r\n",
-        setup = setup.to_string_lossy(), inst = instalado.to_string_lossy(), exe = exe.to_string_lossy());
-    std::fs::write(&bat, contenido).map_err(|e| e.to_string())?;
-    // El .bat NO queda corriendo: lo lanza el ciclo principal justo antes de cerrar, asi
-    // "Posponer" puede cancelar de verdad (si quedara esperando, se aplicaria al primer cierre).
+    // El instalador NO se abre todavia: lo lanza el ciclo principal justo antes de cerrar, asi
+    // "Posponer" puede cancelar de verdad.
     SALIDA.store(true, Ordering::Relaxed);
     if info().lock().map(|i| i.auto).unwrap_or(false) {
         // Modo automatico: 60 s de aviso con cuenta regresiva antes de reiniciar.
@@ -363,12 +354,73 @@ fn es_sha256(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Lanza el .bat que aplica la actualizacion cuando Vantel cierre. Lo llama el ciclo
-/// principal justo antes de salir (asi el bat no espera en segundo plano).
-pub fn lanzar_bat() {
-    let bat = crate::config::carpeta().join("actualizacion").join("actualizar.bat");
-    if bat.exists() {
-        let _ = std::process::Command::new("cmd").args(["/c", "start", "", "/min", &bat.to_string_lossy()]).spawn();
+/// Abre el instalador ya verificado, que espera a que Vantel cierre. Lo llama el ciclo principal justo
+/// antes de salir. False si no se pudo: Vantel sigue abierto y lo explica en su panel.
+pub fn abrir_instalador() -> bool {
+    let sha = destino().lock().map(|g| g.2.clone()).unwrap_or_default();
+    let r = lanzar_verificado(&carpeta_descarga().join(ASSET), &sha);
+    if let Err(e) = &r {
+        crate::config::log(&format!("Actualizacion: {e}"));
+        SALIDA.store(false, Ordering::Relaxed);
+        CUENTA_FIN.store(0, Ordering::Relaxed);
+        if let Ok(mut i) = info().lock() {
+            i.descargando = false;
+            i.error = crate::i18n::tr("No se pudo abrir el instalador. Puedes bajarlo desde vantel.capataz.cl.").into();
+        }
+        CAMBIO.store(true, Ordering::Relaxed);
+    }
+    r.is_ok()
+}
+
+fn lanzar_verificado(setup: &std::path::Path, sha: &str) -> Result<(), String> {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+    // Entre la descarga y este momento pudo pasar mas de un minuto: se comprueba otra vez, con el
+    // archivo abierto de modo que nadie pueda cambiarlo hasta que el instalador ya este corriendo.
+    const SOLO_LECTURA: u32 = 1; // FILE_SHARE_READ
+    let mut f = std::fs::OpenOptions::new().read(true).share_mode(SOLO_LECTURA).open(setup).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if !es_sha256(sha) || sha256_de(&bytes) != sha {
+        return Err("el instalador cambio despues de verificarlo".into());
+    }
+    // /SILENT muestra el avance (no pregunta nada). /ACTUALIZAR es propio: espera a que Vantel cierre y
+    // lo vuelve a abrir al terminar.
+    let r = std::process::Command::new(setup).args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/FORCECLOSEAPPLICATIONS", "/ACTUALIZAR"]).spawn();
+    drop(f);
+    r.map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod pruebas_verificacion {
+    use super::*;
+
+    #[test]
+    fn sha256_conocido() {
+        assert_eq!(sha256_de(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn no_abre_lo_que_no_calza() {
+        let f = std::env::temp_dir().join(format!("vantel-setup-{}.exe", std::process::id()));
+        std::fs::write(&f, b"abc").unwrap();
+        // Otro hash, hash vacio y archivo que no esta: nunca se llega a ejecutar.
+        assert!(lanzar_verificado(&f, &"0".repeat(64)).unwrap_err().contains("cambio"));
+        assert!(lanzar_verificado(&f, "").unwrap_err().contains("cambio"));
+        assert!(lanzar_verificado(&f.with_extension("nada"), &"0".repeat(64)).is_err());
+        // Calza: se intenta abrir (y Windows lo rechaza, porque no es un programa).
+        assert!(!lanzar_verificado(&f, &sha256_de(b"abc")).unwrap_err().contains("cambio"));
+        let _ = std::fs::remove_file(&f);
+    }
+
+    #[test]
+    fn firma_de_una_release_real() {
+        // Vantel-Setup.exe.sig de la 1.0.12 publicada.
+        let sig = include_str!("../installer/pruebas/v1.0.12.sig");
+        let (v, sha, firma) = leer_sig(sig);
+        assert!(firma_valida(&v, &sha, &firma));
+        assert!(!firma_valida("9.9.9", &sha, &firma));
+        assert!(!firma_valida(&v, &"0".repeat(64), &firma));
     }
 }
 

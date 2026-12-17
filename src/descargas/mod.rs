@@ -85,6 +85,8 @@ fn enlaces_pedidos() -> Vec<String> {
 }
 
 pub fn ejecutar() {
+    // De aqui salen el idioma y el nombre de su ventana.
+    let _ = crate::config::cargar();
     let nuevos = enlaces_pedidos();
     if !kit::unica("descargas", &nuevos) {
         return;
@@ -94,7 +96,7 @@ pub fn ejecutar() {
         motor.agregar(&u, None, None, "");
     }
     let m = motor.clone();
-    kit::abrir("Vantel Descargas", include_bytes!("../../assets/logo/apps/rgba/vantel-descargas-96.rgba"), [980.0, 640.0], [640.0, 420.0], move |ctx| {
+    kit::abrir(crate::i18n::tr("Vantel Descargas"), include_bytes!("../../assets/logo/apps/rgba/vantel-descargas-96.rgba"), [980.0, 640.0], [640.0, 420.0], move |ctx| {
         let c = ctx.clone();
         m.al_cambiar(move || c.request_repaint());
         let app = App::nueva(m);

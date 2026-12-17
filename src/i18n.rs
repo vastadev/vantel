@@ -66,8 +66,25 @@ fn tabla(i: usize) -> &'static HashMap<&'static str, &'static str> {
     })[i]
 }
 
+/// Las apps de Vantel. La persona elige si se ven como «Vantel Notas» o solo «Notas».
+pub const APPS: [&str; 12] = ["Vantel Archivos", "Vantel Notas", "Vantel PDF", "Vantel Música", "Vantel Video", "Vantel Descargas", "Vantel Monitor", "Vantel Actualizador", "Vantel Desinstalador", "Vantel Ajustes", "Vantel Recorte", "Vantel Espacio"];
+static CORTOS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Nombres de las apps sin «Vantel» adelante. Devuelve si cambio.
+pub fn fijar_cortos(si: bool) -> bool {
+    CORTOS.swap(si, Ordering::Relaxed) != si
+}
+
 /// Traduce una frase (la clave es el texto en espanol del codigo).
 pub fn tr(es: &'static str) -> &'static str {
+    if CORTOS.load(Ordering::Relaxed) && APPS.contains(&es) {
+        let t = frase(es);
+        return t.strip_prefix("Vantel ").unwrap_or(t);
+    }
+    frase(es)
+}
+
+fn frase(es: &'static str) -> &'static str {
     let i = ACTUAL.load(Ordering::Relaxed) as usize;
     if i == 1 {
         return es;
@@ -98,8 +115,8 @@ pub fn fmt(es: &'static str, args: &[&dyn std::fmt::Display]) -> String {
 /// convierte una sola vez y queda guardada mientras dure el programa.
 pub fn w(es: &'static str) -> windows::core::PCWSTR {
     use std::sync::Mutex;
-    static CACHE: OnceLock<Mutex<HashMap<(u8, &'static str), &'static windows::core::HSTRING>>> = OnceLock::new();
-    let clave = (ACTUAL.load(Ordering::Relaxed), es);
+    static CACHE: OnceLock<Mutex<HashMap<(u8, bool, &'static str), &'static windows::core::HSTRING>>> = OnceLock::new();
+    let clave = (ACTUAL.load(Ordering::Relaxed), CORTOS.load(Ordering::Relaxed), es);
     let mut m = CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap_or_else(|e| e.into_inner());
     let h = *m.entry(clave).or_insert_with(|| Box::leak(Box::new(windows::core::HSTRING::from(tr(es)))));
     windows::core::PCWSTR(h.as_ptr())

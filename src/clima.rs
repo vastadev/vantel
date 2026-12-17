@@ -31,10 +31,19 @@ pub struct Datos {
 
 #[derive(Clone, PartialEq)]
 pub struct Lugar {
+    /// El clima se ve en alguna parte (widget o notch). Si no, no se consulta nada.
+    pub activo: bool,
     pub automatico: bool,
     pub ciudad: String,
     pub lat: f64,
     pub lon: f64,
+}
+
+impl Lugar {
+    /// Apagado, o sin ubicacion automatica y sin ciudad elegida: no hay nada que preguntar.
+    pub fn consulta(&self) -> bool {
+        self.activo && (self.automatico || !self.ciudad.is_empty())
+    }
 }
 
 pub struct Clima {
@@ -111,7 +120,11 @@ impl Clima {
                     r
                 };
                 let toca = forzar || ultima.map(|u| u.elapsed() > Duration::from_secs(15 * 60)).unwrap_or(true);
-                if toca {
+                if !l.consulta() {
+                    if forzar {
+                        *d2.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    }
+                } else if toca {
                     let destino = if l.automatico { ubicar_por_ip() } else { Some((l.lat, l.lon, l.ciudad.clone())) };
                     if let Some((lat, lon, ciudad)) = destino {
                         if let Some(r) = consultar(lat, lon, ciudad) {
@@ -177,5 +190,17 @@ pub fn estado(codigo: i64, dia: bool) -> (&'static str, &'static str) {
         80..=82 => (crate::i18n::tr("Chubascos"), "lluvia"),
         95..=99 => (crate::i18n::tr("Tormenta"), "tormenta"),
         _ => (crate::i18n::tr("Sin datos"), "nube"),
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::Lugar;
+
+    #[test]
+    fn solo_pregunta_si_hace_falta() {
+        let l = |activo, automatico, ciudad: &str| Lugar { activo, automatico, ciudad: ciudad.into(), lat: 0.0, lon: 0.0 }.consulta();
+        assert!(l(true, true, "") && l(true, false, "Talca"));
+        assert!(!l(false, true, "") && !l(false, false, "Talca") && !l(true, false, ""));
     }
 }

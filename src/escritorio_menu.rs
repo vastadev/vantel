@@ -257,7 +257,7 @@ unsafe fn mostrar(h: HWND, pt: POINT) {
     item(m, 60, tr("Fondo de escritorio de Vantel"), false);
     item(m, 61, tr("Configuración de pantalla"), false);
     item(m, 62, tr("Personalizar"), false);
-    item(m, 63, tr("Configuración de Vantel"), false);
+    item(m, 63, tr("Vantel Ajustes"), false);
     sep(m);
     item(m, 70, tr("Mostrar más opciones"), false);
     let _ = SetForegroundWindow(h);

@@ -256,6 +256,26 @@ pub fn destino(h: isize) -> Option<String> {
 }
 
 /// Ventanas que irian en la barra de tareas: (ventana, clave del programa, nombre a mostrar si no sale del exe).
+/// Programa de una ventana. Se revisan todas cada 700 ms y abrir cada proceso para preguntarlo era
+/// lo mas caro; una ventana no cambia de programa.
+fn ruta_recordada(h: HWND, pid: u32) -> Option<String> {
+    thread_local!(static RUTAS: std::cell::RefCell<std::collections::HashMap<(isize, u32), String>> = std::cell::RefCell::new(Default::default()));
+    let k = (h.0 as isize, pid);
+    if let Some(r) = RUTAS.with(|m| m.borrow().get(&k).cloned()) {
+        return Some(r);
+    }
+    let r = ruta_proceso(pid)?;
+    RUTAS.with(|m| {
+        let mut m = m.borrow_mut();
+        // Windows reusa los numeros: cada tanto se empieza de nuevo.
+        if m.len() > 200 {
+            m.clear();
+        }
+        m.insert(k, r.clone());
+    });
+    Some(r)
+}
+
 fn ventanas() -> Vec<(isize, String, Option<String>)> {
     unsafe extern "system" fn cada(h: HWND, lp: LPARAM) -> BOOL {
         let v = &mut *(lp.0 as *mut Vec<HWND>);
@@ -290,7 +310,7 @@ fn ventanas() -> Vec<(isize, String, Option<String>)> {
             if pid == propio {
                 continue;
             }
-            if let Some(exe) = ruta_proceso(pid) {
+            if let Some(exe) = ruta_recordada(h, pid) {
                 if es_marco(&exe) {
                     // App de la Store: se agrupa por su proceso real y se muestra con el titulo
                     // de la ventana (por ejemplo "Configuración"). Si esta minimizada y no se

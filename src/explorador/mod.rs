@@ -15,13 +15,15 @@
 pub mod arrastre;
 pub mod campo;
 pub mod datos;
-mod dentro;
+pub(crate) mod dentro;
+pub(crate) mod papelera;
+mod responder;
 mod dibujo;
 pub mod biblioteca;
 pub mod comprimir;
 pub mod empaque;
 pub mod indice;
-mod vistas;
+pub(crate) mod vistas;
 pub mod iconos;
 mod herramientas;
 mod detalles;
@@ -469,6 +471,11 @@ pub fn disponible() -> bool {
     build_windows() >= 22000
 }
 
+/// Una accion del menu de Windows sobre un archivo, carpeta o unidad (por ejemplo, «eject»).
+pub fn verbo_de_windows(ruta: &Path, verbo: &str) -> bool {
+    herramientas::invocar_verbo(HWND::default(), &[ruta.to_path_buf()], verbo)
+}
+
 /// Punto de entrada del proceso `--explorador [ruta]`.
 /// «Guardar como» / «Abrir» con el Explorador de Vantel (en su propio proceso, en modo selector).
 /// Lo usan Notas y PDF. None si no se pudo abrir (usar el de Windows); Some(None) si se cancelo.
@@ -508,6 +515,21 @@ pub fn elegir(h: HWND, guardar: bool, carpeta: Option<PathBuf>, sugerido: Option
 }
 
 pub fn ejecutar(ruta: Option<PathBuf>) {
+    // Lo abrio Windows en lugar de su Explorador: puede pedir algo que Vantel no muestra.
+    let de_windows = std::env::args().any(|a| a == "--de-windows");
+    let ruta = if de_windows {
+        match crate::explorador_windows::recibir(&ruta.unwrap_or_default().to_string_lossy()) {
+            Some(r) => r,
+            None => return,
+        }
+    } else {
+        ruta
+    };
+    // La raiz de una unidad entre comillas llega con la comilla pegada y sin su barra final.
+    let ruta = ruta.map(|p| match p.to_string_lossy().trim_end_matches('"') {
+        u if u.len() == 2 && u.ends_with(':') => PathBuf::from(format!("{u}\\")),
+        u => PathBuf::from(u),
+    });
     let cfg = crate::config::cargar();
     // --seleccionar guardar|abrir --nombre <archivo> --salida <archivo donde escribir la ruta>
     let args: Vec<String> = std::env::args().collect();
@@ -523,7 +545,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
     }
     if !disponible() {
         unsafe {
-            MessageBoxW(None, crate::i18n::w("El Explorador de Vantel necesita Windows 11. En este equipo no está disponible."), w!("Vantel"), MB_ICONINFORMATION | MB_OK);
+            MessageBoxW(None, crate::i18n::w("Vantel Archivos necesita Windows 11. En este equipo no está disponible."), w!("Vantel"), MB_ICONINFORMATION | MB_OK);
         }
         return;
     }
@@ -533,9 +555,11 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
     };
     // Sin carpeta pedida se abre «Este equipo» (o la carpeta personal, si asi se eligio).
     // Si piden un archivo, se abre su carpeta con el archivo marcado («Abrir ubicación»).
-    let marcar: Vec<String> = ruta.as_ref().filter(|p| p.is_file()).and_then(|p| p.file_name()).map(|n| vec![n.to_string_lossy().to_string()]).unwrap_or_default();
-    let ruta = ruta.map(|p| if p.is_file() { p.parent().map(|d| d.to_path_buf()).unwrap_or(p) } else { p });
-    let inicio = ruta.filter(|p| p.is_dir() || dentro::es_carpeta(p)).unwrap_or_else(|| if cfg.explorador.inicio_equipo { vistas::equipo() } else { datos::inicio() });
+    let mut marcar: Vec<String> = ruta.as_ref().filter(|p| p.is_file()).and_then(|p| p.file_name()).map(|n| vec![n.to_string_lossy().to_string()]).unwrap_or_default();
+    // --marcar <nombre> (se puede repetir): que dejar seleccionado.
+    marcar.extend(args.windows(2).filter(|a| a[0] == "--marcar").map(|a| a[1].clone()));
+    let ruta = ruta.filter(|p| !p.to_string_lossy().starts_with("--")).map(|p| if p.is_file() { p.parent().map(|d| d.to_path_buf()).unwrap_or(p) } else { p });
+    let inicio = ruta.filter(|p| p.is_dir() || dentro::es_carpeta(p) || vistas::es_papelera(p)).unwrap_or_else(|| if cfg.explorador.inicio_equipo { vistas::equipo() } else { datos::inicio() });
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let wc = WNDCLASSEXW {
@@ -562,7 +586,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         let Ok(hwnd) = CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW,
             CLASE,
-            crate::i18n::w("Explorador de Vantel"),
+            crate::i18n::w("Vantel Archivos"),
             // Sin WS_SYSMENU: si no, Windows dibuja sus propios botones debajo de los nuestros.
             WS_OVERLAPPED | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CAPTION,
             m.left + (mw - w) / 2 + corrido,
@@ -576,6 +600,9 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         ) else {
             return;
         };
+        if de_windows && inicio.is_dir() {
+            responder::anunciar(hwnd, &inicio);
+        }
         let dpi = GetDpiForWindow(hwnd) as f32 / 96.0;
         SELECTOR_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
         if let Some(s) = selector() {
@@ -654,6 +681,9 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
             cargar(id, false);
         }
         let _ = ShowWindow(hwnd, SW_SHOW);
+        if de_windows {
+            crate::explorador_windows::al_frente(hwnd);
+        }
         SetTimer(hwnd, TIMER_CURSOR, 530, None);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).into() {
@@ -661,7 +691,32 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
             DispatchMessageW(&msg);
         }
         arrastre::quitar(hwnd);
+        responder::retirar();
         indice::guardar_si_cambio();
+    }
+}
+
+/// Windows pidio marcar un archivo de la carpeta con la que se abrio la ventana.
+fn marcar_pedido(nombre: String) {
+    static PEDIDOS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let Ok(mut v) = PEDIDOS.lock() else { return };
+    if v.contains(&nombre) {
+        return;
+    }
+    v.push(nombre);
+    let todos = v.clone();
+    drop(v);
+    let cargando = con(|e| {
+        let p = e.pest();
+        // Si la persona ya se fue a otra carpeta, no hay nada que marcar.
+        if p.historia.len() > 1 {
+            return true;
+        }
+        p.reseleccionar = todos;
+        p.cargando
+    });
+    if cargando == Some(false) {
+        cargar_actual(true);
     }
 }
 
@@ -782,6 +837,7 @@ fn recibir_listas() {
     let lista: Vec<Resultado> = pendientes().lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default();
     con(|e| {
         let (col, asc, primero, ocultos) = (e.col, e.asc, e.cfg.explorador.carpetas_primero, e.cfg.explorador.ocultos);
+        let medidos = if col == Columna::Tam { e.tam_carpetas.clone() } else { HashMap::new() };
         for (id, gen, r) in lista {
             let Some(p) = e.por_id(id) else { continue };
             if p.gen != gen {
@@ -792,6 +848,11 @@ fn recibir_listas() {
             let foco_previo = p.foco;
             match r {
                 Ok(mut v) => {
+                    for i in v.iter_mut().filter(|i| i.dir) {
+                        if let Some(t) = medidos.get(&i.ruta) {
+                            i.tam = *t;
+                        }
+                    }
                     // Recientes y busqueda llegan en su orden (lo mas nuevo o lo mejor primero).
                     if vistas::ordena(p.ruta()) {
                         datos::ordenar(&mut v, col, asc, primero);
@@ -833,7 +894,69 @@ fn recibir_listas() {
             asegurar_visible(e, lado);
         }
     });
+    medir_solas();
     pintar();
+}
+
+/// Los tamaños ya medidos pasan a las carpetas de las listas (para ordenar por tamaño).
+fn poner_tamanos(e: &mut Ex) {
+    let m = &e.tam_carpetas;
+    for i in e.pestanas.iter_mut().chain(e.derecha.iter_mut()).flat_map(|p| p.items.iter_mut()).filter(|i| i.dir) {
+        if let Some(t) = m.get(&i.ruta) {
+            i.tam = *t;
+        }
+    }
+}
+
+/// Unidad de red: medir sus carpetas seria lento y cargaria al servidor.
+fn es_red(p: &Path) -> bool {
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    let t = p.to_string_lossy();
+    const REMOTA: u32 = 4;
+    t.starts_with("\\\\") || t.get(..3).is_some_and(|r| unsafe { GetDriveTypeW(&HSTRING::from(r)) } == REMOTA)
+}
+
+/// Si esta activado, mide en segundo plano las carpetas que se ven, una por una y con prioridad baja.
+/// Al cambiar de carpeta, lo que faltaba de la anterior se abandona.
+fn medir_solas() {
+    static TANDA: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+    let Some((h, rutas)) = con(|e| {
+        if !e.cfg.explorador.tam_auto {
+            return None;
+        }
+        let mut v: Vec<PathBuf> = Vec::new();
+        for p in [Some(&e.pestanas[e.activa]), e.derecha.as_ref()].into_iter().flatten() {
+            if !vistas::es_virtual(p.ruta()) && !dentro::mirando(p.ruta()) && !es_red(p.ruta()) {
+                v.extend(p.vista.iter().map(|i| &p.items[*i]).filter(|i| i.dir && !e.tam_carpetas.contains_key(&i.ruta)).map(|i| i.ruta.clone()));
+            }
+        }
+        e.calculando = v.iter().cloned().collect();
+        Some((e.hwnd.0 as isize, v))
+    })
+    .flatten() else {
+        return;
+    };
+    let no = Arc::new(AtomicBool::new(false));
+    if let Some(antes) = TANDA.lock().ok().and_then(|mut t| t.replace(no.clone())) {
+        antes.store(true, Ordering::Relaxed);
+    }
+    if rutas.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || unsafe {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+        for r in rutas {
+            let t = datos::tamano_carpeta(&r, &no);
+            if no.load(Ordering::Relaxed) {
+                return;
+            }
+            if let Ok(mut v) = tamanos().lock() {
+                v.push((r, t));
+            }
+            let _ = PostMessageW(HWND(h as *mut _), WM_TAM, WPARAM(0), LPARAM(0));
+        }
+    });
 }
 
 fn filtrar(p: &mut Pestana, ocultos: bool) {
@@ -938,12 +1061,43 @@ fn nueva_pestana(ruta: PathBuf, activar: bool) {
     }
 }
 
+thread_local! {
+    /// Pestanas cerradas en esta ventana (lugar y carpeta), para poder reabrirlas.
+    static CERRADAS: std::cell::RefCell<Vec<(usize, PathBuf)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn reabrir_pestana() {
+    let Some((i, ruta)) = CERRADAS.with(|c| c.borrow_mut().pop()) else {
+        return avisar(crate::i18n::tr("No hay pestañas cerradas."), false);
+    };
+    let id = con(|e| {
+        let p = Pestana::nueva(ruta);
+        let id = p.id;
+        e.activa = i.min(e.pestanas.len());
+        e.pestanas.insert(e.activa, p);
+        e.lado = 0;
+        id
+    });
+    if let Some(id) = id {
+        cargar(id, false);
+    }
+}
+
+fn cerrar_otras() {
+    let (n, activa) = con(|e| (e.pestanas.len(), e.activa)).unwrap_or_default();
+    for i in (0..n).rev().filter(|i| *i != activa) {
+        cerrar_pestana(i);
+    }
+    pintar();
+}
+
 fn cerrar_pestana(i: usize) {
     let salir = con(|e| {
         if i >= e.pestanas.len() {
             return false;
         }
-        e.pestanas.remove(i);
+        let p = e.pestanas.remove(i);
+        CERRADAS.with(|c| c.borrow_mut().push((i, p.ruta().to_path_buf())));
         if e.pestanas.is_empty() {
             return true;
         }
@@ -1068,6 +1222,9 @@ fn seleccion_actual() -> (HWND, PathBuf, Vec<PathBuf>) {
 }
 
 fn abrir_seleccion(en_pestana: bool) {
+    if papelera::mirando() {
+        return avisar(crate::i18n::tr("Está en la papelera: restáuralo primero."), false);
+    }
     let item = con(|e| e.pest_ref().item_foco().cloned()).flatten();
     let (_, _, sel) = seleccion_actual();
     let lista: Vec<PathBuf> = if sel.len() > 1 { sel } else { item.map(|i| vec![i.ruta]).unwrap_or_default() };
@@ -1085,6 +1242,9 @@ fn abrir_seleccion(en_pestana: bool) {
 }
 
 fn borrar(permanente: bool) {
+    if papelera::mirando() {
+        return papelera::eliminar();
+    }
     let (hwnd, dir, sel) = seleccion_actual();
     if dentro::mirando(&dir) {
         return avisar(ops::solo_mirar(), true);
@@ -1098,13 +1258,13 @@ fn borrar(permanente: bool) {
     } else {
         (crate::i18n::fmt("¿Mover {} a la papelera?\n\nPuedes recuperarlo desde la papelera.", &[&que]), MB_YESNO | MB_ICONQUESTION)
     };
-    let r = unsafe { MessageBoxW(hwnd, &HSTRING::from(texto), crate::i18n::w("Explorador de Vantel"), estilo) };
+    let r = unsafe { MessageBoxW(hwnd, &HSTRING::from(texto), crate::i18n::w("Vantel Archivos"), estilo) };
     if r != IDYES {
         return;
     }
     // Segundo aviso para el borrado permanente de varias cosas o de carpetas.
     if permanente && (sel.len() > 1 || sel.iter().any(|p| p.is_dir())) {
-        let r2 = unsafe { MessageBoxW(hwnd, crate::i18n::w("Última confirmación: esto borra definitivamente, incluido todo lo que haya dentro de las carpetas. ¿Continuar?"), crate::i18n::w("Explorador de Vantel"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) };
+        let r2 = unsafe { MessageBoxW(hwnd, crate::i18n::w("Última confirmación: esto borra definitivamente, incluido todo lo que haya dentro de las carpetas. ¿Continuar?"), crate::i18n::w("Vantel Archivos"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) };
         if r2 != IDYES {
             return;
         }
@@ -1118,6 +1278,9 @@ fn ventana_principal() -> HWND {
 }
 
 fn copiar(cortar: bool) {
+    if papelera::mirando() {
+        return avisar(crate::i18n::tr("Está en la papelera: restáuralo primero."), false);
+    }
     let (hwnd, dir, sel) = seleccion_actual();
     let cortar = cortar && !dentro::mirando(&dir);
     if ops::portapapeles_poner(hwnd, &sel, cortar) {
@@ -1150,6 +1313,9 @@ fn pegar() {
 }
 
 fn empezar_renombrar() {
+    if papelera::mirando() {
+        return avisar(crate::i18n::tr("Está en la papelera: restáuralo primero."), false);
+    }
     if con(|e| dentro::mirando(e.pest_ref().ruta())).unwrap_or(false) {
         return avisar(ops::solo_mirar(), true);
     }
@@ -1204,6 +1370,39 @@ pub(crate) fn deshacer_rehacer(deshacer: bool) {
             avisar(tr(if deshacer { "Deshecho" } else { "Rehecho" }), false);
         }
     }
+}
+
+/// Crea una carpeta y mueve adentro lo seleccionado (se deshace con Ctrl+Z).
+fn carpeta_con_seleccion() {
+    let (hwnd, dir, sel) = seleccion_actual();
+    if vistas::es_virtual(&dir) || dentro::mirando(&dir) || sel.is_empty() {
+        return avisar(crate::i18n::tr("Selecciona primero lo que quieres agrupar."), false);
+    }
+    match ops::nueva_carpeta(&dir) {
+        Ok(p) => {
+            historial::anotar(historial::Accion::CrearCarpeta(p.clone()));
+            con(|e| e.pest().reseleccionar = vec![datos::nombre_de(&p)]);
+            ops::lanzar(hwnd, Tipo::Mover, sel, Some(p));
+        }
+        Err(err) => avisar(err, true),
+    }
+}
+
+/// Crea accesos directos a lo copiado, en vez de copiarlo.
+fn pegar_accesos() {
+    let (hwnd, dir, _) = seleccion_actual();
+    if vistas::es_virtual(&dir) || dentro::mirando(&dir) {
+        return avisar(crate::i18n::tr("Aquí no se puede pegar: abre una carpeta."), true);
+    }
+    let Some((lista, _)) = ops::portapapeles_leer(hwnd) else {
+        return avisar(crate::i18n::tr("No hay archivos copiados."), false);
+    };
+    let hechos: Vec<String> = lista.iter().filter_map(|p| ops::acceso_directo(p, &dir)).collect();
+    if hechos.len() < lista.len() {
+        avisar(crate::i18n::tr("No se pudieron crear todos los accesos directos."), true);
+    }
+    con(|e| e.pest().reseleccionar = hechos);
+    cargar_actual(true);
 }
 
 fn crear_carpeta() {
@@ -1312,6 +1511,9 @@ unsafe fn submenu_seleccionar(m: HMENU, hay: bool) {
 }
 
 fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
+    if papelera::mirando() {
+        return papelera::menu(x, y, sobre_item);
+    }
     if con(|e| dentro::mirando(e.pest_ref().ruta())).unwrap_or(false) {
         return menu_dentro(x, y, sobre_item);
     }
@@ -1354,6 +1556,7 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
             }
             sep();
             item(6, tr("Duplicar\tCtrl+D"), true);
+            item(67, tr("Carpeta nueva con la selección"), !en_virtual);
             submenu_seleccionar(m, true);
             if doble {
                 item(17, tr("Copiar al otro panel\tShift+F5"), true);
@@ -1431,6 +1634,7 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
                 sep();
             }
             submenu_seleccionar(m, false);
+            item(68, tr("Pegar como acceso directo"), hay_pegar && !en_virtual);
             sep();
             item(8, tr("Copiar ruta"), true);
             item(15, tr("Abrir en el Explorador de Windows"), true);
@@ -1479,7 +1683,10 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
                 }
             }
             14 => crear_carpeta(),
-            15 => crate::abrir("explorer.exe", &format!("\"{}\"", dir.display())),
+            15 => {
+                crate::asociaciones::permitir_explorador_windows();
+                crate::abrir("explorer.exe", &format!("\"{}\"", dir.display()))
+            }
             16 => cargar_actual(true),
             17 => al_otro_panel(false),
             18 => al_otro_panel(true),
@@ -1543,6 +1750,8 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
                 }
             }
             60 => herramientas::accion(5),
+            67 => carpeta_con_seleccion(),
+            68 => pegar_accesos(),
             61 => seleccionar_todo(),
             62 => herramientas::invertir(),
             63 => herramientas::mismo_tipo(),

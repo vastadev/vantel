@@ -1,0 +1,17 @@
+﻿Vantel and your privacy
+
+Vantel has no accounts and no telemetry. Your files, notes, clipboard history and settings stay on your PC.
+
+These features connect to the internet, so the service receives your IP address:
+
+•  Updates: GitHub, when Vantel starts and from time to time.
+
+•  Weather: ip-api.com estimates your city from your IP address (unencrypted connection) and Open-Meteo gives the forecast. You can turn off your approximate location in the next steps and choose a city later in Settings.
+
+•  Music: LRCLIB for lyrics, YouTube for the name of a downloaded song, and Radio Browser and Audius when you search.
+
+•  Google Calendar: only if you connect your account.
+
+•  Downloads and torrents: the sites and people you download from.
+
+Full policy: https://github.com/vastadev/vantel/blob/main/PRIVACY.md

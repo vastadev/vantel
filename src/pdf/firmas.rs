@@ -304,7 +304,7 @@ pub fn menu(hwnd: HWND, pt: POINT) {
         }
         n if n >= 1000 && n - 1000 < v.len() => {
             let t = crate::i18n::fmt("¿Borrar «{}»? No cambia los PDF donde ya la pusiste.", &[&v[n - 1000].nombre]);
-            if unsafe { MessageBoxW(hwnd, &HSTRING::from(t), w!("Vantel PDF"), MB_OKCANCEL | MB_ICONQUESTION) } == IDOK {
+            if unsafe { MessageBoxW(hwnd, &HSTRING::from(t), crate::i18n::w("Vantel PDF"), MB_OKCANCEL | MB_ICONQUESTION) } == IDOK {
                 let mut v = v;
                 v.remove(n - 1000);
                 guardar_todas(&v);

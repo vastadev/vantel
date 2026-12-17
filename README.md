@@ -55,7 +55,7 @@ Everything is available to everyone.
 
 No accounts and no cloud: your data lives on your PC, and you can export your settings to a `.vantel` file to move them to another computer.
 
-Vantel sends no usage data. It connects to the internet only for what each feature does: checking for updates (Vantel and your programs), the weather, support when you ask for it, what you download in Downloads, lyrics, radio and free music in Music and, if you turn it on, Google Calendar (directly between your PC and Google).
+Vantel sends no usage data. It connects to the internet only for what each feature does: checking for updates (Vantel and your programs), the weather, support when you ask for it, what you download in Downloads, lyrics, radio and free music in Music and, if you turn it on, Google Calendar (directly between your PC and Google). The [privacy policy](PRIVACY.md) lists every service.
 
 ## Install
 
@@ -97,4 +97,12 @@ Vantel is free software under the [GNU GPL v3.0 or later](LICENSE): you can use,
 
 The name "Vantel" and its logos are not covered by the license: if you publish a modified version, give it another name and logo (see [MARCA.md](MARCA.md)). The bundled icons keep their own licenses (see `assets/iconos/licencias`).
 
-Official releases are built on GitHub Actions and code-signed for free by [SignPath Foundation](https://signpath.org).
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- Committers and reviewers: [vastadev](https://github.com/vastadev)
+- Approvers: [vastadev](https://github.com/vastadev)
+- Privacy policy: [PRIVACY.md](PRIVACY.md)
+
+**Current status:** releases are not signed yet. This policy will apply once SignPath Foundation approves the project. Until then, see [SECURITY.md](SECURITY.md) for how to check a download.

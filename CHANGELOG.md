@@ -1,5 +1,35 @@
 # Cambios
 
+## Sin publicar
+
+- **Usar Vantel como explorador de archivos**: un interruptor, apagado de fábrica, que reemplaza al Explorador de Windows en todo el equipo: accesos a carpetas, Win+E, la barra de tareas, `explorer.exe` y «Mostrar en la carpeta» de otros programas (con el archivo marcado). El Panel de control y los teléfonos siguen en el de Windows, que también se puede abrir a propósito desde Vantel. Se deshace al apagarlo o al desinstalar. La ventana de Windows no llega a verse (método del lanzador de Files, licencia MIT).
+- **Explorador**, ideas de Files: reabrir la pestaña cerrada (Ctrl+Shift+T), cerrar las demás pestañas, carpeta nueva con la selección, pegar como acceso directo y terminal como administrador.
+- **Papelera** dentro del explorador: ver lo borrado, restaurarlo a su lugar (sin pisar lo que haya), ir a donde estaba, borrar para siempre y vaciar.
+- **Tamaño de carpetas automático** (apagado de fábrica): mide en segundo plano cada subcarpeta y permite ordenar por tamaño.
+- **Tamaño de cada widget**: arrastra el borde de abajo de cualquier panel, usa Ctrl + rueda sobre él o ajústalo en Tamaño y forma. Crece todo lo de adentro.
+- **Ajustes reorganizado** en 5 pestañas (antes 9): Inicio, Apariencia, Barra y notch, Dock y Apps. Tus datos, Apoyar y Acerca de quedan siempre a mano abajo.
+- **Símbolos** como ⇧, ✓ y ✕ que salían como un rectángulo en Ajustes, el Actualizador, Propiedades y otras ventanas.
+- **Nombres parejos**: todas las apps se llaman «Vantel» y una palabra, igual en todas partes: Archivos, Notas, PDF, Música, Video, Descargas, Monitor (antes Administrador de tareas), Actualizador, Desinstalador, Ajustes, Recorte y Espacio.
+- **Elige cómo se llaman**: «Vantel Notas» o solo «Notas», en Inicio > Idioma y arranque.
+- **Portapapeles en el notch**: pestaña propia con filtros (texto, enlaces, imágenes y archivos), miniaturas, pegar directo en la app que estás usando, fijar y borrar. El historial y las miniaturas ya no pasan por el hilo de la barra.
+- **Buscador en Ajustes** (Ctrl+F): escribe «atajo» o «calendario» y va directo a la opción, que se marca un momento. Los atajos de teclado tienen su propia página.
+- **Atajo del buscador** modificable o apagado, para convivir con Flow Launcher o PowerToys Run.
+- **Menos consumo**: la tarjeta gráfica se mide seguido solo si se está mirando, el dock quieto no se redibuja, y el volumen y las ventanas abiertas se consultan sin rehacer todo cada vez.
+- **Notificaciones que no se pierden**: quedan en Vantel aunque la app las retire, hasta que las borras o pasan tres días. Si llegan varias juntas se muestran todas, una tras otra, y con la rueda se ven las anteriores.
+- **Sin aviso doble**: opción para que Windows no muestre también las notificaciones que ya salen en Vantel (apagada de fábrica).
+- **«Mostrar en la carpeta» de otros programas** ya no se bloquea unos 20 segundos ni pierde el archivo marcado. Pasaba con «Doble clic en una carpeta abre Vantel», que desaparece: quien la tenía activa pasa a la opción nueva.
+
+### Seguridad
+
+- El actualizador comprueba la firma y el SHA-256 antes de guardar el instalador, y otra vez justo antes de abrirlo. Ya no usa un `.bat`, `certutil` ni `taskkill`, y muestra el avance.
+- Al desinstalar Vantel, sus apps se cierran normalmente y alcanzan a guardar.
+- Cerrar programas, quitar apps de la Store, expulsar unidades y apagar ya no pasan por PowerShell ni `cmd`.
+- El instalador lleva sus datos de versión, y `vantel.exe` su manifiesto (nunca pide administrador).
+- Un solo proceso de compilación, `installer/compilar.ps1`, con SHA-256, estado de las firmas y análisis de Windows Defender.
+- Clima: deja de consultar internet si apagas el widget y el notch, o si apagas la ubicación automática sin elegir ciudad. El instalador permite desactivar la ubicación aproximada.
+- Política de privacidad (`PRIVACY.md`), que también se muestra al instalar, y política de firma de código en el README.
+- Informe completo en `docs/auditoria-antivirus.md`.
+
 ## 2.0.1 - 2026-12-16 - Instaladores y programas desinstalados
 
 - **Instaladores y apps que se cerraban con Vantel abierto** (issue #1): con el widget Bandeja del sistema activo, el instalador de Discord (Squirrel) y otras apps WPF que usan la barra de tareas fallaban con `NotImplementedException` en `ITaskbarList.HrInit()`. La ventana de bandeja de Vantel ahora apunta a los botones de la barra de Windows, también después de reiniciarse el Explorador.

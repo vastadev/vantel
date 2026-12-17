@@ -18,6 +18,7 @@ fn main() {
 8 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-descargas.ico"
 9 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-video.ico"
 10 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-musica.ico"
+1 24 "{manifiesto}"
 1 VERSIONINFO
 FILEVERSION {a},{b},{c},0
 PRODUCTVERSION {a},{b},{c},0
@@ -44,6 +45,7 @@ BEGIN
   END
 END
 "#,
+        manifiesto = format!("{raiz}\\\\installer\\\\vantel.manifest"),
         a = n[0],
         b = n[1],
         c = n[2]
@@ -52,6 +54,13 @@ END
     std::fs::write(&ruta, rc).unwrap();
     println!("cargo:rerun-if-changed=assets/logo/vantel.ico");
     println!("cargo:rerun-if-changed=assets/logo/apps/ico");
+    println!("cargo:rerun-if-changed=installer/vantel.manifest");
     println!("cargo:rerun-if-changed=build.rs");
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        // /RELEASE escribe la suma de comprobacion del PE; /Brepro quita la hora de compilacion, para que
+        // el mismo codigo de siempre el mismo archivo.
+        println!("cargo:rustc-link-arg-bins=/RELEASE");
+        println!("cargo:rustc-link-arg-bins=/Brepro");
+    }
     embed_resource::compile(&ruta, embed_resource::NONE);
 }

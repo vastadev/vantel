@@ -204,7 +204,7 @@ pub fn ejecutar() {
             ..Default::default()
         };
         RegisterClassExW(&wc);
-        let Ok(hwnd) = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW | WS_EX_ACCEPTFILES, CLASE, w!("Vantel Video"), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 960, 600, None, None, hinst, None) else { return };
+        let Ok(hwnd) = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW | WS_EX_ACCEPTFILES, CLASE, crate::i18n::w("Vantel Video"), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 960, 600, None, None, hinst, None) else { return };
         let (oscuro, negro) = (1i32, 0x00141414u32);
         let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(20), &oscuro as *const _ as *const _, 4);
         let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(34), &negro as *const _ as *const _, 4);
@@ -508,7 +508,7 @@ fn cargar(v: &mut Visor, i: usize) {
     }
     unsafe {
         let t = v.lista.get(i).map(|p| nombre(p)).unwrap_or_default();
-        let _ = SetWindowTextW(v.hwnd, &HSTRING::from(format!("{t} · Vantel Video")));
+        let _ = SetWindowTextW(v.hwnd, &HSTRING::from(format!("{t} · {}", crate::i18n::tr("Vantel Video"))));
     }
 }
 

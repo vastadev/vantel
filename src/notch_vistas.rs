@@ -19,7 +19,7 @@ use crate::render::{self, rect, rgba};
 use crate::App;
 
 /// (id, nombre, icono)
-pub const ESPECIALES: [(&str, &str, &str); 7] = [("control", "Centro de control", "deslizadores"), ("interruptores", "Interruptores", "rayo"), ("bluetooth_nt", "Dispositivos Bluetooth", "bluetooth"), ("musica", "Música", "musica"), ("selector", "Ventanas", "ventana"), ("escritorios_nt", "Escritorios", "monitor"), ("mas", "Todo lo de la barra", "cuadricula")];
+pub const ESPECIALES: [(&str, &str, &str); 8] = [("portapapeles_nt", "Portapapeles", "portapapeles"), ("control", "Centro de control", "deslizadores"), ("interruptores", "Interruptores", "rayo"), ("bluetooth_nt", "Dispositivos Bluetooth", "bluetooth"), ("musica", "Música", "musica"), ("selector", "Ventanas", "ventana"), ("escritorios_nt", "Escritorios", "monitor"), ("mas", "Todo lo de la barra", "cuadricula")];
 
 pub fn es_especial(id: &str) -> bool {
     ESPECIALES.iter().any(|e| e.0 == id)
@@ -39,7 +39,8 @@ pub fn grupo(id: &str) -> &'static str {
     match id {
         "control" | "interruptores" | "bluetooth_nt" | "bluetooth" | "wifi" | "red" | "energia" | "bateria" | "brillo" => "Controles",
         "reloj" | "alarmas" | "tareas" | "notas" | "clima" | "cuenta" => "Agenda",
-        "selector" | "escritorios_nt" | "estante" | "portapapeles" => "Ventanas",
+        "selector" | "escritorios_nt" => "Ventanas",
+        "portapapeles_nt" | "portapapeles" | "estante" => "Copiado",
         "cpu" | "gpu" | "ram" | "discos" | "procesos" | "usb" => "Equipo",
         "musica" | "media" | "sonido" | "microfono" => "Música",
         _ => "Más",
@@ -124,12 +125,13 @@ fn notis(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, 
         txt(a, dc, t, rect(r.left + 40.0 * d, r.top, r.right - 12.0 * d, r.bottom), 11.5 * d, 500, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
         return;
     }
-    let titulo = if lista.len() > MAX_NOTIS { format!("{} ({})", tr("Notificaciones"), lista.len()) } else { tr("Notificaciones").to_string() };
+    let (desde, visibles) = crate::notificaciones::pagina(MAX_NOTIS);
+    let titulo = if lista.len() > MAX_NOTIS { format!("{}  {}–{} / {}", tr("Notificaciones"), desde + 1, desde + visibles.len(), lista.len()) } else { tr("Notificaciones").to_string() };
     txt(a, dc, &titulo, rect(p + 4.0 * d, 2.0 * d, w / 2.0, 22.0 * d), 11.5 * d, 650, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
     let rt = rect(w - p - 110.0 * d, 2.0 * d, w - p, 22.0 * d);
     txt(a, dc, tr("Borrar todo"), rect(rt.left, rt.top, rt.right - 4.0 * d, rt.bottom), 11.0 * d, 600, blanco(if sobre(hover, "noti:todas") { 1.0 } else { 0.6 }), DWRITE_TEXT_ALIGNMENT_TRAILING);
     z.push(("noti:todas".into(), rt));
-    for (i, n) in lista.iter().take(MAX_NOTIS).enumerate() {
+    for (i, n) in visibles.iter().enumerate() {
         let y = (24.0 + 56.0 * i as f32) * d;
         let r = rect(p, y, w - p, y + 50.0 * d);
         let (ka, kb) = (format!("noti:abrir:{}", n.id), format!("noti:borrar:{}", n.id));
@@ -170,6 +172,7 @@ pub fn alto(a: &App, id: &str, w: f32, d: f32) -> Option<f32> {
             6.0 + n.div_ceil(4) as f32 * 96.0 - 8.0
         }
         "interruptores" => 6.0 + crate::interruptores::LISTA.len().div_ceil(4) as f32 * 92.0 - 8.0,
+        "portapapeles_nt" => alto_copias(a),
         "bluetooth_nt" => 58.0 + a.bt.leer().len().clamp(1, MAX_BT) as f32 * 62.0 - 8.0,
         "selector" => {
             let n = crate::desplegables::ventanas_selector(a).len().min(MAX_VENTANAS);
@@ -310,6 +313,7 @@ pub fn dibujar(a: &App, dc: &ID2D1DeviceContext, id: &str, w: f32, h: f32, d: f3
         "interruptores" => interruptores(a, dc, w, d, hover, &mut z),
         "bluetooth_nt" => bluetooth(a, dc, w, d, hover, &mut z),
         "escritorios_nt" => escritorios(a, dc, w, d, hover, &mut z),
+        "portapapeles_nt" => copias(a, dc, w, d, hover, &mut z),
         _ => {}
     }
     unsafe {
@@ -751,6 +755,193 @@ fn escritorios(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&
         txt(a, dc, &nombre, rect(r.left + 4.0 * d, r.bottom - 30.0 * d, r.right - 4.0 * d, r.bottom - 8.0 * d), 11.0 * d, 600, if actual { rgba(0.0, 0.0, 0.0, 0.85) } else { blanco(0.82) }, DWRITE_TEXT_ALIGNMENT_CENTER);
         z.push((k, r));
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Portapapeles
+
+use crate::portapapeles::{Entrada, Tipo};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Filtro elegido (lugar en FILTROS) y cuantas se saltaron con la rueda.
+static FILTRO: AtomicUsize = AtomicUsize::new(0);
+static DESDE: AtomicUsize = AtomicUsize::new(0);
+/// Lo ultimo que se copio desde aqui, para confirmarlo en su fila.
+static COPIADO: std::sync::Mutex<Option<(Entrada, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+const FILTROS: [(&str, Option<Tipo>); 5] = [("Todo", None), ("Texto", Some(Tipo::Texto)), ("Enlaces", Some(Tipo::Enlace)), ("Imágenes", Some(Tipo::Imagen)), ("Archivos", Some(Tipo::Archivos))];
+const COPIAS: usize = 6;
+const COPIA_FILA: f32 = 52.0;
+
+/// Lugares en el historial de lo que se muestra con el filtro de ahora.
+fn copias_lista(a: &App) -> Vec<usize> {
+    let tipo = FILTROS[FILTRO.load(Ordering::Relaxed).min(FILTROS.len() - 1)].1;
+    let h = &a.portapapeles;
+    h.orden().into_iter().filter(|i| tipo.is_none_or(|t| h.lista[*i].tipo == t)).collect()
+}
+
+fn alto_copias(a: &App) -> f32 {
+    let n = copias_lista(a).len();
+    if n == 0 {
+        return 38.0 + 84.0;
+    }
+    38.0 + n.min(COPIAS) as f32 * COPIA_FILA - 6.0 + 34.0
+}
+
+/// Rueda: hacia lo mas antiguo (1) o lo mas nuevo (-1).
+pub fn desplazar_copias(a: &App, paso: i32) {
+    let max = copias_lista(a).len().saturating_sub(COPIAS);
+    DESDE.store(DESDE.load(Ordering::Relaxed).saturating_add_signed(paso as isize).min(max), Ordering::Relaxed);
+}
+
+/// Clic en el portapapeles. Devuelve true si hay que cerrar el notch y pegar en la app de atras.
+pub fn clic_copias(a: &mut App, resto: &str) -> bool {
+    let cfg = a.cfg.portapapeles.clone();
+    let (que, i) = resto.split_once(':').unwrap_or((resto, ""));
+    let i = i.parse::<usize>().unwrap_or(usize::MAX);
+    match que {
+        "filtro" => {
+            FILTRO.store(i.min(FILTROS.len() - 1), Ordering::Relaxed);
+            DESDE.store(0, Ordering::Relaxed);
+        }
+        "usar" | "pegar" => {
+            if a.portapapeles.usar(i) {
+                if let (Some(e), Ok(mut c)) = (a.portapapeles.lista.get(i), COPIADO.lock()) {
+                    *c = Some((e.clone(), std::time::Instant::now()));
+                }
+                // Al copiarla pasa a ser la primera.
+                DESDE.store(0, Ordering::Relaxed);
+                return que == "pegar";
+            }
+        }
+        "fijar" => a.portapapeles.fijar(i, &cfg),
+        "borrar" => a.portapapeles.borrar(i, &cfg),
+        "limpiar" => {
+            // El primer clic pregunta; el segundo borra.
+            if a.inicio_confirmar.as_deref() == Some("nt:pp:limpiar") {
+                a.inicio_confirmar = None;
+                a.portapapeles.limpiar(&cfg);
+                DESDE.store(0, Ordering::Relaxed);
+            } else {
+                a.inicio_confirmar = Some("nt:pp:limpiar".into());
+            }
+            return false;
+        }
+        _ => {}
+    }
+    if a.inicio_confirmar.as_deref() == Some("nt:pp:limpiar") {
+        a.inicio_confirmar = None;
+    }
+    false
+}
+
+/// Historial del portapapeles: filtros arriba y una fila por elemento. Un clic lo copia; al pasar el
+/// mouse aparecen pegar, fijar y borrar.
+fn copias(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, z: &mut Vec<(String, D2D_RECT_F)>) {
+    let tr = crate::i18n::tr;
+    let h = &a.portapapeles;
+    let p = MARGEN * d;
+    let acento = crate::tema::acento_a(1.0);
+    // Filtros.
+    let filtro = FILTRO.load(Ordering::Relaxed);
+    let mut x = p;
+    for (i, (n, _)) in FILTROS.iter().enumerate() {
+        let n = tr(n);
+        let ancho = crate::notch::fmt(a, 11.5 * d, 600).map_or(60.0 * d, |f| render::medir(&a.gpu.dwrite, &f, n)) + 22.0 * d;
+        let r = rect(x, 4.0 * d, (x + ancho).min(w - p), 30.0 * d);
+        let k = format!("nt:pp:filtro:{i}");
+        let sel = i == filtro;
+        rr(dc, r, 13.0 * d, if sel { blanco(0.92) } else { blanco(if sobre(hover, &k) { 0.15 } else { 0.08 }) });
+        txt(a, dc, n, r, 11.5 * d, 600, if sel { rgba(0.0, 0.0, 0.0, 0.9) } else { blanco(0.8) }, DWRITE_TEXT_ALIGNMENT_CENTER);
+        z.push((k, r));
+        x += ancho + 6.0 * d;
+    }
+    let lista = copias_lista(a);
+    let y0 = 38.0 * d;
+    if lista.is_empty() {
+        let r = rect(p, y0, w - p, y0 + 84.0 * d);
+        tarjeta(dc, r, 14.0 * d, false);
+        ico(a, dc, "portapapeles", rect(r.left, r.top + 12.0 * d, r.right, r.top + 42.0 * d), 20.0 * d, blanco(0.4));
+        let t = if h.lista.is_empty() { tr("Copia algo y aparecerá aquí.") } else { tr("Nada de este tipo.") };
+        txt(a, dc, t, rect(r.left, r.top + 46.0 * d, r.right, r.top + 70.0 * d), 12.0 * d, 500, blanco(0.55), DWRITE_TEXT_ALIGNMENT_CENTER);
+        return;
+    }
+    let desde = DESDE.load(Ordering::Relaxed).min(lista.len().saturating_sub(COPIAS));
+    let copiado = COPIADO.lock().ok().and_then(|c| c.clone()).filter(|c| c.1.elapsed().as_millis() < 1600).map(|c| c.0);
+    for (n, &i) in lista.iter().skip(desde).take(COPIAS).enumerate() {
+        let e = &h.lista[i];
+        let r = rect(p, y0 + n as f32 * COPIA_FILA * d, w - p, y0 + (n as f32 * COPIA_FILA + COPIA_FILA - 6.0) * d);
+        let existe = h.existe(e);
+        let ks = ["usar", "pegar", "fijar", "borrar"].map(|q| format!("nt:pp:{q}:{i}"));
+        let encima = ks.iter().any(|k| sobre(hover, k));
+        let recien = copiado.as_ref() == Some(e);
+        tarjeta(dc, r, 13.0 * d, encima && existe);
+        // Vista previa a la izquierda.
+        let lado = r.bottom - r.top - 10.0 * d;
+        let v = rect(r.left + 5.0 * d, r.top + 5.0 * d, r.left + 5.0 * d + lado, r.bottom - 5.0 * d);
+        rr(dc, v, 9.0 * d, blanco(0.07));
+        match h.miniatura(dc, e) {
+            Some(b) if e.tipo == Tipo::Imagen => render::dibujar_imagen(dc, &b, v, 9.0 * d),
+            Some(b) => render::dibujar_imagen(dc, &b, rect(v.left + 5.0 * d, v.top + 5.0 * d, v.right - 5.0 * d, v.bottom - 5.0 * d), 0.0),
+            None => {
+                let ic = match e.tipo {
+                    Tipo::Texto => "documento",
+                    Tipo::Enlace => "red",
+                    Tipo::Archivos => "carpeta",
+                    Tipo::Imagen => "imagen",
+                };
+                ico(a, dc, ic, v, 15.0 * d, if e.tipo == Tipo::Enlace { acento } else { blanco(0.75) });
+            }
+        }
+        // Botones: solo con el mouse encima; la estrella queda si esta fijada.
+        let mut der = r.right - 8.0 * d;
+        if encima {
+            for (k, ic, on) in [(&ks[3], "basura", false), (&ks[2], "estrella", e.fijada), (&ks[1], "portapapeles", false)] {
+                if k == &ks[1] && !existe {
+                    continue;
+                }
+                let b = rect(der - 28.0 * d, (r.top + r.bottom) / 2.0 - 14.0 * d, der, (r.top + r.bottom) / 2.0 + 14.0 * d);
+                if sobre(hover, k) {
+                    rr(dc, b, 9.0 * d, blanco(0.16));
+                }
+                ico(a, dc, ic, b, 13.5 * d, if on { acento } else { blanco(if sobre(hover, k) { 1.0 } else { 0.7 }) });
+                z.push((k.clone(), b));
+                der -= 30.0 * d;
+            }
+        } else if e.fijada {
+            ico(a, dc, "estrella", rect(der - 24.0 * d, r.top, der, r.bottom), 12.0 * d, acento);
+            der -= 28.0 * d;
+        }
+        let x0 = v.right + 11.0 * d;
+        let claro = if existe { 0.95 } else { 0.4 };
+        let medio = (r.top + r.bottom) / 2.0;
+        txt(a, dc, &e.titulo(), rect(x0, r.top + 5.0 * d, der - 4.0 * d, medio + 1.0 * d), 12.5 * d, 600, blanco(claro), DWRITE_TEXT_ALIGNMENT_LEADING);
+        // Con el mouse en un boton se dice que hace.
+        let (t, c) = if recien {
+            (tr("Copiado").to_string(), acento)
+        } else if sobre(hover, &ks[1]) {
+            (tr("Pegar en la app que estás usando").to_string(), blanco(0.75))
+        } else if sobre(hover, &ks[2]) {
+            (if e.fijada { tr("Dejar de fijar") } else { tr("Fijar arriba") }.to_string(), blanco(0.75))
+        } else if sobre(hover, &ks[3]) {
+            (tr("Borrar").to_string(), blanco(0.75))
+        } else {
+            (e.detalle(existe), blanco(0.5))
+        };
+        txt(a, dc, &t, rect(x0, medio + 1.0 * d, der - 4.0 * d, r.bottom - 5.0 * d), 10.5 * d, 500, c, DWRITE_TEXT_ALIGNMENT_LEADING);
+        if existe {
+            z.push((ks[0].clone(), r));
+        }
+    }
+    // Pie: cuantas hay y borrar todo.
+    let y = y0 + (lista.len().min(COPIAS) as f32 * COPIA_FILA - 2.0) * d;
+    let t = if lista.len() > COPIAS { format!("{}–{} / {}", desde + 1, (desde + COPIAS).min(lista.len()), lista.len()) } else { crate::i18n::fmt("{} elementos", &[&lista.len()]) };
+    txt(a, dc, &t, rect(p + 4.0 * d, y, w / 2.0, y + 26.0 * d), 11.0 * d, 500, blanco(0.45), DWRITE_TEXT_ALIGNMENT_LEADING);
+    let k = "nt:pp:limpiar";
+    let seguro = a.inicio_confirmar.as_deref() == Some(k);
+    let r = rect(w / 2.0, y, w - p, y + 26.0 * d);
+    txt(a, dc, if seguro { tr("¿Seguro? Lo fijado se queda") } else { tr("Borrar todo") }, rect(r.left, r.top, r.right - 4.0 * d, r.bottom), 11.0 * d, 600, if seguro { crate::tema::estado_a(crate::tema::Estado::Peligro, 1.0) } else { blanco(if sobre(hover, k) { 1.0 } else { 0.6 }) }, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    z.push((k.to_string(), r));
 }
 
 /// Dispositivos Bluetooth: estado, conectar o desconectar, y la campana que silencia sus avisos.

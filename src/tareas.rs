@@ -142,7 +142,7 @@ pub fn ejecutar() {
     }
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(crate::i18n::tr("Administrador de tareas de Vantel"))
+            .with_title(crate::i18n::tr("Vantel Monitor"))
             .with_icon(egui::IconData { rgba: include_bytes!("../assets/logo/apps/rgba/vantel-tareas-96.rgba").to_vec(), width: 96, height: 96 })
             .with_inner_size([980.0, 680.0])
             .with_min_inner_size([720.0, 460.0]),
@@ -718,7 +718,7 @@ impl eframe::App for App {
                     (crate::i18n::tr("Por programa / Todos / Árbol"), crate::i18n::tr("Agrupa los procesos por programa, los muestra uno por uno, o según quién abrió a quién.")),
                     (crate::i18n::tr("Ordenar"), crate::i18n::tr("Clic en el título de una columna. Otro clic invierte el orden.")),
                     (crate::i18n::tr("Clic en un proceso"), crate::i18n::tr("Muestra abajo sus detalles: ruta, editor, versión, memoria, hilos y más.")),
-                    (crate::i18n::tr("Clic derecho"), crate::i18n::tr("Finalizar, abrir la ubicación en el Explorador de Vantel, copiar la ruta o cambiar la prioridad.")),
+                    (crate::i18n::tr("Clic derecho"), crate::i18n::tr("Finalizar, abrir la ubicación en Vantel Archivos, copiar la ruta o cambiar la prioridad.")),
                     (crate::i18n::tr("Finalizar tarea"), crate::i18n::tr("Cierra el proceso marcado (pide confirmación).")),
                     (crate::i18n::tr("Rendimiento"), crate::i18n::tr("Gráficos de CPU, memoria, disco y red.")),
                     (crate::i18n::tr("Registro"), crate::i18n::tr("Anota qué procesos se abren y cierran mientras está grabando.")),

@@ -116,6 +116,9 @@ pub fn lanzar(hwnd: HWND, tipo: Tipo, origen: Vec<PathBuf>, destino: Option<Path
         return;
     }
     let h = hwnd.0 as isize;
+    if origen.iter().any(|o| super::papelera::adentro(o)) {
+        return comprimir::avisar_desde(h, crate::i18n::tr("Está en la papelera: restáuralo primero.").into());
+    }
     // De un comprimido solo se saca: nada se borra, se mueve ni se guarda adentro.
     let (mut tipo, mut origen) = (tipo, origen);
     if destino.as_deref().is_some_and(dentro::mirando) {
@@ -429,10 +432,28 @@ pub fn propiedades_windows(hwnd: HWND, ruta: &Path) {
 
 /// Muestra el archivo marcado en el Explorador de Windows.
 pub fn en_explorador_windows(ruta: &Path) {
+    crate::asociaciones::permitir_explorador_windows();
     let args = HSTRING::from(format!("/select,\"{}\"", ruta.display()));
     unsafe {
         ShellExecuteW(None, w!("open"), w!("explorer.exe"), &args, None, SW_SHOWNORMAL);
     }
+}
+
+/// Crea en `dir` un acceso directo a `destino`. Devuelve su nombre.
+pub fn acceso_directo(destino: &Path, dir: &Path) -> Option<String> {
+    use windows::core::Interface;
+    use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER};
+    let base = destino.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| destino.to_string_lossy().replace([':', '\\'], ""));
+    let nombre = (1..1000).map(|i| if i == 1 { format!("{base}.lnk") } else { format!("{base} ({i}).lnk") }).find(|n| !dir.join(n).exists())?;
+    unsafe {
+        let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        l.SetPath(&HSTRING::from(destino.as_os_str())).ok()?;
+        if let Some(p) = destino.parent() {
+            let _ = l.SetWorkingDirectory(&HSTRING::from(p.as_os_str()));
+        }
+        l.cast::<IPersistFile>().ok()?.Save(&HSTRING::from(dir.join(&nombre).as_os_str()), true).ok()?;
+    }
+    Some(nombre)
 }
 
 /// Copia (o corta) archivos al portapapeles de Windows.

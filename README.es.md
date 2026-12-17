@@ -55,7 +55,7 @@ Todo está disponible para todos.
 
 Sin cuentas ni nube: tus datos viven en tu PC y puedes exportar tu configuración a un archivo `.vantel` para llevarla a otro equipo.
 
-Vantel no manda datos de uso. Se conecta a internet solo para lo que hace cada función: buscar actualizaciones (de Vantel y de tus programas), el clima, el soporte cuando tú lo pides, lo que bajas en Descargas, las letras, radios y música libre en Música y, si lo activas, Google Calendar (directo entre tu PC y Google).
+Vantel no manda datos de uso. Se conecta a internet solo para lo que hace cada función: buscar actualizaciones (de Vantel y de tus programas), el clima, el soporte cuando tú lo pides, lo que bajas en Descargas, las letras, radios y música libre en Música y, si lo activas, Google Calendar (directo entre tu PC y Google). La [política de privacidad](PRIVACY.md#política-de-privacidad) detalla cada servicio.
 
 ## Instalar
 
@@ -97,4 +97,12 @@ Vantel es software libre bajo la [GNU GPL v3.0 o posterior](LICENSE): puedes usa
 
 El nombre "Vantel" y sus logos no están cubiertos por la licencia: si publicas una versión modificada, usa otro nombre y logo (ver [MARCA.md](MARCA.md)). Los íconos incluidos mantienen sus propias licencias (ver `assets/iconos/licencias`).
 
-Las versiones oficiales se compilan en GitHub Actions y las firma gratis [SignPath Foundation](https://signpath.org).
+## Política de firma de código (Code signing policy)
+
+Firma de código gratuita de [SignPath.io](https://signpath.io), con certificado de [SignPath Foundation](https://signpath.org).
+
+- Desarrollo y revisión: [vastadev](https://github.com/vastadev)
+- Aprobación de firmas: [vastadev](https://github.com/vastadev)
+- Política de privacidad: [PRIVACY.md](PRIVACY.md#política-de-privacidad)
+
+**Estado actual:** las versiones todavía no van firmadas. Esta política se aplicará cuando SignPath Foundation apruebe el proyecto. Mientras tanto, en [SECURITY.md](SECURITY.md) se explica cómo comprobar una descarga.

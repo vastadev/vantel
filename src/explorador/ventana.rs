@@ -149,7 +149,7 @@ fn clic(z: Zona, ctrl: bool, shift: bool, doble: bool) {
             });
             pintar();
         }
-        Zona::Papelera => crate::abrir("explorer.exe", "shell:RecycleBinFolder"),
+        Zona::Papelera => ir(vistas::papelera()),
         Zona::Columna(_, col) => {
             con(|e| {
                 if e.col == col {
@@ -389,7 +389,12 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                     e.calculando.remove(&p);
                     e.tam_carpetas.insert(p, t);
                 }
+                poner_tamanos(e);
             });
+            // Ordenado por tamaño: se acomoda una vez, al terminar, para que la lista no salte.
+            if con(|e| e.col == Columna::Tam && e.calculando.is_empty()).unwrap_or(false) {
+                reordenar();
+            }
             pintar();
             LRESULT(0)
         }
@@ -451,6 +456,12 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
         WM_LBUTTONUP | WM_RBUTTONUP | WM_RBUTTONDOWN | WM_MOUSEMOVE if renombrado::abierto() => LRESULT(0),
         WM_CHAR if renombrado::abierto() => {
             renombrado::caracter(wp.0 as u32);
+            LRESULT(0)
+        }
+        responder::WM_MARCAR => {
+            if lp.0 != 0 {
+                marcar_pedido(*Box::from_raw(lp.0 as *mut String));
+            }
             LRESULT(0)
         }
         WM_KEYDOWN if renombrado::abierto() => {
@@ -801,6 +812,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
             let foco = con(|e| e.foco.clone()).unwrap_or(Foco::Lista);
             // Atajos que valen siempre.
             match vk {
+                VK_T if ctrl && shift => {
+                    reabrir_pestana();
+                    return LRESULT(0);
+                }
                 VK_T if ctrl => {
                     let r = con(|e| e.pest_ref().ruta().to_path_buf()).unwrap_or_else(datos::inicio);
                     nueva_pestana(r, true);
@@ -856,6 +871,8 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                     return LRESULT(0);
                 }
                 VK_F5 => {
+                    // Los tamaños de carpeta tambien se miden de nuevo.
+                    con(|e| e.tam_carpetas.clear());
                     cargar_actual(true);
                     return LRESULT(0);
                 }
@@ -1294,11 +1311,11 @@ pub(super) fn menu_comandos() {
         let _ = ClientToScreen(hwnd, &mut pt);
         let Ok(m) = CreatePopupMenu() else { return };
         let grupos: &[(&str, &[(usize, &str, &str)])] = &[
-            (crate::i18n::tr("Pestañas y ventanas"), &[(1, crate::i18n::tr("Nueva pestaña"), "Ctrl+T"), (2, crate::i18n::tr("Cerrar pestaña"), "Ctrl+W"), (3, crate::i18n::tr("Pestaña siguiente"), "Ctrl+Tab"), (4, crate::i18n::tr("Nueva ventana"), ""), (5, crate::i18n::tr("Doble panel"), "Ctrl+Shift+U")]),
+            (crate::i18n::tr("Pestañas y ventanas"), &[(1, crate::i18n::tr("Nueva pestaña"), "Ctrl+T"), (2, crate::i18n::tr("Cerrar pestaña"), "Ctrl+W"), (3, crate::i18n::tr("Pestaña siguiente"), "Ctrl+Tab"), (4, crate::i18n::tr("Nueva ventana"), ""), (5, crate::i18n::tr("Doble panel"), "Ctrl+Shift+U"), (6, crate::i18n::tr("Reabrir la pestaña cerrada"), "Ctrl+Shift+T"), (7, crate::i18n::tr("Cerrar las demás pestañas"), "")]),
             (crate::i18n::tr("Ir a"), &[(10, crate::i18n::tr("Escribir una ruta"), "Ctrl+L"), (11, crate::i18n::tr("Buscar"), "Ctrl+F"), (12, crate::i18n::tr("Atrás"), "Alt+←"), (13, crate::i18n::tr("Adelante"), "Alt+→"), (14, crate::i18n::tr("Subir una carpeta"), "Alt+↑"), (15, crate::i18n::tr("Este equipo"), ""), (16, crate::i18n::tr("Recargar"), "F5")]),
-            (crate::i18n::tr("Archivos"), &[(20, crate::i18n::tr("Nueva carpeta"), "Ctrl+Shift+N"), (21, crate::i18n::tr("Nuevo…"), ""), (22, crate::i18n::tr("Copiar"), "Ctrl+C"), (23, crate::i18n::tr("Cortar"), "Ctrl+X"), (24, crate::i18n::tr("Pegar"), "Ctrl+V"), (25, crate::i18n::tr("Duplicar"), "Ctrl+D"), (26, crate::i18n::tr("Cambiar nombre"), "F2"), (27, crate::i18n::tr("Mover a la papelera"), "Supr"), (28, crate::i18n::tr("Borrar para siempre"), "Shift+Supr"), (29, crate::i18n::tr("Deshacer"), "Ctrl+Z"), (30, crate::i18n::tr("Seleccionar todo"), "Ctrl+A"), (31, crate::i18n::tr("Copiar la ruta"), "Ctrl+Shift+C"), (32, crate::i18n::tr("Propiedades"), "Alt+Intro"), (33, crate::i18n::tr("Vista previa"), "Espacio")]),
+            (crate::i18n::tr("Archivos"), &[(20, crate::i18n::tr("Nueva carpeta"), "Ctrl+Shift+N"), (21, crate::i18n::tr("Nuevo…"), ""), (22, crate::i18n::tr("Copiar"), "Ctrl+C"), (23, crate::i18n::tr("Cortar"), "Ctrl+X"), (24, crate::i18n::tr("Pegar"), "Ctrl+V"), (25, crate::i18n::tr("Duplicar"), "Ctrl+D"), (26, crate::i18n::tr("Cambiar nombre"), "F2"), (27, crate::i18n::tr("Mover a la papelera"), "Supr"), (28, crate::i18n::tr("Borrar para siempre"), "Shift+Supr"), (29, crate::i18n::tr("Deshacer"), "Ctrl+Z"), (30, crate::i18n::tr("Seleccionar todo"), "Ctrl+A"), (31, crate::i18n::tr("Copiar la ruta"), "Ctrl+Shift+C"), (32, crate::i18n::tr("Propiedades"), "Alt+Intro"), (33, crate::i18n::tr("Vista previa"), "Espacio"), (34, crate::i18n::tr("Carpeta nueva con la selección"), ""), (35, crate::i18n::tr("Pegar como acceso directo"), "")]),
             (crate::i18n::tr("Ver"), &[(40, crate::i18n::tr("Vista de iconos"), "Ctrl+Shift+6"), (41, crate::i18n::tr("Vista de detalles"), "Ctrl+Shift+2"), (42, crate::i18n::tr("Panel de detalles"), "Alt+P"), (43, crate::i18n::tr("Ordenar por…"), "")]),
-            (crate::i18n::tr("Herramientas"), &[(50, crate::i18n::tr("Ver uso del espacio"), ""), (51, crate::i18n::tr("Buscar duplicados"), ""), (52, crate::i18n::tr("Abrir una terminal aquí"), ""), (53, crate::i18n::tr("Nueva etiqueta"), "")]),
+            (crate::i18n::tr("Herramientas"), &[(50, crate::i18n::tr("Ver uso del espacio"), ""), (51, crate::i18n::tr("Buscar duplicados"), ""), (52, crate::i18n::tr("Abrir una terminal aquí"), ""), (54, crate::i18n::tr("Terminal como administrador"), ""), (53, crate::i18n::tr("Nueva etiqueta"), "")]),
         ];
         for (titulo, items) in grupos {
             if let Ok(sub) = CreatePopupMenu() {
@@ -1329,6 +1346,11 @@ pub(super) fn menu_comandos() {
                 crate::asociaciones::lanzar("--explorador", &[dir.as_os_str()]);
             }
             5 => alternar_doble(),
+            6 => reabrir_pestana(),
+            7 => cerrar_otras(),
+            34 => carpeta_con_seleccion(),
+            35 => pegar_accesos(),
+            54 => herramientas::terminal_admin(&dir),
             10 => editar_ruta(),
             11 => editar_busqueda(),
             12 => historial(-1),

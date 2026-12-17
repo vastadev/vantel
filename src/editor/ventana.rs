@@ -224,7 +224,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
             ..Default::default()
         };
         RegisterClassExW(&wc);
-        let Ok(hwnd) = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW | WS_EX_ACCEPTFILES, CLASE, w!("Vantel Notas"), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 980, 720, None, None, hinst, None) else {
+        let Ok(hwnd) = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW | WS_EX_ACCEPTFILES, CLASE, crate::i18n::w("Vantel Notas"), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 980, 720, None, None, hinst, None) else {
             return;
         };
         let dpi = GetDpiForWindow(hwnd) as f32 / 96.0;
@@ -344,7 +344,7 @@ fn guardar_sesion() {
 fn titulo() {
     con(|a| {
         let d = a.d();
-        let t = format!("{}{} — Vantel Notas", if d.texto.modificado() { "• " } else { "" }, d.nombre());
+        let t = format!("{}{} — {}", if d.texto.modificado() { "• " } else { "" }, d.nombre(), crate::i18n::tr("Vantel Notas"));
         unsafe {
             let _ = SetWindowTextW(a.hwnd, &HSTRING::from(t));
         }
@@ -486,7 +486,7 @@ fn cerrar_pestana(i: usize) -> bool {
     })
     .unwrap_or((false, String::new(), HWND::default(), true));
     if mod_ && !vacia {
-        let r = unsafe { MessageBoxW(hwnd, &HSTRING::from(crate::i18n::fmt("¿Guardar los cambios de «{}»?", &[&nombre])), w!("Vantel Notas"), MB_YESNOCANCEL | MB_ICONQUESTION) };
+        let r = unsafe { MessageBoxW(hwnd, &HSTRING::from(crate::i18n::fmt("¿Guardar los cambios de «{}»?", &[&nombre])), crate::i18n::w("Vantel Notas"), MB_YESNOCANCEL | MB_ICONQUESTION) };
         if r == IDCANCEL {
             return false;
         }

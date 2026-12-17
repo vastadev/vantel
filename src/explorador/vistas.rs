@@ -35,7 +35,16 @@ pub fn busqueda(texto: &str) -> PathBuf {
     PathBuf::from(format!("{VIRTUAL}buscar:{texto}"))
 }
 
+/// La Papelera de reciclaje.
+pub fn papelera() -> PathBuf {
+    PathBuf::from(format!("{VIRTUAL}papelera"))
+}
+pub fn es_papelera(p: &Path) -> bool {
+    matches!(que(p), Some(Que::Papelera))
+}
+
 enum Que {
+    Papelera,
     Recientes,
     Frecuentes,
     Etiqueta(usize),
@@ -50,6 +59,7 @@ fn que(p: &Path) -> Option<Que> {
         "recientes" => Que::Recientes,
         "frecuentes" => Que::Frecuentes,
         "equipo" => Que::Equipo,
+        "papelera" => Que::Papelera,
         _ if r.starts_with("etiqueta:") => Que::Etiqueta(r["etiqueta:".len()..].parse().ok()?),
         _ if r.starts_with("buscar:") => Que::Buscar(r["buscar:".len()..].to_string()),
         _ => return None,
@@ -67,6 +77,7 @@ pub fn nombre(p: &Path) -> Option<String> {
         }
         Que::Buscar(t) => crate::i18n::fmt("Buscar «{}»", &[&t]),
         Que::Equipo => crate::i18n::tr("Este equipo").into(),
+        Que::Papelera => crate::i18n::tr("Papelera de reciclaje").into(),
     })
 }
 
@@ -80,6 +91,7 @@ pub fn leer(p: &Path) -> Result<Vec<Item>, String> {
     let rutas: Vec<PathBuf> = match que(p) {
         // Se dibuja aparte (tarjetas de unidades); la lista queda vacia.
         Some(Que::Equipo) => return Ok(Vec::new()),
+        Some(Que::Papelera) => return super::papelera::leer(),
         Some(Que::Recientes) => biblioteca::recientes(200),
         Some(Que::Frecuentes) => biblioteca::frecuentes(100),
         Some(Que::Etiqueta(i)) => biblioteca::con_etiqueta(i as u8),
