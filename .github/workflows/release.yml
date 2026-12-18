@@ -83,8 +83,13 @@ jobs:
       # resumen, pero no frenan la release: se corren completas en un PC antes de publicar.
       - name: Pruebas que dependen del equipo
         continue-on-error: true
+        shell: pwsh
         run: |
-          cargo test --locked -- medios:: musica:: video:: kit_foto:: convertir:: tareas:: pdf::
+          cargo test --locked -- medios:: musica:: video:: kit_foto:: convertir:: tareas:: pdf:: 2>&1 | Tee-Object -Variable salida
+          $codigo = $LASTEXITCODE
+          # Las que fallaron quedan como aviso en la pagina de la ejecucion.
+          $salida | ForEach-Object { "$_" } | Where-Object { $_ -match '\.\.\. FAILED$|panicked at|^test result' } | ForEach-Object { "::warning::$_" }
+          exit $codigo
 
       - name: Compilar
         shell: pwsh
@@ -119,8 +124,21 @@ jobs:
         shell: pwsh
         run: Copy-Item firmado\exe\vantel.exe salida\release\vantel.exe -Force
 
+      # El servidor trae otra version de Inno Setup, que cambia sin aviso. Se usa una copia aparte, con
+      # version fija y SHA-256 comprobado (el que publica GitHub para ese archivo).
       - name: Instalar Inno Setup
-        run: choco install innosetup --version=6.7.0 -y --no-progress
+        shell: pwsh
+        run: |
+          $url = "https://github.com/jrsoftware/issrc/releases/download/is-6_7_0/innosetup-6.7.0.exe"
+          $esperado = "f45c7d68d1e660cf13877ec36738a5179ce72a33414f9959d35e99b68c52a697"
+          $exe = "$env:RUNNER_TEMP\innosetup.exe"
+          $dir = "$env:RUNNER_TEMP\inno"
+          Invoke-WebRequest $url -OutFile $exe
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $esperado) { Write-Error "SHA-256 de Inno Setup no coincide: $hash"; exit 1 }
+          $p = Start-Process $exe -ArgumentList '/PORTABLE=1', '/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$dir`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or -not (Test-Path "$dir\ISCC.exe")) { Write-Error "Inno Setup no se instalo (codigo $($p.ExitCode))"; exit 1 }
+          "VANTEL_ISCC=$dir\ISCC.exe" | Add-Content $env:GITHUB_ENV
 
       - name: Armar instalador
         shell: pwsh

@@ -48,7 +48,8 @@ function Compilar-App {
 }
 
 function Armar-Instalador([string]$exe) {
-  $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+  # VANTEL_ISCC: una copia concreta de ISCC.exe (la usa GitHub Actions).
+  $iscc = @($env:VANTEL_ISCC, "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
   if (-not $iscc) { throw "Falta Inno Setup $inno (https://jrsoftware.org/isdl.php)" }
   # El motor de PDF va con su SHA-256 fijo: si no calza, no se arma nada.
   $dll = Join-Path $raiz 'vendor\pdfium\pdfium.dll'
@@ -76,8 +77,10 @@ function Hacer-Informe {
     "  Authenticode  $($f.Status)$(if ($f.SignerCertificate) { ' - ' + $f.SignerCertificate.Subject })"
     if ($def) {
       # Solo mira: -DisableRemediation no borra ni pone nada en cuarentena.
-      & $def.FullName -Scan -ScanType 3 -File $a.FullName -DisableRemediation | Out-Null
-      $r = switch ($LASTEXITCODE) { 0 { 'sin detecciones' } 2 { $mal = $true; 'DETECTADO' } default { "no se pudo analizar (codigo $LASTEXITCODE)" } }
+      & $def.FullName -Scan -ScanType 3 -File $a.FullName -DisableRemediation | Out-String -OutVariable dice | Out-Null
+      # El codigo 2 es tanto "encontre algo" como "no pude analizar"; el segundo trae el error en el texto.
+      $codigo = $LASTEXITCODE
+      $r = if ($codigo -eq 0) { 'sin detecciones' } elseif ($codigo -eq 2 -and "$dice" -notmatch 'Failed with hr') { $mal = $true; 'DETECTADO' } else { "no se pudo analizar (codigo $codigo)" }
       "  Defender      $r"
     } else { '  Defender      no disponible en este equipo' }
   }
