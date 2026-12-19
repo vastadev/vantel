@@ -22,6 +22,19 @@ Some features connect to the internet. As with any connection, the service recei
 
 Each service applies its own privacy policy.
 
+## Google Calendar data
+
+This applies only if you connect your Google account. The connection goes directly from your PC to Google. Vantel has no servers that receive this data.
+
+- **What Vantel accesses:** your account's email address and basic identifier, and the events in your primary calendar (title, dates and times, location, description, and whether you can edit them). Google's response can include other event details, such as guests, which Vantel does not show or store.
+- **What it is used for:** showing your events in the calendar and the notch, creating, editing or deleting events when you ask, and showing which account is connected. Nothing else. Vantel does not create aggregated or anonymized data from it.
+- **Who it is shared with:** nobody. It is not sold, used for advertising, or used to train AI models. The changes you make are sent only to Google.
+- **How it is protected:** all communication with Google is encrypted (HTTPS). Your password is entered on Google's page and Vantel never sees it. The sign-in tokens and your email address are saved in `%APPDATA%\Vantel\google.json`, inside your Windows user folder. That file is not encrypted by Vantel, so anyone with access to your Windows account could read it.
+- **How long it is kept:** events are held only in memory, and are gone when you close Vantel or disconnect. The sign-in file stays until you disconnect or the session stops being valid. Uninstalling Vantel does not delete it.
+- **How to delete it:** use **Disconnect Google** in Settings, which deletes the sign-in file. To also revoke the permission, go to [your Google Account connections](https://myaccount.google.com/connections). Events you created stay in your Google Calendar until you delete them.
+
+Vantel's use and transfer of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
+
 ## How to turn it off
 
 - **Location:** clear the option in the installer, or turn off **Automatic location** under Weather in Settings. You can choose a city instead.
@@ -53,6 +66,19 @@ Algunas funciones se conectan a internet. Como en cualquier conexión, el servic
 | Buscar en la web | Google o Bing, en tu navegador | Cuando eliges buscar en la web | Lo que buscas |
 
 Cada servicio aplica su propia política de privacidad.
+
+## Datos de Google Calendar
+
+Esto se aplica solo si conectas tu cuenta de Google. La conexión va directo de tu PC a Google. Vantel no tiene servidores que reciban estos datos.
+
+- **A qué accede Vantel:** al correo y al identificador básico de tu cuenta, y a los eventos de tu calendario principal (título, fechas y horas, lugar, descripción y si puedes editarlos). La respuesta de Google puede incluir otros detalles, como los invitados, que Vantel no muestra ni guarda.
+- **Para qué los usa:** para mostrar tus eventos en el calendario y el notch, crear, editar o borrar eventos cuando lo pides, y mostrar qué cuenta está conectada. Nada más. Vantel no crea datos agregados ni anonimizados a partir de ellos.
+- **Con quién se comparten:** con nadie. No se venden, no se usan para publicidad ni para entrenar modelos de IA. Los cambios que haces se envían solo a Google.
+- **Cómo se protegen:** toda la comunicación con Google va cifrada (HTTPS). La contraseña la escribes en la página de Google y Vantel nunca la ve. Los datos de acceso y tu correo se guardan en `%APPDATA%\Vantel\google.json`, dentro de tu carpeta de usuario de Windows. Vantel no cifra ese archivo, así que alguien con acceso a tu cuenta de Windows podría leerlo.
+- **Cuánto se guardan:** los eventos están solo en memoria y desaparecen al cerrar Vantel o desconectar la cuenta. El archivo de acceso queda hasta que desconectes la cuenta o la sesión deje de ser válida. Desinstalar Vantel no lo borra.
+- **Cómo borrarlos:** usa **Desconectar Google** en Ajustes, que borra el archivo de acceso. Para revocar también el permiso, entra a [las conexiones de tu cuenta de Google](https://myaccount.google.com/connections). Los eventos que creaste siguen en tu Google Calendar hasta que los borres.
+
+El uso y la transferencia que hace Vantel de la información recibida de las API de Google cumplen la [Política de Datos del Usuario de los Servicios de las API de Google](https://developers.google.com/terms/api-services-user-data-policy), incluidos los requisitos de uso limitado.
 
 ## Cómo desactivarlo
 

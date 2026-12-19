@@ -40,7 +40,7 @@ pub fn conectar(cfg: &crate::config::Google) -> Result<String, String> {
     Ok(s.correo)
 }
 
-const ALCANCES: &str = "openid email https://www.googleapis.com/auth/calendar.events";
+const ALCANCES: &str = "openid email https://www.googleapis.com/auth/calendar.events.owned";
 
 #[derive(Clone, Debug, Default)]
 pub struct Evento {

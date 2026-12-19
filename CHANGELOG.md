@@ -1,6 +1,11 @@
 # Cambios
 
-## 2.1.0 - Sin publicar
+## 2.1.1 - 2026-12-19
+
+- **Google Calendar con menos permisos**: Vantel pide acceso solo a los eventos de tus propios calendarios (`calendar.events.owned`), no a los de todos. Si ya tenías la cuenta conectada, desconéctala y vuelve a conectarla para usar el permiso nuevo.
+- **Política de privacidad**: sección propia sobre los datos de Google Calendar (a qué se accede, para qué, cómo se protegen y cómo se borran).
+
+## 2.1.0 - 2026-12-18
 
 - **Usar Vantel como explorador de archivos**: un interruptor, apagado de fábrica, que reemplaza al Explorador de Windows en todo el equipo: accesos a carpetas, Win+E, la barra de tareas, `explorer.exe` y «Mostrar en la carpeta» de otros programas (con el archivo marcado). El Panel de control y los teléfonos siguen en el de Windows, que también se puede abrir a propósito desde Vantel. Se deshace al apagarlo o al desinstalar. La ventana de Windows no llega a verse (método del lanzador de Files, licencia MIT).
 - **Explorador**, ideas de Files: reabrir la pestaña cerrada (Ctrl+Shift+T), cerrar las demás pestañas, carpeta nueva con la selección, pegar como acceso directo y terminal como administrador.
