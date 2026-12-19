@@ -18,6 +18,7 @@
 - **Notificaciones que no se pierden**: quedan en Vantel aunque la app las retire, hasta que las borras o pasan tres días. Si llegan varias juntas se muestran todas, una tras otra, y con la rueda se ven las anteriores.
 - **Sin aviso doble**: opción para que Windows no muestre también las notificaciones que ya salen en Vantel (apagada de fábrica).
 - **«Mostrar en la carpeta» de otros programas** ya no se bloquea unos 20 segundos ni pierde el archivo marcado. Pasaba con «Doble clic en una carpeta abre Vantel», que desaparece: quien la tenía activa pasa a la opción nueva.
+- **Recorrido**: parada nueva con las novedades de la 2.1 y textos al día.
 
 ### Seguridad
 
