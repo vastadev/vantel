@@ -3606,6 +3606,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     sistema::INTERES.store(if panel { 2 } else if a.cfg.widgets.iter().any(|w| w.id == "gpu" && w.activo) { 1 } else { 0 }, std::sync::atomic::Ordering::Relaxed);
                     soltar_memoria(a, panel);
                     desplegables::sincronizar_editor(a);
+                    if a.bars.iter().any(|b| b.panel.as_deref() == Some("reloj") && !b.cerrando) || notch::hay_abierto() {
+                        a.google.mirar();
+                    }
                     if wifi_abierto {
                         a.sis.red.listar();
                     }

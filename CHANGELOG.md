@@ -1,6 +1,10 @@
 # Cambios
 
-## 2.1.1 - 2026-12-19
+## 2.1.2 - 2026-12-19
+
+- **Google Calendar al día**: lo que agregas, cambias o borras en la web aparece al abrir el calendario de Vantel, y cada 10 segundos mientras siga abierto. Antes podía tardar hasta 5 minutos.
+
+## 2.1.1 - 2026-12-19 (incluido en 2.1.2)
 
 - **Google Calendar con menos permisos**: Vantel pide acceso solo a los eventos de tus propios calendarios (`calendar.events.owned`), no a los de todos. Si ya tenías la cuenta conectada, desconéctala y vuelve a conectarla para usar el permiso nuevo.
 - **Política de privacidad**: sección propia sobre los datos de Google Calendar (a qué se accede, para qué, cómo se protegen y cómo se borran).

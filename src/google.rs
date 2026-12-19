@@ -5,7 +5,7 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -149,6 +149,13 @@ enum Pedido {
     Guardar(Borrador),
     Borrar(String),
     Login(String, String),
+    /// Se acaba de abrir el calendario: traer lo que cambio en la web.
+    Refrescar,
+}
+
+/// Cada cuanto se consulta Google: seguido si el calendario esta a la vista, si no de vez en cuando.
+fn cada(ahora: u64, mirado: u64) -> Duration {
+    Duration::from_secs(if ahora.saturating_sub(mirado) <= 5 { 10 } else { 300 })
 }
 
 pub struct Google {
@@ -157,6 +164,8 @@ pub struct Google {
     /// Hay datos nuevos para repintar.
     cambio: Arc<AtomicBool>,
     pedido_mes: std::cell::Cell<Option<(i32, i32)>>,
+    /// Ultima vez (segundos desde 1970) que el calendario estuvo a la vista.
+    mirado: Arc<AtomicU64>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -211,7 +220,8 @@ impl Google {
         let estado = Arc::new(Mutex::new(Estado::default()));
         let cambio = Arc::new(AtomicBool::new(true));
         let (tx, rx) = channel::<Pedido>();
-        let (e2, c2) = (estado.clone(), cambio.clone());
+        let mirado = Arc::new(AtomicU64::new(0));
+        let (e2, c2, m2) = (estado.clone(), cambio.clone(), mirado.clone());
         std::thread::spawn(move || {
             let mut sesion = leer_sesion();
             let mut mtime = modificado();
@@ -289,7 +299,7 @@ impl Google {
                     });
                     ultima = Instant::now() - Duration::from_secs(3600);
                 }
-                let mut recargar = ultima.elapsed() > Duration::from_secs(300);
+                let mut recargar = ultima.elapsed() > cada(segundos(), m2.load(Ordering::Relaxed));
                 match pedido {
                     Some(Pedido::Mes(a, mm)) => {
                         recargar |= mes != Some((a, mm));
@@ -335,10 +345,12 @@ impl Google {
                         terminar(&mut sesion, &mut mtime, r, Some(id.as_str()));
                         recargar = true;
                     }
+                    Some(Pedido::Refrescar) => recargar |= ultima.elapsed() > Duration::from_secs(2),
                     None => {}
                 }
                 if let (true, true, Some((a, mm))) = (recargar, sesion.is_some(), mes) {
-                    fijar(&|e| e.cargando = true);
+                    // Al refrescar un mes que ya se ve, los "…" no parpadean.
+                    fijar(&|e| e.cargando = e.mes != Some((a, mm)));
                     let r = match sesion.as_mut() {
                         Some(s) => eventos(s, a, mm),
                         None => Err(Fallo::Sesion),
@@ -362,7 +374,16 @@ impl Google {
                 }
             }
         });
-        Self { estado, tx, cambio, pedido_mes: std::cell::Cell::new(None) }
+        Self { estado, tx, cambio, pedido_mes: std::cell::Cell::new(None), mirado }
+    }
+
+    /// Avisa que el calendario esta a la vista (se llama cada segundo mientras siga abierto).
+    pub fn mirar(&self) {
+        let ahora = segundos();
+        let antes = self.mirado.swap(ahora, Ordering::Relaxed);
+        if ahora.saturating_sub(antes) > 5 {
+            let _ = self.tx.send(Pedido::Refrescar);
+        }
     }
 
     /// Pide los eventos de un mes (solo si es otro que el ultimo pedido).
@@ -807,6 +828,13 @@ fn dia_siguiente(f: &str) -> String {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn ritmo() {
+        assert_eq!(cada(1000, 999), Duration::from_secs(10));
+        assert_eq!(cada(1000, 900), Duration::from_secs(300));
+        assert_eq!(cada(1000, 0), Duration::from_secs(300));
+    }
 
     #[test]
     fn fechas() {
