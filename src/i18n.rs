@@ -51,6 +51,11 @@ pub fn codigo() -> &'static str {
     IDIOMAS[ACTUAL.load(Ordering::Relaxed) as usize].0
 }
 
+/// Los idiomas que escriben los decimales con punto (los demas usan coma).
+pub fn decimal_con_punto() -> bool {
+    matches!(codigo(), "en" | "zh" | "ja")
+}
+
 pub fn nombre_nativo(codigo: &str) -> &'static str {
     indice_de(codigo).map(|i| IDIOMAS[i].1).unwrap_or("English")
 }

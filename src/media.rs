@@ -86,6 +86,12 @@ pub struct Multimedia {
 }
 
 fn nombre_app(aumid: &str) -> String {
+    // Las apps de Vantel, con su nombre en el idioma activo (su id empieza con el del editor).
+    match aumid {
+        "Capataz.Vantel.Musica" => return crate::i18n::tr("Vantel Música").into(),
+        "Capataz.Vantel.Video" => return crate::i18n::tr("Vantel Video").into(),
+        _ => {}
+    }
     let base = aumid.rsplit(['!', '\\']).next().unwrap_or(aumid);
     let base = base.trim_end_matches(".exe").trim_end_matches(".EXE");
     let base = base.split('.').find(|p| !p.is_empty() && p.len() > 3 && !p.chars().all(|c| c.is_ascii_hexdigit())).unwrap_or(base);
@@ -128,6 +134,8 @@ fn ciclo(estado: Arc<Mutex<Option<Media>>>, rx: Receiver<Orden>) {
     let mut gestor: Option<GlobalSystemMediaTransportControlsSessionManager> = None;
     let mut ultima_clave = String::new();
     let mut portada: Option<Arc<Vec<u8>>> = None;
+    // Vueltas que quedan para volver a pedir la caratula: muchas apps la entregan despues del titulo.
+    let mut intentos = 0u8;
     // Ventana que estaba delante cuando aparecio lo que suena.
     let mut ventana = String::new();
     // Si lo actual es un clip de una red y hay musica sonando en otra app, manda la musica.
@@ -157,9 +165,14 @@ fn ciclo(estado: Arc<Mutex<Option<Media>>>, rx: Receiver<Orden>) {
             let artista = p.Artist().map(|a| a.to_string()).unwrap_or_default();
             let clave = format!("{titulo}|{artista}");
             if clave != ultima_clave {
-                portada = leer_portada(&p).map(Arc::new);
+                portada = None;
+                intentos = 12;
                 ventana = ventana_activa();
                 ultima_clave = clave.clone();
+            }
+            if portada.is_none() && intentos > 0 {
+                intentos -= 1;
+                portada = leer_portada(&p).map(Arc::new);
             }
             let reproduciendo = s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).map(|e| e == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing).unwrap_or(false);
             let (posicion, duracion) = s
@@ -243,7 +256,28 @@ pub fn tiempo(s: f64) -> String {
 
 #[cfg(test)]
 mod pruebas {
-    use super::es_musica;
+    use super::{es_musica, nombre_app};
+
+    #[test]
+    fn nombres_de_las_apps() {
+        assert!(!nombre_app("Capataz.Vantel.Musica").contains("Capataz"));
+        assert!(nombre_app("Capataz.Vantel.Video").contains("Video"));
+        assert_eq!(nombre_app("Spotify.exe"), "Spotify");
+    }
+
+    /// Con algo sonando en el equipo, lo que recibe el notch:
+    /// cargo test --release suena_en_vivo -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn suena_en_vivo() {
+        let m = super::Multimedia::new();
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            if let Some(x) = m.leer() {
+                println!("{} | {} | caratula: {:?} bytes", x.titulo, x.app, x.portada.as_ref().map(|p| p.1.len()));
+            }
+        }
+    }
 
     #[test]
     fn distingue_musica_de_clips() {

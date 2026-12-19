@@ -1347,7 +1347,7 @@ impl eframe::App for App {
             self.vez = e.vez;
             self.cambios = true;
             if let Some(c) = e.actual() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Title(if c.artista.is_empty() { format!("{} · Vantel Música", c.titulo) } else { format!("{} · {} · Vantel Música", c.titulo, c.artista) }));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Title(if c.artista.is_empty() { format!("{} · {}", c.titulo, tr("Vantel Música")) } else { format!("{} · {} · {}", c.titulo, c.artista, tr("Vantel Música")) }));
                 // La portada tambien va a los controles de Windows y al notch.
                 let (clave, m) = (c.clave_portada().to_string(), self.motor.clone());
                 if !clave.is_empty() {

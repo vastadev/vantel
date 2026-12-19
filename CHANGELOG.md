@@ -1,5 +1,13 @@
 # Cambios
 
+## 2.1.3 - 2026-12-19
+
+- **Notch y carátulas**: la carátula aparece también cuando la app la entrega después del título, como hace Vantel Música.
+- **Notch**: lo que suena en Vantel Música o Vantel Video dice el nombre de la app, no «Capataz».
+- **Buscador**: convierte unidades escritas en inglés con la palabra completa («10 km to miles», «6 feet to inches»), y también más nombres en español.
+- **Buscador**: los decimales van con punto en inglés, chino y japonés. En los demás idiomas siguen con coma.
+- **Idiomas**: el menú «Páginas» de Vantel PDF y el título de la ventana de Vantel Música salían siempre en español.
+
 ## 2.1.2 - 2026-12-19
 
 - **Google Calendar al día**: lo que agregas, cambias o borras en la web aparece al abrir el calendario de Vantel, y cada 10 segundos mientras siga abierto. Antes podía tardar hasta 5 minutos.

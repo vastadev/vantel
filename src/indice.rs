@@ -401,24 +401,29 @@ pub fn convertir(texto: &str) -> Option<(f64, String)> {
 fn unidad(u: &str) -> Option<(&'static str, f64)> {
     let u = u.trim_end_matches('.');
     Some(match u {
-        "mm" => ("lon", 0.001), "cm" => ("lon", 0.01), "m" | "metro" | "metros" => ("lon", 1.0), "km" => ("lon", 1000.0),
-        "in" | "pulgada" | "pulgadas" => ("lon", 0.0254), "ft" | "pie" | "pies" => ("lon", 0.3048), "yd" => ("lon", 0.9144), "mi" | "milla" | "millas" => ("lon", 1609.344),
-        "mg" => ("masa", 0.001), "g" | "gramos" => ("masa", 1.0), "kg" | "kilos" => ("masa", 1000.0), "t" | "ton" => ("masa", 1e6), "lb" | "libras" => ("masa", 453.59237), "oz" | "onzas" => ("masa", 28.349523125),
-        "ml" => ("vol", 0.001), "l" | "litro" | "litros" => ("vol", 1.0), "gal" | "galon" | "galones" => ("vol", 3.785411784),
+        "mm" | "milimetro" | "milimetros" | "millimeter" | "millimeters" | "millimetre" | "millimetres" => ("lon", 0.001), "cm" | "centimetro" | "centimetros" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => ("lon", 0.01),
+        "m" | "metro" | "metros" | "meter" | "meters" | "metre" | "metres" => ("lon", 1.0), "km" | "kilometro" | "kilometros" | "kilometer" | "kilometers" | "kilometre" | "kilometres" => ("lon", 1000.0),
+        "in" | "pulgada" | "pulgadas" | "inch" | "inches" => ("lon", 0.0254), "ft" | "pie" | "pies" | "foot" | "feet" => ("lon", 0.3048), "yd" | "yarda" | "yardas" | "yard" | "yards" => ("lon", 0.9144), "mi" | "milla" | "millas" | "mile" | "miles" => ("lon", 1609.344),
+        "mg" => ("masa", 0.001), "g" | "gramo" | "gramos" | "gram" | "grams" => ("masa", 1.0), "kg" | "kilo" | "kilos" | "kilogramo" | "kilogramos" | "kilogram" | "kilograms" => ("masa", 1000.0), "t" | "ton" => ("masa", 1e6), "lb" | "lbs" | "libra" | "libras" | "pound" | "pounds" => ("masa", 453.59237), "oz" | "onza" | "onzas" | "ounce" | "ounces" => ("masa", 28.349523125),
+        "ml" => ("vol", 0.001), "l" | "litro" | "litros" | "liter" | "liters" | "litre" | "litres" => ("vol", 1.0), "gal" | "galon" | "galones" | "gallon" | "gallons" => ("vol", 3.785411784),
         "c" | "°c" | "celsius" => ("temp", 0.0), "f" | "°f" | "fahrenheit" => ("temp", 1.0), "k" | "kelvin" => ("temp", 2.0),
-        "ms" => ("tiempo", 0.001), "s" | "seg" | "segundos" => ("tiempo", 1.0), "min" | "minutos" => ("tiempo", 60.0), "h" | "hora" | "horas" => ("tiempo", 3600.0), "dia" | "dias" | "d" => ("tiempo", 86400.0), "semana" | "semanas" => ("tiempo", 604800.0),
+        "ms" => ("tiempo", 0.001), "s" | "seg" | "segundo" | "segundos" | "sec" | "second" | "seconds" => ("tiempo", 1.0), "min" | "minuto" | "minutos" | "minute" | "minutes" => ("tiempo", 60.0), "h" | "hora" | "horas" | "hour" | "hours" => ("tiempo", 3600.0), "dia" | "dias" | "d" | "day" | "days" => ("tiempo", 86400.0), "semana" | "semanas" | "week" | "weeks" => ("tiempo", 604800.0),
         "b" | "bytes" => ("dato", 1.0), "kb" => ("dato", 1024.0), "mb" => ("dato", 1024f64.powi(2)), "gb" => ("dato", 1024f64.powi(3)), "tb" => ("dato", 1024f64.powi(4)),
         "kmh" | "km/h" => ("vel", 1.0 / 3.6), "m/s" => ("vel", 1.0), "mph" => ("vel", 0.44704),
         _ => return None,
     })
 }
 
-/// Numero con coma decimal y sin ceros de sobra ("1234,5").
+/// Numero sin ceros de sobra, con la coma o el punto decimal del idioma activo ("1234,5").
 pub fn numero(v: f64) -> String {
+    escribir_numero(v, crate::i18n::decimal_con_punto())
+}
+
+fn escribir_numero(v: f64, punto: bool) -> String {
     let s = format!("{:.10}", v);
     let s = s.trim_end_matches('0').trim_end_matches('.');
     let s = if s == "-0" { "0" } else { s };
-    s.replace('.', ",")
+    if punto { s.to_string() } else { s.replace('.', ",") }
 }
 
 /// Direccion de busqueda en la web para lo escrito.
@@ -937,6 +942,18 @@ mod pruebas_calculo {
         assert_eq!(v("1 gb en mb"), Some(1024.0));
         assert_eq!(v("2 h a min"), Some(120.0));
         assert_eq!(v("1 kg a m"), None);
+        // En ingles, con las palabras completas.
+        assert_eq!(v("10 km to miles"), Some(6.214));
+        assert_eq!(v("6 feet to inches"), Some(72.0));
+        assert_eq!(v("2 pounds in ounces"), Some(32.0));
+        assert_eq!(v("3 days to hours"), Some(72.0));
+    }
+
+    #[test]
+    fn decimales_segun_el_idioma() {
+        assert_eq!(escribir_numero(6.25, true), "6.25");
+        assert_eq!(escribir_numero(6.25, false), "6,25");
+        assert_eq!(escribir_numero(12.0, true), "12");
     }
 }
 
