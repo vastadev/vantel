@@ -107,6 +107,8 @@ struct Dlg {
     apretado: Option<Accion>,
     /// Alto que pidió el contenido la última vez (px de pantalla).
     alto: f32,
+    /// Como quedo el cursor del campo en el ultimo dibujo: solo se repinta cuando parpadea.
+    cursor: Option<bool>,
 }
 
 thread_local! {
@@ -226,6 +228,7 @@ fn abrir(titulo: &str, modo: Modo, nombre: &str, foco: Option<Cual>) {
             hover_campo: None,
             apretado: None,
             alto: 0.0,
+            cursor: None,
         };
         D.with(|c| *c.borrow_mut() = Some(d));
         // Primero se mide el contenido para abrir ya con el alto justo.
@@ -1028,8 +1031,20 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_TIMER => {
-            // El cursor parpadea y el avance se mueve.
-            repintar();
+            // El avance se mueve mientras trabaja; si no, solo cambia algo cuando el cursor del campo
+            // parpadea (cada 530 ms), y nada si la ventana no esta al frente o esta minimizada.
+            let hace_falta = con(|d| {
+                if matches!(*d.estado.lock().unwrap(), Estado::Trabajando(_)) {
+                    return true;
+                }
+                let al_frente = unsafe { GetForegroundWindow() } == d.hwnd && !unsafe { IsIconic(d.hwnd) }.as_bool();
+                let ahora = if al_frente && matches!(*d.estado.lock().unwrap(), Estado::Editando) { campo_activo(d).map(|c| c.cursor_visible()) } else { None };
+                std::mem::replace(&mut d.cursor, ahora) != ahora
+            })
+            .unwrap_or(true);
+            if hace_falta {
+                repintar();
+            }
             LRESULT(0)
         }
         WM_MOUSEMOVE => {

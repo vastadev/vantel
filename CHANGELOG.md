@@ -1,5 +1,10 @@
 # Cambios
 
+## 2.5.4 - sin publicar
+
+- **Rendimiento**: las ventanas egui (Música, Monitor, Descargas, Mail, Ajustes, Desinstalador, Actualizador, Espacio, Propiedades, Convertir y el Recorrido) proyectan en memoria las fuentes de Windows en vez de copiarlas: unos 4 a 7 MB menos de memoria en uso por ventana, con la misma letra. Música reproduciendo baja de 170 a 161 MB.
+- **Rendimiento**: los diálogos Comprimir y Extraer ya no se redibujan entero cada 120 ms sin cambios: solo mientras trabajan o cuando parpadea el cursor de un campo, y nada si la ventana no está al frente. En reposo, de 0,14 % a 0,01 % de CPU.
+
 ## 2.5.3 - sin publicar
 
 - **Compilación**: `cargo build` deja `pdfium.dll` junto al exe (en `target\debug` o `target\release`), así Vantel PDF y las miniaturas de PDF funcionan sin copiarlo a mano.

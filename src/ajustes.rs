@@ -359,12 +359,36 @@ pub(crate) fn estilo(ctx: &egui::Context) {
     estilo_con(ctx, &config::cargar().barra.estilo);
 }
 
+/// Una fuente de Windows proyectada en memoria en lugar de copiada: las paginas las comparte el
+/// sistema con los demas procesos que la usan y no cuentan como memoria privada de la ventana.
+/// La vista queda abierta mientras viva el proceso (las fuentes se usan hasta el final).
+fn fuente_de_windows(ruta: &str) -> Option<FontData> {
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, HANDLE};
+    use windows::Win32::Storage::FileSystem::{CreateFileW, GetFileSizeEx, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, OPEN_EXISTING};
+    use windows::Win32::System::Memory::{CreateFileMappingW, MapViewOfFile, FILE_MAP_READ, PAGE_READONLY};
+    unsafe {
+        let f = CreateFileW(&HSTRING::from(ruta), GENERIC_READ.0, FILE_SHARE_READ, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, HANDLE::default()).ok()?;
+        let mut tam = 0i64;
+        let m = GetFileSizeEx(f, &mut tam).ok().and_then(|_| CreateFileMappingW(f, None, PAGE_READONLY, 0, 0, None).ok());
+        let _ = CloseHandle(f);
+        let m = m.filter(|_| tam > 0)?;
+        let v = MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0);
+        let _ = CloseHandle(m);
+        if v.Value.is_null() {
+            // Si no se puede proyectar, se lee como antes.
+            return std::fs::read(ruta).ok().map(FontData::from_owned);
+        }
+        Some(FontData::from_static(std::slice::from_raw_parts(v.Value as *const u8, tam as usize)))
+    }
+}
+
 pub(crate) fn estilo_con(ctx: &egui::Context, tema: &str) {
     crate::tema::fijar(tema);
     let mut fonts = FontDefinitions::default();
     for (nombre, ruta) in [("segoe", "C:\\Windows\\Fonts\\SegUIVar.ttf"), ("segoe", "C:\\Windows\\Fonts\\segoeui.ttf")] {
-        if let Ok(datos) = std::fs::read(ruta) {
-            fonts.font_data.insert(nombre.into(), std::sync::Arc::new(FontData::from_owned(datos)));
+        if let Some(datos) = fuente_de_windows(ruta) {
+            fonts.font_data.insert(nombre.into(), std::sync::Arc::new(datos));
             fonts.families.entry(FontFamily::Proportional).or_default().insert(0, nombre.into());
             break;
         }
@@ -376,8 +400,8 @@ pub(crate) fn estilo_con(ctx: &egui::Context, tema: &str) {
     }
     // La letra de arriba no trae flechas, vistos ni cruces (⇧ ✓ ✔ ✕ ⚠): salian como un rectangulo.
     // Va justo despues de ella, para que todos los simbolos tengan el mismo dibujo.
-    if let Ok(datos) = std::fs::read("C:\\Windows\\Fonts\\seguisym.ttf") {
-        fonts.font_data.insert("respaldo".into(), std::sync::Arc::new(FontData::from_owned(datos)));
+    if let Some(datos) = fuente_de_windows("C:\\Windows\\Fonts\\seguisym.ttf") {
+        fonts.font_data.insert("respaldo".into(), std::sync::Arc::new(datos));
         for familia in [FontFamily::Proportional, FontFamily::Monospace] {
             let f = fonts.families.entry(familia).or_default();
             f.insert(f.len().min(1), "respaldo".into());
@@ -391,8 +415,8 @@ pub(crate) fn estilo_con(ctx: &egui::Context, tema: &str) {
             [("cjk_zh", "C:\\Windows\\Fonts\\msyh.ttc"), ("cjk_ja", "C:\\Windows\\Fonts\\YuGothR.ttc"), ("cjk_ja2", "C:\\Windows\\Fonts\\meiryo.ttc")]
         };
         for (nombre, ruta) in orden {
-            if let Ok(datos) = std::fs::read(ruta) {
-                fonts.font_data.insert(nombre.into(), std::sync::Arc::new(FontData::from_owned(datos)));
+            if let Some(datos) = fuente_de_windows(ruta) {
+                fonts.font_data.insert(nombre.into(), std::sync::Arc::new(datos));
                 fonts.families.entry(FontFamily::Proportional).or_default().push(nombre.into());
             }
         }
@@ -402,11 +426,12 @@ pub(crate) fn estilo_con(ctx: &egui::Context, tema: &str) {
         fonts.families.insert(FontFamily::Name(e.id.into()), vec![e.id.into()]);
     }
     // Simbolos de Windows (al azar, repetir…) que no estan en los iconos de Vantel.
-    let simbolos = ["C:\\Windows\\Fonts\\SegoeIcons.ttf", "C:\\Windows\\Fonts\\segmdl2.ttf"].iter().find_map(|r| std::fs::read(r).ok());
-    if let Some(d) = &simbolos {
-        fonts.font_data.insert("simbolos".into(), std::sync::Arc::new(FontData::from_owned(d.clone())));
+    let simbolos = ["C:\\Windows\\Fonts\\SegoeIcons.ttf", "C:\\Windows\\Fonts\\segmdl2.ttf"].iter().find_map(|r| fuente_de_windows(r));
+    let hay_simbolos = simbolos.is_some();
+    if let Some(d) = simbolos {
+        fonts.font_data.insert("simbolos".into(), std::sync::Arc::new(d));
     }
-    fonts.families.insert(FontFamily::Name("simbolos".into()), vec![if simbolos.is_some() { "simbolos".into() } else { iconos::ESTILOS[0].id.into() }]);
+    fonts.families.insert(FontFamily::Name("simbolos".into()), vec![if hay_simbolos { "simbolos".into() } else { iconos::ESTILOS[0].id.into() }]);
     ctx.set_fonts(fonts);
 
     visuales(ctx);
