@@ -1,5 +1,9 @@
 # Cambios
 
+## 2.5.6 - sin publicar
+
+- **Abrir con**: Vantel se anota en `OpenWithProgids` con un valor vacío (REG_NONE), como pide Windows, en vez de un texto vacío.
+
 ## 2.5.5 - sin publicar
 
 - **Notas**: las tablas Markdown escritas sin relleno se ven alineadas en la vista con formato (las columnas se ajustan al abrir; el archivo no cambia hasta guardarlo).

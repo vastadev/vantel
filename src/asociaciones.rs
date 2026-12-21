@@ -223,6 +223,19 @@ pub fn modo_por_nombre() -> Option<&'static str> {
 }
 
 /// Escribe un valor de texto (nombre vacio = el valor "(predeterminado)").
+/// Un valor sin datos (REG_NONE), como pide Windows en `OpenWithProgids`.
+fn poner_marca(sub: &str, nombre: &str) -> bool {
+    unsafe {
+        let mut k = HKEY::default();
+        if RegCreateKeyExW(HKEY_CURRENT_USER, &HSTRING::from(sub), 0, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, None, &mut k, None).is_err() {
+            return false;
+        }
+        let ok = RegSetValueExW(k, &HSTRING::from(nombre), 0, REG_NONE, None).is_ok();
+        let _ = RegCloseKey(k);
+        ok
+    }
+}
+
 pub(crate) fn poner(sub: &str, nombre: &str, valor: &str) -> bool {
     unsafe {
         let mut k = HKEY::default();
@@ -309,7 +322,7 @@ pub fn registrar() -> bool {
         ok &= poner(&cap, "ApplicationName", app);
         ok &= poner(&cap, "ApplicationDescription", crate::i18n::tr(nombre));
         for x in lista {
-            ok &= poner(&format!("Software\\Classes\\.{x}\\OpenWithProgids"), progid, "");
+            ok &= poner_marca(&format!("Software\\Classes\\.{x}\\OpenWithProgids"), progid);
             ok &= poner(&format!("{ap}\\SupportedTypes"), &format!(".{x}"), "");
             ok &= poner(&format!("{cap}\\FileAssociations"), &format!(".{x}"), progid);
             ok &= poner(&format!("{APP}\\FileAssociations"), &format!(".{x}"), progid);
