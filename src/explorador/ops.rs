@@ -478,7 +478,7 @@ pub fn portapapeles_poner(hwnd: HWND, rutas: &[PathBuf], cortar: bool) -> bool {
     }
     texto.push(0);
     unsafe {
-        if OpenClipboard(hwnd).is_err() {
+        if !crate::portapapeles::abrir_con(hwnd) {
             return false;
         }
         let _ = EmptyClipboard();
@@ -518,7 +518,7 @@ pub fn portapapeles_leer(hwnd: HWND) -> Option<(Vec<PathBuf>, bool)> {
         if IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_err() {
             return None;
         }
-        if OpenClipboard(hwnd).is_err() {
+        if !crate::portapapeles::abrir_con(hwnd) {
             return None;
         }
         let res = (|| {
@@ -552,7 +552,7 @@ pub fn portapapeles_leer(hwnd: HWND) -> Option<(Vec<PathBuf>, bool)> {
 pub fn texto_leer(hwnd: HWND) -> Option<String> {
     const CF_UNICODETEXT: u32 = 13;
     unsafe {
-        if OpenClipboard(hwnd).is_err() {
+        if !crate::portapapeles::abrir_con(hwnd) {
             return None;
         }
         let r = (|| {

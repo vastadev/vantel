@@ -1,6 +1,6 @@
 [package]
 name = "vantel"
-version = "2.5.8"
+version = "2.5.9"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
@@ -68,6 +68,7 @@ features = [
   "Win32_System_Threading",
   "Win32_System_ProcessStatus",
   "Win32_System_Shutdown",
+  "Win32_System_StationsAndDesktops",
   "Win32_System_Power",
   "Win32_System_Registry",
   "Win32_System_RemoteDesktop",

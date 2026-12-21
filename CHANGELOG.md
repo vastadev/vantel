@@ -1,5 +1,10 @@
 # Cambios
 
+## 2.5.9 - sin publicar
+
+- **Portapapeles**: al copiar, la barra y el dock ya no se quedan pegados: lo copiado se lee y las imágenes se guardan en otro hilo, y el portapapeles se suelta antes de guardar la imagen para que los demás programas puedan pegar.
+- **Archivos**: copiar y pegar insiste un momento si otro programa está usando el portapapeles, en vez de decir que no hay archivos copiados.
+
 ## 2.5.8 - sin publicar
 
 - **Archivos**: apretar varias veces la misma letra pasa por cada archivo que empieza con ella (y vuelve al primero al final), como en el Explorador de Windows. Escribir varias letras seguidas sigue buscando por el comienzo del nombre.

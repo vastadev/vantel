@@ -21,7 +21,7 @@ use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IStream, CLSC
 use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
+use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, PostMessageW};
 
 const CF_BITMAP: u32 = 2;
 const CF_DIB: u32 = 8;
@@ -224,9 +224,17 @@ impl Historial {
         self.pagina = self.pagina.min(self.paginas() - 1);
     }
 
-    /// Lee el portapapeles y lo agrega al historial. Devuelve true si cambio algo.
-    pub fn capturar(&mut self, cfg: &crate::config::Portapapeles) -> bool {
-        let Some((e, propia)) = leer() else { return false };
+    /// Agrega al historial lo que ya leyo el otro hilo (ver `pedir`). Devuelve true si cambio algo.
+    pub fn recibir(&mut self, cfg: &crate::config::Portapapeles) -> bool {
+        let listos = LEIDOS.lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default();
+        let mut cambio = false;
+        for l in listos {
+            cambio |= self.incorporar(l, cfg);
+        }
+        cambio
+    }
+
+    fn incorporar(&mut self, (e, propia, cuando): Leido, cfg: &crate::config::Portapapeles) -> bool {
         if e.tipo == Tipo::Imagen {
             // La herramienta de recortes copia la misma captura dos veces (primero la imagen,
             // luego el archivo ya guardado). Si llega el archivo, reemplaza a la copia propia.
@@ -253,7 +261,7 @@ impl Historial {
             }
         }
         if let Some(p) = propia {
-            self.pendiente = Some((Instant::now(), SystemTime::now(), p));
+            self.pendiente = Some((Instant::now(), cuando, p));
         }
         self.agregar(e, cfg)
     }
@@ -407,12 +415,52 @@ pub fn escuchar(hwnd: HWND) {
     }
 }
 
+/// Lo leido, la copia propia de la imagen (si se creo) y cuando se copio.
+type Leido = (Entrada, Option<String>, SystemTime);
+static LEIDOS: std::sync::Mutex<Vec<Leido>> = std::sync::Mutex::new(Vec::new());
+
+/// Lee el portapapeles en otro hilo y avisa a `hwnd` con `mensaje` cuando esta listo.
+/// Nunca en el de la barra: el programa que copio puede tardar segundos en entregar los datos, y
+/// guardar una imagen grande tambien toma su tiempo; mientras, la barra y el dock quedaban pegados.
+pub fn pedir(hwnd: HWND, mensaje: u32) {
+    static L: std::sync::OnceLock<std::sync::mpsc::Sender<(isize, u32, SystemTime)>> = std::sync::OnceLock::new();
+    let tx = L.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<(isize, u32, SystemTime)>();
+        crate::hilo("leer portapapeles", move || {
+            unsafe {
+                use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            while let Ok(p) = rx.recv() {
+                // De varios avisos seguidos basta leer una vez: solo existe lo ultimo copiado.
+                let (h, mensaje, cuando) = rx.try_iter().last().unwrap_or(p);
+                let Some((e, propia)) = leer(cuando) else { continue };
+                if let Ok(mut l) = LEIDOS.lock() {
+                    l.push((e, propia, cuando));
+                }
+                unsafe {
+                    let _ = PostMessageW(HWND(h as *mut _), mensaje, WPARAM(0), LPARAM(0));
+                }
+            }
+        });
+        tx
+    });
+    let _ = tx.send((hwnd.0 as isize, mensaje, SystemTime::now()));
+}
+
 pub(crate) fn abrir() -> bool {
-    for _ in 0..5 {
-        if unsafe { OpenClipboard(HWND::default()) }.is_ok() {
+    abrir_con(HWND::default())
+}
+
+/// Abre el portapapeles; si otro programa lo esta usando, insiste un momento.
+pub(crate) fn abrir_con(hwnd: HWND) -> bool {
+    for i in 0..8 {
+        if i > 0 {
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        if unsafe { OpenClipboard(hwnd) }.is_ok() {
             return true;
         }
-        std::thread::sleep(Duration::from_millis(15));
     }
     false
 }
@@ -431,7 +479,7 @@ fn es_enlace(t: &str) -> bool {
 }
 
 /// Lee lo copiado. El segundo valor es la ruta de una copia propia de imagen, si se creo.
-fn leer() -> Option<(Entrada, Option<String>)> {
+fn leer(cuando: SystemTime) -> Option<(Entrada, Option<String>)> {
     unsafe {
         let excluir = RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
         let ignorar = RegisterClipboardFormatW(w!("Clipboard Viewer Ignore"));
@@ -457,6 +505,7 @@ fn leer() -> Option<(Entrada, Option<String>)> {
             }
         }
         let mut res = None;
+        let mut mapa = None;
         if !privado {
             if hay_archivos {
                 res = leer_archivos().map(|a| {
@@ -472,11 +521,12 @@ fn leer() -> Option<(Entrada, Option<String>)> {
                 });
             }
             if res.is_none() && hay_imagen {
-                res = leer_imagen();
+                mapa = GetClipboardData(CF_BITMAP).ok().and_then(|h| copiar_mapa(HBITMAP(h.0)));
             }
         }
+        // Se suelta antes de guardar la imagen: mientras esta abierto, ningun programa puede pegar.
         let _ = CloseClipboard();
-        res
+        res.or_else(|| guardar_imagen(&mapa?, cuando))
     }
 }
 
@@ -512,16 +562,14 @@ unsafe fn leer_archivos() -> Option<Vec<String>> {
 }
 
 /// Imagen sin archivo: primero se busca en la carpeta de capturas; si no, se guarda una copia propia.
-unsafe fn leer_imagen() -> Option<(Entrada, Option<String>)> {
-    let ahora = SystemTime::now();
-    if let Some(r) = captura_reciente(ahora - Duration::from_secs(5)) {
+unsafe fn guardar_imagen(mapa: &IWICBitmap, cuando: SystemTime) -> Option<(Entrada, Option<String>)> {
+    if let Some(r) = captura_reciente(cuando - Duration::from_secs(5)) {
         return Some((Entrada { tipo: Tipo::Imagen, archivos: vec![r], ..Default::default() }, None));
     }
-    let h = GetClipboardData(CF_BITMAP).ok()?;
     let _ = std::fs::create_dir_all(carpeta_propia());
-    let seg = ahora.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let seg = cuando.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     let ruta = carpeta_propia().join(format!("imagen_{seg}.png")).to_string_lossy().to_string();
-    guardar_png(HBITMAP(h.0), &ruta)?;
+    escribir_png(mapa, &ruta)?;
     Some((Entrada { tipo: Tipo::Imagen, archivos: vec![ruta.clone()], ..Default::default() }, Some(ruta)))
 }
 
@@ -552,9 +600,17 @@ pub(crate) fn wic() -> Option<IWICImagingFactory> {
     unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok() }
 }
 
+/// Copia los pixeles: el original se puede soltar en seguida.
+unsafe fn copiar_mapa(bmp: HBITMAP) -> Option<IWICBitmap> {
+    wic()?.CreateBitmapFromHBITMAP(bmp, HPALETTE::default(), WICBitmapIgnoreAlpha).ok()
+}
+
 pub(crate) unsafe fn guardar_png(bmp: HBITMAP, ruta: &str) -> Option<()> {
+    escribir_png(&copiar_mapa(bmp)?, ruta)
+}
+
+unsafe fn escribir_png(b: &IWICBitmap, ruta: &str) -> Option<()> {
     let f = wic()?;
-    let b = f.CreateBitmapFromHBITMAP(bmp, HPALETTE::default(), WICBitmapIgnoreAlpha).ok()?;
     let s = f.CreateStream().ok()?;
     s.InitializeFromFilename(&HSTRING::from(ruta), GENERIC_WRITE.0).ok()?;
     let enc = f.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null()).ok()?;
@@ -766,5 +822,67 @@ fn detalle_texto(t: &str) -> String {
         crate::i18n::fmt("{} líneas · {} caracteres", &[&fmt(lineas), &fmt(car)])
     } else {
         crate::i18n::fmt("{} caracteres", &[&fmt(car)])
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::StationsAndDesktops::*;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    const DEMORA: Duration = Duration::from_millis(1500);
+
+    /// Programa lento: promete un texto y tarda en entregarlo cuando se lo piden.
+    unsafe extern "system" fn lento(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if m == WM_RENDERFORMAT {
+            std::thread::sleep(DEMORA);
+            let t: Vec<u16> = "hola\0".encode_utf16().collect();
+            poner_global(CF_UNICODETEXT, bytes_u16(&t));
+            return LRESULT(0);
+        }
+        DefWindowProcW(h, m, wp, lp)
+    }
+
+    /// Cambia la estacion de ventanas del proceso para no tocar el portapapeles del usuario, asi
+    /// que va sola: `cargo test copiar_no_detiene -- --ignored`.
+    #[test]
+    #[ignore]
+    fn copiar_no_detiene_la_barra() {
+        unsafe {
+            let est = CreateWindowStationW(None, 0, 0x37F, None).unwrap();
+            SetProcessWindowStation(est).unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let esc = CreateDesktopW(w!("prueba"), None, None, DESKTOP_CONTROL_FLAGS(0), 0x1FF, None).unwrap();
+                SetThreadDesktop(esc).unwrap();
+                let hinst = GetModuleHandleW(None).unwrap();
+                let wc = WNDCLASSW { lpfnWndProc: Some(lento), hInstance: hinst.into(), lpszClassName: w!("PruebaLento"), ..Default::default() };
+                RegisterClassW(&wc);
+                let h = CreateWindowExW(WINDOW_EX_STYLE(0), w!("PruebaLento"), None, WS_POPUP, 0, 0, 1, 1, None, None, hinst, None).unwrap();
+                OpenClipboard(h).unwrap();
+                EmptyClipboard().unwrap();
+                let _ = SetClipboardData(CF_UNICODETEXT, HANDLE::default());
+                CloseClipboard().unwrap();
+                tx.send(()).unwrap();
+                let mut m = MSG::default();
+                while GetMessageW(&mut m, None, 0, 0).as_bool() {
+                    DispatchMessageW(&m);
+                }
+            });
+            rx.recv().unwrap();
+            let t = Instant::now();
+            pedir(HWND::default(), WM_NULL);
+            let pedido = t.elapsed();
+            while LEIDOS.lock().unwrap().is_empty() && t.elapsed() < Duration::from_secs(6) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let leido = t.elapsed();
+            println!("la barra espero {pedido:?}; la lectura tomo {leido:?}");
+            assert!(pedido < Duration::from_millis(100));
+            assert!(leido >= DEMORA);
+            assert_eq!(LEIDOS.lock().unwrap()[0].0.texto, "hola");
+        }
     }
 }

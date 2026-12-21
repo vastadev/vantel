@@ -3115,6 +3115,8 @@ fn panel_id() -> Option<String> {
 static PANEL_ABIERTO: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 static GANCHO: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 const WM_CLIC_FUERA: u32 = WM_APP + 2;
+/// Ya se leyo lo copiado (lo hace otro hilo).
+const WM_COPIADO: u32 = WM_APP + 31;
 
 /// Gancho del mouse activo solo mientras hay un desplegable abierto: avisa de cada clic en la pantalla
 /// para cerrarlo si fue fuera de Vantel (no se pierde ningun clic, por rapido que sea).
@@ -3701,9 +3703,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_CLIPBOARDUPDATE => {
+            portapapeles::pedir(hwnd, WM_COPIADO);
+            LRESULT(0)
+        }
+        WM_COPIADO => {
             let cambio = con_app(|a| {
                 let c = a.cfg.portapapeles.clone();
-                a.portapapeles.capturar(&c)
+                a.portapapeles.recibir(&c)
             })
             .unwrap_or(false);
             if cambio {
