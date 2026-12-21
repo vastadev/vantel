@@ -21,6 +21,9 @@ pub const WM_CARPETA: u32 = WM_APP + 46;
 
 /// Tiempo de calma antes de avisar (para juntar rafagas de cambios).
 const CALMA: Duration = Duration::from_millis(400);
+/// Aunque no haya calma (una descarga escribe sin parar), se avisa a lo mas cada este tiempo:
+/// si no, el archivo nuevo no aparecia hasta que la descarga terminaba.
+const TOPE: Duration = Duration::from_millis(1000);
 
 struct Estado {
     hwnd: isize,
@@ -84,9 +87,9 @@ fn hilo() {
         esperar.extend(abiertas.iter().map(|(_, h)| *h));
         // Carpetas con cambios aun no avisados, y desde cuando hay calma.
         let mut sucias: Vec<usize> = Vec::new();
-        let mut ultimo = Instant::now();
+        let (mut ultimo, mut desde) = (Instant::now(), Instant::now());
         loop {
-            let espera = if sucias.is_empty() { INFINITE } else { CALMA.saturating_sub(ultimo.elapsed()).as_millis() as u32 };
+            let espera = if sucias.is_empty() { INFINITE } else { CALMA.saturating_sub(ultimo.elapsed()).min(TOPE.saturating_sub(desde.elapsed())).as_millis() as u32 };
             let r = unsafe { WaitForMultipleObjects(&esperar, false, espera) };
             if r == WAIT_TIMEOUT {
                 avisar(sucias.drain(..).map(|i| abiertas[i].0.clone()).collect());
@@ -104,6 +107,9 @@ fn hilo() {
                 break;
             }
             let k = i - 1;
+            if sucias.is_empty() {
+                desde = Instant::now();
+            }
             if !sucias.contains(&k) {
                 sucias.push(k);
             }
@@ -121,6 +127,18 @@ fn hilo() {
             }
         }
     }
+}
+
+/// Una carpeta cambio mientras se estaba recargando: se vuelve a avisar en un momento, para no
+/// perder el cambio (si no, lo nuevo no aparecia hasta el siguiente cambio).
+pub fn reavisar(rutas: Vec<PathBuf>) {
+    if rutas.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        avisar(rutas);
+    });
 }
 
 fn avisar(rutas: Vec<PathBuf>) {

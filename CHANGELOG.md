@@ -1,5 +1,10 @@
 # Cambios
 
+## 2.5.7 - sin publicar
+
+- **Archivos**: las imágenes se abren en Vantel Imágenes, como los PDF en Vantel PDF, sin depender de que Windows la muestre en su «Abrir con».
+- **Archivos**: lo que se descarga aparece en la carpeta mientras se descarga (se recarga al menos cada segundo aunque el archivo siga cambiando), y un cambio que llega mientras la carpeta se recarga ya no se pierde.
+
 ## 2.5.6 - sin publicar
 
 - **Abrir con**: Vantel se anota en `OpenWithProgids` con un valor vacío (REG_NONE), como pide Windows, en vez de un texto vacío.

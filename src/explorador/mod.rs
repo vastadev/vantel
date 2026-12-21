@@ -814,13 +814,20 @@ fn actualizar_vigia() {
 /// Algo cambio por fuera en carpetas que se ven: se recargan sin mover la lista.
 fn recargar_cambiadas() {
     let cambiadas = vigia::cambiadas();
+    let mut despues: Vec<PathBuf> = Vec::new();
     let ids: Vec<u64> = con(|e| {
         let mut v = Vec::new();
         let activa = e.pestanas[e.activa].id;
         let derecha = e.derecha.as_ref().map(|d| d.id);
         for id in std::iter::once(activa).chain(derecha) {
             let Some(p) = e.por_id(id) else { continue };
-            if !p.cargando && cambiadas.iter().any(|c| c.as_path() == p.ruta()) {
+            if !cambiadas.iter().any(|c| c.as_path() == p.ruta()) {
+                continue;
+            }
+            if p.cargando {
+                // Ya se esta leyendo, quiza sin lo nuevo: se vuelve a mirar al terminar.
+                despues.push(p.ruta().to_path_buf());
+            } else {
                 p.mantener = true;
                 v.push(id);
             }
@@ -828,6 +835,7 @@ fn recargar_cambiadas() {
         v
     })
     .unwrap_or_default();
+    vigia::reavisar(despues);
     for id in ids {
         cargar(id, true);
     }
