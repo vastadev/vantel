@@ -1,5 +1,11 @@
 # Cambios
 
+## 2.5.2 - sin publicar
+
+- **Música**: cada portada se lee al tamaño en que se ve (128, 256 o 512 px según la pantalla y la escala de Windows), en vez de 400 px siempre. Las listas se ven igual o más nítidas y ocupan mucho menos memoria de la tarjeta gráfica.
+- **Música**: las portadas tienen un tope de memoria (48 MB en la tarjeta gráfica y 8 MB para las bajadas de internet). Se sueltan primero las que hace más tiempo no se ven y nunca las que están a la vista, así que no parpadean.
+- **Música**: mientras llega la portada más grande se muestra la que ya había, y si ya hay una más grande no se vuelve a leer otra. Una canción sin portada no se busca de nuevo.
+
 ## 2.5.1 - sin publicar
 
 - **Idiomas**: cada app arma solo la tabla del idioma que usas (y la de inglés si falta alguna frase), en vez de las 8. Cerca de 1 MB menos por cada ventana abierta en inglés, portugués, chino, ruso, alemán, francés o japonés. Cambiar de idioma en Ajustes sigue funcionando al instante.

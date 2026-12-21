@@ -81,7 +81,8 @@ enum Noticia {
     Avance(usize, usize),
     Resultado(Vista, Result<Vec<Cancion>, String>),
     Letra(String, Result<Letra, String>),
-    Portada(String, Option<crate::imagenes::Mini>),
+    /// Portada pedida (clave y nivel) y lo que se pudo leer.
+    Portada(String, u32, Option<crate::imagenes::Mini>),
 }
 
 /// Que hacer con una cancion desde su menu.
@@ -97,12 +98,48 @@ enum Accion {
     Mover(usize, usize),
 }
 
-type Cola = Arc<(Mutex<VecDeque<String>>, Condvar)>;
+type Cola = Arc<(Mutex<VecDeque<(String, u32)>>, Condvar)>;
+
+/// Lados (en pixeles) en que se leen las portadas: cada una se pide al nivel que cubre el tamano con
+/// que se ve en pantalla (ya multiplicado por la escala de Windows), nunca mas chica.
+const NIVELES: [u32; 3] = [128, 256, 512];
+/// Memoria de la tarjeta grafica para portadas. Las que se vieron en el ultimo cuadro nunca se sueltan.
+const TOPE_GPU: usize = 48 << 20;
+/// Memoria del lector para imagenes bajadas de internet (comprimidas), para no bajarlas de nuevo en
+/// otro nivel.
+const TOPE_CPU: usize = 8 << 20;
+
+fn nivel_para(px: f32) -> u32 {
+    NIVELES.iter().copied().find(|n| *n as f32 >= px).unwrap_or(NIVELES[NIVELES.len() - 1])
+}
 
 struct Portada {
     t: egui::TextureHandle,
     color: Color32,
     uso: u64,
+    /// Lo que ocupa en la tarjeta grafica.
+    bytes: usize,
+}
+
+/// Suelta las portadas que hace mas tiempo no se ven hasta quedar bajo `tope`. Nunca las del cuadro
+/// actual ni las del anterior (asi no parpadea lo que esta a la vista). Devuelve las soltadas.
+fn recortar(portadas: &mut HashMap<(String, u32), Portada>, gpu: &mut usize, tope: usize, cuadro: u64) -> Vec<(String, u32)> {
+    if *gpu <= tope {
+        return Vec::new();
+    }
+    let mut viejas: Vec<((String, u32), u64)> = portadas.iter().filter(|(_, p)| p.uso + 1 < cuadro).map(|(k, p)| (k.clone(), p.uso)).collect();
+    viejas.sort_by_key(|x| x.1);
+    let mut fuera = Vec::new();
+    for (k, _) in viejas {
+        if *gpu <= tope {
+            break;
+        }
+        if let Some(p) = portadas.remove(&k) {
+            *gpu -= p.bytes;
+            fuera.push(k);
+        }
+    }
+    fuera
 }
 
 struct App {
@@ -124,8 +161,12 @@ struct App {
     mudanza: Option<(usize, usize)>,
     en_linea: HashMap<bool, (String, Option<Result<Vec<Cancion>, String>>)>,
     letra: Option<(String, Option<Result<Letra, String>>)>,
-    portadas: HashMap<String, Option<Portada>>,
-    pedidas: HashSet<String>,
+    portadas: HashMap<(String, u32), Portada>,
+    /// Lo que ocupan las portadas en la tarjeta grafica.
+    gpu: usize,
+    /// Canciones sin portada (no se vuelven a buscar en otro nivel).
+    sin_portada: HashSet<String>,
+    pedidas: HashSet<(String, u32)>,
     cola_portadas: Cola,
     cuadro: u64,
     vez: u64,
@@ -189,6 +230,8 @@ impl App {
             en_linea: HashMap::new(),
             letra: None,
             portadas: HashMap::new(),
+            gpu: 0,
+            sin_portada: HashSet::new(),
             pedidas: HashSet::new(),
             cola_portadas: Default::default(),
             cuadro: 0,
@@ -217,8 +260,10 @@ impl App {
             unsafe {
                 let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
             }
+            // Imagenes bajadas de internet, comprimidas: otro nivel de la misma no se vuelve a bajar.
+            let mut bajadas: VecDeque<(String, Vec<u8>)> = VecDeque::new();
             loop {
-                let clave = {
+                let (clave, nivel) = {
                     let mut q = cola.0.lock().unwrap();
                     loop {
                         // Primero lo ultimo pedido: es lo que esta a la vista.
@@ -228,8 +273,24 @@ impl App {
                         q = cola.1.wait(q).unwrap();
                     }
                 };
-                let m = if clave.starts_with("http") { internet::bajar_imagen(&clave).and_then(|b| crate::imagenes::mini_de_bytes(&b, 400)) } else { crate::imagenes::mini_de_archivo(&clave, 400) };
-                n.lock().unwrap_or_else(|e| e.into_inner()).push(Noticia::Portada(clave, m));
+                let m = if clave.starts_with("http") {
+                    let guardada = bajadas.iter().position(|x| x.0 == clave);
+                    let b = match guardada {
+                        Some(i) => bajadas.remove(i).map(|x| x.1),
+                        None => internet::bajar_imagen(&clave),
+                    };
+                    let m = b.as_deref().and_then(|b| crate::imagenes::mini_de_bytes(b, nivel));
+                    if let Some(b) = b {
+                        bajadas.push_back((clave.clone(), b));
+                        while bajadas.len() > 1 && bajadas.iter().map(|x| x.1.len()).sum::<usize>() > TOPE_CPU {
+                            bajadas.pop_front();
+                        }
+                    }
+                    m
+                } else {
+                    crate::imagenes::mini_de_archivo(&clave, nivel)
+                };
+                n.lock().unwrap_or_else(|e| e.into_inner()).push(Noticia::Portada(clave, nivel, m));
                 c.request_repaint();
             }
         });
@@ -333,28 +394,29 @@ impl App {
                         l.1 = Some(r);
                     }
                 }
-                Noticia::Portada(clave, m) => {
-                    let p = m.map(|m| {
+                Noticia::Portada(clave, nivel, m) => match m {
+                    None => {
+                        self.pedidas.remove(&(clave.clone(), nivel));
+                        self.sin_portada.insert(clave);
+                    }
+                    Some(m) => {
                         let n = (m.px.len() / 4).max(1) as u64;
                         let s = m.px.chunks_exact(4).fold([0u64; 3], |a, p| [a[0] + p[0] as u64, a[1] + p[1] as u64, a[2] + p[2] as u64]);
                         let color = Color32::from_rgb((s[0] / n) as u8, (s[1] / n) as u8, (s[2] / n) as u8);
+                        let bytes = m.w * m.h * 4;
                         let img = egui::ColorImage::from_rgba_premultiplied([m.w, m.h], &m.px);
-                        Portada { t: self.ctx.load_texture(&clave, img, egui::TextureOptions::LINEAR), color, uso: self.cuadro }
-                    });
-                    self.portadas.insert(clave, p);
-                    // Se sueltan las que hace rato no se ven.
-                    if self.portadas.len() > 400 {
-                        let limite = self.cuadro.saturating_sub(600);
-                        let pedidas = &mut self.pedidas;
-                        self.portadas.retain(|k, p| {
-                            let queda = p.as_ref().is_none_or(|p| p.uso > limite);
-                            if !queda {
-                                pedidas.remove(k);
-                            }
-                            queda
-                        });
+                        // Los pixeles ya van a la tarjeta grafica: se sueltan de inmediato.
+                        drop(m);
+                        let t = self.ctx.load_texture(format!("{clave}@{nivel}"), img, egui::TextureOptions::LINEAR);
+                        self.gpu += bytes;
+                        if let Some(vieja) = self.portadas.insert((clave, nivel), Portada { t, color, uso: self.cuadro, bytes }) {
+                            self.gpu -= vieja.bytes;
+                        }
+                        for k in recortar(&mut self.portadas, &mut self.gpu, TOPE_GPU, self.cuadro) {
+                            self.pedidas.remove(&k);
+                        }
                     }
-                }
+                },
             }
         }
         let e = vaciar(&self.entrantes);
@@ -367,25 +429,56 @@ impl App {
         }
     }
 
-    fn portada(&mut self, clave: &str) -> Option<&Portada> {
-        if clave.is_empty() {
+    /// La portada para verla de `px` pixeles de lado. Si aun no esta en ese nivel, la pide y mientras
+    /// tanto devuelve la mas grande que ya haya (sin parpadeo). Si ya hay una de nivel mayor, usa esa
+    /// y no lee otra.
+    fn portada(&mut self, clave: &str, px: f32) -> Option<&Portada> {
+        if clave.is_empty() || self.sin_portada.contains(clave) {
             return None;
         }
-        if self.pedidas.insert(clave.to_string()) {
-            self.cola_portadas.0.lock().unwrap().push_back(clave.to_string());
-            self.cola_portadas.1.notify_one();
-        }
+        let nivel = nivel_para(px);
+        let mut k = (clave.to_string(), nivel);
+        let tiene = |p: &HashMap<(String, u32), Portada>, k: &mut (String, u32), n: u32| {
+            k.1 = n;
+            p.contains_key(k)
+        };
+        let cubre = NIVELES.iter().copied().filter(|n| *n >= nivel).find(|n| tiene(&self.portadas, &mut k, *n));
+        let elegido = match cubre {
+            Some(n) => Some(n),
+            None => {
+                k.1 = nivel;
+                if self.pedidas.insert(k.clone()) {
+                    self.cola_portadas.0.lock().unwrap().push_back(k.clone());
+                    self.cola_portadas.1.notify_one();
+                }
+                NIVELES.iter().rev().copied().find(|n| tiene(&self.portadas, &mut k, *n))
+            }
+        };
+        k.1 = elegido?;
         let c = self.cuadro;
-        self.portadas.get_mut(clave)?.as_mut().map(|p| {
+        self.portadas.get_mut(&k).map(|p| {
             p.uso = c;
             &*p
         })
     }
 
+    /// Color de la portada, de cualquier nivel que ya este leido (no pide nada).
+    fn color_portada(&mut self, clave: &str) -> Option<Color32> {
+        let c = self.cuadro;
+        for n in NIVELES.iter().rev() {
+            if let Some(p) = self.portadas.get_mut(&(clave.to_string(), *n)) {
+                p.uso = c;
+                return Some(p.color);
+            }
+        }
+        None
+    }
+
     /// Dibuja la portada (o un icono) en `r`.
     fn pintar_portada(&mut self, ui: &egui::Ui, clave: &str, r: Rect, radio: u8, icono: &str) {
         let p = ui.painter();
-        match self.portada(clave).map(|p| (p.t.id(), p.t.size_vec2())) {
+        let px = r.width().max(r.height()) * ui.ctx().pixels_per_point();
+        match self.portada(clave, px).map(|p| (p.t.id(), p.t.size_vec2())) {
             Some((id, s)) => {
                 // Se recorta al centro para que siempre quede cuadrada.
                 let (u, v) = if s.x > s.y { ((1.0 - s.y / s.x) / 2.0, 0.0) } else { (0.0, (1.0 - s.x / s.y) / 2.0) };
@@ -860,7 +953,7 @@ impl App {
         // El fondo toma el color de la portada.
         let clave = c.clave_portada().to_string();
         let todo = ui.max_rect().expand2(Vec2::new(20.0, 16.0));
-        if let Some(col) = self.portada(&clave).map(|p| p.color) {
+        if let Some(col) = self.color_portada(&clave) {
             let (a, b) = (kit::mezcla(kit::fondo(), col, 0.5), kit::fondo());
             let mut m = egui::Mesh::default();
             for (p, c) in [(todo.left_top(), a), (todo.right_top(), a), (todo.left_bottom(), b), (todo.right_bottom(), b)] {
@@ -1400,6 +1493,38 @@ pub(crate) fn foto(tema: &str) {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    /// Cada portada se pide al nivel que cubre su tamano en pantalla, nunca a uno mas chico.
+    #[test]
+    fn nivel_de_portada() {
+        assert_eq!(nivel_para(42.0), 128);
+        assert_eq!(nivel_para(42.0 * 2.0), 128);
+        assert_eq!(nivel_para(56.0 * 2.5), 256);
+        assert_eq!(nivel_para(256.0), 256);
+        assert_eq!(nivel_para(420.0 * 1.25), 512);
+        assert_eq!(nivel_para(420.0 * 2.0), 512);
+    }
+
+    /// Con la memoria llena se sueltan primero las que hace mas no se ven, y nunca las de los dos
+    /// ultimos cuadros, aunque eso deje la cuenta sobre el tope.
+    #[test]
+    fn recorte_por_memoria() {
+        let ctx = egui::Context::default();
+        let mut m = HashMap::new();
+        let mut gpu = 0;
+        for (i, uso) in [(0, 1u64), (1, 5), (2, 9), (3, 10)] {
+            let t = ctx.load_texture(format!("p{i}"), egui::ColorImage::filled([128, 128], Color32::RED), egui::TextureOptions::LINEAR);
+            m.insert((format!("p{i}"), 128), Portada { t, color: Color32::RED, uso, bytes: 128 * 128 * 4 });
+            gpu += 128 * 128 * 4;
+        }
+        let fuera = recortar(&mut m, &mut gpu, 2 * 128 * 128 * 4, 10);
+        assert_eq!(fuera, vec![("p0".to_string(), 128), ("p1".to_string(), 128)]);
+        assert_eq!(gpu, 2 * 128 * 128 * 4);
+        // Tope en cero: solo se puede soltar lo que no esta a la vista.
+        let fuera = recortar(&mut m, &mut gpu, 0, 10);
+        assert!(fuera.is_empty(), "solto una portada a la vista: {fuera:?}");
+        assert_eq!(m.len(), 2);
+    }
 
     /// Arrastra con el mouse la primera cancion hasta debajo de la tercera.
     #[test]
