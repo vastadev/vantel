@@ -1,5 +1,9 @@
 # Cambios
 
+## 2.5.1 - sin publicar
+
+- **Idiomas**: cada app arma solo la tabla del idioma que usas (y la de inglés si falta alguna frase), en vez de las 8. Cerca de 1 MB menos por cada ventana abierta en inglés, portugués, chino, ruso, alemán, francés o japonés. Cambiar de idioma en Ajustes sigue funcionando al instante.
+
 ## 2.5.0 - sin publicar
 
 - **Vantel Imágenes**, app nueva: visor de fotos liviano inspirado en ImageGlass, escrito desde cero. Abre JPEG, PNG, GIF animado, WebP, HEIC, AVIF, JPEG XL, TIFF, BMP, ICO, QOI y RAW de cámara (con las extensiones de Windows). Zoom hacia el mouse, giro, pantalla completa, tira de miniaturas, panel con los datos de la cámara, papelera y copiar. Pasa por toda la carpeta con las flechas y precarga la siguiente. Usa un tercio menos de memoria que Fotos de Windows con la misma foto.

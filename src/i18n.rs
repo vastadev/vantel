@@ -60,15 +60,16 @@ pub fn nombre_nativo(codigo: &str) -> &'static str {
     indice_de(codigo).map(|i| IDIOMAS[i].1).unwrap_or("English")
 }
 
+#[allow(clippy::declare_interior_mutable_const)]
+const SIN_TABLA: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+static TABLAS: [OnceLock<HashMap<&'static str, &'static str>>; 8] = [SIN_TABLA; 8];
+
+/// Tabla de un idioma, armada recien la primera vez que se pide: cada proceso arma solo la del
+/// idioma activo (y la de ingles si falta alguna frase). Cambiar de idioma arma la nueva al vuelo.
 fn tabla(i: usize) -> &'static HashMap<&'static str, &'static str> {
-    static T: OnceLock<Vec<HashMap<&'static str, &'static str>>> = OnceLock::new();
-    &T.get_or_init(|| {
-        use crate::i18n_tablas as t;
-        [t::EN, t::ES, t::PT, t::ZH, t::RU, t::DE, t::FR, t::JA]
-            .iter()
-            .map(|p| p.iter().cloned().collect())
-            .collect()
-    })[i]
+    use crate::i18n_tablas as t;
+    const PARES: [&[(&str, &str)]; 8] = [t::EN, t::ES, t::PT, t::ZH, t::RU, t::DE, t::FR, t::JA];
+    TABLAS[i].get_or_init(|| PARES[i].iter().copied().collect())
 }
 
 /// Las apps de Vantel. La persona elige si se ven como «Vantel Notas» o solo «Notas».
@@ -295,5 +296,21 @@ mod pruebas {
                 assert_eq!(es.matches("{}").count(), x.matches("{}").count(), "{n}: {es}");
             }
         }
+    }
+
+    /// Cada tabla se arma recien cuando se pide, y cambiar de idioma sin reiniciar sigue traduciendo.
+    #[test]
+    fn tablas_al_pedirlas() {
+        // ruso: ninguna otra prueba lo usa, asi que aun no esta armado.
+        let i = super::indice_de("ru").unwrap();
+        assert!(super::TABLAS[i].get().is_none(), "la tabla rusa se armo antes de pedirla");
+        let (es, ru) = t::RU[0];
+        let (_, de) = t::DE.iter().find(|x| x.0 == es).copied().unwrap();
+        assert_eq!(super::tabla(i).get(es).copied(), Some(ru));
+        assert!(super::TABLAS[i].get().is_some());
+        // Lo mismo que hace Ajustes al cambiar el idioma: la frase sale en el nuevo al tiro.
+        let j = super::indice_de("de").unwrap();
+        assert_eq!(super::tabla(j).get(es).copied(), Some(de));
+        assert_eq!(super::tabla(i).len(), t::RU.len());
     }
 }
