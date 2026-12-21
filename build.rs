@@ -65,4 +65,26 @@ END
         println!("cargo:rustc-link-arg-bins=/Brepro");
     }
     embed_resource::compile(&ruta, embed_resource::NONE);
+    copiar_pdfium();
+}
+
+/// Deja el motor de Vantel PDF (vendor\pdfium\pdfium.dll) junto al exe compilado (target\debug o
+/// target\release), como lo deja el instalador: sin el, PDF no abre y Archivos no muestra miniaturas.
+fn copiar_pdfium() {
+    println!("cargo:rerun-if-changed=vendor/pdfium/pdfium.dll");
+    let origen = std::path::Path::new("vendor/pdfium/pdfium.dll");
+    if !origen.exists() {
+        println!("cargo:warning=Falta vendor/pdfium/pdfium.dll: Vantel PDF no podra abrir documentos.");
+        return;
+    }
+    // OUT_DIR es target\<perfil>\build\vantel-xxxx\out: tres carpetas arriba esta la del exe.
+    let out = std::env::var("OUT_DIR").unwrap();
+    let Some(destino) = std::path::Path::new(&out).ancestors().nth(3).map(|d| d.join("pdfium.dll")) else { return };
+    let igual = std::fs::metadata(&destino).ok().zip(std::fs::metadata(origen).ok()).is_some_and(|(a, b)| a.len() == b.len() && a.modified().ok() >= b.modified().ok());
+    if !igual {
+        if let Err(e) = std::fs::copy(origen, &destino) {
+            // Si Vantel esta abierto el DLL esta en uso: se avisa y la compilacion sigue.
+            println!("cargo:warning=No se pudo copiar pdfium.dll a {}: {e}", destino.display());
+        }
+    }
 }

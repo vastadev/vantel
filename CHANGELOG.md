@@ -1,5 +1,9 @@
 # Cambios
 
+## 2.5.3 - sin publicar
+
+- **Compilación**: `cargo build` deja `pdfium.dll` junto al exe (en `target\debug` o `target\release`), así Vantel PDF y las miniaturas de PDF funcionan sin copiarlo a mano.
+
 ## 2.5.2 - sin publicar
 
 - **Música**: cada portada se lee al tamaño en que se ve (128, 256 o 512 px según la pantalla y la escala de Windows), en vez de 400 px siempre. Las listas se ven igual o más nítidas y ocupan mucho menos memoria de la tarjeta gráfica.
