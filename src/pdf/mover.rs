@@ -221,6 +221,8 @@ pub fn dibujar(dc: &ID2D1DeviceContext, v: &Visor, acento: D2D1_COLOR_F) {
             let s = unsafe { bm.GetSize() };
             let (kx, ky) = (s.width / (q.right - q.left), s.height / (q.bottom - q.top));
             let de = rect((r0.left - q.left) * kx, (r0.top - q.top) * ky, (r0.right - q.left) * kx, (r0.bottom - q.top) * ky);
+            // Donde estaba queda el papel: si no, se ven dos hasta soltar.
+            caja(dc, r0, 0.0, if v.oscuro { rgba(0.09, 0.094, 0.106, 1.0) } else { rgba(1.0, 1.0, 1.0, 1.0) });
             unsafe { dc.DrawBitmap(bm, Some(&r), 0.85, D2D1_INTERPOLATION_MODE_LINEAR, Some(&de), None) };
         }
     }

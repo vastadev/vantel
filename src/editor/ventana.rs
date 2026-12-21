@@ -247,10 +247,15 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         let ses = archivo::cargar_sesion();
         let mut docs = Vec::new();
         for p in &ses.pestanas {
+            // Abierta para un archivo: no vuelven las notas ya guardadas de la vez anterior, solo
+            // las que tienen texto sin guardar (para no perderlo).
+            if ruta.is_some() && p.texto.is_none() {
+                continue;
+            }
             let mut d = match (&p.texto, &p.ruta) {
                 (Some(t), r) => Doc { texto: Texto::desde(t), ruta: r.as_ref().map(PathBuf::from), codif: p.codif, crlf: p.crlf, numero: p.numero, scroll: 0.0, scroll_x: 0.0, lengua: None },
                 (None, Some(r)) => match archivo::leer(std::path::Path::new(r)) {
-                    Ok(l) => Doc { texto: Texto::desde(&l.texto), ruta: Some(PathBuf::from(r)), codif: l.codif, crlf: l.fin == "\r\n", numero: 0, scroll: 0.0, scroll_x: 0.0, lengua: None },
+                    Ok(l) => Doc { texto: Texto::desde(&texto_leido(&l.texto, std::path::Path::new(r))), ruta: Some(PathBuf::from(r)), codif: l.codif, crlf: l.fin == "\r\n", numero: 0, scroll: 0.0, scroll_x: 0.0, lengua: None },
                     Err(_) => continue,
                 },
                 _ => continue,
@@ -362,6 +367,13 @@ fn nueva() {
     pintar();
 }
 
+/// El texto de un archivo como se muestra: en Markdown, las tablas con sus columnas alineadas para
+/// que calcen con la cuadricula. El archivo no cambia hasta que se guarde.
+fn texto_leido(t: &str, ruta: &std::path::Path) -> String {
+    let md = ruta.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown"));
+    if md && t.contains('|') { super::md::alinear_tablas(t) } else { t.to_string() }
+}
+
 /// Abre un archivo en una pestana (o va a la suya si ya esta abierto).
 fn abrir(ruta: PathBuf) {
     let ya = con(|a| a.docs.iter().position(|d| d.ruta.as_ref().map(|r| r.as_path() == ruta.as_path()).unwrap_or(false))).flatten();
@@ -371,7 +383,7 @@ fn abrir(ruta: PathBuf) {
         match archivo::leer(&ruta) {
             Ok(l) => {
                 con(|a| {
-                    let d = Doc { texto: Texto::desde(&l.texto), ruta: Some(ruta.clone()), codif: l.codif, crlf: l.fin == "\r\n", numero: 0, scroll: 0.0, scroll_x: 0.0, lengua: None };
+                    let d = Doc { texto: Texto::desde(&texto_leido(&l.texto, &ruta)), ruta: Some(ruta.clone()), codif: l.codif, crlf: l.fin == "\r\n", numero: 0, scroll: 0.0, scroll_x: 0.0, lengua: None };
                     // Si la unica pestana es una nota vacia sin nombre, se reemplaza.
                     if a.docs.len() == 1 && a.docs[0].ruta.is_none() && !a.docs[0].texto.modificado() && a.docs[0].texto.letras() == 0 {
                         a.docs[0] = d;

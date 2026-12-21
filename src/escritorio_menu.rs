@@ -260,7 +260,7 @@ unsafe fn mostrar(h: HWND, pt: POINT) {
     item(m, 63, tr("Vantel Ajustes"), false);
     sep(m);
     item(m, 70, tr("Mostrar más opciones"), false);
-    let _ = SetForegroundWindow(h);
+    al_frente(h);
     let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, None);
     let _ = DestroyMenu(m);
     let _ = PostMessageW(h, WM_NULL, WPARAM(0), LPARAM(0));
@@ -361,7 +361,7 @@ unsafe fn menu_windows(h: HWND, pt: POINT, sv: &IShellView) {
         return;
     }
     MENU_WIN.with(|c| *c.borrow_mut() = cm.cast::<IContextMenu2>().ok());
-    let _ = SetForegroundWindow(h);
+    al_frente(h);
     let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, None);
     MENU_WIN.with(|c| *c.borrow_mut() = None);
     let id = r.0 as usize;
@@ -370,4 +370,21 @@ unsafe fn menu_windows(h: HWND, pt: POINT, sv: &IShellView) {
         let _ = cm.InvokeCommand(&info);
     }
     let _ = DestroyMenu(m);
+}
+
+/// Trae al frente la ventana duena del menu. Sin eso Windows no cierra el menu al hacer clic
+/// afuera. El clic derecho que lo abrio lo retuvo el gancho, asi que este proceso no tiene permiso
+/// propio para pasar al frente: se une un momento a la entrada del hilo que esta al frente
+/// (el Explorador, dueno del escritorio) y desde ahi se pide.
+unsafe fn al_frente(h: HWND) {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    let f = GetForegroundWindow();
+    let yo = GetCurrentThreadId();
+    let otro = if f.0.is_null() { 0 } else { GetWindowThreadProcessId(f, None) };
+    let unido = otro != 0 && otro != yo && AttachThreadInput(yo, otro, true).as_bool();
+    let _ = SetForegroundWindow(h);
+    let _ = SetFocus(h);
+    if unido {
+        let _ = AttachThreadInput(yo, otro, false);
+    }
 }

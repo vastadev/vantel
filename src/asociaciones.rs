@@ -571,4 +571,7 @@ pub fn quitar_todo() {
     quitar_carpetas_predeterminadas();
     fijar_menu_carpetas(false);
     quitar_tipos();
+    // No fue la persona quien lo quito en Ajustes: la proxima vez que Vantel arranque se vuelve a
+    // ofrecer en «Abrir con». Si no, despues de un rescate o de reinstalar quedaba fuera para siempre.
+    borrar_valor("Software\\Vantel", "Ofrecido");
 }

@@ -1,5 +1,14 @@
 # Cambios
 
+## 2.5.5 - sin publicar
+
+- **Notas**: las tablas Markdown escritas sin relleno se ven alineadas en la vista con formato (las columnas se ajustan al abrir; el archivo no cambia hasta guardarlo).
+- **Notas**: al abrir un archivo ya no vuelven las notas guardadas de la vez anterior; solo las que tenían texto sin guardar.
+- **PDF**: al arrastrar una firma o un texto agregado, el lugar original queda vacío mientras se mueve (antes se veían dos).
+- **Abrir con**: después del modo rescate o de reinstalar, Vantel vuelve a ofrecerse en «Abrir con» al arrancar (Vantel Imágenes no aparecía para las fotos).
+- **Escritorio**: el menú del clic derecho se cierra al hacer clic afuera.
+- **Música**: si Windows no avisa que la canción terminó, el motor lo nota y pasa igual a la siguiente.
+
 ## 2.5.4 - sin publicar
 
 - **Rendimiento**: las ventanas egui (Música, Monitor, Descargas, Mail, Ajustes, Desinstalador, Actualizador, Espacio, Propiedades, Convertir y el Recorrido) proyectan en memoria las fuentes de Windows en vez de copiarlas: unos 4 a 7 MB menos de memoria en uso por ventana, con la misma letra. Música reproduciendo baja de 170 a 161 MB.

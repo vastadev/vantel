@@ -108,6 +108,10 @@ impl Reproductor {
     pub fn pausado(&self) -> bool {
         unsafe { self.m.IsPaused().as_bool() || self.m.IsEnded().as_bool() }
     }
+    /// Llego al final (y no esta en bucle).
+    pub fn terminado(&self) -> bool {
+        unsafe { self.m.IsEnded().as_bool() }
+    }
     pub fn pos(&self) -> f64 {
         unsafe { self.m.GetCurrentTime() }
     }

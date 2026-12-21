@@ -81,7 +81,7 @@ impl Motor {
             unsafe {
                 let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
             }
-            Hilo { tx: tx2, e: e2, cola: Arc::default(), orden: Vec::new(), lugar: 0, hay: false, actual: None, proximo: None, saliente: None, vol: 0.8, aleatorio: false, repetir: Repetir::No, mezcla: 0.0, vez: 0, fallos: 0, error: None, sistema: None, portada: None, pendiente: None, azar: std::process::id() as u64 ^ 0x9E37_79B9_7F4A_7C15 }.correr(rx, avisar);
+            Hilo { tx: tx2, e: e2, cola: Arc::default(), orden: Vec::new(), lugar: 0, hay: false, actual: None, proximo: None, saliente: None, vol: 0.8, aleatorio: false, repetir: Repetir::No, mezcla: 0.0, vez: 0, fallos: 0, error: None, sistema: None, portada: None, pendiente: None, fin_visto: None, azar: std::process::id() as u64 ^ 0x9E37_79B9_7F4A_7C15 }.correr(rx, avisar);
         });
         Motor { tx, e }
     }
@@ -119,6 +119,8 @@ struct Hilo {
     error: Option<String>,
     sistema: Option<Sistema>,
     portada: Option<(String, Vec<u8>)>,
+    /// Cancion que el motor ya vio terminada y desde cuando (para no quedarse ahi si se pierde el aviso).
+    fin_visto: Option<(u64, Instant)>,
     /// Donde tiene que partir la cancion que se esta abriendo.
     pendiente: Option<(u64, f64)>,
     azar: u64,
@@ -437,6 +439,29 @@ impl Hilo {
 
     /// Prepara la siguiente y hace la mezcla.
     fn paso(&mut self) {
+        // Red de seguridad: si la cancion ya termino y no llego el aviso de Windows (a veces se
+        // pierde), se pasa igual a la siguiente. Se espera un poco por si el aviso viene en camino.
+        match self.actual.as_ref().map(|a| (a.0, a.1.terminado())) {
+            Some((n, true)) => match self.fin_visto {
+                Some((m, t)) if m == n && t.elapsed() > Duration::from_millis(1500) => {
+                    match self.que_sigue(false) {
+                        Some(l) => {
+                            self.fin_visto = None;
+                            self.pasar(l, false, true);
+                        }
+                        // Fin de la cola: queda ahi, y no se vuelve a mirar.
+                        None => {
+                            self.fin_visto = Some((n, Instant::now() + Duration::from_secs(86_400)));
+                            self.avisar_estado();
+                        }
+                    }
+                    return;
+                }
+                Some((m, _)) if m == n => {}
+                _ => self.fin_visto = Some((n, Instant::now())),
+            },
+            _ => self.fin_visto = None,
+        }
         let Some((pos, dura)) = self.actual.as_ref().map(|a| (a.1.pos(), a.1.dura())) else { return };
         if self.suena() && dura > 1.0 {
             let falta = dura - pos;

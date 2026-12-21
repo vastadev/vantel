@@ -32,6 +32,79 @@ pub fn es_separador(l: &str) -> bool {
     es_tabla(l) && l.contains('-') && l.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
 }
 
+/// Celdas de una fila de tabla, sin las barras de los bordes ni espacios.
+pub fn celdas(l: &str) -> Vec<String> {
+    let s = l.trim();
+    let s = s.strip_prefix('|').unwrap_or(s);
+    let s = s.strip_suffix('|').unwrap_or(s);
+    s.split('|').map(|c| c.trim().to_string()).collect()
+}
+
+/// Rehace las filas de una tabla con las columnas rellenas de espacios, para que la cuadricula de
+/// la vista con formato (que toma las columnas del encabezado) calce con todas las filas.
+pub fn alinear(filas: &[&str]) -> Vec<String> {
+    let c: Vec<Vec<String>> = filas.iter().map(|l| celdas(l)).collect();
+    let ncol = c.iter().map(|f| f.len()).max().unwrap_or(1);
+    let mut ancho = vec![3usize; ncol];
+    for (i, f) in c.iter().enumerate() {
+        if !es_separador(filas[i]) {
+            for (k, x) in f.iter().enumerate() {
+                ancho[k] = ancho[k].max(x.chars().count());
+            }
+        }
+    }
+    c.iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let sep = es_separador(filas[i]);
+            let partes: Vec<String> = (0..ncol)
+                .map(|k| {
+                    if sep {
+                        format!(" {} ", "-".repeat(ancho[k]))
+                    } else {
+                        let x = f.get(k).map(String::as_str).unwrap_or("");
+                        format!(" {x}{} ", " ".repeat(ancho[k] - x.chars().count()))
+                    }
+                })
+                .collect();
+            format!("|{}|", partes.join("|"))
+        })
+        .collect()
+}
+
+/// Todo el documento con sus tablas alineadas. Lo que no es tabla queda igual (incluidos los
+/// bloques de codigo).
+pub fn alinear_tablas(texto: &str) -> String {
+    let lineas: Vec<&str> = texto.split('\n').collect();
+    let mut out: Vec<String> = Vec::with_capacity(lineas.len());
+    let (mut i, mut codigo) = (0, false);
+    while i < lineas.len() {
+        let l = lineas[i];
+        if l.trim_start().starts_with("```") {
+            codigo = !codigo;
+        }
+        if !codigo && es_tabla(l) {
+            let mut j = i;
+            while j < lineas.len() && es_tabla(lineas[j]) {
+                j += 1;
+            }
+            // Solo tablas de verdad (con su linea separadora); se respeta el \r de cada linea.
+            if j - i >= 2 && es_separador(lineas[i + 1].trim_end_matches('\r')) {
+                let cr = l.ends_with('\r');
+                let sin: Vec<&str> = lineas[i..j].iter().map(|x| x.trim_end_matches('\r')).collect();
+                out.extend(alinear(&sin).into_iter().map(|x| if cr { x + "\r" } else { x }));
+            } else {
+                out.extend(lineas[i..j].iter().map(|x| x.to_string()));
+            }
+            i = j;
+            continue;
+        }
+        out.push(l.to_string());
+        i += 1;
+    }
+    out.join("\n")
+}
+
 /// Nivel de encabezado de la linea (0 = cuerpo).
 pub fn nivel(l: &str) -> u8 {
     let s = l.trim_start();
