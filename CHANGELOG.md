@@ -1,5 +1,9 @@
 # Cambios
 
+## 2.5.8 - sin publicar
+
+- **Archivos**: apretar varias veces la misma letra pasa por cada archivo que empieza con ella (y vuelve al primero al final), como en el Explorador de Windows. Escribir varias letras seguidas sigue buscando por el comienzo del nombre.
+
 ## 2.5.7 - sin publicar
 
 - **Archivos**: las imágenes se abren en Vantel Imágenes, como los PDF en Vantel PDF, sin depender de que Windows la muestre en su «Abrir con».

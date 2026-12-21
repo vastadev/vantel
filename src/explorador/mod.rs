@@ -2030,7 +2030,8 @@ fn seleccionar_todo() {
     pintar();
 }
 
-/// Escribir letras en la lista salta al primer nombre que empieza asi.
+/// Escribir letras en la lista salta al nombre que empieza asi. Repetir la misma letra pasa al
+/// siguiente que empieza con ella (y vuelve al primero al final), como en el Explorador de Windows.
 fn saltar(c: char) {
     con(|e| {
         if e.salto.1.elapsed().as_millis() > 900 {
@@ -2039,9 +2040,23 @@ fn saltar(c: char) {
         e.salto.0.push(c);
         e.salto.1 = Instant::now();
         let q = crate::indice::plegar(&e.salto.0);
+        // Una sola letra, o la misma repetida: se busca esa letra desde el siguiente al actual.
+        let mut letras = q.chars();
+        let primera = letras.next();
+        let repetida = primera.is_some_and(|a| letras.all(|b| b == a));
+        let (q, desde_siguiente) = if repetida { (primera.map(String::from).unwrap_or_default(), true) } else { (q, false) };
         let lado = e.lado;
         let p = e.pest();
-        if let Some(k) = p.vista.iter().position(|i| crate::indice::plegar(&p.items[*i].nombre).starts_with(&q)) {
+        let n = p.vista.len();
+        // Se avanza desde el elegido; si no hay ninguno elegido se parte del primero de la lista.
+        let elegido = p.foco.filter(|f| p.vista.get(*f).is_some_and(|i| p.sel.contains(i)));
+        let inicio = match elegido {
+            Some(f) if desde_siguiente => f + 1,
+            Some(f) => f,
+            None => 0,
+        };
+        let hallado = (0..n).map(|d| (inicio + d) % n.max(1)).find(|&k| crate::indice::plegar(&p.items[p.vista[k]].nombre).starts_with(&q));
+        if let Some(k) = hallado {
             p.foco = Some(k);
             p.ancla = Some(k);
             p.sel = [p.vista[k]].into_iter().collect();
