@@ -74,6 +74,7 @@ impl Anim {
         // Si se interrumpe a medias, la duracion se acorta en proporcion a lo que falta.
         let falta = if desde.is_some() { 1.0 } else { (hasta - actual).abs().clamp(0.15, 1.0) };
         self.vals.remove(k);
+        let ms = if crate::accesible::sin_animacion() { 0.0 } else { ms };
         self.tramos.insert(k.to_string(), Tramo { inicio: Instant::now(), dur: ms * falta / 1000.0, desde: actual, hasta, curva });
     }
 
@@ -103,7 +104,7 @@ impl Anim {
     pub fn paso(&mut self, rapidez: f32) -> bool {
         let dt = self.ultimo.elapsed().as_secs_f32().clamp(0.0, 0.05);
         self.ultimo = Instant::now();
-        let f = 1.0 - (-rapidez.max(1.0) * dt).exp();
+        let f = if crate::accesible::sin_animacion() { 1.0 } else { 1.0 - (-rapidez.max(1.0) * dt).exp() };
         let mut activo = false;
         for v in self.vals.values_mut() {
             let falta = v.1 - v.0;
@@ -170,6 +171,9 @@ impl Resorte {
     pub fn paso(&mut self, dt: f32, tol: f32) {
         if self.quieto() {
             return;
+        }
+        if crate::accesible::sin_animacion() {
+            return self.fijar(self.objetivo);
         }
         const H: f32 = 1.0 / 480.0;
         self.resto += dt.min(0.1);

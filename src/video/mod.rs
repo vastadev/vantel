@@ -1083,7 +1083,13 @@ fn dibujar_control(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, a: f3
     let an = (w - 32.0 * d).min(640.0 * d);
     let (l, t) = ((w - an) / 2.0, h - (24.0 + 96.0) * d + (1.0 - a) * 12.0 * d);
     let r = rect(l, t, l + an, t + 96.0 * d);
-    caja(dc, r, 18.0 * d, rgba(0.085, 0.085, 0.095, 0.86 * a));
+    // Sombra suave y el tono oscuro del tema: el panel se despega de cualquier imagen.
+    for (ex, dy, al) in [(14.0, 8.0, 0.10), (6.0, 4.0, 0.14)] {
+        caja(dc, rect(r.left - ex * d, r.top - ex * d + dy * d, r.right + ex * d, r.bottom + ex * d + dy * d), (18.0 + ex) * d, rgba(0.0, 0.0, 0.0, al * a));
+    }
+    let tm = crate::tema::t();
+    let base = if tm.claro { rgba(0.085, 0.085, 0.095, 1.0) } else { crate::tema::lleno(tm.barra) };
+    caja(dc, r, 18.0 * d, D2D1_COLOR_F { a: 0.88 * a, ..base });
     unsafe {
         if let Ok(b) = render::pincel(dc, &rgba(1.0, 1.0, 1.0, 0.1 * a)) {
             dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: 18.0 * d, radiusY: 18.0 * d }, &b, 1.0, None);
@@ -1105,6 +1111,8 @@ fn dibujar_control(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, a: f3
     }
     // Reproducir: redondo y del color del tema, es la accion principal.
     let rp = cuadro(cx, if v.hover == Some(Zona::Play) { 46.0 } else { 44.0 });
+    let halo = if v.hover == Some(Zona::Play) { 0.30 } else { 0.18 };
+    caja(dc, rect(rp.left - 5.0 * d, rp.top - 5.0 * d, rp.right + 5.0 * d, rp.bottom + 5.0 * d), 28.0 * d, crate::tema::acento_a(halo * a));
     caja(dc, rp, 23.0 * d, crate::tema::acento_a(a));
     let s = crate::tema::sobre_acento();
     simbolo(v, dc, if pausado { '\u{F5B0}' } else { '\u{F8AE}' }, 17.0, rp, D2D1_COLOR_F { a, ..s });
@@ -1148,7 +1156,7 @@ fn dibujar_control(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, a: f3
         let s = duracion(dura * ((x - rt.left) / (rt.right - rt.left)) as f64);
         let an = medir(v, &s, 12.0) + 16.0 * d;
         let g = rect(x - an / 2.0, t - 32.0 * d, x + an / 2.0, t - 6.0 * d);
-        caja(dc, g, 7.0 * d, rgba(0.085, 0.085, 0.095, 0.92));
+        caja(dc, g, 8.0 * d, rgba(0.07, 0.075, 0.08, 0.94));
         texto(v, dc, &s, 12.0, true, g, rgba(1.0, 1.0, 1.0, 1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
     }
 }

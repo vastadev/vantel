@@ -198,12 +198,18 @@ struct Resto {
     conf: i32,
 }
 
+/// El color de siempre o, en los temas con colores de estado propios, el que se lee sobre su fondo.
+fn de_estado(e: crate::tema::Estado, r: u8, g: u8, b: u8) -> egui::Color32 {
+    if crate::tema::t().estados.is_some() { crate::ajustes::c32(crate::tema::estado(e)) } else { egui::Color32::from_rgb(r, g, b) }
+}
+
 fn nivel_conf(c: i32) -> (&'static str, egui::Color32) {
+    use crate::tema::Estado;
     match c {
-        x if x >= 5 => ("Muy segura", egui::Color32::from_rgb(0x4C, 0xD9, 0x64)),
-        2..=4 => (crate::i18n::tr("Segura"), egui::Color32::from_rgb(0x8E, 0xD9, 0x6A)),
-        0..=1 => (crate::i18n::tr("Dudosa"), egui::Color32::from_rgb(0xFF, 0xB3, 0x40)),
-        _ => (crate::i18n::tr("Riesgosa"), egui::Color32::from_rgb(0xFF, 0x5F, 0x57)),
+        x if x >= 5 => ("Muy segura", de_estado(Estado::Bien, 0x4C, 0xD9, 0x64)),
+        2..=4 => (crate::i18n::tr("Segura"), de_estado(Estado::Bien, 0x8E, 0xD9, 0x6A)),
+        0..=1 => (crate::i18n::tr("Dudosa"), de_estado(Estado::Aviso, 0xFF, 0xB3, 0x40)),
+        _ => (crate::i18n::tr("Riesgosa"), de_estado(Estado::Peligro, 0xFF, 0x5F, 0x57)),
     }
 }
 
@@ -1684,7 +1690,7 @@ impl App {
                         let max = ((w - 12.0) / px).max(3.0) as usize;
                         if t.chars().count() > max { format!("{}…", t.chars().take(max - 1).collect::<String>()) } else { t.to_string() }
                     };
-                    ui.painter().text(egui::pos2(x, y - 8.0), egui::Align2::LEFT_CENTER, corta(&nombre, w, 7.2), egui::FontId::proportional(13.5), if p.roto { Color32::from_rgb(232, 150, 60) } else { texto() });
+                    ui.painter().text(egui::pos2(x, y - 8.0), egui::Align2::LEFT_CENTER, corta(&nombre, w, 7.2), egui::FontId::proportional(13.5), if p.roto { de_estado(crate::tema::Estado::Alerta, 232, 150, 60) } else { texto() });
                     let d = p.descripcion_corta();
                     if !d.is_empty() {
                         ui.painter().text(egui::pos2(x, y + 9.0), egui::Align2::LEFT_CENTER, corta(d.lines().next().unwrap_or(""), ancho_nombre, 6.0), egui::FontId::proportional(11.5), tenue());
@@ -1702,7 +1708,7 @@ impl App {
                 pinta(x, anchos[6], p.origen.texto(), tenue(), false);
 
                 if let Some((et, _, delicado)) = p.clase() {
-                    let col = if delicado { Color32::from_rgb(232, 150, 60) } else { tenue() };
+                    let col = if delicado { de_estado(crate::tema::Estado::Alerta, 232, 150, 60) } else { tenue() };
                     let g = ui.painter().layout_no_wrap(et.to_string(), egui::FontId::proportional(11.0), col);
                     let bx = egui::Rect::from_min_size(egui::pos2(r.left() + 6.0 + anchos[0] + 28.0 + ancho_nombre - g.size().x - 18.0, y - 17.0), egui::vec2(g.size().x + 10.0, 18.0));
                     ui.painter().rect_filled(bx, CornerRadius::same(9), mezcla(tarjeta(), col, 0.18));

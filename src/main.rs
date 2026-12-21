@@ -8,6 +8,7 @@ mod ajustes_indice;
 mod kit;
 mod descargas;
 mod video;
+mod visor;
 mod medios;
 mod convertir;
 mod menu;
@@ -40,6 +41,7 @@ mod paquetes;
 mod fondos;
 mod fondo_vivo;
 mod lanzador;
+mod mail;
 mod explorador;
 mod explorador_windows;
 mod pdf;
@@ -59,6 +61,7 @@ mod notas;
 mod editor;
 mod asociaciones;
 mod tema;
+mod diseno;
 mod anim;
 mod temperatura;
 mod google;
@@ -73,7 +76,7 @@ mod render;
 mod sistema;
 mod soporte;
 mod propiedades;
-mod dialogo_comprimir;
+mod empacar;
 mod escritorio_menu;
 mod tareas;
 mod desinstalador;
@@ -81,6 +84,7 @@ mod actualizador;
 mod notch;
 mod notch_vistas;
 mod interruptores;
+mod accesible;
 mod tinte;
 mod espacio;
 mod ayuda;
@@ -437,6 +441,8 @@ pub(crate) fn confirmar_campo(app: &mut App, seguir: bool) {
             }
         }
         campo::Destino::Tarea(id) => app.tareas.escribir(Some(id), &c.texto),
+        // Los diálogos de Comprimir y Extraer tienen sus propios campos; nunca llegan a la barra.
+        campo::Destino::Dialogo => {}
         // Los campos del editor de eventos solo guardan el texto en el borrador; se envia con Guardar.
         campo::Destino::EvTitulo | campo::Destino::EvLugar | campo::Destino::EvNota => {
             if let Some(b) = app.ev_editor.as_mut() {
@@ -570,6 +576,7 @@ fn correr() -> Result<()> {
         config::fijar_autoinicio(false);
         dock::restaurar_barra_windows();
         asociaciones::quitar_todo();
+        mail::avisos::quitar_tareas();
         return Ok(());
     }
     // Deja a Vantel en «Abrir con» y sale.
@@ -618,7 +625,9 @@ fn correr() -> Result<()> {
                 "--actualizador" => actualizador::ejecutar(),
                 "--descargas" => descargas::ejecutar(),
                 "--video" => video::ejecutar(),
+                "--imagenes" => visor::ejecutar(),
                 "--musica" => musica::ejecutar(),
+                "--mail" => mail::ejecutar(),
                 _ => {
                     let _ = config::cargar();
                     desinstalador::ejecutar();
@@ -653,7 +662,7 @@ fn correr() -> Result<()> {
         actualizador::ejecutar();
         return Ok(());
     }
-    for (bandera, f) in [("--descargas", descargas::ejecutar as fn()), ("--video", video::ejecutar), ("--musica", musica::ejecutar)] {
+    for (bandera, f) in [("--descargas", descargas::ejecutar as fn()), ("--video", video::ejecutar), ("--imagenes", visor::ejecutar), ("--musica", musica::ejecutar), ("--mail-fondo", mail::ejecutar_fondo), ("--mail", mail::ejecutar)] {
         if std::env::args().any(|a| a == bandera) {
             f();
             return Ok(());
@@ -664,11 +673,11 @@ fn correr() -> Result<()> {
         return Ok(());
     }
     if std::env::args().any(|a| a == "--extraer") {
-        dialogo_comprimir::extraer();
+        empacar::extraer();
         return Ok(());
     }
     if std::env::args().any(|a| a == "--comprimir") {
-        dialogo_comprimir::ejecutar();
+        empacar::comprimir();
         return Ok(());
     }
     if std::env::args().any(|a| a == "--recorrido") {
@@ -1338,7 +1347,7 @@ pub(crate) fn items(app: &App, zona: &str) -> Vec<Item> {
     let (tr, tg, tb) = if crate::tema::colores_propios(tm.id) { config::color(&c.barra.color_texto) } else { (tm.texto.r, tm.texto.g, tm.texto.b) };
     let blanco = rgba(tr, tg, tb, 1.0);
     let uniforme = match c.iconos.modo_color.as_str() {
-        "solido" if tm.claro => blanco,
+        "solido" if tm.claro || tm.refinado => blanco,
         // Versiones de color de Vantel: los iconos toman el acento (el color propio esta pensado para el verde).
         "solido" if tm.id.starts_with("vantel_") => tm.acento,
         "solido" => {
@@ -2264,7 +2273,7 @@ fn pintar(hwnd: HWND) {
             } else {
                 8.0 * d
             };
-            let fondo = rgba(r * op, g * op, bl * op, op);
+            let fondo = if tm.refinado { rgba(r, g, bl, op) } else { rgba(r * op, g * op, bl * op, op) };
             let pintar_rr = |rr: D2D_RECT_F, rad: f32, c: D2D1_COLOR_F| {
                 if let Ok(br) = crate::render::pincel(dc, &c) {
                     dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rr, radiusX: rad, radiusY: rad }, &br);
@@ -2637,7 +2646,24 @@ pub fn pedir_repintar_todo() {
     REPINTAR_TODO.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Cambio el modo claro u oscuro, o la transparencia, en Windows: Mapple se vuelve a dibujar.
+fn revisar_windows() {
+    thread_local!(static VISTO: Cell<Option<(bool, bool)>> = const { Cell::new(None) });
+    let ahora = Some((accesible::windows_claro(), accesible::sin_transparencia()));
+    let antes = VISTO.with(|v| v.replace(ahora));
+    if antes.is_none() || antes == ahora {
+        return;
+    }
+    let Some(tm) = con_app(|a| tema::por_id(&a.cfg.barra.estilo)).filter(|t| t.refinado) else { return };
+    let barras: Vec<HWND> = con_app(|a| a.bars.iter().filter(|b| b.panel.is_none()).map(|b| b.hwnd).collect()).unwrap_or_default();
+    for h in barras {
+        render::desenfoque(h, tm.desenfoque);
+    }
+    REPINTAR_TODO.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn pintar_si_cambia() {
+    revisar_windows();
     if REPINTAR_TODO.swap(false, std::sync::atomic::Ordering::Relaxed) {
         if let Some(id) = con_app(|a| a.cfg.barra.estilo.clone()) {
             tema::fijar(&id);
@@ -3208,7 +3234,7 @@ fn destruir_panel(h: HWND) {
 /// Tamano del panel de la flecha segun sus elementos.
 fn ancho_panel(app: &App, d: f32) -> f32 {
     let b = &app.cfg.barra;
-    let fmt_txt = text_format(&app.gpu.dwrite, &b.fuente, b.tamano_fuente * d, true).ok();
+    let fmt_txt = text_format(&app.gpu.dwrite, &tema::letra(&b.estilo, &b.fuente), b.tamano_fuente * d, true).ok();
     let mut total = 12.0 * d;
     let img_tam = (b.alto as f32 * 0.62).max(14.0) * d;
     for it in items(app, "flecha") {

@@ -42,18 +42,25 @@ pub(crate) fn verde() -> Color32 {
 }
 /// Fondo de la ventana.
 pub(crate) fn fondo() -> Color32 {
-    opaco(c32(crate::tema::t().panel_abajo))
+    let t = crate::tema::t();
+    if t.refinado {
+        return c32(crate::tema::lleno(t.panel_abajo));
+    }
+    opaco(c32(t.panel_abajo))
 }
 /// Fondo de las tarjetas.
 pub(crate) fn tarjeta() -> Color32 {
     let t = crate::tema::t();
+    if let Some(c) = t.tarjeta {
+        return c32(c);
+    }
     if t.clasico { Color32::from_rgb(192, 192, 192) } else { mezcla(opaco(c32(t.panel_arriba)), opaco(c32(t.texto)), 0.05) }
 }
 pub(crate) fn borde() -> Color32 {
     mezcla(fondo(), opaco(c32(crate::tema::t().texto)), 0.14)
 }
 pub(crate) fn tenue() -> Color32 {
-    mezcla(fondo(), opaco(c32(crate::tema::t().texto)), 0.6)
+    mezcla(fondo(), opaco(c32(crate::tema::t().texto)), crate::tema::t().tenue)
 }
 pub(crate) fn texto() -> Color32 {
     opaco(c32(crate::tema::t().texto))
@@ -362,6 +369,11 @@ pub(crate) fn estilo_con(ctx: &egui::Context, tema: &str) {
             break;
         }
     }
+    // Los temas con Inter la llevan tambien en las ventanas, con la de Windows como respaldo.
+    if crate::tema::t().fuente == crate::tema::INTER {
+        fonts.font_data.insert("inter".into(), std::sync::Arc::new(FontData::from_static(crate::render::INTER).tweak(egui::FontTweak { scale: crate::tema::INTER_ESCALA, ..Default::default() })));
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "inter".into());
+    }
     // La letra de arriba no trae flechas, vistos ni cruces (⇧ ✓ ✔ ✕ ⚠): salian como un rectangulo.
     // Va justo despues de ella, para que todos los simbolos tengan el mismo dibujo.
     if let Ok(datos) = std::fs::read("C:\\Windows\\Fonts\\seguisym.ttf") {
@@ -401,10 +413,15 @@ pub(crate) fn estilo_con(ctx: &egui::Context, tema: &str) {
     crate::kit::pintar_titulo();
 
     ctx.global_style_mut(|s| {
-        s.spacing.item_spacing = egui::vec2(10.0, 10.0);
-        s.spacing.button_padding = egui::vec2(12.0, 6.0);
+        use crate::diseno::{espacio, movimiento};
+        // Escala de 4 y 8 del Design System.
+        s.spacing.item_spacing = egui::vec2(espacio::S, espacio::S);
+        s.spacing.button_padding = egui::vec2(espacio::M, 6.0);
         s.spacing.slider_width = 240.0;
         s.spacing.interact_size.y = 28.0;
+        s.spacing.menu_margin = Margin::same(espacio::XS as i8 + 2);
+        s.animation_time = movimiento::dur(movimiento::NORMAL);
+        s.interaction.tooltip_delay = 0.35;
         use egui::{FontId, TextStyle};
         s.text_styles.insert(TextStyle::Body, FontId::proportional(14.0));
         s.text_styles.insert(TextStyle::Button, FontId::proportional(14.0));
@@ -498,7 +515,11 @@ pub(crate) fn interruptor(ui: &mut egui::Ui, on: &mut bool) -> bool {
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(12), fondo);
     let x = egui::lerp((rect.left() + 12.0)..=(rect.right() - 12.0), t);
-    p.circle_filled(egui::pos2(x, rect.center().y), 8.0, if *on { c32(crate::tema::sobre_acento()) } else { texto() });
+    p.circle_filled(egui::pos2(x, rect.center().y), 8.0, if *on { c32(crate::tema::sobre_acento()) } else if crate::tema::t().refinado { Color32::WHITE } else { texto() });
+    if resp.has_focus() {
+        p.rect_stroke(rect.expand(2.0), CornerRadius::same(14), Stroke::new(1.5, texto()), egui::StrokeKind::Inside);
+    }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *on, ""));
     resp.changed()
 }
 
@@ -540,6 +561,65 @@ fn boton_copiar(ui: &mut egui::Ui, id: &str, texto: &str) {
 }
 
 /// Vista previa de un tema: escritorio de muestra, barra con su forma de modulos y un panel en miniatura.
+/// Los colores de Mapple: los listos, con su nombre, y uno propio.
+fn elegir_color(ui: &mut egui::Ui, v: &mut String) -> bool {
+    let mut cambio = false;
+    let claro = crate::tema::t().claro;
+    for (clave, nombre, a, b) in crate::tema::COLORES_MAPPLE {
+        let n = if claro { a } else { b };
+        let col = Color32::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8);
+        if muestra_color(ui, col, crate::i18n::tr(nombre), v == clave) {
+            *v = clave.to_string();
+            cambio = true;
+        }
+    }
+    let propio = v.starts_with('#');
+    let mut rgb = if propio { a_rgb(v) } else { [verde().r(), verde().g(), verde().b()] };
+    ui.horizontal(|ui| {
+        if ui.color_edit_button_srgb(&mut rgb).changed() {
+            *v = a_hex(rgb);
+            cambio = true;
+        }
+        ui.label(RichText::new(crate::i18n::tr("Otro color")).color(if propio { texto() } else { tenue() }));
+    });
+    cambio
+}
+
+/// Un color con su nombre. El elegido lleva un visto, para no depender solo del color.
+fn muestra_color(ui: &mut egui::Ui, col: Color32, nombre: &str, elegido: bool) -> bool {
+    let g = ui.painter().layout_no_wrap(nombre.to_string(), egui::FontId::proportional(13.5), texto());
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 46.0, 32.0), egui::Sense::click());
+    let p = ui.painter();
+    if elegido || resp.hovered() {
+        p.rect_filled(r, CornerRadius::same(10), texto().gamma_multiply(if elegido { 0.10 } else { 0.05 }));
+    }
+    if resp.has_focus() {
+        p.rect_stroke(r, CornerRadius::same(10), Stroke::new(1.5, verde()), egui::StrokeKind::Inside);
+    }
+    let c = egui::pos2(r.left() + 19.0, r.center().y);
+    p.circle_filled(c, 9.0, col);
+    if elegido {
+        let f = |v: u8| v as f32 / 255.0;
+        let sobre = c32(crate::tema::sobre(windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F { r: f(col.r()), g: f(col.g()), b: f(col.b()), a: 1.0 }));
+        p.line(vec![c + egui::vec2(-3.8, 0.2), c + egui::vec2(-1.0, 3.0), c + egui::vec2(4.0, -2.8)], Stroke::new(1.8, sobre));
+    }
+    p.galley(egui::pos2(r.left() + 34.0, r.center().y - g.size().y / 2.0), g, texto());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, elegido, nombre));
+    resp.clicked() && !elegido
+}
+
+/// La hoja de Mapple, rellena desde el centro.
+fn hoja(p: &egui::Painter, c: egui::Pos2, s: f32, col: Color32) {
+    let mut m = egui::Mesh::default();
+    m.colored_vertex(c, col);
+    let n = crate::tema::HOJA.len() as u32;
+    for (i, (x, y)) in crate::tema::HOJA.iter().enumerate() {
+        m.colored_vertex(c + egui::vec2(*x * s, *y * s), col);
+        m.add_triangle(0, 1 + i as u32, 1 + (i as u32 + 1) % n);
+    }
+    p.add(egui::Shape::mesh(m));
+}
+
 fn vista_previa(ui: &mut egui::Ui, tm: &crate::tema::Tema, w: f32) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(w, 150.0), egui::Sense::hover());
     let p = ui.painter_at(r);
@@ -555,6 +635,9 @@ fn vista_previa(ui: &mut egui::Ui, tm: &crate::tema::Tema, w: f32) {
     if !tm.clasico {
         p.circle_filled(egui::pos2(r.left() + w * 0.25, r.top() + 110.0), 46.0, Color32::from_rgba_unmultiplied(255, 255, 255, 14));
         p.circle_filled(egui::pos2(r.left() + w * 0.8, r.top() + 60.0), 30.0, c32(windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F { a: 0.18, ..tm.acento }));
+    }
+    if tm.refinado {
+        hoja(&p, egui::pos2(r.left() + w * 0.25, r.top() + 96.0), 24.0, c32(tm.acento).gamma_multiply(0.75));
     }
     let txt = c32(tm.texto);
     let tenue_ = Color32::from_rgba_unmultiplied(txt.r(), txt.g(), txt.b(), 130);
@@ -690,10 +773,23 @@ impl Ajustes {
             ch
         });
         ui.add_space(10.0);
+        if crate::tema::por_id(&b.estilo).par.is_some() && fila(ui, crate::i18n::tr("Claro u oscuro según Windows"), crate::i18n::tr("Los temas con versión clara y oscura (Mapple y Vantel Premium) cambian solos cuando cambia el modo de Windows."), |ui| interruptor(ui, &mut b.seguir_windows)) {
+            crate::tema::fijar_seguir(b.seguir_windows);
+            c = true;
+        }
+        if crate::tema::con_color_elegible(&crate::tema::por_id(&b.estilo)) {
+            ui.add_space(4.0);
+            if fila_abajo(ui, crate::i18n::tr("Color de Mapple"), crate::i18n::tr("Cada color se ajusta a la versión clara y a la oscura para que siempre se lea."), |ui| elegir_color(ui, &mut b.color_mapple)) {
+                crate::tema::fijar_color(&b.color_mapple);
+                c = true;
+            }
+        }
+        ui.add_space(4.0);
         let actual = crate::tema::por_id(&self.cfg.barra.estilo).id;
         // Un tema por fila, de arriba hacia abajo: miniatura a la izquierda, nombre y descripcion a la derecha.
         for tm in crate::tema::TEMAS.iter() {
             let sel = actual == tm.id;
+            let tm = &crate::tema::con_color(*tm);
             let ancho = ui.available_width();
             let resp = egui::Frame::new()
                 .fill(tarjeta())
@@ -733,6 +829,10 @@ impl Ajustes {
                 .response;
             if !sel && resp.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.cfg.barra.usar_estilo(tm.id);
+                // Elegir una version a mano manda sobre el modo de Windows.
+                if tm.par.is_some() {
+                    self.cfg.barra.seguir_windows = false;
+                }
                 c = true;
             }
             ui.add_space(10.0);
@@ -2982,7 +3082,7 @@ impl Ajustes {
                     ui.label(RichText::new(crate::i18n::tr("Notch negro arriba y el dock abajo con forma de notch: íconos que se agrandan y efecto líquido. Negro puro, blanco nítido y verde menta, como el Mac. Después puedes cambiar colores y elegir barra o burbujas.")).small().color(tenue()));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new(RichText::new(crate::i18n::tr("Aplicar")).color(Color32::BLACK)).fill(verde()).corner_radius(egui::CornerRadius::same(8))).clicked() {
+                    if ui.add(egui::Button::new(RichText::new(crate::i18n::tr("Aplicar")).color(if crate::tema::t().refinado { c32(crate::tema::sobre_acento()) } else { Color32::BLACK })).fill(verde()).corner_radius(egui::CornerRadius::same(8))).clicked() {
                         n.activo = true;
                         n.barra = "solo".into();
                         n.colores_auto = false;
@@ -3305,13 +3405,44 @@ fn visuales(ctx: &egui::Context) {
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, borde());
     v.widgets.open.bg_fill = encima;
     v.widgets.open.weak_bg_fill = encima;
-    v.selection.bg_fill = if t.claro { mezcla(base, verde(), 0.35) } else { mezcla(base, verde(), 0.45) };
+    v.selection.bg_fill = if t.refinado { mezcla(base, verde(), 0.18) } else if t.claro { mezcla(base, verde(), 0.35) } else { mezcla(base, verde(), 0.45) };
     v.slider_trailing_fill = true;
     v.window_stroke = Stroke::new(1.0, borde());
     v.widgets.active.bg_fill = verde();
     v.widgets.active.weak_bg_fill = verde();
+    if t.refinado {
+        // Presionado o con el teclado encima: un gris mas fuerte, asi el texto se sigue leyendo.
+        let hundido = mezcla(base, texto(), 0.18);
+        v.widgets.active.bg_fill = hundido;
+        v.widgets.active.weak_bg_fill = hundido;
+        v.widgets.active.bg_stroke = Stroke::new(2.0, verde());
+        if t.claro {
+            v.extreme_bg_color = mezcla(base, texto(), 0.05);
+        }
+    }
     v.window_corner_radius = CornerRadius::same(r.saturating_add(4));
     v.menu_corner_radius = CornerRadius::same(r.saturating_add(2));
+    if t.refinado {
+        // Design System: radios, profundidad y estados de los tokens (diseno.rs).
+        use crate::diseno::{capa, elevacion, radio};
+        for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open, &mut v.widgets.noninteractive] {
+            w.corner_radius = CornerRadius::same(radio::CONTROL);
+        }
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0, mezcla(base, texto(), capa::BORDE_FUERTE));
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, mezcla(fondo(), texto(), capa::BORDE));
+        v.window_stroke = Stroke::new(1.0, mezcla(tarjeta(), texto(), capa::BORDE));
+        v.window_corner_radius = CornerRadius::same(radio::VENTANA);
+        v.menu_corner_radius = CornerRadius::same(radio::PANEL);
+        v.window_shadow = elevacion::sombra(3, t.claro);
+        v.popup_shadow = elevacion::sombra(2, t.claro);
+        // Lo seleccionado en listas y textos: un velo del acento que deja leer la letra.
+        v.selection.bg_fill = mezcla(base, verde(), if t.claro { 0.16 } else { 0.22 });
+        v.selection.stroke = Stroke::new(1.0, verde());
+        // Los campos se hunden un poco respecto de la tarjeta y llevan borde de un pelo en reposo.
+        v.text_edit_bg_color = Some(if t.claro { mezcla(base, texto(), 0.035) } else { mezcla(fondo(), texto(), 0.04) });
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0, mezcla(base, texto(), capa::BORDE));
+        v.faint_bg_color = mezcla(base, texto(), 0.025);
+    }
     ctx.set_visuals(v);
 }
 
@@ -3319,6 +3450,8 @@ impl eframe::App for Ajustes {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let mut cambio = false;
         crate::tema::fijar_forma(&self.cfg.barra.forma);
+        crate::tema::fijar_seguir(self.cfg.barra.seguir_windows);
+        crate::tema::fijar_color(&self.cfg.barra.color_mapple);
         crate::tema::fijar(&self.cfg.barra.estilo);
         visuales(ui.ctx());
         // Pestanas en fila arriba: cada una agrupa lo de una parte de Vantel.
@@ -3328,13 +3461,14 @@ impl eframe::App for Ajustes {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 for (i, (icono, nombre, primera)) in PESTANAS.iter().enumerate() {
                     let sel = i == pestana;
-                    let txt = RichText::new(crate::i18n::tr(nombre)).size(14.5).strong().color(if sel { c32(crate::tema::sobre_acento()) } else { texto() });
-                    let ico = self.icono_txt(icono, 16.0).color(if sel { c32(crate::tema::sobre_acento()) } else { tenue() });
+                    let suave = crate::tema::t().refinado;
+                    let txt = RichText::new(crate::i18n::tr(nombre)).size(14.5).strong().color(if sel && !suave { c32(crate::tema::sobre_acento()) } else { texto() });
+                    let ico = self.icono_txt(icono, 16.0).color(if sel && suave { verde() } else if sel { c32(crate::tema::sobre_acento()) } else { tenue() });
                     let mut job = egui::text::LayoutJob::default();
                     ico.append_to(&mut job, ui.style(), egui::FontSelection::Default, egui::Align::Center);
                     RichText::new("  ").append_to(&mut job, ui.style(), egui::FontSelection::Default, egui::Align::Center);
                     txt.append_to(&mut job, ui.style(), egui::FontSelection::Default, egui::Align::Center);
-                    let b = egui::Button::new(job).fill(if sel { verde() } else { Color32::TRANSPARENT }).stroke(Stroke::NONE).corner_radius(CornerRadius::same(10)).min_size(egui::vec2(0.0, 34.0));
+                    let b = egui::Button::new(job).fill(if sel && suave { mezcla(crate::kit::lateral(), texto(), 0.10) } else if sel { verde() } else { Color32::TRANSPARENT }).stroke(Stroke::NONE).corner_radius(CornerRadius::same(10)).min_size(egui::vec2(0.0, 34.0));
                     if ui.add(b).clicked() && !sel {
                         self.seccion = *primera;
                         self.agregando = None;
@@ -3591,10 +3725,11 @@ fn cantidad_iconos(ruta: &str) -> u32 {
 /// Como `fila`, pero los controles van debajo del texto, de izquierda a derecha y partiendose en
 /// lineas si no caben. Para opciones largas (varios botones o colores).
 fn fila_abajo(ui: &mut egui::Ui, titulo: &str, ayuda: &str, control: impl FnOnce(&mut egui::Ui) -> bool) -> bool {
+    let t = crate::tema::t();
     let mut cambio = false;
     let resp = egui::Frame::new()
-        .fill(Color32::from_rgb(26, 26, 31))
-        .stroke(Stroke::new(1.0, Color32::from_rgb(40, 40, 47)))
+        .fill(if t.claro || t.refinado { tarjeta() } else { Color32::from_rgb(26, 26, 31) })
+        .stroke(Stroke::new(1.0, if t.claro || t.refinado { borde() } else { Color32::from_rgb(40, 40, 47) }))
         .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin::symmetric(16, 12))
         .show(ui, |ui| {

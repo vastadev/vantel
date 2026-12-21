@@ -228,9 +228,26 @@ fn rr(dc: &ID2D1DeviceContext, r: D2D_RECT_F, rad: f32, c: D2D1_COLOR_F) {
 
 /// Modulo del Centro de Control del Mac: gris translucido con un borde de luz de un pelo.
 fn tarjeta(dc: &ID2D1DeviceContext, r: D2D_RECT_F, rad: f32, hover: bool) {
-    rr(dc, r, rad, blanco(if hover { 0.15 } else { 0.105 }));
-    if let Ok(b) = render::pincel(dc, &blanco(0.07)) {
+    let t = crate::tema::t();
+    // La tarjeta del tema (teñida con su acento), un poco mas firme al pasar el mouse.
+    let fondo = match t.tarjeta.filter(|_| t.refinado || t.claro) {
+        Some(c) if t.claro => D2D1_COLOR_F { a: if hover { 1.0 } else { 0.82 }, ..c },
+        Some(c) => {
+            let k = if hover { 0.10 } else { 0.0 };
+            D2D1_COLOR_F { r: c.r + (t.texto.r - c.r) * k, g: c.g + (t.texto.g - c.g) * k, b: c.b + (t.texto.b - c.b) * k, a: 0.92 }
+        }
+        None => blanco(if hover { 0.15 } else { 0.105 }),
+    };
+    rr(dc, r, rad, fondo);
+    if let Ok(b) = render::pincel(dc, &blanco(if t.claro { 0.10 } else { 0.07 })) {
         unsafe { dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), radiusX: rad, radiusY: rad }, &b, 1.0, None) };
+    }
+    // Filo de luz arriba: la tarjeta parece levemente en relieve, como un objeto y no un recorte.
+    if !t.claro {
+        if let Ok(b) = render::pincel(dc, &rgba(1.0, 1.0, 1.0, if hover { 0.10 } else { 0.06 })) {
+            let m = rad * 0.8;
+            unsafe { dc.DrawLine(D2D_POINT_2F { x: r.left + m, y: r.top + 1.0 }, D2D_POINT_2F { x: r.right - m, y: r.top + 1.0 }, &b, 1.0, None) };
+        }
     }
 }
 
@@ -256,8 +273,24 @@ fn ico(a: &App, dc: &ID2D1DeviceContext, clave: &str, r: D2D_RECT_F, tam: f32, c
     }
 }
 
-fn blanco(al: f32) -> D2D1_COLOR_F {
+/// Tinta del notch: blanca sobre negro, o la del tema cuando el notch lleva su color.
+pub(crate) fn blanco(al: f32) -> D2D1_COLOR_F {
+    let t = crate::tema::t();
+    if t.refinado {
+        // Los textos tenues suben hasta leerse bien; en claro, los rellenos bajan para no ensuciar.
+        return crate::tema::tinta(if (0.4..t.tenue).contains(&al) { t.tenue } else if t.claro && al < 0.2 { al * 0.62 } else { al });
+    }
     rgba(1.0, 1.0, 1.0, al)
+}
+
+/// Negro sobre algo claro (el acento o el blanco del notch); en Mapple, lo que se lea sobre `relleno`.
+fn negro(al: f32, relleno: D2D1_COLOR_F) -> D2D1_COLOR_F {
+    if crate::tema::t().refinado { D2D1_COLOR_F { a: al, ..crate::tema::sobre(relleno) } } else { rgba(0.0, 0.0, 0.0, al) }
+}
+
+/// Icono sobre un circulo: encendido, el color que se lee sobre `relleno`.
+fn sobre_circulo(on: bool, relleno: D2D1_COLOR_F) -> D2D1_COLOR_F {
+    if on && crate::tema::t().refinado { crate::tema::sobre(relleno) } else { blanco(1.0) }
 }
 
 fn sobre(hover: Option<&str>, k: &str) -> bool {
@@ -289,10 +322,11 @@ fn barra_grande(a: &App, dc: &ID2D1DeviceContext, r: D2D_RECT_F, v: f32, icono: 
     let pista = rect(r.left + 12.0 * d, r.bottom - th - 7.0 * d, r.right - 12.0 * d, r.bottom - 7.0 * d);
     rr(dc, pista, th / 2.0, blanco(0.14));
     let w = th + (pista.right - pista.left - th) * v;
-    rr(dc, rect(pista.left, pista.top, pista.left + w, pista.bottom), th / 2.0, blanco(0.92));
+    let refinado = crate::tema::t().refinado;
+    rr(dc, rect(pista.left, pista.top, pista.left + w, pista.bottom), th / 2.0, if refinado { crate::tema::acento() } else { blanco(0.92) });
     // Perilla
     circ(dc, pista.left + w - th / 2.0, (pista.top + pista.bottom) / 2.0, th / 2.0 - 1.0 * d, rgba(1.0, 1.0, 1.0, 1.0));
-    ico(a, dc, icono, rect(pista.left, pista.top, pista.left + th + 6.0 * d, pista.bottom), 11.0 * d, rgba(0.25, 0.25, 0.27, 1.0));
+    ico(a, dc, icono, rect(pista.left, pista.top, pista.left + th + 6.0 * d, pista.bottom), 11.0 * d, if refinado { crate::tema::sobre_acento() } else { rgba(0.25, 0.25, 0.27, 1.0) });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -361,15 +395,15 @@ fn control(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>
             blanco(0.06)
         } else if *on {
             match *k {
-                "nt:cc:nomolestar" => rgba(0.37, 0.36, 0.90, 1.0),
-                "nt:cc:mic" => rgba(1.0, 0.27, 0.23, 1.0),
+                "nt:cc:nomolestar" => crate::tema::estado(crate::tema::Estado::Extra),
+                "nt:cc:mic" => crate::tema::estado(crate::tema::Estado::Peligro),
                 _ => acento,
             }
         } else {
             blanco(0.16)
         };
         circ(dc, cx, cy, rad, fondo);
-        ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 13.0 * d, blanco(if *hay { 1.0 } else { 0.3 }));
+        ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 13.0 * d, if *hay { sobre_circulo(*on, fondo) } else { blanco(0.3) });
         let tx = cx + rad + 9.0 * d;
         txt(a, dc, nombre, rect(tx, cy - 14.0 * d, fila.right - 4.0 * d, cy + 1.0 * d), 12.0 * d, 600, blanco(if *hay { 0.95 } else { 0.4 }), DWRITE_TEXT_ALIGNMENT_LEADING);
         txt(a, dc, estado, rect(tx, cy, fila.right - 4.0 * d, cy + 14.0 * d), 10.5 * d, 450, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -389,8 +423,17 @@ fn control(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>
         }
         let rad = 13.0 * d;
         let (cx, cy) = (fila.left + 7.0 * d + rad, top + fh / 2.0);
-        circ(dc, cx, cy, rad, blanco(0.16));
-        ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 13.0 * d, blanco(1.0));
+        // Cada fila con el color de lo que es: un velo del tono y el icono en ese tono.
+        use crate::tema::{estado, estado_a, Estado};
+        let tono = match *ic {
+            "calendario" => Estado::Info,
+            "alarma" | "campana_alarma" | "reloj" | "cronometro" => Estado::Alerta,
+            "tareas" => Estado::Bien,
+            x if x.starts_with("sol") || x.starts_with("nube") || x.starts_with("luna") || ["lluvia", "tormenta", "nieve", "niebla"].contains(&x) => Estado::Aviso,
+            _ => Estado::Extra,
+        };
+        circ(dc, cx, cy, rad, estado_a(tono, if crate::tema::t().claro { 0.16 } else { 0.22 }));
+        ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 13.0 * d, estado(tono));
         let tx = cx + rad + 9.0 * d;
         txt(a, dc, titulo, rect(tx, cy - 14.0 * d, fila.right - 4.0 * d, cy + 1.0 * d), 12.0 * d, 600, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
         txt(a, dc, detalle, rect(tx, cy, fila.right - 4.0 * d, cy + 14.0 * d), 10.5 * d, 450, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -446,7 +489,7 @@ fn control(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>
         tarjeta(dc, r, 16.0 * d, sobre(hover, k));
         let (cx, cy) = ((r.left + r.right) / 2.0, r.top + 10.0 * d + rad);
         circ(dc, cx, cy, rad, if *on { acento } else { blanco(0.16) });
-        ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 13.0 * d, blanco(1.0));
+        ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 13.0 * d, sobre_circulo(*on, acento));
         txt(a, dc, nombre, rect(r.left + 4.0 * d, cy + rad + 3.0 * d, r.right - 4.0 * d, r.bottom - 4.0 * d), 10.5 * d, 550, blanco(0.8), DWRITE_TEXT_ALIGNMENT_CENTER);
         z.push((k.to_string(), r));
     }
@@ -524,6 +567,9 @@ fn musica(a: &App, dc: &ID2D1DeviceContext, w: f32, h: f32, d: f32, hover: Optio
         return;
     };
     let art = portada(cache, dc, &m);
+    // Sobre la caratula oscurecida la tinta es blanca con cualquier tema.
+    let con_arte = art.is_some();
+    let blanco = |al: f32| if con_arte { rgba(1.0, 1.0, 1.0, al) } else { blanco(al) };
     // Fondo: la caratula enorme y muy difuminada (el color del disco tiñe el notch).
     if let Some(b) = art.as_ref() {
         unsafe {
@@ -557,6 +603,10 @@ fn musica(a: &App, dc: &ID2D1DeviceContext, w: f32, h: f32, d: f32, hover: Optio
                                 opacityBrush: std::mem::ManuallyDrop::new(None),
                                 layerOptions: D2D1_LAYER_OPTIONS1_NONE,
                             };
+                            // La caratula va translucida sobre negro: en Mapple el notch no lo es.
+                            if crate::tema::t().refinado {
+                                rr(dc, caja.rect, caja.radiusX, rgba(0.05, 0.04, 0.05, 1.0));
+                            }
                             dc.PushLayer(&p, None::<&ID2D1Layer>);
                             dc.DrawImage(&img, None, None, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
                             dc.PopLayer();
@@ -606,7 +656,7 @@ fn musica(a: &App, dc: &ID2D1DeviceContext, w: f32, h: f32, d: f32, hover: Optio
         let hv = sobre(hover, k);
         if principal {
             circ(dc, x, by, rad * if hv { 1.06 } else { 1.0 }, blanco(0.95));
-            ico(a, dc, ic, rect(x - rad, by - rad, x + rad, by + rad), 22.0 * d, rgba(0.05, 0.05, 0.05, 1.0));
+            ico(a, dc, ic, rect(x - rad, by - rad, x + rad, by + rad), 22.0 * d, if con_arte { rgba(0.05, 0.05, 0.05, 1.0) } else { negro(0.9, blanco(0.95)) });
         } else {
             if hv {
                 circ(dc, x, by, rad, blanco(0.13));
@@ -738,21 +788,21 @@ fn escritorios(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&
         }
         // Miniatura simbolica de pantalla.
         let m = rect(r.left + 14.0 * d, r.top + 12.0 * d, r.right - 14.0 * d, r.top + 50.0 * d);
-        rr(dc, m, 8.0 * d, if actual { rgba(0.0, 0.0, 0.0, 0.25) } else { blanco(0.10) });
-        txt(a, dc, &(i + 1).to_string(), m, 17.0 * d, 700, if actual { rgba(0.0, 0.0, 0.0, 0.85) } else { blanco(0.9) }, DWRITE_TEXT_ALIGNMENT_CENTER);
+        rr(dc, m, 8.0 * d, if actual { negro(0.25, acento) } else { blanco(0.10) });
+        txt(a, dc, &(i + 1).to_string(), m, 17.0 * d, 700, if actual { negro(0.85, acento) } else { blanco(0.9) }, DWRITE_TEXT_ALIGNMENT_CENTER);
         // «×» en la esquina para cerrarlo sin entrar.
         if n > 1 {
             let kx = format!("nt:escx:{i}");
             let xr = rect(r.right - 26.0 * d, r.top + 6.0 * d, r.right - 6.0 * d, r.top + 26.0 * d);
             let sobre_x = sobre(hover, &kx);
             if sobre_x || sobre(hover, &k) || actual {
-                circ(dc, (xr.left + xr.right) / 2.0, (xr.top + xr.bottom) / 2.0, 10.0 * d, if sobre_x { rgba(1.0, 0.27, 0.23, 0.95) } else if actual { rgba(0.0, 0.0, 0.0, 0.25) } else { blanco(0.18) });
-                txt(a, dc, "×", xr, 14.0 * d, 600, if actual && !sobre_x { rgba(0.0, 0.0, 0.0, 0.8) } else { blanco(0.95) }, DWRITE_TEXT_ALIGNMENT_CENTER);
+                circ(dc, (xr.left + xr.right) / 2.0, (xr.top + xr.bottom) / 2.0, 10.0 * d, if sobre_x { rgba(1.0, 0.27, 0.23, 0.95) } else if actual { negro(0.25, acento) } else { blanco(0.18) });
+                txt(a, dc, "×", xr, 14.0 * d, 600, if actual && !sobre_x { negro(0.8, acento) } else { blanco(0.95) }, DWRITE_TEXT_ALIGNMENT_CENTER);
             }
             z.push((kx, xr));
         }
         let nombre = e.nombres.get(i).filter(|x| !x.is_empty()).cloned().unwrap_or_else(|| crate::i18n::fmt("Escritorio {}", &[&(i + 1)]));
-        txt(a, dc, &nombre, rect(r.left + 4.0 * d, r.bottom - 30.0 * d, r.right - 4.0 * d, r.bottom - 8.0 * d), 11.0 * d, 600, if actual { rgba(0.0, 0.0, 0.0, 0.85) } else { blanco(0.82) }, DWRITE_TEXT_ALIGNMENT_CENTER);
+        txt(a, dc, &nombre, rect(r.left + 4.0 * d, r.bottom - 30.0 * d, r.right - 4.0 * d, r.bottom - 8.0 * d), 11.0 * d, 600, if actual { negro(0.85, acento) } else { blanco(0.82) }, DWRITE_TEXT_ALIGNMENT_CENTER);
         z.push((k, r));
     }
 }
@@ -852,7 +902,7 @@ fn copias(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>,
         let k = format!("nt:pp:filtro:{i}");
         let sel = i == filtro;
         rr(dc, r, 13.0 * d, if sel { blanco(0.92) } else { blanco(if sobre(hover, &k) { 0.15 } else { 0.08 }) });
-        txt(a, dc, n, r, 11.5 * d, 600, if sel { rgba(0.0, 0.0, 0.0, 0.9) } else { blanco(0.8) }, DWRITE_TEXT_ALIGNMENT_CENTER);
+        txt(a, dc, n, r, 11.5 * d, 600, if sel { negro(0.9, blanco(0.92)) } else { blanco(0.8) }, DWRITE_TEXT_ALIGNMENT_CENTER);
         z.push((k, r));
         x += ancho + 6.0 * d;
     }
@@ -959,7 +1009,7 @@ fn bluetooth(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&st
         let rad = 13.0 * d;
         let (cx, cy) = (r.left + 12.0 * d + rad, (r.top + r.bottom) / 2.0);
         circ(dc, cx, cy, rad, if activo { acento } else { blanco(0.16) });
-        ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 13.0 * d, blanco(1.0));
+        ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 13.0 * d, sobre_circulo(activo, acento));
         txt(a, dc, &nombre, rect(cx + rad + 8.0 * d, r.top, r.right - 8.0 * d, r.bottom), 11.5 * d, 600, blanco(0.9), DWRITE_TEXT_ALIGNMENT_LEADING);
         z.push((k.to_string(), r));
     }
@@ -975,7 +1025,7 @@ fn bluetooth(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&st
         let rad = 16.0 * d;
         let cx = r.left + 12.0 * d + rad;
         circ(dc, cx, cy, rad, if dv.conectado { acento } else { blanco(0.16) });
-        ico(a, dc, "bluetooth", rect(cx - rad, cy - rad, cx + rad, cy + rad), 15.0 * d, blanco(if dv.conectado { 1.0 } else { 0.6 }));
+        ico(a, dc, "bluetooth", rect(cx - rad, cy - rad, cx + rad, cy + rad), 15.0 * d, if dv.conectado { sobre_circulo(true, acento) } else { blanco(0.6) });
         // Campana: encendida avisa; apagada, ese dispositivo no muestra avisos.
         let avisa = !a.cfg.notch.disp_silenciados.contains(&dv.nombre);
         let kc = format!("nt:btav:{}", dv.nombre);
@@ -1024,7 +1074,7 @@ fn interruptores(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option
         let (cx, cy) = ((r.left + r.right) / 2.0, r.top + 12.0 * d + rad);
         let fondo = if on { if *id == "mic" { rgba(1.0, 0.27, 0.23, 1.0) } else { acento } } else { blanco(0.16) };
         circ(dc, cx, cy, rad, fondo);
-        ico(a, dc, icono, rect(cx - rad, cy - rad, cx + rad, cy + rad), 15.0 * d, blanco(if on { 1.0 } else { 0.88 }));
+        ico(a, dc, icono, rect(cx - rad, cy - rad, cx + rad, cy + rad), 15.0 * d, if on { sobre_circulo(true, fondo) } else { blanco(0.88) });
         txt(a, dc, crate::i18n::tr(nombre), rect(r.left + 4.0 * d, cy + rad + 4.0 * d, r.right - 4.0 * d, r.bottom - 4.0 * d), 10.5 * d, 550, blanco(0.82), DWRITE_TEXT_ALIGNMENT_CENTER);
         z.push((k, r));
     }

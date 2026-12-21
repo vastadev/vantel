@@ -29,6 +29,10 @@ $env:VANTEL_GOOGLE_ID="tu-id.apps.googleusercontent.com"; $env:VANTEL_GOOGLE_SEC
 
 Sin esas variables, Vantel funciona igual y cada quien puede poner sus credenciales en Configurar.
 
+**Outlook en Vantel Mail (opcional):** Microsoft solo acepta OAuth. Registra una aplicación pública en Microsoft Entra con la redirección `http://localhost` y los permisos delegados `IMAP.AccessAsUser.All`, `SMTP.Send` y `offline_access`, y compila con `VANTEL_MICROSOFT_ID`. No lleva secreto.
+
+**Inicio de sesión de Google en Vantel Mail (opcional):** usa un cliente OAuth distinto del de Calendar, con `VANTEL_GMAIL_ID` y `VANTEL_GMAIL_SECRETO`. Pide el permiso restringido `https://mail.google.com/`, que exige otra verificación de Google. Sin él, Gmail funciona con una contraseña de aplicación. Sin estas variables, cada quien puede poner sus datos al conectar la cuenta. La arquitectura está en [docs/vantel-mail.md](docs/vantel-mail.md).
+
 **Instalador:** `installer/vantel.iss` con [Inno Setup](https://jrsoftware.org/isinfo.php).
 
 ## Ideas para empezar

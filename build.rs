@@ -18,6 +18,8 @@ fn main() {
 8 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-descargas.ico"
 9 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-video.ico"
 10 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-musica.ico"
+11 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-mail.ico"
+12 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-imagenes.ico"
 1 24 "{manifiesto}"
 1 VERSIONINFO
 FILEVERSION {a},{b},{c},0

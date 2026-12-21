@@ -839,6 +839,10 @@ struct Col {
 
 fn colores(v: &Visor) -> Col {
     let tm = crate::tema::por_id(&v.cfg.barra.estilo);
+    if let Some(e) = tm.estados {
+        let barra = crate::tema::lleno(if tm.claro { rgba(1.0, 1.0, 1.0, 1.0) } else { tm.panel_arriba });
+        return Col { tinta: tm.texto, fondo: D2D1_COLOR_F { a: 0.9, ..tm.panel_abajo }, barra, acento: tm.acento, peligro: e[3] };
+    }
     if tm.claro {
         Col { tinta: rgba(0.09, 0.10, 0.11, 1.0), fondo: rgba(0.90, 0.91, 0.92, 0.85), barra: rgba(0.985, 0.985, 0.99, 0.92), acento: tm.acento, peligro: rgba(0.78, 0.16, 0.12, 1.0) }
     } else {
@@ -891,7 +895,7 @@ fn dibujar(v: &mut Visor) {
     } else {
         v.scroll = v.scroll_obj;
     }
-    let fuente = if v.cfg.barra.fuente.trim().is_empty() { "Segoe UI Variable Text".to_string() } else { v.cfg.barra.fuente.clone() };
+    let fuente = crate::tema::letra(&v.cfg.barra.estilo, &v.cfg.barra.fuente);
     let f_txt = render::text_format(&v.gpu.dwrite, &fuente, px(13.0), false).ok();
     let f_peq = render::text_format(&v.gpu.dwrite, &fuente, px(12.0), false).ok();
     let f_tit = render::text_format(&v.gpu.dwrite, &fuente, px(13.0), true).ok();
@@ -932,7 +936,10 @@ fn dibujar(v: &mut Visor) {
                     let x = if total_w <= aw { a.left + (aw - w) / 2.0 } else { a.left + MARGEN * d + (total_w - 2.0 * MARGEN * d - w) / 2.0 - v.scroll_x };
                     let r = rect(x.round(), y.round(), (x + w).round(), (y + h).round());
                     // Sombra suave y papel.
-                    caja(&dc, rect(r.left - px(1.0), r.top - px(1.0), r.right + px(1.0), r.bottom + px(2.0)), px(2.0), rgba(0.0, 0.0, 0.0, 0.25));
+                    // Elevacion en capas: una sombra ambiental amplia y otra de contacto, corta y definida.
+                    for (ex, dy, al) in [(px(10.0), px(6.0), 0.035), (px(6.0), px(4.0), 0.05), (px(3.0), px(2.0), 0.08), (px(1.0), px(1.0), 0.16)] {
+                        caja(&dc, rect(r.left - ex, r.top - ex + dy, r.right + ex, r.bottom + ex + dy), ex + px(2.0), rgba(0.0, 0.0, 0.0, al));
+                    }
                     caja(&dc, r, 0.0, if v.oscuro { rgba(0.09, 0.094, 0.106, 1.0) } else { rgba(1.0, 1.0, 1.0, 1.0) });
                     let wpx = (r.right - r.left) as i32;
                     let hpx = (r.bottom - r.top) as i32;
@@ -1150,7 +1157,15 @@ fn dibujar(v: &mut Visor) {
             let centro_ancho = px(420.0);
             let cx0 = ((wf - centro_ancho) / 2.0).max(x + px(140.0));
             if let Some(f) = f_tit.as_ref() {
-                render::draw_text(&dc, f, &nombre, rect(x + px(8.0), 0.0, cx0 - px(12.0), px(BARRA)), t(0.85), DWRITE_TEXT_ALIGNMENT_LEADING);
+                // Una sola linea, con puntos suspensivos: un nombre largo nunca pisa el contador de paginas.
+                let zona = rect(x + px(8.0), 0.0, cx0 - px(16.0), px(BARRA));
+                let _ = f.SetWordWrapping(windows::Win32::Graphics::DirectWrite::DWRITE_WORD_WRAPPING_NO_WRAP);
+                if let Ok(signo) = v.gpu.dwrite.CreateEllipsisTrimmingSign(f) {
+                    let _ = f.SetTrimming(&windows::Win32::Graphics::DirectWrite::DWRITE_TRIMMING { granularity: windows::Win32::Graphics::DirectWrite::DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 }, &signo);
+                }
+                dc.PushAxisAlignedClip(&zona, windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED);
+                render::draw_text(&dc, f, &nombre, zona, t(0.85), DWRITE_TEXT_ALIGNMENT_LEADING);
+                dc.PopAxisAlignedClip();
             }
             // Centro: pagina, zoom y vista.
             let mut x = cx0;

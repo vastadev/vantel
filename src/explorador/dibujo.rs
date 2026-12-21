@@ -38,6 +38,11 @@ struct Colores {
 fn colores(e: &Ex) -> Colores {
     let tm = crate::tema::por_id(&e.cfg.barra.estilo);
     let acento = tm.acento;
+    if let Some(e) = tm.estados {
+        // Mapple: lista opaca (se lee mucho) y lateral con el material de Windows detras.
+        let superficie = crate::tema::lleno(if tm.claro { rgba(1.0, 1.0, 1.0, 1.0) } else { tm.panel_arriba });
+        return Colores { tinta: tm.texto, superficie, lateral: D2D1_COLOR_F { a: 0.9, ..tm.panel_abajo }, acento, peligro: e[3], claro: tm.claro };
+    }
     if tm.claro {
         Colores { tinta: rgba(0.09, 0.10, 0.11, 1.0), superficie: rgba(0.985, 0.985, 0.99, 0.92), lateral: rgba(1.0, 1.0, 1.0, 0.35), acento, peligro: rgba(0.78, 0.16, 0.12, 1.0), claro: true }
     } else {
@@ -189,7 +194,7 @@ pub(super) fn dibujar(e: &mut Ex) {
     }
 
     let c = colores(e);
-    let fuente = if e.cfg.barra.fuente.trim().is_empty() { "Segoe UI Variable Text".to_string() } else { e.cfg.barra.fuente.clone() };
+    let fuente = crate::tema::letra(&e.cfg.barra.estilo, &e.cfg.barra.fuente);
     let px = |v: f32| v * e.dpi;
     let fs = Fuentes {
         tab: formato(e, &fuente, 12.5, false, false),
@@ -358,7 +363,15 @@ unsafe fn navegacion(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores,
     let t = |a: f32| con_a(c.tinta, a);
     let hover = &e.hover;
     let yb = px(TITULO);
-    caja(dc, rect(0.0, yb, wf, hf), 0.0, c.superficie);
+    // Cromo de la ventana y, encima, el contenido en una tarjeta flotante (herramientas, lista,
+    // detalles y estado): el ojo separa al tiro lo que es marco de lo que es trabajo.
+    caja(dc, rect(0.0, yb, wf, hf), 0.0, D2D1_COLOR_F { a: 1.0, ..c.lateral });
+    let tarjeta = rect(px(LATERAL), yb + px(BARRA), wf - px(8.0), hf - px(8.0));
+    if !c.claro {
+        caja(dc, rect(tarjeta.left, tarjeta.top + px(1.0), tarjeta.right, tarjeta.bottom + px(2.0)), px(12.0), rgba(0.0, 0.0, 0.0, 0.25));
+    }
+    caja(dc, tarjeta, px(12.0), D2D1_COLOR_F { a: 1.0, ..c.superficie });
+    borde(dc, rect(tarjeta.left + px(0.5), tarjeta.top + px(0.5), tarjeta.right - px(0.5), tarjeta.bottom - px(0.5)), px(12.0), t(if c.claro { 0.11 } else { 0.11 }), px(1.0));
     let p = e.pest_ref();
     let virtual_ = vistas::es_virtual(p.ruta());
     let botones = [(Zona::Atras, g::ATRAS, p.pos > 0), (Zona::Adelante, g::ADELANTE, p.pos + 1 < p.historia.len()), (Zona::Arriba, g::ARRIBA, !virtual_), (Zona::Recargar, g::RECARGAR, true)];
@@ -390,7 +403,8 @@ unsafe fn navegacion(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores,
     // Ruta por segmentos: clic en un nombre va ahi, clic en la flecha muestra sus subcarpetas,
     // clic en el espacio libre permite escribir.
     let rr = rect(bx + px(8.0), yb + px(8.0), ox - px(4.0), yb + px(BARRA) - px(8.0));
-    caja(dc, rr, px(6.0), t(if e.foco == Foco::Ruta { 0.10 } else { 0.06 }));
+    caja(dc, rr, px(8.0), t(if e.foco == Foco::Ruta { 0.04 } else { 0.05 }));
+    borde(dc, rr, px(8.0), if e.foco == Foco::Ruta { c.acento } else { t(0.08) }, px(if e.foco == Foco::Ruta { 1.5 } else { 1.0 }));
     if e.foco == Foco::Ruta {
         campo(dc, e, &fs.ruta, rr, c.tinta, c.acento);
     } else if let Some(f) = fs.ruta.as_ref() {
@@ -442,7 +456,8 @@ unsafe fn navegacion(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores,
         // queda a la derecha es el que abre la edicion.
         zonas.push((Zona::Ruta, rr));
     }
-    caja(dc, rb, px(6.0), t(if e.foco == Foco::Buscar { 0.10 } else { 0.06 }));
+    caja(dc, rb, px(8.0), t(if e.foco == Foco::Buscar { 0.04 } else { 0.05 }));
+    borde(dc, rb, px(8.0), if e.foco == Foco::Buscar { c.acento } else { t(0.08) }, px(if e.foco == Foco::Buscar { 1.5 } else { 1.0 }));
     simbolo(dc, &fs.sim, g::BUSCAR, rect(rb.left + px(6.0), rb.top, rb.left + px(30.0), rb.bottom), t(0.55));
     let rbt = rect(rb.left + px(32.0), rb.top, rb.right - px(8.0), rb.bottom);
     if e.foco == Foco::Buscar {
@@ -452,7 +467,6 @@ unsafe fn navegacion(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores,
         render::draw_text(dc, f, &txt, rbt, t(a), DWRITE_TEXT_ALIGNMENT_LEADING);
     }
     zonas.push((Zona::Buscar, rb));
-    caja(dc, rect(0.0, yb + px(BARRA) - px(1.0), wf, yb + px(BARRA)), 0.0, t(0.08));
 }
 
 /// Elemento de la lista que corresponde a una sugerencia de archivo o carpeta.
@@ -715,10 +729,11 @@ unsafe fn lateral(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zo
         let r = rect(px(8.0), y, px(LATERAL) - px(8.0), y + alto);
         let z = Zona::Lugar(l.ruta.clone());
         if l.ruta == actual {
-            caja(dc, r, px(6.0), con_a(c.acento, 0.20));
-            caja(dc, rect(r.left, r.top + px(8.0), r.left + px(3.0), r.top + px(24.0)), px(1.5), c.acento);
+            // Lo elegido es neutro; el acento queda en su marca.
+            caja(dc, r, px(8.0), t(0.09));
+            caja(dc, rect(r.left + px(1.0), r.top + px(9.0), r.left + px(4.0), r.top + px(23.0)), px(1.5), c.acento);
         } else if e.hover.as_ref() == Some(&z) || e.soltar_en.as_ref() == Some(&z) {
-            caja(dc, r, px(6.0), t(0.07));
+            caja(dc, r, px(8.0), t(0.05));
         }
         if e.soltar_en.as_ref() == Some(&z) {
             borde(dc, r, px(6.0), c.acento, px(1.5));
@@ -956,7 +971,11 @@ unsafe fn panel(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zona
     let dw = &e.gpu.dwrite;
 
     if doble && activo {
-        caja(dc, rect(ap.left + px(10.0), ap.top + px(1.0), ap.right - px(10.0), ap.top + px(3.0)), px(1.0), c.acento);
+        // Panel activo: contorno suave del acento y su linea arriba; el otro queda apenas velado.
+        borde(dc, rect(ap.left + px(3.5), ap.top + px(0.5), ap.right - px(3.5), ap.bottom - px(3.5)), px(10.0), con_a(c.acento, 0.28), px(1.0));
+        caja(dc, rect(ap.left + px(14.0), ap.top + px(1.0), ap.right - px(14.0), ap.top + px(3.0)), px(1.0), c.acento);
+    } else if doble {
+        caja(dc, rect(ap.left + px(3.0), ap.top, ap.right - px(3.0), ap.bottom - px(3.0)), px(10.0), if c.claro { rgba(0.0, 0.0, 0.0, 0.025) } else { rgba(0.0, 0.0, 0.0, 0.12) });
     }
     if doble {
         if let Some(f) = fs.tit.as_ref() {
@@ -1017,15 +1036,20 @@ unsafe fn panel(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zona
         let sel = p.sel.contains(&i);
         let z = Zona::Fila(lado, k);
         let destino = e.soltar_en.as_ref() == Some(&z);
+        let rad = px(crate::diseno::radio::CONTROL as f32);
         if sel {
-            caja(dc, r, px(5.0), con_a(c.acento, if activo { 0.26 } else { 0.14 }));
+            // Seleccion: velo del acento y, en la lista, su marca al costado (como el menu lateral).
+            caja(dc, r, rad, con_a(c.acento, if activo { if c.claro { 0.14 } else { 0.18 } } else { 0.08 }));
+            if !grande && activo {
+                caja(dc, rect(r.left + px(1.0), r.top + px(7.0), r.left + px(4.0), r.bottom - px(7.0)), px(1.5), c.acento);
+            }
         } else if hover.as_ref() == Some(&z) || destino {
-            caja(dc, r, px(5.0), t(0.06));
+            caja(dc, r, rad, t(0.05));
         }
         if destino {
-            borde(dc, r, px(5.0), c.acento, px(1.5));
+            borde(dc, r, rad, c.acento, px(1.5));
         } else if p.foco == Some(k) && e.foco == Foco::Lista && activo {
-            borde(dc, r, px(5.0), con_a(c.acento, 0.7), px(1.0));
+            borde(dc, r, rad, con_a(c.acento, 0.38), px(1.0));
         }
         let a = if e.cortados.contains(&it.ruta) { 0.4 } else if it.oculto || it.sistema { 0.55 } else { 1.0 };
         let nombre = if !it.dir && !e.cfg.explorador.extensiones && !it.ext.is_empty() { it.nombre[..it.nombre.len() - it.ext.len() - 1].to_string() } else { it.nombre.clone() };
@@ -1142,8 +1166,8 @@ unsafe fn panel_detalles(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colo
     let t = |a: f32| con_a(c.tinta, a);
     let dw = &e.gpu.dwrite;
     let area = rect(wf - ancho, px(TITULO + BARRA + HERR), wf, hf - px(super::alto_estado()));
-    caja(dc, area, 0.0, t(0.025));
-    caja(dc, rect(area.left, area.top, area.left + px(1.0), area.bottom), 0.0, t(0.07));
+    caja(dc, rect(area.left, area.top, area.right - px(8.0), area.bottom), 0.0, t(0.02));
+    caja(dc, rect(area.left, area.top + px(8.0), area.left + px(1.0), area.bottom - px(8.0)), 0.0, t(0.07));
     dc.PushAxisAlignedClip(&area, D2D1_ANTIALIAS_MODE_ALIASED);
     let (x0, x1) = (area.left + px(16.0), area.right - px(14.0));
     let mut y = area.top + px(14.0);
@@ -1311,7 +1335,7 @@ unsafe fn estado(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, wf:
     let t = |a: f32| con_a(c.tinta, a);
     let lx = px(LATERAL);
     let ye = hf - px(super::alto_estado());
-    caja(dc, rect(lx, ye, wf, ye + px(1.0)), 0.0, t(0.07));
+    caja(dc, rect(lx + px(12.0), ye, wf - px(20.0), ye + px(1.0)), 0.0, t(0.06));
     let Some(f) = fs.peq.as_ref() else { return };
     let p = e.pest_ref();
     let mut s = crate::i18n::fmt("{} elementos", &[&p.vista.len()]);

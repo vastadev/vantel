@@ -727,6 +727,18 @@ unsafe fn pintar(e: &mut Estado, hdc: HDC) {
         SelectObject(dc, vp);
         SelectObject(dc, vb);
         let _ = DeleteObject(pluma);
+        // Esquineros en L del acento: marcan la zona con precision sobre cualquier fondo.
+        if e.sel.is_some() {
+            let (l, g) = (px(16.0).min((z.right - z.left) / 3).max(4), px(4.0).max(2));
+            for (x, y, dx, dy) in [(z.left, z.top, 1, 1), (z.right, z.top, -1, 1), (z.left, z.bottom, 1, -1), (z.right, z.bottom, -1, -1)] {
+                let x0 = if dx > 0 { x - g / 2 } else { x - l + g / 2 };
+                let y0 = if dy > 0 { y - g / 2 } else { y - g + g / 2 };
+                caja(dc, rect(x0, y0, x0 + l, y0 + g), 0, ACENTO, None);
+                let xv = if dx > 0 { x - g / 2 } else { x - g + g / 2 };
+                let yv = if dy > 0 { y - g / 2 } else { y - l + g / 2 };
+                caja(dc, rect(xv, yv, xv + g, yv + l), 0, ACENTO, None);
+            }
+        }
         // Medidas.
         let m = format!("{} × {}", z.right - z.left, z.bottom - z.top);
         let mw = ancho_texto(dc, &m, e.fuente_chica) + px(16.0);
@@ -781,7 +793,7 @@ unsafe fn pintar(e: &mut Estado, hdc: HDC) {
             let anchos: Vec<i32> = items.iter().map(|(a, t)| if matches!(a, Accion::Color(_)) { px(22.0) } else { ancho_texto(dc, t, e.fuente) + px(22.0) }).collect();
             let total: i32 = anchos.iter().sum::<i32>() + pad * (items.len() as i32 + 1);
             let mon = e.monitores.iter().find(|r| dentro(r, POINT { x: (z.left + z.right) / 2, y: (z.top + z.bottom) / 2 })).copied().unwrap_or(rect(0, 0, w, h));
-            let bx = ((z.left + z.right) / 2 - total / 2).clamp(mon.left + pad, (mon.right - total - pad).max(mon.left));
+            let bx = ((z.left + z.right) / 2 - total / 2).min(mon.right - total - pad).max(mon.left + pad);
             let by = if z.bottom + alto + px(20.0) < mon.bottom {
                 z.bottom + px(10.0)
             } else if z.top - alto - px(20.0) > mon.top {

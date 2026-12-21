@@ -1,0 +1,143 @@
+# Vantel Design System
+
+Los valores con que se construye toda la interfaz de Vantel: barra, notch, dock y todas las ventanas.
+El código vive en dos lugares:
+
+- `src/tema.rs`: **color**. Cada tema define acento, texto, superficies, bordes y colores de estado.
+- `src/diseno.rs`: **todo lo demás**. Separaciones, radios, alturas, letra, capas de estado, movimiento,
+  profundidad y foco. Las ventanas (egui, `src/kit.rs`) y las superficies dibujadas con Direct2D usan estos
+  mismos números.
+
+## 1. Identidad cromática
+
+### Lo que había
+
+| Rol | Valor | Dónde |
+| --- | --- | --- |
+| Marca | menta `#32C371` | Vantel menta (predeterminado) |
+| Marca alto contraste | menta `#30D699` | Notched |
+| Fondo de marca | bosque `#0B2B1E` | muestras de escritorio, color de fondo de la barra |
+| Superficies | grafito `#333338` / `#29292E` con vidrio | Vantel menta |
+| Variantes | turquesa, lila, Mapple (arce) | temas opcionales |
+
+El menta es lo reconocible de Vantel. El problema no era el color sino el resto: superficies de grafito
+neutro y frío que no dialogan con el menta, el acento usado también para «elegido» (compitiendo con la
+acción principal) y estados sin contraste verificado en claro.
+
+### Tres alternativas evaluadas
+
+**A. Vantel Original Refined.** El grafito actual con el menta desaturado a `#2FBF71`, bordes de un pelo y
+contraste revisado. *Pro:* cero riesgo de reconocimiento. *Contra:* sigue siendo un gris neutro con un verde
+encima; no resuelve la falta de carácter ni el modo claro.
+
+**B. Vantel Premium.** *(elegida)*
+
+| Rol | Oscuro | Claro |
+| --- | --- | --- |
+| Principal (acento) | menta `#3DD68C` | bosque `#0B7A4B` |
+| Secundario (acento2) | `#8BEBC0` | `#4AAF80` |
+| Datos / contraste | azul `#7DB5FF` | azul `#1F5FBF` |
+| Fondo de ventana | `#121513` | `#F4F5F3` |
+| Superficie de panel | `#171B19` | `#F9FAF8` |
+| Tarjeta | `#1E2320` | `#FFFFFF` |
+| Barra y notch | `#101311` al 84 % con vidrio | `#F7F8F6` al 84 % con vidrio |
+| Texto principal | `#EDF1EE` | `#151917` |
+| Texto secundario | texto al 70 % sobre el fondo | texto al 72 % |
+| Bordes | blanco al 9–10 % | negro al 9 % |
+| Bien / Aviso / Alerta | `#4FD18B` `#F0C05A` `#FF9B5C` | `#1A7A44` `#855400` `#A84300` |
+| Peligro / Info / Extra | `#FF7A70` `#7FB2FF` `#B99BFF` | `#BC3510` `#1F5FBF` `#6B46C1` |
+
+Los neutros llevan un dejo de verde (el bosque de la marca a muy baja saturación). No se nota como color,
+pero hace que el menta pertenezca a la superficie en lugar de flotar encima. El claro no es el oscuro
+invertido: es papel cálido con tarjetas blancas, y el acento baja a verde bosque para leerse como texto.
+
+**C. Vantel Signature.** Bosque `#0B2B1E` como superficie principal, menta como acento y cobre `#D08A4E`
+como secundario. *Pro:* muy reconocible. *Contra:* una superficie saturada cansa en sesiones largas
+(editor, PDF, monitor), complica los colores de estado (el verde «bien» se pierde sobre verde) y el
+modo claro exige un tono distinto.
+
+### Por qué B
+
+1. **Reconocimiento:** el menta sigue siendo el único color de marca, en el mismo tono que el original.
+2. **Propósito:** el acento queda para la acción principal y lo activo; «elegido entre varios» usa una
+   capa neutra (regla de los temas refinados). Así una vista tiene un solo punto de atención.
+3. **Legibilidad comprobada:** las pruebas de `tema.rs` exigen texto ≥ 7:1, texto secundario, acento y
+   todos los estados ≥ 4,5:1 sobre tarjetas, paneles y sobre el vidrio con blanco o negro puro detrás.
+4. **Claro y oscuro diseñados por separado**, con su par para seguir el modo de Windows.
+5. **Sin regresiones:** es un tema nuevo de la vía refinada. Los 14 temas de antes quedan idénticos
+   (la prueba `los_otros_temas_no_cambian` lo verifica con un hash) y Mapple conserva su selector de color.
+
+Se elige en Ajustes › Apariencia › Tema: «Vantel Premium oscuro» o «Vantel Premium claro».
+
+### Los demás temas, llevados al mismo nivel
+
+Cada tema moderno conserva su acento y su carácter, pero ahora sigue las reglas de Premium: neutros
+teñidos con su propio acento (no gris genérico), tarjeta, seis colores de estado, vidrio denso (84–96 %)
+y contraste comprobado por las mismas pruebas. Son 12 temas en la vía refinada: Notched, Vantel menta,
+Mapple (2), Premium (2), turquesa, lila, fucsia, Hype, Aurora, Cumbre, Neón y Papel. Cristal, Clásico,
+Fósforo y Bruto son estilos deliberados (vidrio extremo, Windows 98, terminal, neo brutalista): mantienen
+su dibujo y suman superficies y estados coherentes. Los temas que respetan tus colores de Barra (Vantel
+y Notched) también respetan la letra que elegiste.
+
+## Material compartido
+
+Una sola receta de superficie en todo Vantel: **tarjeta del tema + borde de un pelo + filo de luz arriba
+en oscuro**. La usan las ventanas (`kit::marco`), las tarjetas del notch y las de los paneles de la barra.
+Las ventanas de trabajo (Archivos, Notas) separan **marco** (cromo) de **contenido** (tarjeta flotante
+con radio 12), y las páginas de PDF llevan elevación en capas.
+
+## 2. Tokens (`src/diseno.rs`)
+
+| Grupo | Tokens |
+| --- | --- |
+| Espacio | `XXS 2` · `XS 4` · `S 8` · `M 12` · `L 16` · `XL 24` · `XXL 32` · `XXXL 48` |
+| Radio | `CONTROL 8` · `TARJETA 12` · `PANEL 14` · `VENTANA 16` · `interno(externo, margen)` |
+| Alto | `COMPACTO 28` · `CONTROL 32` · `FILA 36` · `GRANDE 40` |
+| Letra | `NOTA 11.5` · `CHICO 12.5` · `CUERPO 14` · `SUBTITULO 16` · `TITULO 20` · `PORTADA 26` |
+| Capas de estado | encima 6 % · presionado 11 % · elegido 9 % · control 6 % · borde 10 % · borde fuerte 20 % · apagado 40 % · velo 42 % |
+| Movimiento | `RAPIDO 120 ms` (hover, foco) · `NORMAL 160 ms` (selección, interruptores) · `AMPLIO 220 ms` (paneles, diálogos) |
+| Curvas | `salida` (ease-out cúbica, lo que entra) · `estandar` (ease-in-out, lo que se desplaza) |
+| Elevación | 0 plano · 1 tarjeta levantada · 2 menús y tooltips · 3 diálogos |
+| Foco | anillo de 2 px del acento, a 2 px del control |
+
+Letra: **Inter Variable** (incluida en Vantel, sin depender de internet) en los temas refinados, con
+**Segoe UI Variable** como respaldo y en el resto de los temas. Se evaluó usar solo Segoe UI Variable:
+es excelente en Windows 11 pero en Windows 10 no existe y cae a Segoe UI, con otra métrica.
+
+Iconos: **Phosphor** (ya incluida, versiones regular y rellena). Se evaluó Lucide: trazo parecido, pero
+cambiarla obligaría a reasignar los 88 símbolos en todas las familias sin ganar coherencia; Phosphor ya
+tiene grosor uniforme y versión rellena para los estados activos.
+
+Movimiento reducido: `movimiento::dur()` devuelve 0 cuando Windows tiene apagados los efectos de
+animación, y la barra de avance indeterminada se queda quieta.
+
+## 3. Componentes compartidos (`src/kit.rs`)
+
+Todos con estados reposo, encima, presionado, foco del teclado y desactivado, y su información de
+accesibilidad.
+
+| Componente | Función |
+| --- | --- |
+| Botón primario | `kit::primario` — acento sólido, una por vista |
+| Botón secundario | `kit::secundario` — relleno neutro y borde de un pelo |
+| Botón destructivo | `kit::destructivo` — color de peligro con letra que se lee encima |
+| Botón de icono | `kit::boton_icono`, `boton_icono_de`, `boton_simbolo` — placa al pasar y al elegir |
+| Botón redondo | `kit::boton_redondo` — reproducir/pausar, con halo del acento en oscuro |
+| Segmentos | `kit::segmentos` — pastilla que se desliza con sombra de un píxel |
+| Menú lateral | `kit::entrada` — marca de acento que crece, contador en cápsula |
+| Búsqueda | `kit::buscar` — lupa dibujada que toma el acento al enfocar |
+| Fila de opción | `kit::opcion` |
+| Interruptor | `kit::interruptor` |
+| Deslizador / línea de tiempo | `kit::linea` — perilla con sombra, foco visible |
+| Barra de avance | `kit::avance` — se desliza al valor nuevo; indeterminada con curva estándar |
+| Tarjeta | `kit::marco`, `kit::caja` — radio de tarjeta y borde de un pelo |
+| Estado vacío | `kit::vacio` — icono sobre placa, título y explicación |
+| Menús, tooltips, diálogos | visuales globales: radio de panel/ventana y sombras de elevación 2 y 3 |
+
+## 4. Reglas
+
+- El color sale siempre del tema, nunca escrito a mano en una ventana.
+- Un solo acento por vista: la acción principal o lo activo.
+- Los estados se dibujan con capas de la tinta del tema, no con colores nuevos.
+- Separaciones de la escala; si un número no está en la tabla, no va.
+- Ninguna animación decorativa: solo las que explican un cambio, dentro de 120–220 ms.

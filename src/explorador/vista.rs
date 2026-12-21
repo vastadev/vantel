@@ -207,7 +207,7 @@ pub(super) fn dibujar(e: &mut Ex, dc: &ID2D1DeviceContext, tinta: D2D1_COLOR_F, 
         };
         p.imagen = Some(propia.or_else(|| datos::miniatura(dc, &p.ruta, lado)));
     }
-    let fuente = if e.cfg.barra.fuente.trim().is_empty() { "Segoe UI Variable Text".to_string() } else { e.cfg.barra.fuente.clone() };
+    let fuente = crate::tema::letra(&e.cfg.barra.estilo, &e.cfg.barra.fuente);
     let f_tit = render::text_format(&e.gpu.dwrite, &fuente, px(14.0), true).ok();
     let f_info = render::text_format(&e.gpu.dwrite, &fuente, px(12.0), false).ok();
     let f_mono = render::text_format(&e.gpu.dwrite, "Cascadia Mono", px(12.5), false).ok();

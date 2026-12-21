@@ -107,7 +107,7 @@ pub fn foto(nombre: &str, w: usize, h: usize, tema: &str, mut dibujar: impl FnMu
 #[test]
 fn piezas() {
     use crate::kit;
-    for tema in ["notched", "vantel", "papel"] {
+    for tema in ["notched", "vantel", "papel", "mapple_claro", "mapple_oscuro", "premium_claro", "premium_oscuro"] {
         let (mut seg, mut on, mut q, mut v) = (1, true, String::new(), 0.4);
         foto(&format!("kit-{tema}"), 900, 560, tema, |ui| {
             egui::Panel::left("l").exact_size(190.0).frame(kit::marco_lateral()).show(ui, |ui| {
@@ -154,13 +154,13 @@ fn foto_descargas() {
 }
 
 #[test]
-fn foto_musica() {
-    crate::musica::foto("notched");
+fn foto_mail() {
+    crate::mail::foto("notched");
 }
 
 #[test]
-fn foto_comprimir() {
-    crate::dialogo_comprimir::foto("notched");
+fn foto_musica() {
+    crate::musica::foto("notched");
 }
 
 #[test]
@@ -176,6 +176,29 @@ fn foto_ventanas_de_siempre() {
     crate::tareas::foto("notched");
 }
 
+/// Mapple en las ventanas donde mas se nota. Separadas: asi corren a la vez.
+#[test]
+fn foto_mapple_ajustes_claro() {
+    std::env::set_var("APPDATA", std::env::temp_dir().join("vantel-fotos-config"));
+    crate::ajustes::foto("mapple_claro");
+}
+
+#[test]
+fn foto_mapple_ajustes_oscuro() {
+    std::env::set_var("APPDATA", std::env::temp_dir().join("vantel-fotos-config"));
+    crate::ajustes::foto("mapple_oscuro");
+}
+
+#[test]
+fn foto_mapple_mail_claro() {
+    crate::mail::foto("mapple_claro");
+}
+
+#[test]
+fn foto_mapple_mail_oscuro() {
+    crate::mail::foto("mapple_oscuro");
+}
+
 /// Ningun simbolo de los textos sale como rectangulo.
 #[test]
 fn simbolos_con_dibujo() {
@@ -186,4 +209,18 @@ fn simbolos_con_dibujo() {
         ui.label(egui::RichText::new("Windows + ⇧ Shift + S  ✓ Listo  ✔ ✘ ✕ ⚠ ← ↑ → ↓ ↗ ↶ ▾ ☐ ♪ ⚙ ● ■ 📁 📎 🔑").size(17.0));
     });
     assert!(faltan.is_empty(), "sin dibujo: {faltan:?}");
+}
+
+/// Vantel Premium, el tema del Design System, en las ventanas principales.
+#[test]
+fn foto_premium() {
+    std::env::set_var("APPDATA", std::env::temp_dir().join("vantel-fotos-config"));
+    for tema in ["premium_oscuro", "premium_claro"] {
+        crate::ajustes::foto(tema);
+        crate::mail::foto(tema);
+        crate::musica::foto(tema);
+        crate::descargas::foto(tema);
+        crate::convertir::foto(tema);
+        crate::tareas::foto(tema);
+    }
 }

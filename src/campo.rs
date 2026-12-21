@@ -12,6 +12,8 @@ pub enum Destino {
     EvTitulo,
     EvLugar,
     EvNota,
+    /// Campos de los diálogos de Comprimir y Extraer (una línea).
+    Dialogo,
 }
 
 impl Destino {

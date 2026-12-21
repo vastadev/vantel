@@ -1,5 +1,73 @@
 # Cambios
 
+## 2.5.0 - sin publicar
+
+- **Vantel Imágenes**, app nueva: visor de fotos liviano inspirado en ImageGlass, escrito desde cero. Abre JPEG, PNG, GIF animado, WebP, HEIC, AVIF, JPEG XL, TIFF, BMP, ICO, QOI y RAW de cámara (con las extensiones de Windows). Zoom hacia el mouse, giro, pantalla completa, tira de miniaturas, panel con los datos de la cámara, papelera y copiar. Pasa por toda la carpeta con las flechas y precarga la siguiente. Usa un tercio menos de memoria que Fotos de Windows con la misma foto.
+- **Comprimir y Extraer**, rehechos: la mitad de memoria (de unos 100 MB a 53 MB), mismas opciones y, mientras trabajan, la velocidad y el tiempo que falta.
+- Se corrigieron textos de la barra que podían verse con caracteres raros (por ejemplo «Â·» en vez de «·»).
+- **Vantel Premium**, tema nuevo en versión clara y oscura: grafito con un dejo de bosque o papel cálido, tres alturas de superficie y el menta de Vantel solo en lo importante. Se elige en Ajustes > Apariencia > Tema y puede seguir el modo de Windows.
+- **Vantel Design System**: separaciones, radios, letra, capas de estado, movimiento y profundidad en un solo lugar, iguales en todas las ventanas. Detalle en `docs/design-system.md`.
+- **Botones** rehechos: primario, secundario y destructivo con el mismo alto y radio, respuesta al pasar y al presionar, anillo de foco del teclado y un desactivado que ya no parece disponible.
+- **Menús laterales** con una marca del acento en lo elegido y contadores en cápsula; **segmentos** con la opción elegida flotando; **búsquedas** con lupa; **barras de avance** que se deslizan al valor nuevo.
+- **Menús, globos de ayuda y diálogos** con esquinas y sombras del sistema de profundidad; campos de texto con borde de un pelo.
+- **Monitor > Rendimiento**: curvas suaves con relleno degradado, el valor de ahora grande y marcado en la curva, escala y tiempo legibles, núcleos con más intensidad cuanto más trabajan y pestañas como control segmentado.
+- **Estados vacíos** con su icono sobre una placa, título y explicación.
+- Si Windows tiene apagadas las animaciones, tampoco se mueven los controles nuevos.
+- **Todos los temas, rehechos**: Vantel menta, Notched, turquesa, lila, fucsia, Hype, Aurora, Cumbre, Neón y Papel tienen ahora neutros teñidos con su acento, tarjetas, colores de estado propios y vidrio más denso, con contraste comprobado. Archivos, Notas, PDF, Video, el notch, el dock, el menú Inicio y el buscador los dibujan con esas superficies. Cristal, Clásico, Fósforo y Bruto conservan su estilo y suman superficies y estados coherentes.
+- **Archivos**: el contenido flota en una tarjeta sobre el marco de la ventana; selección con la marca del acento, menú lateral neutro, ruta y búsqueda con borde y anillo al escribir, y en el doble panel el activo se reconoce al tiro.
+- **Notas**: el texto va en una hoja flotante con borde de un pelo; los menús quedan sobre el marco.
+- **PDF**: las páginas tienen una sombra en capas, como papel de verdad, y un nombre largo ya no pisa el contador de páginas.
+- **Notch y paneles de la barra**: tarjetas del color del tema con un filo de luz arriba, el mismo material en todo Vantel.
+- **Música**: lo que no trae portada recibe una propia, con un color sacado del nombre del álbum (siempre el mismo) y luces suaves, en vez de un cuadro gris.
+- **Video**: el panel de controles toma el tono del tema y flota con una sombra suave; reproducir lleva un halo del acento.
+- **Capturas**: la zona elegida se marca con esquineros del acento.
+- **Centro de Control**: cada fila de «Hoy» con el color de lo que es (clima, agenda, alarma, pendientes); No molestar y el micrófono silenciado usan los colores de estado del tema.
+
+## 2.4.2 - sin publicar
+
+- **Mail**: un correo enviado sin programar aparece en Enviados como «Enviando…». Programados queda solo para los que tienen fecha y los que esperan otro intento.
+- **Mail**: el tiempo para deshacer un envío se elige entre instantáneo, 10, 20 o 30 segundos, 1 minuto y 5 minutos. También se puede deshacer desde Enviados.
+
+## 2.4.1 - sin publicar
+
+- **Mail**: enviar, abrir y mover correos ya no espera a que termine la primera descarga de la cuenta. Al enviar, el correo sale aunque cierres Mail en ese instante.
+- **Mail**: mientras trae tus carpetas, dice cuál va y cuántas faltan.
+
+## 2.4.0 - sin publicar
+
+- **Vantel Mail**, en lugar de Vantel Connect: un cliente de correo completo, nativo y hecho en Rust, sin navegador adentro. Está en el menú Inicio y en el buscador.
+- **Cualquier proveedor**: IMAP y SMTP, JMAP, Gmail y Workspace, Outlook y Microsoft 365, Yahoo, iCloud, Fastmail y dominios propios, con los servidores averiguados solos.
+- **Bandeja unificada**, conversaciones, etiquetas, carpetas, pendientes, pospuestos y acciones sobre varios correos a la vez, con deshacer. Los cambios hechos sin internet se guardan y llegan después.
+- **Lectura**: el diseño original de cada correo se dibuja dentro de Mail. Las imágenes de internet vienen bloqueadas y los enlaces que engañan se avisan.
+- **Redactor** con formato, firmas con logo, plantillas con datos, respuestas rápidas, sugerencias de contactos y borradores que se guardan solos, también en el servidor.
+- **Envíos programados** que salen aunque Mail esté cerrado, con una tarea de Windows y sin servicios residentes. Un correo nunca se envía dos veces: si no se sabe si salió, Mail pregunta.
+- **Búsqueda** al instante con operadores (`de:`, `asunto:`, `tiene:adjunto`, `desde:`…), y también en el servidor.
+- **Reglas**, contactos con historial e importación, avisos de Windows con horario silencioso, impresión y aviso si nadie responde.
+- **Datos de Connect**: las cuentas de correo, los mensajes y los borradores se copian a Mail la primera vez. WhatsApp, Telegram, Discord, Slack y Matrix ya no están.
+
+## 2.3.1 - sin publicar
+
+- **Color de Mapple**: elige entre arce, ámbar, bosque, azul y ciruela, o pon el tuyo. Cada color se ajusta a la versión clara y a la oscura para que siempre se lea, también si sale de tu fondo de pantalla.
+- **Temas**: Mapple claro y Mapple oscuro van justo después de Vantel menta.
+
+## 2.3.0 - sin publicar
+
+- **Mapple**, tema nuevo y opcional, en versión clara y oscura: blanco nieve o grafito ciruela, con el rojo del arce solo en lo importante. Se elige en Ajustes > Apariencia > Tema; el predeterminado no cambia.
+- **Claro u oscuro según Windows**: Mapple puede cambiar solo de versión con el modo de Windows.
+- **Menú Inicio**: ya no cierra Vantel en pantallas con poco alto (1080p al 150 %, 1366×768); ahora se achica para caber entero.
+- **Temas claros**: se leen la agenda y los paneles dentro del notch, la tarjeta «Forma de la barra» de Ajustes, la lista de Espacio y el lanzador de apps.
+- **Accesibilidad**: si apagas los efectos de animación en Windows, Vantel deja de animar. Los interruptores, el menú lateral y el botón de reproducir muestran dónde está el teclado.
+
+## 2.2.0 - sin publicar
+
+- **Vantel Connect**, app nueva: correo y conversaciones en un solo lugar, en el menú Inicio y el buscador junto a las demás.
+- **Correo** por IMAP y SMTP, siempre cifrado: bandeja unificada, carpetas, buscar, responder, reenviar, adjuntos, borradores que se guardan solos, archivar y papelera. Gmail, Yahoo e iCloud usan una contraseña de aplicación.
+- **Conversaciones** de Matrix, Slack y los bots de Telegram y Discord, por sus API oficiales y con tus propias credenciales.
+- **Almacenamiento bajo control**: límites de tamaño, cantidad, antigüedad, historial y adjuntos por carpeta, cuenta y espacio de trabajo; alertas al 80, 90 y 100 %; y una configuración recomendada que se calcula en tu equipo según tu disco y tu uso.
+- **Limpiar no borra nada del servidor**: solo quita copias de este equipo y muestra antes cuánto se libera. Borradores, fijados, importantes y lo que está abierto no se tocan.
+- **Contraseñas cifradas** con tu sesión de Windows. Sin la ventana abierta, Connect no usa memoria ni red.
+- **Pendiente**: Outlook y Hotmail necesitan que Vantel se registre en Microsoft (mientras, puedes poner tu propio id de cliente).
+
 ## 2.1.3 - 2026-12-19
 
 - **Notch y carátulas**: la carátula aparece también cuando la app la entrega después del título, como hace Vantel Música.

@@ -329,6 +329,14 @@ impl Lienzo<'_> {
         let tm = crate::tema::t();
         // Radio como el de los paneles (antes 12: las tarjetas se veian mas cuadradas que el panel).
         let R = (15.0 * tm.radio.min(1.4)).max(6.0);
+        // Temas refinados oscuros: la tarjeta teñida del tema, borde de un pelo y un filo de luz arriba
+        // (el mismo material que el notch y las ventanas).
+        if let Some(tj) = tm.tarjeta.filter(|_| tm.refinado && !tm.claro && matches!(tm.superficie, Superficie::Plana | Superficie::Suave)) {
+            self.caja(x, y, w, h, R, D2D1_COLOR_F { a: 0.92, ..tj });
+            self.borde(x, y, w, h, R, blanco(0.07));
+            self.caja(x + R * 0.8, y + 1.0, w - R * 1.6, 1.0, 0.5, rgba(1.0, 1.0, 1.0, 0.06));
+            return;
+        }
         match tm.superficie {
             Superficie::Contorno => {
                 self.caja(x, y, w, h, R, blanco(0.02));
@@ -2679,7 +2687,7 @@ pub fn color_barra(app: &App) -> D2D1_COLOR_F {
         (tm.barra.r, tm.barra.g, tm.barra.b, tm.barra.a)
     };
     // El panel pegado usa la transparencia de la barra tal cual: son una sola pieza.
-    rgba(r * op, g * op, bl * op, op)
+    if tm.refinado { rgba(r, g, bl, op) } else { rgba(r * op, g * op, bl * op, op) }
 }
 
 /// Forma del panel pegado en el avance `k` (0 a 1): (izquierda del cuerpo, ancho, alto, radio

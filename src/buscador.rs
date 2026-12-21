@@ -301,10 +301,11 @@ fn dibujar(app: &mut crate::App, b: &mut Buscador) {
     let tm = crate::tema::por_id(&app.cfg.barra.estilo);
     let claro = tm.claro;
     let tinta = if claro { rgba(0.08, 0.09, 0.1, 1.0) } else { rgba(0.96, 0.97, 0.98, 1.0) };
+    let tinta = if tm.refinado { tm.texto } else { tinta };
     let t = |a: f32| D2D1_COLOR_F { a, ..tinta };
     let p = (b.abierto_en.elapsed().as_secs_f32() / ABRIR_S).clamp(0.0, 1.0);
     let p = 1.0 - (1.0 - p).powi(3);
-    let fuente = app.cfg.barra.fuente.clone();
+    let fuente = crate::tema::letra(&app.cfg.barra.estilo, &app.cfg.barra.fuente);
     let f_caja = render::text_format(&app.gpu.dwrite, &fuente, px(22.0), false).ok();
     let f_nombre = render::text_format(&app.gpu.dwrite, &fuente, px(14.5), false).ok();
     let f_detalle = render::text_format(&app.gpu.dwrite, &fuente, px(11.5), false).ok();
@@ -341,6 +342,7 @@ fn dibujar(app: &mut crate::App, b: &mut Buscador) {
         dc.Clear(Some(&rgba(0.0, 0.0, 0.0, 0.0)));
         // Tinte sobre el desenfoque, con el color del tema.
         let fondo = if claro { rgba(0.97, 0.97, 0.98, 0.78 * p) } else { rgba(0.07, 0.08, 0.09, 0.80 * p) };
+        let fondo = if tm.refinado { D2D1_COLOR_F { a: tm.panel_arriba.a * p, ..tm.panel_arriba } } else { fondo };
         if let Ok(br) = render::pincel(&dc, &fondo) {
             dc.FillRectangle(&rect(0.0, 0.0, wf, hf), &br);
         }
@@ -384,7 +386,7 @@ fn dibujar(app: &mut crate::App, b: &mut Buscador) {
                     }
                 }
                 // En la fila elegida el texto va sobre el acento.
-                let sobre = if i == b.sel { crate::tema::sobre_acento() } else { tinta };
+                let sobre = if i == b.sel { crate::tema::sobre(tm.acento) } else { tinta };
                 let ts = |a: f32| D2D1_COLOR_F { a, ..sobre };
                 let iq = rect(px(22.0), y + (px(FILA) - px(ICONO)) / 2.0, px(22.0) + px(ICONO), y + (px(FILA) + px(ICONO)) / 2.0);
                 let suite_ok = crate::menu_inicio::es_suite(&e.ruta) && crate::menu_inicio::dibujar_icono_suite(&dc, &e.ruta, iq);

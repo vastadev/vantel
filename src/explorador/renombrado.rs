@@ -232,8 +232,9 @@ fn dibujar_panel(e: &Ex, p: &mut Panel, dc: &ID2D1DeviceContext, tinta: D2D1_COL
     let d = e.dpi;
     let px = |x: f32| x * d;
     let t = |a: f32| con_a(tinta, a);
-    let peligro = rgba(0.95, 0.35, 0.30, 1.0);
-    let fuente = if e.cfg.barra.fuente.trim().is_empty() { "Segoe UI Variable Text".to_string() } else { e.cfg.barra.fuente.clone() };
+    let tm = crate::tema::por_id(&e.cfg.barra.estilo);
+    let peligro = tm.estados.map(|v| v[3]).unwrap_or(rgba(0.95, 0.35, 0.30, 1.0));
+    let fuente = crate::tema::letra(&e.cfg.barra.estilo, &e.cfg.barra.fuente);
     let f = render::text_format(&e.gpu.dwrite, &fuente, px(13.0), false).ok();
     let fp = render::text_format(&e.gpu.dwrite, &fuente, px(11.5), false).ok();
     let ft = render::text_format(&e.gpu.dwrite, &fuente, px(16.0), true).ok();
@@ -367,7 +368,7 @@ fn dibujar_panel(e: &Ex, p: &mut Panel, dc: &ID2D1DeviceContext, tinta: D2D1_COL
     caja(dc, rb2, px(6.0), if puede { acento } else { t(0.08) });
     if let Some(f) = f.as_ref() {
         render::draw_text(dc, f, crate::i18n::tr("Cancelar"), rb1, t(0.9), DWRITE_TEXT_ALIGNMENT_CENTER);
-        render::draw_text(dc, f, crate::i18n::tr("Renombrar"), rb2, if puede { rgba(1.0, 1.0, 1.0, 1.0) } else { t(0.4) }, DWRITE_TEXT_ALIGNMENT_CENTER);
+        render::draw_text(dc, f, crate::i18n::tr("Renombrar"), rb2, if puede { if tm.refinado { crate::tema::sobre(tm.acento) } else { rgba(1.0, 1.0, 1.0, 1.0) } } else { t(0.4) }, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
     zonas.push((Elem::Cancelar, rb1));
     zonas.push((Elem::Aplicar, rb2));

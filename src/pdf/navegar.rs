@@ -458,7 +458,7 @@ pub fn deshacer(adelante: bool) {
 
 /// Letra del cuadro de texto.
 fn letra_cuadro(v: &Visor) -> Option<IDWriteTextFormat> {
-    let f = if v.cfg.barra.fuente.trim().is_empty() { "Segoe UI Variable Text" } else { v.cfg.barra.fuente.as_str() };
+    let f = &crate::tema::letra(&v.cfg.barra.estilo, &v.cfg.barra.fuente);
     render::text_format(&v.gpu.dwrite, f, 13.0 * v.dpi, false).ok()
 }
 

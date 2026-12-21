@@ -445,6 +445,11 @@ fn squarify(tams: &[f64], r: Rect) -> Vec<Rect> {
     out
 }
 
+/// Texto de la lista: gris `g` en los temas oscuros, la tinta del tema en los claros.
+fn letra(g: u8) -> Color32 {
+    if crate::tema::t().claro { crate::kit::texto() } else { Color32::from_gray(g) }
+}
+
 pub fn ejecutar(ruta: Option<PathBuf>, duplicados: bool) {
     let raiz = ruta.filter(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from("C:\\"));
     let opts = eframe::NativeOptions {
@@ -649,13 +654,13 @@ impl App {
                             p.rect_filled(Rect::from_min_size(c + Vec2::new(-5.0, -7.0), Vec2::new(10.0, 14.0)), CornerRadius::same(2), col_icono);
                         }
                         let nombre_r = Rect::from_min_max(r.min + Vec2::new(28.0, 0.0), Pos2::new(r.right() - 170.0, r.bottom()));
-                        p.with_clip_rect(nombre_r).text(nombre_r.left_center(), egui::Align2::LEFT_CENTER, n.nombre.as_ref(), egui::FontId::proportional(13.0), Color32::from_gray(230));
-                        p.text(Pos2::new(r.right() - 104.0, r.center().y), egui::Align2::RIGHT_CENTER, tam_txt(n.tam), egui::FontId::proportional(12.5), Color32::from_gray(220));
+                        p.with_clip_rect(nombre_r).text(nombre_r.left_center(), egui::Align2::LEFT_CENTER, n.nombre.as_ref(), egui::FontId::proportional(13.0), letra(230));
+                        p.text(Pos2::new(r.right() - 104.0, r.center().y), egui::Align2::RIGHT_CENTER, tam_txt(n.tam), egui::FontId::proportional(12.5), letra(220));
                         let frac = n.tam as f32 / total as f32;
                         let bar = Rect::from_min_size(Pos2::new(r.right() - 96.0, r.center().y - 2.5), Vec2::new(44.0, 5.0));
-                        p.rect_filled(bar, CornerRadius::same(2), Color32::from_white_alpha(18));
+                        p.rect_filled(bar, CornerRadius::same(2), if crate::tema::t().claro { crate::kit::texto().gamma_multiply(0.1) } else { Color32::from_white_alpha(18) });
                         p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(44.0 * frac.clamp(0.0, 1.0), 5.0)), CornerRadius::same(2), crate::kit::acento());
-                        p.text(Pos2::new(r.right() - 8.0, r.center().y), egui::Align2::RIGHT_CENTER, format!("{:.0} %", frac * 100.0), egui::FontId::proportional(11.5), Color32::from_gray(150));
+                        p.text(Pos2::new(r.right() - 8.0, r.center().y), egui::Align2::RIGHT_CENTER, format!("{:.0} %", frac * 100.0), egui::FontId::proportional(11.5), if crate::tema::t().claro { crate::kit::tenue() } else { Color32::from_gray(150) });
                         if resp.clicked() {
                             self.elegido = Some(i);
                         }

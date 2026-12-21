@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use egui::{Color32, CornerRadius, Margin, RichText, Sense, Stroke};
+use egui::{Color32, CornerRadius, RichText, Sense, Stroke};
 use windows::core::PWSTR;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
@@ -563,22 +563,25 @@ fn velocidad(b: f64) -> String {
 // ---------------------------------------------------------------------------------------------
 
 fn tarjeta_ui(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new().fill(tarjeta()).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
+    crate::kit::marco().show(ui, |ui| {
         f(ui);
     });
 }
 
-const ALTO_GRAFICO: f32 = 104.0;
+const ALTO_GRAFICO: f32 = 112.0;
 
-/// Titulo y valor en una linea; debajo, un detalle en letra chica.
+/// Nombre arriba, en tenue; el valor de ahora grande, con un punto del color de su grafico.
 fn encabezado(ui: &mut egui::Ui, nombre: &str, valor: &str, detalle: &str, color: Color32) {
+    use crate::diseno::tipo;
+    ui.spacing_mut().item_spacing.y = 2.0;
     ui.horizontal(|ui| {
-        ui.label(RichText::new(nombre).strong().size(15.0).color(texto()));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new(valor).strong().color(color));
-        });
+        let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 16.0), Sense::hover());
+        ui.painter().circle_filled(r.center(), 3.5, color);
+        ui.label(RichText::new(nombre).strong().size(tipo::CHICO + 0.5).color(tenue()));
     });
-    ui.add(egui::Label::new(RichText::new(if detalle.trim().is_empty() { " " } else { detalle }).small().color(tenue())).truncate());
+    ui.add(egui::Label::new(RichText::new(valor).strong().size(tipo::TITULO + 2.0).color(texto())).truncate());
+    ui.add(egui::Label::new(RichText::new(if detalle.trim().is_empty() { " " } else { detalle }).size(tipo::CHICO - 0.5).color(tenue())).truncate());
+    ui.add_space(crate::diseno::espacio::S);
 }
 
 /// Tarjeta con el valor de ahora y el grafico del ultimo minuto.
@@ -588,25 +591,32 @@ fn bloque(ui: &mut egui::Ui, nombre: &str, valor: &str, detalle: &str, h: &VecDe
         ui.set_width(ui.available_width());
         encabezado(ui, nombre, valor, detalle, color);
         let r = grafico(ui, h, max, color, ALTO_GRAFICO);
+        // Escala a la derecha (tope y mitad) y el tiempo abajo: se leen sin tapar la curva reciente.
         let p = ui.painter();
-        let letra = egui::FontId::proportional(10.0);
-        p.text(r.left_top() + egui::vec2(6.0, 4.0), egui::Align2::LEFT_TOP, tope, letra.clone(), tenue());
-        p.text(r.left_bottom() + egui::vec2(6.0, -4.0), egui::Align2::LEFT_BOTTOM, "60 s", letra, tenue());
+        let letra = egui::FontId::proportional(crate::diseno::tipo::NOTA - 1.0);
+        let col = mezcla(tenue(), tarjeta(), 0.15);
+        p.text(r.left_top() + egui::vec2(0.0, 3.0), egui::Align2::LEFT_TOP, tope, letra.clone(), col);
+        p.text(r.left_bottom() + egui::vec2(0.0, 3.0), egui::Align2::LEFT_TOP, crate::i18n::tr("hace 60 s"), letra.clone(), col);
+        p.text(r.right_bottom() + egui::vec2(0.0, 3.0), egui::Align2::RIGHT_TOP, crate::i18n::tr("ahora"), letra, col);
+        ui.add_space(crate::diseno::espacio::M);
     });
 }
 
-/// Una barra por nucleo.
+/// Una barra por nucleo, con su pista y la punta redondeada.
 fn barras(ui: &mut egui::Ui, v: &[f32], color: Color32, alto: f32) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), alto), Sense::hover());
     let p = ui.painter_at(r);
     let paso = r.width() / v.len().max(1) as f32;
-    let hueco = (paso * 0.2).min(5.0);
+    let hueco = (paso * 0.28).clamp(2.0, 6.0);
     for (i, u) in v.iter().enumerate() {
         let x = r.left() + paso * i as f32;
         let caja = egui::Rect::from_min_max(egui::pos2(x + hueco / 2.0, r.top()), egui::pos2(x + paso - hueco / 2.0, r.bottom()));
-        p.rect_filled(caja, CornerRadius::same(4), mezcla(tarjeta(), texto(), 0.05));
-        let lleno = egui::Rect::from_min_max(egui::pos2(caja.left(), caja.bottom() - (caja.height() * u / 100.0).max(2.0)), caja.max);
-        p.rect_filled(lleno, CornerRadius::same(4), color);
+        let rad = CornerRadius::same(((caja.width() / 2.0).min(5.0)) as u8);
+        p.rect_filled(caja, rad, mezcla(tarjeta(), texto(), 0.045));
+        let alto_lleno = (caja.height() * u / 100.0).max(caja.width().min(6.0));
+        let lleno = egui::Rect::from_min_max(egui::pos2(caja.left(), caja.bottom() - alto_lleno), caja.max);
+        // Mas intenso cuanto mas trabaja el nucleo.
+        p.rect_filled(lleno, rad, color.gamma_multiply(0.55 + 0.45 * (u / 100.0).clamp(0.0, 1.0)));
     }
 }
 
@@ -627,14 +637,40 @@ fn datos(ui: &mut egui::Ui, titulo: &str, filas: &[(&str, String)]) {
     });
 }
 
-/// Grafico de linea con relleno (valores de 0 a `max`).
+/// Curva suave que pasa por todos los puntos (Catmull-Rom), sin pasarse del alto del grafico.
+fn suavizar(puntos: &[egui::Pos2], arriba: f32, abajo: f32) -> Vec<egui::Pos2> {
+    if puntos.len() < 3 {
+        return puntos.to_vec();
+    }
+    let mut out = Vec::with_capacity(puntos.len() * 6);
+    for i in 0..puntos.len() - 1 {
+        let p0 = puntos[i.saturating_sub(1)];
+        let (p1, p2) = (puntos[i], puntos[i + 1]);
+        let p3 = puntos[(i + 2).min(puntos.len() - 1)];
+        for k in 0..6 {
+            let t = k as f32 / 6.0;
+            let (t2, t3) = (t * t, t * t * t);
+            let f = |a: f32, b: f32, c: f32, d: f32| 0.5 * (2.0 * b + (-a + c) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t2 + (-a + 3.0 * b - 3.0 * c + d) * t3);
+            out.push(egui::pos2(f(p0.x, p1.x, p2.x, p3.x), f(p0.y, p1.y, p2.y, p3.y).clamp(arriba, abajo)));
+        }
+    }
+    out.push(*puntos.last().unwrap());
+    out
+}
+
+/// Grafico de linea con relleno degradado (valores de 0 a `max`).
 fn grafico(ui: &mut egui::Ui, datos: &VecDeque<f32>, max: f32, color: Color32, alto: f32) -> egui::Rect {
     let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), alto), Sense::hover());
-    let p = ui.painter_at(r);
-    p.rect_filled(r, CornerRadius::same(8), mezcla(tarjeta(), texto(), 0.04));
-    for k in 1..4 {
+    let p = ui.painter_at(r.expand(4.0));
+    // Guias horizontales punteadas y muy tenues: orientan sin competir con la curva.
+    let guia = mezcla(tarjeta(), texto(), 0.08);
+    for k in 0..=4 {
         let y = r.top() + r.height() * k as f32 / 4.0;
-        p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(1.0, mezcla(tarjeta(), texto(), 0.07)));
+        if k == 4 {
+            p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(1.0, mezcla(tarjeta(), texto(), 0.14)));
+        } else {
+            p.extend(egui::Shape::dashed_line(&[egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(1.0, guia), 2.0, 4.0));
+        }
     }
     if datos.len() < 2 {
         return r;
@@ -642,16 +678,26 @@ fn grafico(ui: &mut egui::Ui, datos: &VecDeque<f32>, max: f32, color: Color32, a
     let max = max.max(1e-3);
     let paso = r.width() / (HISTORIA - 1) as f32;
     let x0 = r.right() - paso * (datos.len() - 1) as f32;
-    let puntos: Vec<egui::Pos2> = datos.iter().enumerate().map(|(i, v)| egui::pos2(x0 + paso * i as f32, r.bottom() - (v / max).clamp(0.0, 1.0) * (r.height() - 4.0))).collect();
-    let mut relleno = puntos.clone();
-    relleno.push(egui::pos2(puntos.last().unwrap().x, r.bottom()));
-    relleno.push(egui::pos2(puntos[0].x, r.bottom()));
-    // Relleno por franjas verticales (convexo por tramos, sin artefactos).
-    for w in puntos.windows(2) {
-        let quad = vec![w[0], w[1], egui::pos2(w[1].x, r.bottom()), egui::pos2(w[0].x, r.bottom())];
-        p.add(egui::Shape::convex_polygon(quad, color.gamma_multiply(0.18), Stroke::NONE));
+    let crudos: Vec<egui::Pos2> = datos.iter().enumerate().map(|(i, v)| egui::pos2(x0 + paso * i as f32, r.bottom() - (v / max).clamp(0.0, 1.0) * (r.height() - 2.0))).collect();
+    let puntos = suavizar(&crudos, r.top() + 1.0, r.bottom());
+    // Relleno: del color del grafico arriba a transparente abajo.
+    let mut malla = egui::Mesh::default();
+    let (arriba, abajo) = (color.gamma_multiply(0.26), color.gamma_multiply(0.0));
+    for (i, q) in puntos.iter().enumerate() {
+        malla.colored_vertex(*q, arriba);
+        malla.colored_vertex(egui::pos2(q.x, r.bottom()), abajo);
+        if i > 0 {
+            let b = (i as u32 - 1) * 2;
+            malla.add_triangle(b, b + 1, b + 2);
+            malla.add_triangle(b + 1, b + 3, b + 2);
+        }
     }
-    p.add(egui::Shape::line(puntos, Stroke::new(2.0, color)));
+    p.add(egui::Shape::mesh(malla));
+    p.add(egui::Shape::line(puntos.clone(), Stroke::new(1.75, color)));
+    // El valor de ahora: punto con aro del color de la tarjeta.
+    let ultimo = *crudos.last().unwrap();
+    p.circle_filled(ultimo, 4.5, tarjeta());
+    p.circle_filled(ultimo, 3.0, color);
     r
 }
 
@@ -682,13 +728,8 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(crate::kit::centro()).show_inside(ui, |ui| {
             let tr = crate::i18n::tr;
             ui.horizontal(|ui| {
-                for (p, n) in [(Pest::Procesos, tr("Procesos")), (Pest::Rendimiento, tr("Rendimiento")), (Pest::Registro, tr("Registro"))] {
-                    let sel = self.pest == p;
-                    let b = egui::Button::new(RichText::new(n).color(if sel { crate::kit::sobre_acento() } else { texto() })).fill(if sel { verde() } else { mezcla(tarjeta(), texto(), 0.05) }).corner_radius(CornerRadius::same(8)).min_size(egui::vec2(110.0, 30.0));
-                    if ui.add(b).clicked() {
-                        self.pest = p;
-                    }
-                }
+                // Pestanas como control segmentado: lo elegido se desliza, el acento queda para las acciones.
+                crate::kit::segmentos_de(ui, &mut self.pest, &[(Pest::Procesos, tr("Procesos")), (Pest::Rendimiento, tr("Rendimiento")), (Pest::Registro, tr("Registro"))], 360.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if crate::ayuda::boton(ui) {
                         self.ayuda = !self.ayuda;
@@ -1069,8 +1110,15 @@ impl App {
         let e = &m.equipo;
         let grados = |t: Option<f32>| t.map(|t| format!(" · {t:.0} °C")).unwrap_or_default();
         let (azul, lila, verde_, naranja, rosa) = (Color32::from_rgb(56, 189, 248), Color32::from_rgb(167, 139, 250), Color32::from_rgb(74, 222, 128), Color32::from_rgb(251, 146, 60), Color32::from_rgb(244, 114, 182));
+        let (azul, lila, verde_, naranja, rosa) = if crate::tema::t().estados.is_some() {
+            use crate::tema::{estado, Estado};
+            let c = |e| crate::ajustes::c32(estado(e));
+            (c(Estado::Info), c(Estado::Extra), c(Estado::Bien), c(Estado::Alerta), crate::kit::acento())
+        } else {
+            (azul, lila, verde_, naranja, rosa)
+        };
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
+            ui.spacing_mut().item_spacing = egui::vec2(crate::diseno::espacio::M, crate::diseno::espacio::M);
             ui.columns(2, |c| {
                 bloque(&mut c[0], "CPU", &format!("{:.0} %{}", m.cpu, grados(e.cpu_temp)), &e.cpu_nombre, &hist[0], 100.0, "100 %", azul);
                 bloque(&mut c[1], tr("Memoria"), &format!("{} / {} ({ram_pct:.0} %)", tamano(m.ram_usada), tamano(m.ram_total)), &[e.ram_tipo.clone(), if e.ram_mts_config > 0 { format!("{} MT/s", e.ram_mts_config) } else { String::new() }].join(" "), &hist[1], 100.0, "100 %", lila);

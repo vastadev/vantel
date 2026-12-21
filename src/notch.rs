@@ -492,7 +492,7 @@ fn texto_hora(a: &App) -> String {
 }
 
 pub(crate) fn fmt(a: &App, tam: f32, peso: i32) -> Option<IDWriteTextFormat> {
-    let f = if a.cfg.notch.fuente.trim().is_empty() { "Inter" } else { a.cfg.notch.fuente.trim() };
+    let f = if crate::tema::t().refinado { crate::tema::INTER } else if a.cfg.notch.fuente.trim().is_empty() { "Inter" } else { a.cfg.notch.fuente.trim() };
     render::text_format_peso(&a.gpu.dwrite, f, tam, peso).ok()
 }
 
@@ -978,7 +978,7 @@ fn pintar_isla(a: &App, isla: &mut Isla) {
     if surf.resize(ww, wh).is_err() {
         return;
     }
-    pintar_en(a, isla, &mut surf, ww, wh);
+    crate::tema::en_notch(&a.cfg.barra.estilo, || pintar_en(a, isla, &mut surf, ww, wh));
     isla.surface = Some(surf);
 }
 
@@ -1061,7 +1061,7 @@ fn pintar_en(a: &App, isla: &mut Isla, surf: &mut Surface, ww: u32, wh: u32) {
             if let Ok(cl) = dc.CreateCommandList() {
                 if let Ok(prev) = dc.GetTarget() {
                     dc.SetTarget(&cl);
-                    if let Ok(b) = render::pincel(&dc, &rgba(0.0, 0.0, 0.0, 0.55 * grande)) {
+                    if let Ok(b) = render::pincel(&dc, &rgba(0.0, 0.0, 0.0, if crate::tema::t().refinado { 0.28 } else { 0.55 } * grande)) {
                         dc.SetTransform(&mover(0.0, 6.0 * d));
                         dc.FillGeometry(&geo, &b, None);
                         dc.SetTransform(&ID);
@@ -1087,7 +1087,7 @@ fn pintar_en(a: &App, isla: &mut Isla, surf: &mut Surface, ww: u32, wh: u32) {
             dc.FillGeometry(&geo, &b, None);
         }
         // Borde de luz muy sutil (se nota al estar abierto).
-        if let Ok(b) = render::pincel(&dc, &rgba(1.0, 1.0, 1.0, 0.035 + 0.05 * grande)) {
+        if let Ok(b) = render::pincel(&dc, &crate::notch_vistas::blanco(0.035 + 0.05 * grande)) {
             dc.DrawGeometry(&geo, &b, 1.0, None);
         }
 
@@ -1164,8 +1164,18 @@ fn pintar_en(a: &App, isla: &mut Isla, surf: &mut Surface, ww: u32, wh: u32) {
 /// La forma del notch: orejas concavas que lo unen al borde, costados, esquinas de abajo y un
 /// borde inferior que puede combearse (`comba`, en pixeles, positivo hacia abajo).
 /// Color de relleno del notch (el dock con forma de notch usa el mismo para que combinen).
+/// Notch y dock van casi solidos: Windows desenfoca la ventana entera y no su forma, y sin
+/// desenfoque lo de atras estorba para leer.
+pub(crate) fn sin_vidrio(c: D2D1_COLOR_F) -> D2D1_COLOR_F {
+    D2D1_COLOR_F { a: c.a.max(0.96), ..c }
+}
+
 pub(crate) fn color_fondo(a: &App) -> D2D1_COLOR_F {
     let n = &a.cfg.notch;
+    let tm = crate::tema::por_id(&a.cfg.barra.estilo);
+    if tm.refinado {
+        return sin_vidrio(tm.barra);
+    }
     let op = n.opacidad.clamp(0.3, 1.0);
     // Tinte automatico: negro con un toque del color del fondo de pantalla.
     if n.auto_notch {
@@ -1208,7 +1218,7 @@ pub(crate) fn forma(dc: &ID2D1DeviceContext, x0: f32, w: f32, h: f32, r: f32, rb
 fn contenido(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, vista: &Vista, bx: f32, bw: f32, bh: f32, h0: f32, ancho_v: f32, zonas: &mut Vec<(String, D2D_RECT_F)>, cw: f32, ch: f32) {
     let d = isla.d;
     let n = &a.cfg.notch;
-    let blanco = |al: f32| rgba(1.0, 1.0, 1.0, al);
+    let blanco = crate::notch_vistas::blanco;
     let y_barra = a.cfg.barra.margen_arriba as f32 * d;
     let fila = rect(bx, y_barra, bx + bw, h0);
     let cx = bx + bw / 2.0;
@@ -1445,7 +1455,7 @@ fn pestanas(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, h0: f32, ancho_v:
     let x0 = ancho_v / 2.0 - total / 2.0;
     let (y, alto) = (h0 + 6.0 * d, 30.0 * d);
     let pastilla = |r: D2D_RECT_F, al: f32| {
-        if let Ok(b) = render::pincel(dc, &rgba(1.0, 1.0, 1.0, al)) {
+        if let Ok(b) = render::pincel(dc, &crate::notch_vistas::blanco(al)) {
             let rad = (r.bottom - r.top) / 2.0;
             unsafe { dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: rad, radiusY: rad }, &b) };
         }
@@ -1466,7 +1476,7 @@ fn pestanas(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, h0: f32, ancho_v:
         pastilla(rect((cx - w / 2.0).max(x0), cy - h / 2.0, (cx + w / 2.0).min(x0 + total), cy + h / 2.0), 0.17);
     }
     let sobre = isla.zona.clone().unwrap_or_default();
-    let tinte = |elegida: bool, k: &str| rgba(1.0, 1.0, 1.0, if elegida { 1.0 } else if sobre == k { 0.9 } else { 0.58 });
+    let tinte = |elegida: bool, k: &str| crate::notch_vistas::blanco(if elegida { 1.0 } else if sobre == k { 0.9 } else { 0.58 });
     let mut x = x0;
     for ((g, n), w) in grupos.iter().zip(&nombres).zip(&an) {
         let r = rect(x, y, x + w, y + alto);

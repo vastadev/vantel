@@ -35,6 +35,7 @@ Gratis y de código abierto.
 | **Menú Inicio y buscador** | Apps, archivos, cuentas y conversiones con Alt + Espacio. |
 | **Vantel Archivos** | Pestañas, doble panel, vista previa, etiquetas y comprimidos que se abren como carpetas. |
 | **Captura y grabación** | Zona, ventana o pantalla: anotar, copiar el texto o grabar en MP4 con sonido y micrófono. |
+| **Vantel Mail** | Correo de cualquier proveedor (IMAP, SMTP y JMAP): bandeja unificada, conversaciones, reglas, posponer, envío programado y búsqueda al instante. |
 | **Vantel Descargas** | Varias conexiones, torrents, magnet y carpetas de la nube. |
 | **Vantel Video y Música** | Subtítulos, letras sincronizadas, listas y radios. |
 | **Vantel PDF y Notas** | Leer, editar, firmar, unir y comprimir PDF. Bloc de notas con pestañas. |

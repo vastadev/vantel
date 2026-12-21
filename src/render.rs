@@ -241,7 +241,8 @@ pub fn text_format_peso(dw: &IDWriteFactory, font: &str, size: f32, peso: i32) -
 
 fn text_format_peso_nuevo(dw: &IDWriteFactory, font: &str, size: f32, peso: i32) -> Result<IDWriteTextFormat> {
     unsafe {
-        let col = if font == "Inter" { coleccion_inter(dw) } else { None };
+        let size = if font == crate::tema::INTER { size * crate::tema::INTER_ESCALA } else { size };
+        let col = if font == "Inter" || font == crate::tema::INTER { coleccion_inter(dw) } else { None };
         let f = dw.CreateTextFormat(&HSTRING::from(font), col.as_ref(), DWRITE_FONT_WEIGHT(peso), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &HSTRING::from("es-cl"))?;
         f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
         f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
@@ -251,7 +252,8 @@ fn text_format_peso_nuevo(dw: &IDWriteFactory, font: &str, size: f32, peso: i32)
 
 fn text_format_nuevo(dw: &IDWriteFactory, font: &str, size: f32, bold: bool) -> Result<IDWriteTextFormat> {
     unsafe {
-        let col = if font == "Inter" { coleccion_inter(dw) } else { None };
+        let size = if font == crate::tema::INTER { size * crate::tema::INTER_ESCALA } else { size };
+        let col = if font == "Inter" || font == crate::tema::INTER { coleccion_inter(dw) } else { None };
         let f = dw.CreateTextFormat(
             &HSTRING::from(font),
             col.as_ref(),

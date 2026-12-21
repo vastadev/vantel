@@ -354,6 +354,9 @@ fn dibujar(app: &mut crate::App, l: &mut Lanzador) {
     let tinta = if crate::tema::colores_propios(tm.id) {
         let (r, g, b) = crate::config::color(&app.cfg.barra.color_texto);
         rgba(r, g, b, 1.0)
+    } else if tm.claro {
+        // El velo de atras es oscuro con cualquier tema.
+        rgba(1.0, 1.0, 1.0, 1.0)
     } else {
         tm.texto
     };
@@ -370,7 +373,7 @@ fn dibujar(app: &mut crate::App, l: &mut Lanzador) {
     let (cols, filas) = grilla(wf, hf, d);
     let por_pagina = cols * filas;
     let n_paginas = paginas(l, por_pagina);
-    let fuente = app.cfg.barra.fuente.clone();
+    let fuente = crate::tema::letra(&app.cfg.barra.estilo, &app.cfg.barra.fuente);
     let f_nombre = render::text_format(&app.gpu.dwrite, &fuente, px(12.5), false).ok();
     let f_buscar = render::text_format(&app.gpu.dwrite, &fuente, px(15.0), false).ok();
     let f_letra = render::text_format(&app.gpu.dwrite, &fuente, px(26.0), true).ok();
@@ -454,7 +457,7 @@ fn dibujar(app: &mut crate::App, l: &mut Lanzador) {
                     dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: q, radiusX: px(17.0), radiusY: px(17.0) }, &b);
                 }
                 if let Some(f) = f_nombre.as_ref() {
-                    render::draw_text(&dc, f, texto, q, if acento { rgba(0.02, 0.03, 0.05, p) } else { t(0.92 * p) }, DWRITE_TEXT_ALIGNMENT_CENTER);
+                    render::draw_text(&dc, f, texto, q, if acento { D2D1_COLOR_F { a: p, ..if tm.refinado { crate::tema::sobre(tm.acento) } else { rgba(0.02, 0.03, 0.05, p) } } } else { t(0.92 * p) }, DWRITE_TEXT_ALIGNMENT_CENTER);
                 }
                 l.botones.push((clave, q));
                 *x -= ancho + px(10.0);

@@ -215,7 +215,30 @@ def musica():
     L.guardar("musica")
 
 
+def mail():
+    # Un sobre cerrado, con la solapa en V.
+    L = Lienzo((45, 212, 191, 255))
+    L.trazo(redondear([(218, 310), (806, 310), (806, 714), (218, 714)], 70), w=56)
+    L.trazo(redondear([(238, 346), (512, 560), (786, 346)], 56, cerrado=False), w=56)
+    L.guardar("mail")
+
+
+def imagenes():
+    # Un marco de foto con una montaña y el sol.
+    L = Lienzo((176, 140, 255, 255))
+    L.trazo(redondear([(222, 270), (802, 270), (802, 754), (222, 754)], 80), w=56)
+    L.relleno(redondear([(262, 714), (444, 500), (560, 626), (640, 548), (762, 714)], 30))
+    L.circulo(650, 410, 58, fill=TINTA)
+    L.guardar("imagenes")
+
+
 if __name__ == "__main__":
-    for f in (explorador, notas, pdf, tareas, desinstalador, ajustes, actualizador, descargas, video, musica):
+    import sys
+    if len(sys.argv) > 1:
+        # Solo los pedidos, para no reescribir los demas.
+        for n in sys.argv[1:]:
+            globals()[n]()
+        sys.exit()
+    for f in (explorador, notas, pdf, tareas, desinstalador, ajustes, actualizador, descargas, video, musica, mail, imagenes):
         f()
     print("listo")

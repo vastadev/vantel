@@ -235,7 +235,7 @@ unsafe fn pixeles(o: &IWICBitmapSource) -> windows::core::Result<Imagen> {
 }
 
 /// Las camaras guardan la foto acostada y anotan como hay que girarla.
-unsafe fn orientacion(c: &IWICBitmapFrameDecode) -> WICBitmapTransformOptions {
+pub(crate) unsafe fn orientacion(c: &IWICBitmapFrameDecode) -> WICBitmapTransformOptions {
     let Ok(m) = c.GetMetadataQueryReader() else { return WICBitmapTransformRotate0 };
     let v = ["/app1/ifd/{ushort=274}", "/ifd/{ushort=274}"].iter().find_map(|q| {
         let mut p = windows::core::PROPVARIANT::default();

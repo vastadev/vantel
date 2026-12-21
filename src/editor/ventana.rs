@@ -841,11 +841,16 @@ fn dibujar(a: &mut App) {
     let tinta = if claro { rgba(0.07, 0.08, 0.09, 1.0) } else { rgba(0.93, 0.94, 0.96, 1.0) };
     let barra = if claro { rgba(0.95, 0.955, 0.96, 0.80) } else { rgba(0.10, 0.11, 0.115, 0.80) };
     let papel = if claro { rgba(1.0, 1.0, 1.0, 0.92) } else { rgba(0.13, 0.14, 0.145, 0.94) };
+    let (tinta, barra, papel) = if tm.refinado {
+        (tm.texto, D2D1_COLOR_F { a: 0.9, ..tm.panel_abajo }, crate::tema::lleno(if claro { papel } else { tm.panel_arriba }))
+    } else {
+        (tinta, barra, papel)
+    };
     let acento = tm.acento;
     let t = |x: f32| con_a(tinta, x);
     let dpi = a.dpi;
     let px = |x: f32| x * dpi;
-    let fuente_ui = if a.cfg.barra.fuente.trim().is_empty() { "Segoe UI Variable Text".to_string() } else { a.cfg.barra.fuente.clone() };
+    let fuente_ui = crate::tema::letra(&a.cfg.barra.estilo, &a.cfg.barra.fuente);
     let f_ui = render::text_format(&a.gpu.dwrite, &fuente_ui, px(12.5), false).ok();
     let f_sim = render::text_format(&a.gpu.dwrite, SIMBOLOS, px(10.0), false).ok();
     let f_txt = a.formato();
@@ -923,11 +928,16 @@ fn dibujar(a: &mut App) {
 
         // ---- Papel ----
         let ar = area(a);
-        caja(&dc, rect(0.0, alto_p, wf, hf - px(ESTADO)), 0.0, papel);
-
-        // ---- Barra de menus y formato ----
+        // Menus sobre el cromo y el texto en una hoja flotante con borde de un pelo: el papel es
+        // lo unico que pide atencion.
         let rm = rect(0.0, alto_p, wf, alto_p + px(MENU));
-        caja(&dc, rect(0.0, rm.bottom - px(1.0), wf, rm.bottom), 0.0, t(0.08));
+        caja(&dc, rect(0.0, alto_p, wf, hf), 0.0, D2D1_COLOR_F { a: 1.0, ..barra });
+        let hoja = rect(px(8.0), rm.bottom, wf - px(8.0), hf - px(ESTADO));
+        if !claro {
+            caja(&dc, rect(hoja.left, hoja.top + px(1.0), hoja.right, hoja.bottom + px(2.0)), px(12.0), rgba(0.0, 0.0, 0.0, 0.25));
+        }
+        caja(&dc, hoja, px(12.0), D2D1_COLOR_F { a: 1.0, ..papel });
+        borde_fino(&dc, hoja, px(12.0), t(if claro { 0.10 } else { 0.08 }), px(1.0));
         {
             let mut x = px(8.0);
             let boton = |dc: &ID2D1DeviceContext, zonas: &mut Vec<(Zona, D2D_RECT_F)>, z: Zona, w: f32, x: f32| -> D2D_RECT_F {
@@ -1445,7 +1455,6 @@ fn dibujar(a: &mut App) {
 
         // ---- Barra de estado ----
         let re = rect(0.0, hf - px(ESTADO), wf, hf);
-        caja(&dc, re, 0.0, barra);
         if let Some(f) = f_ui.as_ref() {
             let izq = if a.foco == Foco::IrA {
                 String::new()
@@ -2822,5 +2831,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+/// Contorno redondeado de `grosor`, por dentro de `r`.
+unsafe fn borde_fino(dc: &ID2D1DeviceContext, r: D2D_RECT_F, radio: f32, col: D2D1_COLOR_F, grosor: f32) {
+    if let Ok(b) = render::pincel(dc, &col) {
+        let m = grosor / 2.0;
+        dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(r.left + m, r.top + m, r.right - m, r.bottom - m), radiusX: radio, radiusY: radio }, &b, grosor, None);
     }
 }

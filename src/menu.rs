@@ -117,7 +117,8 @@ fn mezcla(a: D2D1_COLOR_F, b: D2D1_COLOR_F, t: f32) -> D2D1_COLOR_F {
 
 impl Menu<'_> {
     fn letra(&self, tam: f32) -> Option<IDWriteTextFormat> {
-        let f = render::text_format(&self.gpu.dwrite, "Segoe UI Variable Text", tam * self.d, false).ok()?;
+        let t = crate::tema::t();
+        let f = render::text_format(&self.gpu.dwrite, if t.refinado { t.fuente } else { "Segoe UI Variable Text" }, tam * self.d, false).ok()?;
         unsafe {
             let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);

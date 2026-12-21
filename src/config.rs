@@ -45,6 +45,10 @@ pub struct Barra {
     pub ajuste_reserva: i32,
     /// Estilo visual: "vantel", "cristal" o "islas".
     pub estilo: String,
+    /// En los temas con version clara y oscura (Mapple), usar la que corresponda al modo de Windows.
+    pub seguir_windows: bool,
+    /// Color de Mapple: vacio (arce), una clave de tema::COLORES_MAPPLE o «#RRGGBB».
+    pub color_mapple: String,
 }
 
 /// Estilos de barra disponibles: (id, nombre, descripcion).
@@ -81,6 +85,8 @@ impl Default for Barra {
             color_texto: "#FFFFFF".into(),
             reservar_espacio: true,
             solo_escritorio: false,
+            seguir_windows: false,
+            color_mapple: String::new(),
             estilo: "vantel".into(),
             todos_los_monitores: true,
             actualizaciones_auto: true,
@@ -438,6 +444,9 @@ pub struct Inicio {
     /// El Actualizador (app nueva) ya se anclo una vez en la suite.
     pub suite_actualizador: bool,
     pub suite_medios: bool,
+    pub suite_mail: bool,
+    /// Vantel Imágenes (app nueva) ya se anclo una vez en la suite.
+    pub suite_imagenes: bool,
     /// Apps que el usuario oculto del lanzador (por lo que abren). Se pueden volver a mostrar.
     pub ocultas_lanzador: Vec<String>,
 }
@@ -464,7 +473,7 @@ impl Default for Inicio {
             ancladas: Vec::new(),
             ancladas_iniciadas: false,
             suite_iniciada: false,
-            suite_actualizador: false, suite_medios: false,
+            suite_actualizador: false, suite_medios: false, suite_mail: false, suite_imagenes: false,
             ocultas_lanzador: Vec::new(),
         }
     }
@@ -1911,6 +1920,8 @@ pub fn cargar() -> Config {
     }
     crate::i18n::fijar(&c.idioma);
     crate::tema::fijar_forma(&c.barra.forma);
+    crate::tema::fijar_seguir(c.barra.seguir_windows);
+    crate::tema::fijar_color(&c.barra.color_mapple);
     c
 }
 

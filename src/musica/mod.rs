@@ -392,10 +392,7 @@ impl App {
                 let uv = Rect::from_min_max(egui::pos2(u, v), egui::pos2(1.0 - u, 1.0 - v));
                 p.add(egui::epaint::RectShape::filled(r, CornerRadius::same(radio), Color32::WHITE).with_texture(id, uv));
             }
-            None => {
-                p.rect_filled(r, CornerRadius::same(radio), kit::mezcla(kit::tarjeta(), kit::texto(), 0.08));
-                kit::pintar_icono(p, r.center(), icono, r.height() * 0.42, kit::tenue());
-            }
+            None => portada_generada(p, clave, r, radio, icono),
         }
     }
 
@@ -1441,4 +1438,42 @@ mod pruebas {
         arrastrar(&mut a, 20.0, egui::pos2(500.0, 95.0), egui::pos2(500.0, 300.0));
         assert_eq!(orden(&a), "BCAD");
     }
+}
+
+/// Portada propia para lo que no trae imagen: un color sacado del nombre (siempre el mismo para el
+/// mismo album), dos luces suaves y el simbolo encima. Una biblioteca sin portadas se ve cuidada.
+fn portada_generada(p: &egui::Painter, clave: &str, r: Rect, radio: u8, icono: &str) {
+    let h = clave.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    let tono = (h % 360) as f32;
+    let claro = crate::tema::t().claro;
+    let hsl = |l: f32, s: f32| {
+        let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+        let x = c * (1.0 - ((tono / 60.0) % 2.0 - 1.0).abs());
+        let (r1, g1, b1) = match (tono / 60.0) as u32 {
+            0 => (c, x, 0.0),
+            1 => (x, c, 0.0),
+            2 => (0.0, c, x),
+            3 => (0.0, x, c),
+            4 => (x, 0.0, c),
+            _ => (c, 0.0, x),
+        };
+        let m = l - c / 2.0;
+        Color32::from_rgb(((r1 + m) * 255.0) as u8, ((g1 + m) * 255.0) as u8, ((b1 + m) * 255.0) as u8)
+    };
+    let (base, luz, sombra) = if claro { (hsl(0.80, 0.38), hsl(0.90, 0.45), hsl(0.70, 0.35)) } else { (hsl(0.24, 0.32), hsl(0.36, 0.40), hsl(0.16, 0.30)) };
+    let rad = CornerRadius::same(radio);
+    p.rect_filled(r, rad, base);
+    // Luces lejos de las esquinas, para no salirse de la curva.
+    let (w, hh) = (r.width(), r.height());
+    let q = p.with_clip_rect(r.intersect(p.clip_rect()));
+    // Cada luz son capas concentricas muy tenues: se ve difuminada, sin borde.
+    for (cx, cy, rad, col) in [(0.32, 0.28, 0.42, luz), (0.74, 0.76, 0.38, sombra)] {
+        for k in 0..10 {
+            let f = 1.0 - k as f32 / 10.0;
+            q.circle_filled(egui::pos2(r.left() + w * cx, r.top() + hh * cy), w * rad * f, col.gamma_multiply(0.09));
+        }
+    }
+    p.rect_stroke(r, rad, egui::Stroke::new(1.0, Color32::from_white_alpha(if claro { 40 } else { 14 })), egui::StrokeKind::Inside);
+    let tinta = if claro { Color32::from_black_alpha(120) } else { Color32::from_white_alpha(150) };
+    kit::pintar_icono(p, r.center(), icono, r.height() * 0.36, tinta);
 }

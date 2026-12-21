@@ -1681,6 +1681,10 @@ fn actualizar_region() {
 fn color_dock(app: &crate::App, notch: bool) -> D2D1_COLOR_F {
     let t = &app.cfg.barra_tareas;
     let op = t.opacidad.clamp(0.2, 1.0);
+    let tm = crate::tema::por_id(&app.cfg.barra.estilo);
+    if tm.refinado {
+        return crate::notch::sin_vidrio(tm.barra);
+    }
     if app.cfg.notch.auto_dock {
         if let Some(c) = crate::colores_auto::oscuro(op) {
             return c;
@@ -1785,8 +1789,9 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
 
     // Formato de texto para el nombre (se guarda mientras no cambie la letra).
     let tam_txt = 12.5 * d;
-    if k.fmt.as_ref().map(|(f, s, _)| f != &b.fuente || *s != tam_txt).unwrap_or(true) {
-        k.fmt = render::text_format(&app.gpu.dwrite, &b.fuente, tam_txt, false).ok().map(|f| (b.fuente.clone(), tam_txt, f));
+    let fuente = crate::tema::letra(&b.estilo, &b.fuente);
+    if k.fmt.as_ref().map(|(f, s, _)| f != &fuente || *s != tam_txt).unwrap_or(true) {
+        k.fmt = render::text_format(&app.gpu.dwrite, &fuente, tam_txt, false).ok().map(|f| (fuente, tam_txt, f));
     }
 
     let fg = unsafe { GetForegroundWindow() }.0 as isize;
@@ -1828,7 +1833,7 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
             rr(rect(fondo.left + o, fondo.top + o, fondo.right + o, fondo.bottom + o), radio, D2D1_COLOR_F { a: 1.0, ..tm.texto });
         }
         if let Some(onda) = &contorno {
-            let c = if !notch_abajo && t.color.is_empty() && !app.cfg.notch.auto_dock { rgba(r * op, g * op, bl * op, op) } else { color_dock(app, notch_abajo) };
+            let c = if !notch_abajo && t.color.is_empty() && !app.cfg.notch.auto_dock && !tm.refinado { rgba(r * op, g * op, bl * op, op) } else { color_dock(app, notch_abajo) };
             if let Ok(br) = render::pincel(&dc, &c) {
                 dc.FillGeometry(onda, &br, None);
             }
@@ -1853,7 +1858,7 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
             }
             dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 });
         } else {
-        let c = if t.color.is_empty() && !app.cfg.notch.auto_dock { rgba(r * op, g * op, bl * op, op) } else { color_dock(app, false) };
+        let c = if t.color.is_empty() && !app.cfg.notch.auto_dock && !tm.refinado { rgba(r * op, g * op, bl * op, op) } else { color_dock(app, false) };
         rr(fondo, radio, c);
         }
         let borde_c = match tm.barra_borde {
@@ -2869,7 +2874,7 @@ fn dibujar_vista(app: &mut crate::App, v: &mut Vista) {
         tm.texto
     };
     let fondo_c = D2D1_COLOR_F { a: tm.panel_arriba.a.max(0.92), ..tm.panel_arriba };
-    let fmt = render::text_format(&app.gpu.dwrite, &b.fuente, 12.0 * d, true).ok();
+    let fmt = render::text_format(&app.gpu.dwrite, &crate::tema::letra(&b.estilo, &b.fuente), 12.0 * d, true).ok();
     let mut zonas = Vec::new();
     let mut pedidas: Vec<(isize, D2D_RECT_F)> = Vec::new();
     unsafe {

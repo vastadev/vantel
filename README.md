@@ -35,6 +35,7 @@ Free and open source.
 | **Start menu and search** | Apps, files, math and unit conversion with Alt + Space. |
 | **Vantel Files** | Tabs, dual panes, preview, tags, and archives that open like folders. |
 | **Screenshots and recording** | Area, window or screen: annotate, copy text, or record MP4 with sound and microphone. |
+| **Vantel Mail** | Email from any provider (IMAP, SMTP and JMAP): unified inbox, conversations, rules, snooze, send later and instant search. |
 | **Vantel Downloads** | Multiple connections, torrents, magnet links and cloud folders. |
 | **Vantel Video and Music** | Subtitles, synced lyrics, playlists and radio. |
 | **Vantel PDF and Notes** | Read, edit, sign, merge and compress PDFs. Tabbed notepad. |

@@ -46,6 +46,8 @@ const COLUMNAS: usize = 6;
 const BALDOSA_H: f32 = 104.0;
 /// Alto de la franja de la suite de Vantel.
 const SUITE_H: f32 = 112.0;
+/// Separacion entre las dos filas de la suite en Mapple.
+const FILA_SUITE: f32 = 98.0;
 const FILA_H: f32 = 48.0;
 const RECIENTE_H: f32 = 58.0;
 /// Donde empieza el contenido (bajo el buscador).
@@ -310,7 +312,7 @@ unsafe extern "system" fn gancho(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 
 /// Apps de la suite de Vantel: (ruta, nombre, icono). Se anclan de fabrica, siempre van primero
 /// y se pueden desanclar como cualquier otra.
-const SUITE: [(&str, &str, &str); 10] = [
+const SUITE: [(&str, &str, &str); 12] = [
     ("vantel:archivos", "Vantel Archivos", "carpeta"),
     ("vantel:notas", "Vantel Notas", "nota"),
     ("vantel:pdf", "Vantel PDF", "documento"),
@@ -319,7 +321,9 @@ const SUITE: [(&str, &str, &str); 10] = [
     ("vantel:actualizador", "Vantel Actualizador", "subida"),
     ("vantel:descargas", "Vantel Descargas", "bajada"),
     ("vantel:video", "Vantel Video", "video"),
+    ("vantel:imagenes", "Vantel Imágenes", "imagen"),
     ("vantel:musica", "Vantel Música", "musica"),
+    ("vantel:mail", "Vantel Mail", "campana"),
     ("vantel:configurar", "Vantel Ajustes", "deslizadores"),
 ];
 
@@ -341,9 +345,23 @@ pub(crate) fn asegurar_suite(a: &mut crate::App) {
             }
             crate::guardar_cfg(a);
         }
-        if !a.cfg.inicio.suite_medios {
+        // Vantel Connect paso a ser Vantel Mail: lo que estaba anclado cambia en su mismo lugar.
+        if a.cfg.inicio.ancladas.iter().any(|x| x.ruta == "vantel:connect") {
+            let l = &mut a.cfg.inicio.ancladas;
+            let ya = l.iter().any(|x| x.ruta == "vantel:mail");
+            l.retain(|x| !ya || x.ruta != "vantel:connect");
+            for x in l.iter_mut().filter(|x| x.ruta == "vantel:connect") {
+                *x = crate::config::Entrada { nombre: crate::i18n::tr("Vantel Mail").into(), ruta: "vantel:mail".into(), icono: "campana".into() };
+            }
+            a.cfg.inicio.suite_mail = true;
+            crate::guardar_cfg(a);
+        }
+        let nuevas: Vec<&str> = [(a.cfg.inicio.suite_medios, &["vantel:descargas", "vantel:video", "vantel:musica"][..]), (a.cfg.inicio.suite_mail, &["vantel:mail"]), (a.cfg.inicio.suite_imagenes, &["vantel:imagenes"])].iter().filter(|x| !x.0).flat_map(|x| x.1.iter().copied()).collect();
+        if !nuevas.is_empty() {
             a.cfg.inicio.suite_medios = true;
-            for (r, n, ic) in SUITE.iter().filter(|s| matches!(s.0, "vantel:descargas" | "vantel:video" | "vantel:musica")) {
+            a.cfg.inicio.suite_mail = true;
+            a.cfg.inicio.suite_imagenes = true;
+            for (r, n, ic) in SUITE.iter().filter(|s| nuevas.contains(&s.0)) {
                 let l = &mut a.cfg.inicio.ancladas;
                 if !l.iter().any(|x| x.ruta == *r) {
                     let i = l.iter().rposition(|x| x.ruta.starts_with("vantel:")).map(|i| i + 1).unwrap_or(0);
@@ -363,6 +381,7 @@ pub(crate) fn asegurar_suite(a: &mut crate::App) {
     a.cfg.inicio.suite_iniciada = true;
     a.cfg.inicio.suite_actualizador = true;
     a.cfg.inicio.suite_medios = true;
+    a.cfg.inicio.suite_mail = true;
     crate::guardar_cfg(a);
 }
 
@@ -395,7 +414,9 @@ pub(crate) fn png_suite(ruta: &str) -> &'static [u8] {
         "vantel:actualizador" => include_bytes!("../assets/logo/apps/png/vantel-actualizador-256.png"),
         "vantel:descargas" => include_bytes!("../assets/logo/apps/png/vantel-descargas-256.png"),
         "vantel:video" => include_bytes!("../assets/logo/apps/png/vantel-video-256.png"),
+        "vantel:imagenes" => include_bytes!("../assets/logo/apps/png/vantel-imagenes-256.png"),
         "vantel:musica" => include_bytes!("../assets/logo/apps/png/vantel-musica-256.png"),
+        "vantel:mail" => include_bytes!("../assets/logo/apps/png/vantel-mail-256.png"),
         _ => include_bytes!("../assets/logo/apps/png/vantel-vantel-256.png"),
     }
 }
@@ -449,7 +470,9 @@ pub(crate) fn abrir_suite(ruta: &str) {
         "vantel:actualizador" => "--actualizador",
         "vantel:descargas" => "--descargas",
         "vantel:video" => "--video",
+        "vantel:imagenes" => "--imagenes",
         "vantel:musica" => "--musica",
+        "vantel:mail" => "--mail",
         _ => return,
     };
     crate::asociaciones::lanzar(arg, &[]);
@@ -712,14 +735,15 @@ pub fn alternar(ancla: Option<Ancla>) {
         let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
         let Ok(hwnd) = CreateWindowExW(ex, CLASE_V, crate::i18n::w("Inicio de Vantel"), WS_POPUP, x0, y0, 10, 10, None, None, hinst, None) else { return };
         let d = (GetDpiForWindow(hwnd) as f32 / 96.0).max(1.0);
-        let (w, h) = ((ANCHO * d) as i32, (ALTO * d) as i32);
         let mon = monitor_de(hwnd);
+        let d = escala_para(d, mon);
+        let (w, h) = ((ANCHO * d) as i32, (ALTO * d) as i32);
         let (x, y) = match ancla {
             Ancla::Abajo(x, y) => (x - w / 2, y - h),
             Ancla::Arriba(x, y) => (x - w / 2, y),
         };
-        let x = x.clamp(mon.left + 8, (mon.right - w - 8).max(mon.left));
-        let y = y.clamp(mon.top + 8, (mon.bottom - h - 8).max(mon.top));
+        let x = entre(x, mon.left + 8, mon.right - w - 8);
+        let y = entre(y, mon.top + 8, mon.bottom - h - 8);
         let version = indice::version();
         let apps = indice::apps();
         MENU.with(|m| {
@@ -798,6 +822,17 @@ fn primario() -> (RECT, RECT) {
 }
 
 /// Area de trabajo del monitor de la ventana.
+/// Escala del menu: la de la pantalla, o la que haga falta para que quepa entero (1080p al 150 %).
+fn escala_para(d: f32, mon: RECT) -> f32 {
+    let (w, h) = ((mon.right - mon.left - 16) as f32, (mon.bottom - mon.top - 16) as f32);
+    d.min(w / ANCHO).min(h / ALTO).max(0.5)
+}
+
+/// `v` entre los dos limites; si no hay espacio manda el primero (con `clamp`, Vantel se cerraba).
+fn entre(v: i32, min: i32, max: i32) -> i32 {
+    v.min(max).max(min)
+}
+
 fn monitor_de(h: HWND) -> RECT {
     unsafe {
         let hm = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
@@ -983,7 +1018,7 @@ fn alto_contenido(m: &Menu) -> f32 {
         Vista::Inicio => {
             let suite = m.ancladas.iter().filter(|e| es_suite(&e.ruta)).count();
             let otras = m.ancladas.len() - suite;
-            (if suite > 0 { 40.0 + SUITE_H + 18.0 } else { 0.0 }) + 44.0 + otras.max(1).div_ceil(COLUMNAS) as f32 * BALDOSA_H + 56.0 + m.recientes.len().div_ceil(2) as f32 * RECIENTE_H
+            (if suite > 0 { 40.0 + SUITE_H + 18.0 } else { 0.0 }) + if dos_filas(crate::tema::t().refinado, suite) { FILA_SUITE } else { 0.0 } + 44.0 + otras.max(1).div_ceil(COLUMNAS) as f32 * BALDOSA_H + 56.0 + m.recientes.len().div_ceil(2) as f32 * RECIENTE_H
         }
         Vista::Todas => {
             let letras = m.apps.iter().map(|e| inicial(&e.nombre)).collect::<std::collections::BTreeSet<_>>().len();
@@ -1053,6 +1088,11 @@ impl Lienzo<'_> {
     }
 }
 
+/// La suite en dos filas de seis, para que los nombres se lean enteros (Mapple).
+fn dos_filas(refinado: bool, suite: usize) -> bool {
+    refinado && suite > 7
+}
+
 fn dibujar(app: &mut crate::App, m: &mut Menu) {
     let mut rc = RECT::default();
     unsafe {
@@ -1080,8 +1120,10 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
     } else {
         tm.texto
     };
-    let t = |a: f32| D2D1_COLOR_F { a, ..tinta };
+    let t = |a: f32| D2D1_COLOR_F { a: if tm.refinado && (0.4..tm.tenue).contains(&a) { tm.tenue } else { a }, ..tinta };
     let acento = tm.acento;
+    // Letra sobre el acento.
+    let blanco = if tm.refinado { crate::tema::sobre(acento) } else { rgba(1.0, 1.0, 1.0, 1.0) };
     let ac = |a: f32| D2D1_COLOR_F { a, ..acento };
     // Fondo en degradado vertical, con el color del tema.
     let (arriba_c, abajo_c) = if crate::tema::colores_propios(tm.id) {
@@ -1091,7 +1133,7 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
         // Siempre solido: que no se vea lo que hay detras del menu.
         (D2D1_COLOR_F { a: 1.0, ..tm.panel_arriba }, D2D1_COLOR_F { a: 1.0, ..tm.panel_abajo })
     };
-    let fuente = b.fuente.clone();
+    let fuente = crate::tema::letra(&b.estilo, &b.fuente);
     let ft = |tam: f32, negrita: bool| render::text_format(&app.gpu.dwrite, &fuente, px(tam), negrita).ok();
     let (f_busca, f_seccion, f_nombre, f_nombre_n, f_chico, f_grande, f_letra) = (ft(16.0, false), ft(13.0, true), ft(12.0, false), ft(13.0, true), ft(11.0, false), ft(19.0, true), ft(14.0, true));
     let f_ico = render::icon_format(&app.gpu, &app.cfg.iconos.estilo, px(17.0)).ok();
@@ -1297,7 +1339,7 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
                     let tw = l.medir(&f_nombre_n, txt) + px(30.0);
                     let r = rect(bx - tw, q.top + px(46.0), bx, q.top + px(80.0));
                     l.caja(r, 17.0, if principal { ac(if sobre(k) { 1.0 } else { 0.85 }) } else if sobre(k) { t(0.16) } else { t(0.09) });
-                    l.texto(&f_nombre_n, txt, r, if principal { rgba(1.0, 1.0, 1.0, 1.0) } else { t(0.9) }, DWRITE_TEXT_ALIGNMENT_CENTER);
+                    l.texto(&f_nombre_n, txt, r, if principal { blanco } else { t(0.9) }, DWRITE_TEXT_ALIGNMENT_CENTER);
                     zonas.push((k.to_string(), r));
                     bx = r.left - px(8.0);
                 };
@@ -1361,13 +1403,16 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
             if !suite.is_empty() {
                 encabezado(y, "Vantel", Some(("ver:todas", crate::i18n::tr("Todas las apps  ›"))), &mut zonas);
                 y += px(40.0);
-                let franja = rect(area.left, y, area.right, y + px(SUITE_H));
-                l.caja(franja, 18.0, t(0.045));
+                let dos = dos_filas(tm.refinado, suite.len());
+                let alto = if dos { SUITE_H + FILA_SUITE } else { SUITE_H };
+                let franja = rect(area.left, y, area.right, y + px(alto));
+                l.caja(franja, 18.0, tm.tarjeta.unwrap_or(t(0.045)));
                 l.borde(franja, 18.0, t(0.08), 1.0);
-                let sw = (aw - px(12.0)) / suite.len().max(COLUMNAS) as f32;
+                let sw = (aw - px(12.0)) / if dos { 6.0 } else { suite.len().max(COLUMNAS) as f32 };
                 for (n, &i) in suite.iter().enumerate() {
                     let e = &m.ancladas[i];
-                    let q = rect(franja.left + px(6.0) + n as f32 * sw + px(3.0), franja.top + px(6.0), franja.left + px(6.0) + (n + 1) as f32 * sw - px(3.0), franja.bottom - px(6.0));
+                    let (n, arriba) = if dos { (n % 6, franja.top + px(6.0) + (n / 6) as f32 * px(FILA_SUITE)) } else { (n, franja.top + px(6.0)) };
+                    let q = rect(franja.left + px(6.0) + n as f32 * sw + px(3.0), arriba, franja.left + px(6.0) + (n + 1) as f32 * sw - px(3.0), arriba + px(SUITE_H - 12.0));
                     let k = format!("anc:{i}");
                     if sobre(&k) {
                         l.caja(q, 14.0, t(0.09));
@@ -1379,7 +1424,7 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
                         &l.cabe(&f_nombre_n, e.nombre.strip_prefix("Vantel ").unwrap_or(&e.nombre), q.right - q.left - px(8.0)), rect(q.left + px(2.0), iq.bottom + px(8.0), q.right - px(2.0), iq.bottom + px(30.0)), t(0.94), DWRITE_TEXT_ALIGNMENT_CENTER);
                     zonas.push((k, q));
                 }
-                y += px(SUITE_H) + px(18.0);
+                y += px(alto) + px(18.0);
             }
             // Ancladas (las demas), en tarjetas.
             encabezado(y, crate::i18n::tr("Ancladas"), if suite.is_empty() { Some(("ver:todas", crate::i18n::tr("Todas las apps  ›"))) } else { None }, &mut zonas);
@@ -1465,7 +1510,7 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
         if let Ok(br) = render::pincel(&dc, &ac(0.9)) {
             dc.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: (av.left + av.right) / 2.0, y: (av.top + av.bottom) / 2.0 }, radiusX: px(18.0), radiusY: px(18.0) }, &br);
         }
-        l.texto(&f_letra, &inicial(&usuario).to_string(), av, rgba(1.0, 1.0, 1.0, 1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
+        l.texto(&f_letra, &inicial(&usuario).to_string(), av, blanco, DWRITE_TEXT_ALIGNMENT_CENTER);
         let (napps, nar, indexando, contados) = indice::estado();
         let estado = if buscando && indexando {
             crate::i18n::fmt("Buscando en tus archivos… {} revisados", &[&miles(contados)])
@@ -1923,5 +1968,24 @@ pub mod precarga {
             }
             NUEVOS.store(true, Ordering::Relaxed);
         }
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    /// Con menos alto que el menu (1080p al 150 %, 1366x768) Vantel se cerraba al abrirlo.
+    #[test]
+    fn cabe_en_cualquier_pantalla() {
+        for (w, h, d) in [(1920, 1032, 1.5), (1366, 720, 1.0), (1920, 1032, 2.0), (2560, 1392, 2.0), (1280, 672, 1.25), (1920, 1032, 1.0)] {
+            let mon = RECT { left: 100, top: 50, right: 100 + w, bottom: 50 + h };
+            let e = escala_para(d, mon);
+            let (an, al) = ((ANCHO * e) as i32, (ALTO * e) as i32);
+            let (x, y) = (entre(5000, mon.left + 8, mon.right - an - 8), entre(-5000, mon.top + 8, mon.bottom - al - 8));
+            assert!(e <= d && x >= mon.left + 8 && y >= mon.top + 8 && x + an <= mon.right && y + al <= mon.bottom, "{w}x{h} a {d}");
+        }
+        assert_eq!(escala_para(1.5, RECT { left: 0, top: 0, right: 2560, bottom: 1392 }), 1.5);
+        assert_eq!(entre(5, 8, 0), 8);
     }
 }

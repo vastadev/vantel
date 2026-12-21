@@ -24,6 +24,7 @@ const APP: &str = "Software\\Vantel\\Capabilities";
 pub const TEXTO: &[&str] = &["txt", "log", "md", "markdown", "ini", "cfg", "conf", "json", "jsonc", "xml", "csv", "tsv", "yaml", "yml", "toml", "srt", "vtt", "nfo", "diz"];
 pub const PDF: &[&str] = &["pdf"];
 pub const PROGID_VIDEO: &str = "Vantel.Video";
+pub const PROGID_IMAGENES: &str = "Vantel.Imagenes";
 pub const PROGID_MUSICA: &str = "Vantel.Musica";
 pub const PROGID_DESCARGAS: &str = "Vantel.Torrent";
 /// Enlaces «magnet:» (en Windows, un protocolo se registra como un tipo mas).
@@ -32,10 +33,11 @@ pub const TORRENT: &[&str] = &["torrent"];
 pub const VIDEO: &[&str] = &["mp4", "mkv", "webm", "mov", "avi", "m4v", "wmv", "mpg", "mpeg", "ts", "m2ts", "3gp"];
 pub const MUSICA: &[&str] = &["mp3", "flac", "m4a", "aac", "wav", "wma", "ogg", "opus"];
 /// (progid, descripcion, nombre de la app, exe, extensiones).
-pub const TIPOS: [(&str, &str, &str, &str, &[&str]); 5] = [
+pub const TIPOS: [(&str, &str, &str, &str, &[&str]); 6] = [
     (PROGID_TEXTO, "Documento de texto (Vantel Notas)", "Vantel Notas", EXE_NOTAS, TEXTO),
     (PROGID_PDF, "Documento PDF (Vantel PDF)", "Vantel PDF", EXE_PDF, PDF),
     (PROGID_VIDEO, "Video (Vantel Video)", "Vantel Video", EXE_VIDEO, VIDEO),
+    (PROGID_IMAGENES, "Imagen (Vantel Imágenes)", "Vantel Imágenes", EXE_IMAGENES, crate::visor::EXTENSIONES),
     (PROGID_MUSICA, "Música (Vantel Música)", "Vantel Música", EXE_MUSICA, MUSICA),
     (PROGID_DESCARGAS, "Torrent (Vantel Descargas)", "Vantel Descargas", EXE_DESCARGAS, TORRENT),
 ];
@@ -56,11 +58,13 @@ pub const EXE_ACTUALIZADOR: &str = "VantelActualizador.exe";
 pub const EXE_DESCARGAS: &str = "VantelDescargas.exe";
 pub const EXE_VIDEO: &str = "VantelVideo.exe";
 pub const EXE_MUSICA: &str = "VantelMusica.exe";
+pub const EXE_MAIL: &str = "VantelMail.exe";
+pub const EXE_IMAGENES: &str = "VantelImagenes.exe";
 
 /// Cada app de la suite corre con su propio nombre de exe (enlace duro a vantel.exe): asi la
 /// barra, el dock y el administrador de tareas la muestran aparte y con su icono.
 /// (bandera, exe, recurso de icono, id de app para Windows, icono RGBA 96x96)
-pub const APPS: [(&str, &str, u16, &str, &[u8]); 9] = [
+pub const APPS: [(&str, &str, u16, &str, &[u8]); 11] = [
     ("--explorador", EXE_ARCHIVOS, 2, "Capataz.Vantel.Archivos", include_bytes!("../assets/logo/apps/rgba/vantel-explorador-96.rgba")),
     ("--notas", EXE_NOTAS, 3, "Capataz.Vantel.Notas", include_bytes!("../assets/logo/apps/rgba/vantel-notas-96.rgba")),
     ("--pdf", EXE_PDF, 4, "Capataz.Vantel.PDF", include_bytes!("../assets/logo/apps/rgba/vantel-pdf-96.rgba")),
@@ -70,12 +74,14 @@ pub const APPS: [(&str, &str, u16, &str, &[u8]); 9] = [
     ("--descargas", EXE_DESCARGAS, 8, "Capataz.Vantel.Descargas", include_bytes!("../assets/logo/apps/rgba/vantel-descargas-96.rgba")),
     ("--video", EXE_VIDEO, 9, "Capataz.Vantel.Video", include_bytes!("../assets/logo/apps/rgba/vantel-video-96.rgba")),
     ("--musica", EXE_MUSICA, 10, "Capataz.Vantel.Musica", include_bytes!("../assets/logo/apps/rgba/vantel-musica-96.rgba")),
+    ("--mail", EXE_MAIL, 11, "Capataz.Vantel.Mail", include_bytes!("../assets/logo/apps/rgba/vantel-mail-96.rgba")),
+    ("--imagenes", EXE_IMAGENES, 12, "Capataz.Vantel.Imagenes", include_bytes!("../assets/logo/apps/rgba/vantel-imagenes-96.rgba")),
 ];
 
 /// Nombre de cada app de la suite, como debe verse en Windows.
 pub fn nombre_app(exe: &str) -> Option<&'static str> {
     let n = std::path::Path::new(exe).file_name()?.to_string_lossy().to_lowercase();
-    [(EXE_PDF, "Vantel PDF"), (EXE_NOTAS, "Vantel Notas"), (EXE_ARCHIVOS, "Vantel Archivos"), (EXE_TAREAS, "Vantel Monitor"), (EXE_DESINSTALADOR, "Vantel Desinstalador"), (EXE_ACTUALIZADOR, "Vantel Actualizador"), (EXE_DESCARGAS, "Vantel Descargas"), (EXE_VIDEO, "Vantel Video"), (EXE_MUSICA, "Vantel Música")].into_iter().find(|a| n == a.0.to_lowercase() || n == a.0.to_lowercase().trim_end_matches(".exe")).map(|a| crate::i18n::tr(a.1))
+    [(EXE_PDF, "Vantel PDF"), (EXE_NOTAS, "Vantel Notas"), (EXE_ARCHIVOS, "Vantel Archivos"), (EXE_TAREAS, "Vantel Monitor"), (EXE_DESINSTALADOR, "Vantel Desinstalador"), (EXE_ACTUALIZADOR, "Vantel Actualizador"), (EXE_DESCARGAS, "Vantel Descargas"), (EXE_VIDEO, "Vantel Video"), (EXE_MUSICA, "Vantel Música"), (EXE_MAIL, "Vantel Mail"), (EXE_IMAGENES, "Vantel Imágenes")].into_iter().find(|a| n == a.0.to_lowercase() || n == a.0.to_lowercase().trim_end_matches(".exe")).map(|a| crate::i18n::tr(a.1))
 }
 
 /// Donde esta el icono de un lanzador, como lo pide el registro. Todos son el mismo archivo con los
@@ -217,7 +223,7 @@ pub fn modo_por_nombre() -> Option<&'static str> {
 }
 
 /// Escribe un valor de texto (nombre vacio = el valor "(predeterminado)").
-fn poner(sub: &str, nombre: &str, valor: &str) -> bool {
+pub(crate) fn poner(sub: &str, nombre: &str, valor: &str) -> bool {
     unsafe {
         let mut k = HKEY::default();
         if RegCreateKeyExW(HKEY_CURRENT_USER, &HSTRING::from(sub), 0, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, None, &mut k, None).is_err() {

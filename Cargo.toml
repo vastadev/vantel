@@ -1,6 +1,6 @@
 [package]
 name = "vantel"
-version = "2.1.3"
+version = "2.5.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
@@ -11,7 +11,7 @@ toml = "0.8"
 serde_json = { version = "1", features = ["preserve_order"] }
 windows-core = "0.58"
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
-eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "clipboard"] }
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "clipboard", "accesskit"] }
 # Verificacion de la firma Ed25519 de las actualizaciones.
 ed25519-dalek = "2"
 base64 = "0.22"
@@ -38,6 +38,14 @@ roxmltree = "0.20"
 webview2-com = "0.33.0"
 librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "time"] }
+# Vantel Mail: base local de correos, TLS para IMAP y SMTP (ya venia con ureq), lectura y armado de correos,
+# y lectura del HTML de los correos (html5ever y selectores CSS).
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
+webpki-roots = "1"
+mail-parser = "1"
+mail-builder = { version = "2", default-features = false }
+scraper = { version = "0.29", default-features = false }
 
 [dependencies.windows]
 version = "0.58"
@@ -103,6 +111,8 @@ features = [
   "Win32_Devices_FunctionDiscovery",
   "Win32_System_Variant",
   "Win32_System_Wmi",
+  "Win32_System_TaskScheduler",
+  "Win32_NetworkManagement_Dns",
   "Foundation",
   "Foundation_Collections",
   "Win32_Security",
