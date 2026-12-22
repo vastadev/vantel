@@ -4,7 +4,7 @@
 ; Instala por usuario en %LOCALAPPDATA%\Programs\Vantel: no pide admin (sin UAC).
 
 #ifndef AppVersion
-#define AppVersion "2.5.11"
+#define AppVersion "2.5.12"
 #endif
 #ifndef ExeOrigen
 #define ExeOrigen "..\target\release\vantel.exe"

@@ -1,6 +1,13 @@
 //! Tablas de traduccion de Vantel 1.0.0 (generadas desde i18n-app\tr\*.tsv). Cada par es
 //! (frase en espanol del codigo, traduccion). Lo que falta cae al espanol.
 pub static EN: &[(&str, &str)] = &[
+    ("Actualizar Vantel", "Update Vantel"),
+    ("Busca versiones nuevas e instálalas desde aquí.", "Check for new versions and install them from here."),
+    ("Tienes la última versión.", "You have the latest version."),
+    ("Abre Vantel para poder actualizarlo.", "Open Vantel to be able to update it."),
+    ("Toca «Revisar ahora» para ver si hay una versión nueva.", "Click “Check now” to see if there is a new version."),
+    ("No se pudo revisar. Comprueba tu internet e inténtalo de nuevo.", "Couldn’t check. Check your internet connection and try again."),
+    ("No se pudo actualizar. Inténtalo de nuevo.", "Couldn’t update. Try again."),
     ("Falta la «Extensión de imagen HEIF» de Microsoft Store.", "The “HEIF Image Extensions” from the Microsoft Store are missing."),
     ("Falta la «Extensión AV1» de Microsoft Store.", "The “AV1 Video Extension” from the Microsoft Store is missing."),
     ("Falta la «Extensión JPEG XL» de Microsoft Store.", "The “JPEG XL Image Extension” from the Microsoft Store is missing."),
@@ -3350,6 +3357,13 @@ pub static EN: &[(&str, &str)] = &[
     ("El correo espera este tiempo antes de salir. Mientras tanto lo puedes deshacer.", "The email waits this long before leaving. You can undo it in the meantime."),
 ];
 pub static PT: &[(&str, &str)] = &[
+    ("Actualizar Vantel", "Atualizar o Vantel"),
+    ("Busca versiones nuevas e instálalas desde aquí.", "Procure versões novas e instale-as por aqui."),
+    ("Tienes la última versión.", "Você tem a versão mais recente."),
+    ("Abre Vantel para poder actualizarlo.", "Abra o Vantel para poder atualizá-lo."),
+    ("Toca «Revisar ahora» para ver si hay una versión nueva.", "Clique em “Verificar agora” para ver se há uma versão nova."),
+    ("No se pudo revisar. Comprueba tu internet e inténtalo de nuevo.", "Não foi possível verificar. Confira sua internet e tente de novo."),
+    ("No se pudo actualizar. Inténtalo de nuevo.", "Não foi possível atualizar. Tente de novo."),
     ("Falta la «Extensión de imagen HEIF» de Microsoft Store.", "Falta a «Extensão de imagem HEIF» da Microsoft Store."),
     ("Falta la «Extensión AV1» de Microsoft Store.", "Falta a «Extensão de vídeo AV1» da Microsoft Store."),
     ("Falta la «Extensión JPEG XL» de Microsoft Store.", "Falta a «Extensão JPEG XL» da Microsoft Store."),
@@ -6699,6 +6713,13 @@ pub static PT: &[(&str, &str)] = &[
     ("El correo espera este tiempo antes de salir. Mientras tanto lo puedes deshacer.", "O e-mail espera esse tempo antes de sair. Enquanto isso, você pode desfazer."),
 ];
 pub static ZH: &[(&str, &str)] = &[
+    ("Actualizar Vantel", "更新 Vantel"),
+    ("Busca versiones nuevas e instálalas desde aquí.", "在此检查并安装新版本。"),
+    ("Tienes la última versión.", "您使用的是最新版本。"),
+    ("Abre Vantel para poder actualizarlo.", "请先打开 Vantel 再进行更新。"),
+    ("Toca «Revisar ahora» para ver si hay una versión nueva.", "点击“立即检查”查看是否有新版本。"),
+    ("No se pudo revisar. Comprueba tu internet e inténtalo de nuevo.", "无法检查更新。请检查网络连接后重试。"),
+    ("No se pudo actualizar. Inténtalo de nuevo.", "更新失败，请重试。"),
     ("Falta la «Extensión de imagen HEIF» de Microsoft Store.", "缺少 Microsoft Store 的“HEIF 图像扩展”。"),
     ("Falta la «Extensión AV1» de Microsoft Store.", "缺少 Microsoft Store 的“AV1 视频扩展”。"),
     ("Falta la «Extensión JPEG XL» de Microsoft Store.", "缺少 Microsoft Store 的“JPEG XL 图像扩展”。"),
@@ -10048,6 +10069,13 @@ pub static ZH: &[(&str, &str)] = &[
     ("El correo espera este tiempo antes de salir. Mientras tanto lo puedes deshacer.", "邮件会在发出前等待这段时间，期间可以撤销。"),
 ];
 pub static RU: &[(&str, &str)] = &[
+    ("Actualizar Vantel", "Обновить Vantel"),
+    ("Busca versiones nuevas e instálalas desde aquí.", "Проверяйте и устанавливайте новые версии отсюда."),
+    ("Tienes la última versión.", "У вас последняя версия."),
+    ("Abre Vantel para poder actualizarlo.", "Откройте Vantel, чтобы обновить его."),
+    ("Toca «Revisar ahora» para ver si hay una versión nueva.", "Нажмите «Проверить сейчас», чтобы узнать, есть ли новая версия."),
+    ("No se pudo revisar. Comprueba tu internet e inténtalo de nuevo.", "Не удалось проверить. Проверьте подключение к интернету и повторите попытку."),
+    ("No se pudo actualizar. Inténtalo de nuevo.", "Не удалось обновить. Повторите попытку."),
     ("Falta la «Extensión de imagen HEIF» de Microsoft Store.", "Нет «Расширения для изображений HEIF» из Microsoft Store."),
     ("Falta la «Extensión AV1» de Microsoft Store.", "Нет «Расширения AV1» из Microsoft Store."),
     ("Falta la «Extensión JPEG XL» de Microsoft Store.", "Нет «Расширения JPEG XL» из Microsoft Store."),
@@ -13397,6 +13425,13 @@ pub static RU: &[(&str, &str)] = &[
     ("El correo espera este tiempo antes de salir. Mientras tanto lo puedes deshacer.", "Письмо ждёт это время перед отправкой. Пока можно отменить."),
 ];
 pub static DE: &[(&str, &str)] = &[
+    ("Actualizar Vantel", "Vantel aktualisieren"),
+    ("Busca versiones nuevas e instálalas desde aquí.", "Suche hier nach neuen Versionen und installiere sie."),
+    ("Tienes la última versión.", "Du hast die neueste Version."),
+    ("Abre Vantel para poder actualizarlo.", "Öffne Vantel, um es zu aktualisieren."),
+    ("Toca «Revisar ahora» para ver si hay una versión nueva.", "Klicke auf „Jetzt prüfen“, um nach einer neuen Version zu suchen."),
+    ("No se pudo revisar. Comprueba tu internet e inténtalo de nuevo.", "Prüfung fehlgeschlagen. Prüfe deine Internetverbindung und versuche es erneut."),
+    ("No se pudo actualizar. Inténtalo de nuevo.", "Aktualisierung fehlgeschlagen. Versuche es erneut."),
     ("Falta la «Extensión de imagen HEIF» de Microsoft Store.", "Die „HEIF-Bilderweiterungen“ aus dem Microsoft Store fehlen."),
     ("Falta la «Extensión AV1» de Microsoft Store.", "Die „AV1-Videoerweiterung“ aus dem Microsoft Store fehlt."),
     ("Falta la «Extensión JPEG XL» de Microsoft Store.", "Die „JPEG XL-Bilderweiterung“ aus dem Microsoft Store fehlt."),
@@ -16746,6 +16781,13 @@ pub static DE: &[(&str, &str)] = &[
     ("El correo espera este tiempo antes de salir. Mientras tanto lo puedes deshacer.", "Die E-Mail wartet so lange vor dem Versand. Solange kannst du es rückgängig machen."),
 ];
 pub static FR: &[(&str, &str)] = &[
+    ("Actualizar Vantel", "Mettre à jour Vantel"),
+    ("Busca versiones nuevas e instálalas desde aquí.", "Recherchez et installez les nouvelles versions ici."),
+    ("Tienes la última versión.", "Vous avez la dernière version."),
+    ("Abre Vantel para poder actualizarlo.", "Ouvrez Vantel pour pouvoir le mettre à jour."),
+    ("Toca «Revisar ahora» para ver si hay una versión nueva.", "Cliquez sur « Vérifier maintenant » pour voir s’il y a une nouvelle version."),
+    ("No se pudo revisar. Comprueba tu internet e inténtalo de nuevo.", "Vérification impossible. Vérifiez votre connexion internet et réessayez."),
+    ("No se pudo actualizar. Inténtalo de nuevo.", "Mise à jour impossible. Réessayez."),
     ("Falta la «Extensión de imagen HEIF» de Microsoft Store.", "Il manque les « Extensions d’image HEIF » du Microsoft Store."),
     ("Falta la «Extensión AV1» de Microsoft Store.", "Il manque l’« Extension vidéo AV1 » du Microsoft Store."),
     ("Falta la «Extensión JPEG XL» de Microsoft Store.", "Il manque l’« Extension d’image JPEG XL » du Microsoft Store."),
@@ -20095,6 +20137,13 @@ pub static FR: &[(&str, &str)] = &[
     ("El correo espera este tiempo antes de salir. Mientras tanto lo puedes deshacer.", "L'e-mail attend ce temps avant de partir. Vous pouvez l'annuler entre-temps."),
 ];
 pub static JA: &[(&str, &str)] = &[
+    ("Actualizar Vantel", "Vantel を更新"),
+    ("Busca versiones nuevas e instálalas desde aquí.", "ここで新しいバージョンを確認してインストールできます。"),
+    ("Tienes la última versión.", "最新バージョンです。"),
+    ("Abre Vantel para poder actualizarlo.", "更新するには Vantel を起動してください。"),
+    ("Toca «Revisar ahora» para ver si hay una versión nueva.", "「今すぐ確認」を押すと新しいバージョンを確認します。"),
+    ("No se pudo revisar. Comprueba tu internet e inténtalo de nuevo.", "確認できませんでした。インターネット接続を確認して、もう一度お試しください。"),
+    ("No se pudo actualizar. Inténtalo de nuevo.", "更新できませんでした。もう一度お試しください。"),
     ("Falta la «Extensión de imagen HEIF» de Microsoft Store.", "Microsoft Store の「HEIF 画像拡張機能」がありません。"),
     ("Falta la «Extensión AV1» de Microsoft Store.", "Microsoft Store の「AV1 ビデオ拡張機能」がありません。"),
     ("Falta la «Extensión JPEG XL» de Microsoft Store.", "Microsoft Store の「JPEG XL 画像拡張機能」がありません。"),

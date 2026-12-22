@@ -109,7 +109,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const CLASE: PCWSTR = w!("Vantel_Barra");
+pub(crate) const CLASE: PCWSTR = w!("Vantel_Barra");
 const TIMER_RELOJ: usize = 1;
 const TIMER_CONFIG: usize = 2;
 const TIMER_VIS: usize = 3;
@@ -3706,6 +3706,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             portapapeles::pedir(hwnd, WM_COPIADO);
             LRESULT(0)
         }
+        actualizacion::WM_ACTUALIZAR => LRESULT(actualizacion::atender(wp.0)),
         WM_COPIADO => {
             let cambio = con_app(|a| {
                 let c = a.cfg.portapapeles.clone();

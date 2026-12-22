@@ -1,5 +1,9 @@
 # Cambios
 
+## 2.5.12 - 2026-12-22
+
+- **Ajustes**: página nueva «Actualizar Vantel», siempre a la vista en el menú. Muestra tu versión, revisa si hay una nueva, la instala con un botón y tiene la casilla de actualizaciones automáticas (antes en «Idioma y arranque»).
+
 ## 2.5.11 - 2026-12-22
 
 - **Privacidad**: la política y el resumen del instalador explican qué guarda Vantel Mail, a qué se conecta y cómo borrarlo.

@@ -8,7 +8,7 @@ Some features connect to the internet. As with any connection, the service recei
 
 | Feature | Service | When | What else is sent |
 |---|---|---|---|
-| New versions | GitHub | When Vantel starts and every 4 hours. With automatic updates off it still checks, but downloads nothing until you ask | Nothing |
+| New versions | GitHub | When Vantel starts, every 4 hours, and when you check from Settings. With automatic updates off it still checks, but downloads nothing until you ask | Nothing |
 | Approximate location | ip-api.com, over an **unencrypted** connection | While the weather is shown and automatic location is on | Nothing |
 | Weather | Open-Meteo | While the weather is shown | Approximate coordinates, or the name of the city you search for |
 | Lyrics | LRCLIB | When you ask for lyrics, or on every song if you turn that on | Title, artist and length |
@@ -66,7 +66,7 @@ Algunas funciones se conectan a internet. Como en cualquier conexión, el servic
 
 | Función | Servicio | Cuándo | Qué más se envía |
 |---|---|---|---|
-| Versiones nuevas | GitHub | Al abrir Vantel y cada 4 horas. Sin actualizaciones automáticas también revisa, pero no descarga nada hasta que lo pidas | Nada |
+| Versiones nuevas | GitHub | Al abrir Vantel, cada 4 horas y cuando lo revisas en Ajustes. Sin actualizaciones automáticas también revisa, pero no descarga nada hasta que lo pidas | Nada |
 | Ubicación aproximada | ip-api.com, con una conexión **sin cifrar** | Mientras se muestra el clima y la ubicación automática está activa | Nada |
 | Clima | Open-Meteo | Mientras se muestra el clima | Coordenadas aproximadas, o el nombre de la ciudad que buscas |
 | Letras | LRCLIB | Cuando pides la letra, o en cada canción si lo activas | Título, artista y duración |

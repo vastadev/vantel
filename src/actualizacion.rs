@@ -56,7 +56,7 @@ pub fn iniciar() {
         if !salida_pendiente() {
             let _ = std::fs::remove_dir_all(carpeta_descarga());
         }
-        revisar();
+        revisar_y_anotar();
         std::thread::sleep(std::time::Duration::from_secs(4 * 3600));
     });
 }
@@ -95,7 +95,140 @@ fn version(s: &str) -> Option<(u32, u32, u32)> {
     p.next().is_none().then_some(v)
 }
 
-fn revisar() {
+/// Como va la ultima consulta a GitHub: 0 ninguna, 1 en curso, 2 respondio, 3 fallo.
+static CONSULTA: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Consulta y deja anotado el resultado para Ajustes. Con una descarga en curso o lista no se toca
+/// nada: revisar otra vez borraria el hash ya verificado.
+fn revisar_y_anotar() {
+    if salida_pendiente() || estado().descargando || CONSULTA.swap(1, Ordering::SeqCst) == 1 {
+        return;
+    }
+    let bien = revisar();
+    CONSULTA.store(if bien { 2 } else { 3 }, Ordering::SeqCst);
+}
+
+/// Mensaje con que Ajustes (otro proceso) le pregunta o le pide algo a la barra.
+pub const WM_ACTUALIZAR: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 32;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Pedido {
+    Estado = 0,
+    Revisar = 1,
+    Instalar = 2,
+    Reiniciar = 3,
+    Posponer = 4,
+}
+
+/// Lo que Ajustes muestra. Viaja en la respuesta del mensaje: tipo en los 8 bits bajos y dato encima.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Situacion {
+    /// La barra no esta abierta (o no responde).
+    SinBarra,
+    SinRevisar,
+    Revisando,
+    AlDia,
+    Disponible(u32, u32, u32),
+    Descargando,
+    /// Lista: se reinicia en tantos segundos.
+    Lista(u32),
+    ErrorRevisar,
+    ErrorInstalar,
+}
+
+impl Situacion {
+    fn a_numero(self) -> isize {
+        let (t, d): (u64, u64) = match self {
+            Situacion::SinBarra => (0, 0),
+            Situacion::SinRevisar => (1, 0),
+            Situacion::Revisando => (2, 0),
+            Situacion::AlDia => (3, 0),
+            Situacion::Disponible(a, b, c) => (4, (a as u64 & 0xFFFF) << 32 | (b as u64 & 0xFFFF) << 16 | (c as u64 & 0xFFFF)),
+            Situacion::Descargando => (5, 0),
+            Situacion::Lista(s) => (6, s as u64),
+            Situacion::ErrorRevisar => (7, 0),
+            Situacion::ErrorInstalar => (8, 0),
+        };
+        (d << 8 | t) as isize
+    }
+    fn de_numero(n: isize) -> Situacion {
+        let d = (n as u64) >> 8;
+        match n & 0xFF {
+            1 => Situacion::SinRevisar,
+            2 => Situacion::Revisando,
+            3 => Situacion::AlDia,
+            4 => Situacion::Disponible((d >> 32) as u32 & 0xFFFF, (d >> 16) as u32 & 0xFFFF, d as u32 & 0xFFFF),
+            5 => Situacion::Descargando,
+            6 => Situacion::Lista(d as u32),
+            7 => Situacion::ErrorRevisar,
+            8 => Situacion::ErrorInstalar,
+            _ => Situacion::SinBarra,
+        }
+    }
+}
+
+fn situacion() -> Situacion {
+    let i = estado();
+    if let Some(s) = cuenta_regresiva() {
+        return Situacion::Lista(s.min(600) as u32);
+    }
+    if i.descargando || salida_pendiente() {
+        return Situacion::Descargando;
+    }
+    if !i.error.is_empty() {
+        return Situacion::ErrorInstalar;
+    }
+    let consulta = CONSULTA.load(Ordering::SeqCst);
+    if consulta == 1 {
+        return Situacion::Revisando;
+    }
+    if i.disponible {
+        if let Some((a, b, c)) = version(&i.version) {
+            return Situacion::Disponible(a, b, c);
+        }
+    }
+    match consulta {
+        2 => Situacion::AlDia,
+        3 => Situacion::ErrorRevisar,
+        _ => Situacion::SinRevisar,
+    }
+}
+
+/// En la barra: hace lo que pidio Ajustes y responde como quedo. Nunca espera a la red.
+pub fn atender(pedido: usize) -> isize {
+    let ahora = situacion();
+    match pedido {
+        1 if !matches!(ahora, Situacion::Revisando | Situacion::Descargando | Situacion::Lista(_)) => {
+            if let Ok(mut i) = info().lock() {
+                i.error.clear();
+            }
+            std::thread::spawn(revisar_y_anotar);
+            return Situacion::Revisando.a_numero();
+        }
+        2 if matches!(ahora, Situacion::Disponible(..) | Situacion::ErrorInstalar) => instalar(),
+        3 if matches!(ahora, Situacion::Lista(_)) => reiniciar_ya(),
+        4 if matches!(ahora, Situacion::Lista(_)) => posponer(),
+        _ => return ahora.a_numero(),
+    }
+    situacion().a_numero()
+}
+
+/// En Ajustes: le habla a la barra. Si esta ocupada no se queda esperando.
+pub fn preguntar(p: Pedido) -> Situacion {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SendMessageTimeoutW, SMTO_ABORTIFHUNG};
+    unsafe {
+        let Ok(h) = FindWindowW(crate::CLASE, None) else { return Situacion::SinBarra };
+        let mut r = 0usize;
+        if SendMessageTimeoutW(h, WM_ACTUALIZAR, WPARAM(p as usize), LPARAM(0), SMTO_ABORTIFHUNG, 300, Some(&mut r)).0 == 0 {
+            return Situacion::SinBarra;
+        }
+        Situacion::de_numero(r as isize)
+    }
+}
+
+/// true si GitHub respondio algo que se entiende.
+fn revisar() -> bool {
     // Cualquier error (sin red, 403 por limite de GitHub, respuesta rara) se ignora en silencio.
     let Ok(r) = ureq::get(API_RELEASES)
         .set("User-Agent", "Vantel")
@@ -103,15 +236,15 @@ fn revisar() {
         .timeout(std::time::Duration::from_secs(15))
         .call()
     else {
-        return;
+        return false;
     };
-    let Ok(v) = r.into_json::<serde_json::Value>() else { return };
+    let Ok(v) = r.into_json::<serde_json::Value>() else { return false };
     // /releases/latest ya excluye borradores y pre-releases; se revisa igual por si acaso.
     if v.get("draft").and_then(|x| x.as_bool()).unwrap_or(true) || v.get("prerelease").and_then(|x| x.as_bool()).unwrap_or(true) {
-        return;
+        return false;
     }
     let tag = v.get("tag_name").and_then(|x| x.as_str()).unwrap_or("");
-    let (Some(nueva), Some(actual)) = (version(tag), version(env!("CARGO_PKG_VERSION"))) else { return };
+    let (Some(nueva), Some(actual)) = (version(tag), version(env!("CARGO_PKG_VERSION"))) else { return false };
     let ver = format!("{}.{}.{}", nueva.0, nueva.1, nueva.2);
     let notas = v.get("body").and_then(|x| x.as_str()).unwrap_or("").to_string();
     let url_de = |nombre: &str| -> String {
@@ -142,6 +275,7 @@ fn revisar() {
             CAMBIO.store(true, Ordering::Relaxed);
         }
     }
+    true
 }
 
 /// Baja un archivo chico (el .sig) con tope de tamano.
@@ -398,6 +532,21 @@ mod pruebas_verificacion {
     #[test]
     fn sha256_conocido() {
         assert_eq!(sha256_de(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn ajustes_y_la_barra_se_entienden() {
+        use Situacion::*;
+        for s in [SinBarra, SinRevisar, Revisando, AlDia, Disponible(2, 5, 12), Disponible(65535, 0, 65535), Descargando, Lista(60), ErrorRevisar, ErrorInstalar] {
+            assert_eq!(Situacion::de_numero(s.a_numero()), s);
+        }
+        // Una barra vieja no conoce el mensaje y responde 0.
+        assert_eq!(Situacion::de_numero(0), SinBarra);
+        // Sin nada disponible, pedir instalar, reiniciar o posponer no hace nada.
+        for p in [2, 3, 4, 99] {
+            assert_eq!(Situacion::de_numero(atender(p)), SinRevisar);
+        }
+        assert!(!salida_pendiente() && !estado().descargando);
     }
 
     #[test]

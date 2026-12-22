@@ -76,7 +76,7 @@ const PESTANAS: [(&str, &str, Seccion); 5] = [
 ];
 
 /// Paginas sin pestana: siempre a mano abajo del menu.
-const APARTE: [(Seccion, &str); 3] = [(Seccion::Datos, "Tus datos"), (Seccion::Apoyar, "Apoyar Vantel"), (Seccion::Acerca, "Acerca de")];
+const APARTE: [(Seccion, &str); 4] = [(Seccion::Actualizar, "Actualizar Vantel"), (Seccion::Datos, "Tus datos"), (Seccion::Apoyar, "Apoyar Vantel"), (Seccion::Acerca, "Acerca de")];
 
 thread_local! {
     /// Opcion elegida en el buscador (texto visible) y cuando se mostro: se lleva a la vista y brilla.
@@ -158,7 +158,7 @@ fn pestana_de(s: Seccion) -> usize {
         Seccion::Widgets | Seccion::Notch | Seccion::Comportamiento | Seccion::Notificaciones | Seccion::Clima | Seccion::Multimedia | Seccion::Inicio | Seccion::Alarmas | Seccion::Portapapeles | Seccion::CuentaRegresiva | Seccion::Energia => 2,
         Seccion::Tareas => 3,
         Seccion::Explorador | Seccion::Notas | Seccion::Pdf | Seccion::Paquetes | Seccion::Predeterminadas => 4,
-        Seccion::Apoyar | Seccion::Datos | Seccion::Acerca => PESTANAS.len(),
+        Seccion::Actualizar | Seccion::Apoyar | Seccion::Datos | Seccion::Acerca => PESTANAS.len(),
     }
 }
 
@@ -189,6 +189,7 @@ pub(crate) enum Seccion {
     Pdf,
     Notificaciones,
     Fondos,
+    Actualizar,
     Datos,
     Apoyar,
     Acerca,
@@ -223,6 +224,8 @@ struct Ajustes {
     /// Hay cambios sin guardar (se esta arrastrando).
     pendiente: bool,
     ultimo_guardado: std::time::Instant,
+    /// Lo ultimo que dijo la barra sobre las actualizaciones, y cuando.
+    actualizar: Option<(crate::actualizacion::Situacion, std::time::Instant)>,
 }
 
 pub fn ejecutar() {
@@ -268,6 +271,7 @@ impl Ajustes {
                 seccion: if foco.is_some() { Seccion::Tareas } else {
                     match seccion {
                         Some("cuenta") | Some("datos") => Seccion::Datos,
+                        Some("actualizar") => Seccion::Actualizar,
                         Some("apoyar") => Seccion::Apoyar,
                         Some("fondos") => Seccion::Fondos,
                         // Modo captura: abrir otras secciones.
@@ -314,6 +318,7 @@ impl Ajustes {
                 pendiente: false,
                 ultimo_guardado: std::time::Instant::now(),
                 app_foco: foco.clone(),
+                actualizar: None,
             }
     }
 }
@@ -2520,7 +2525,6 @@ impl Ajustes {
         if corto != self.cfg.nombres_cortos {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(crate::i18n::tr("Vantel Ajustes").into()));
         }
-        let b = &mut self.cfg.barra;
         {
             let mut auto = crate::config::autoinicio_activo();
             if fila(ui, crate::i18n::tr("Abrir Vantel al iniciar Windows (recomendado)"), crate::i18n::tr("La barra está lista cada vez que prendes el computador. Puedes apagarlo cuando quieras."), |ui| interruptor(ui, &mut auto)) {
@@ -2528,6 +2532,72 @@ impl Ajustes {
                 crate::config::log(&crate::i18n::fmt("Autoinicio con Windows: {}.", &[&if auto { "activado" } else { "apagado" }]));
             }
         }
+        c
+    }
+
+    /// La version de Vantel: ver si hay una nueva, instalarla, y si se instala sola.
+    fn actualizar(&mut self, ui: &mut egui::Ui) -> bool {
+        use crate::actualizacion::{preguntar, Pedido, Situacion};
+        use crate::i18n::{fmt, tr};
+        const CADA: std::time::Duration = std::time::Duration::from_millis(700);
+        // La barra es la que revisa y descarga: aqui solo se le pregunta como va.
+        let s = match self.actualizar {
+            Some((s, cuando)) if cuando.elapsed() < CADA || cfg!(test) => s,
+            _ => {
+                let s = preguntar(Pedido::Estado);
+                self.actualizar = Some((s, std::time::Instant::now()));
+                s
+            }
+        };
+        ui.ctx().request_repaint_after(CADA);
+        titulo_seccion(ui, tr("Actualizar Vantel"), tr("Busca versiones nuevas e instálalas desde aquí."));
+        ui.add_space(4.0);
+        let actual = env!("CARGO_PKG_VERSION");
+        let dice = match s {
+            Situacion::SinBarra => tr("Abre Vantel para poder actualizarlo.").to_string(),
+            Situacion::SinRevisar => tr("Toca «Revisar ahora» para ver si hay una versión nueva.").to_string(),
+            Situacion::Revisando => tr("Revisando…").to_string(),
+            Situacion::AlDia => tr("Tienes la última versión.").to_string(),
+            Situacion::Disponible(a, b, c) => fmt("Hay una nueva versión: v{} (la tuya es v{}).", &[&format!("{a}.{b}.{c}"), &actual]),
+            Situacion::Descargando => tr("Descargando e instalando. Vantel se reinicia solo…").to_string(),
+            Situacion::Lista(n) => fmt("Lista. Vantel se reinicia en {} s para aplicarla.", &[&n.max(1)]),
+            Situacion::ErrorRevisar => tr("No se pudo revisar. Comprueba tu internet e inténtalo de nuevo.").to_string(),
+            Situacion::ErrorInstalar => tr("No se pudo actualizar. Inténtalo de nuevo.").to_string(),
+        };
+        let mut pedido = None;
+        let _ = fila(ui, &fmt("Versión {}", &[&actual]), &dice, |ui| {
+            match s {
+                Situacion::SinBarra => {}
+                Situacion::Revisando | Situacion::Descargando => {
+                    ui.spinner();
+                }
+                Situacion::Disponible(..) | Situacion::ErrorInstalar => {
+                    let t = if s == Situacion::ErrorInstalar { tr("Reintentar") } else { tr("Descargar e instalar") };
+                    if crate::kit::primario(ui, t, true) {
+                        pedido = Some(Pedido::Instalar);
+                    }
+                }
+                Situacion::Lista(_) => {
+                    if crate::kit::primario(ui, tr("Reiniciar ahora"), true) {
+                        pedido = Some(Pedido::Reiniciar);
+                    }
+                    if ui.button(tr("Posponer")).clicked() {
+                        pedido = Some(Pedido::Posponer);
+                    }
+                }
+                Situacion::SinRevisar | Situacion::AlDia | Situacion::ErrorRevisar => {
+                    if ui.button(tr("Revisar ahora")).clicked() {
+                        pedido = Some(Pedido::Revisar);
+                    }
+                }
+            }
+            false
+        });
+        if let Some(p) = pedido {
+            self.actualizar = Some((preguntar(p), std::time::Instant::now()));
+        }
+        let mut c = false;
+        let b = &mut self.cfg.barra;
         c |= fila(ui, crate::i18n::tr("Actualizaciones automáticas (recomendado)"), crate::i18n::tr("Vantel descarga e instala las versiones nuevas solo, con aviso y cuenta regresiva antes de reiniciarse (puedes posponerlo)."), |ui| interruptor(ui, &mut b.actualizaciones_auto));
         c
     }
@@ -3561,7 +3631,7 @@ impl eframe::App for Ajustes {
                     (Seccion::Predeterminadas, crate::i18n::tr("Apps predeterminadas")),
                 ]),
             ];
-            let alto_reset = if self.confirmar_reset { 168.0 } else { 116.0 };
+            let alto_reset = if self.confirmar_reset { 194.0 } else { 142.0 };
             egui::ScrollArea::vertical().max_height((ui.available_height() - alto_reset).max(100.0)).auto_shrink([false, false]).show(ui, |ui| {
                 for (_, grupo, sub, icono, secciones) in grupos.into_iter().filter(|g| g.0 == pestana) {
                     let activo = secciones.iter().any(|(s, _)| *s == self.seccion);
@@ -3670,6 +3740,7 @@ impl eframe::App for Ajustes {
                     Seccion::Notas => self.notas(ui),
                     Seccion::Pdf => self.pdf(ui),
                     Seccion::Notificaciones => self.notificaciones(ui),
+                    Seccion::Actualizar => self.actualizar(ui),
                     Seccion::Datos => self.datos(ui),
                     Seccion::Apoyar => {
                         self.apoyar(ui);
@@ -4206,6 +4277,16 @@ pub(crate) fn foto(tema: &str) {
             OBJETIVO.with(|x| *x.borrow_mut() = Some((crate::i18n::tr("TAMAÑO DE CADA WIDGET").to_string(), None)));
         }
         crate::kit_foto::foto(&format!("ajustes-{sec}-{tema}"), 1040, 720, tema, |ui| {
+            a.pendiente = false;
+            eframe::App::ui(&mut a, ui, &mut eframe::Frame::_new_kittest());
+        });
+    }
+    use crate::actualizacion::Situacion;
+    for (n, s) in [("aldia", Situacion::AlDia), ("disponible", Situacion::Disponible(9, 0, 1)), ("lista", Situacion::Lista(42))] {
+        let mut a = Ajustes::nuevo(None, Some("actualizar"));
+        a.cfg.barra.estilo = tema.into();
+        a.actualizar = Some((s, std::time::Instant::now()));
+        crate::kit_foto::foto(&format!("ajustes-actualizar-{n}-{tema}"), 1040, 720, tema, |ui| {
             a.pendiente = false;
             eframe::App::ui(&mut a, ui, &mut eframe::Frame::_new_kittest());
         });
