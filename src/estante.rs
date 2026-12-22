@@ -5,8 +5,8 @@
 //! vacia al cerrar Vantel, salvo que se apague esa opcion en Configurar: entonces se guarda en
 //! estante.json, en la carpeta de Vantel.
 //!
-//! Soltar: la barra y el panel del estante son destinos de arrastre (OLE). Si el arrastre se queda
-//! un momento sobre el widget, el panel se abre solo. Sacar: arrastrar una fila del panel inicia
+//! Soltar: la barra, el panel del estante y el notch son destinos de arrastre (OLE). Al arrastrar algo
+//! sobre el widget o el notch, el estante se abre solo para recibirlo. Sacar: arrastrar una fila del panel inicia
 //! un arrastre del shell de Windows (con su imagen), como desde el Explorador.
 
 use std::cell::{Cell, RefCell};
@@ -19,7 +19,7 @@ use windows::Win32::System::Com::{IDataObject, DVASPECT_CONTENT, FORMATETC, STGM
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{IDropTarget, IDropTarget_Impl, ReleaseStgMedium, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE};
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
-use windows::Win32::UI::Shell::{DragQueryFileW, ILCreateFromPathW, ILFree, SHCreateDataObject, SHDoDragDrop, HDROP};
+use windows::Win32::UI::Shell::{DragQueryFileW, ILCreateFromPathW, ILFindLastID, ILFree, SHCreateDataObject, SHDoDragDrop, HDROP};
 
 /// Tope de elementos: al pasarlo se va el mas antiguo.
 pub const MAXIMO: usize = 20;
@@ -274,17 +274,24 @@ impl Destino {
             return DROPEFFECT_NONE;
         }
         let h = HWND(self.hwnd as *mut _);
+        if crate::notch::es_notch(h) {
+            // Lo que sale del propio estante no lo vuelve a abrir.
+            if TOMADA.with(|t| t.get()).is_none() {
+                crate::notch::recibir_arrastre(h);
+            }
+            return DROPEFFECT_LINK;
+        }
         if crate::es_panel_de(h, "estante") {
             return DROPEFFECT_LINK;
         }
         if crate::sobre_zona(h, POINT { x: pt.x, y: pt.y }, "estante") {
-            // Quieto un momento sobre el widget: se abre el panel para soltar ahi.
+            // Apenas un instante sobre el widget (no al pasar de largo): se abre para soltar ahi.
             let desde = SOBRE_WIDGET.with(|s| s.get().unwrap_or_else(|| {
                 let a = Instant::now();
                 s.set(Some(a));
                 a
             }));
-            if desde.elapsed().as_millis() > 450 {
+            if desde.elapsed().as_millis() > 120 {
                 SOBRE_WIDGET.with(|s| s.set(None));
                 crate::abrir_estante(h);
             }
@@ -307,6 +314,7 @@ impl IDropTarget_Impl for Destino_Impl {
     }
     fn DragLeave(&self) -> windows::core::Result<()> {
         SOBRE_WIDGET.with(|s| s.set(None));
+        crate::notch::fin_arrastre(HWND(self.hwnd as *mut _), 900);
         Ok(())
     }
     fn Drop(&self, datos: Option<&IDataObject>, _: MODIFIERKEYS_FLAGS, pt: &POINTL, ef: *mut DROPEFFECT) -> windows::core::Result<()> {
@@ -322,15 +330,34 @@ impl IDropTarget_Impl for Destino_Impl {
                 }
             }
         }
+        // Queda a la vista un momento, para ver que llego.
+        crate::notch::fin_arrastre(HWND(self.hwnd as *mut _), 1800);
         Ok(())
     }
 }
 
-/// Registra una ventana de Vantel (barra o panel) como destino de arrastre.
+/// Registra una ventana de Vantel (barra, panel o notch) como destino de arrastre.
 pub fn registrar(hwnd: HWND) {
     let d: IDropTarget = Destino { hwnd: hwnd.0 as isize, sirve: Cell::new(false) }.into();
     unsafe {
         let _ = windows::Win32::System::Ole::RegisterDragDrop(hwnd, &d);
+    }
+}
+
+/// Para las pruebas: arrastra `ruta` sobre la ventana y, si se pide, la suelta.
+#[cfg(test)]
+pub fn simular(hwnd: HWND, ruta: &str, soltar: bool) {
+    let d: IDropTarget = Destino { hwnd: hwnd.0 as isize, sirve: Cell::new(false) }.into();
+    let datos = objeto_datos(&Elem { tipo: Tipo::Archivos, archivos: vec![ruta.into()], texto: String::new() }).unwrap();
+    let mut ef = DROPEFFECT_COPY;
+    let pt = POINTL::default();
+    unsafe {
+        d.DragEnter(&datos, MODIFIERKEYS_FLAGS(0), pt, &mut ef).unwrap();
+        assert!(ef == DROPEFFECT_LINK);
+        d.DragOver(MODIFIERKEYS_FLAGS(0), pt, &mut ef).unwrap();
+        if soltar {
+            d.Drop(&datos, MODIFIERKEYS_FLAGS(0), pt, &mut ef).unwrap();
+        }
     }
 }
 
@@ -390,8 +417,22 @@ fn objeto_datos(e: &Elem) -> Option<IDataObject> {
                 if pidls.is_empty() {
                     return None;
                 }
-                let consts: Vec<_> = pidls.iter().map(|p| *p as *const _).collect();
-                let r = SHCreateDataObject::<_, IDataObject>(None, Some(&consts), None).ok();
+                // La carpeta de origen y cada archivo relativo a ella, como el Explorador: con rutas
+                // absolutas sueltas no trae la lista de archivos y muchos programas no lo aceptan.
+                let padres: Vec<_> = e.archivos.iter().filter(|r| std::path::Path::new(r).exists()).map(|r| std::path::Path::new(r).parent()).collect();
+                let padre = padres[0].filter(|_| padres.iter().all(|p| *p == padres[0])).map(|p| {
+                    let w: Vec<u16> = p.to_string_lossy().encode_utf16().chain(Some(0)).collect();
+                    ILCreateFromPathW(PCWSTR(w.as_ptr()))
+                });
+                let r = if let Some(pp) = padre.filter(|p| !p.is_null()) {
+                    let hijos: Vec<_> = pidls.iter().map(|p| ILFindLastID(*p as *const _) as *const _).collect();
+                    let r = SHCreateDataObject::<_, IDataObject>(Some(pp as *const _), Some(&hijos), None).ok();
+                    ILFree(Some(pp));
+                    r
+                } else {
+                    let consts: Vec<_> = pidls.iter().map(|p| *p as *const _).collect();
+                    SHCreateDataObject::<_, IDataObject>(None, Some(&consts), None).ok()
+                };
                 for p in pidls {
                     ILFree(Some(p));
                 }

@@ -433,6 +433,7 @@ fn crear(m: RECT) {
             minis: false,
         };
         con_islas(|v| v.push(isla));
+        crate::estante::registrar(hwnd);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
     pintar_todo();
@@ -442,6 +443,7 @@ fn crear(m: RECT) {
 pub fn quitar() {
     let hs: Vec<HWND> = con_islas(|v| v.drain(..).map(|i| i.hwnd).collect()).unwrap_or_default();
     for h in hs {
+        crate::estante::quitar_registro(h);
         unsafe {
             let _ = DestroyWindow(h);
         }
@@ -1633,6 +1635,54 @@ fn cerrar(hwnd: HWND) {
     pintar(hwnd);
 }
 
+thread_local! {
+    /// El notch que esta recibiendo algo arrastrado (0 = ninguno). Mientras, no se recoge solo.
+    static RECIBE: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
+pub fn es_notch(hwnd: HWND) -> bool {
+    con_islas(|v| v.iter().any(|i| i.hwnd == hwnd)).unwrap_or(false)
+}
+
+/// Hay algo arrastrandose encima: se abre en el estante, este en la pestaña que este.
+pub fn recibir_arrastre(hwnd: HWND) {
+    unsafe {
+        let _ = KillTimer(hwnd, T_ESPERA);
+        let _ = KillTimer(hwnd, T_CERRAR);
+    }
+    RECIBE.with(|r| r.set(hwnd.0 as isize));
+    let cambio = con_islas(|v| {
+        let Some(i) = v.iter_mut().find(|i| i.hwnd == hwnd) else { return false };
+        if i.abierto && i.pestana == "estante" {
+            return false;
+        }
+        i.abierto = true;
+        i.pestana = "estante".into();
+        i.tab_x.fijar(0.0);
+        i.sucio = true;
+        true
+    })
+    .unwrap_or(false);
+    if cambio {
+        unsafe {
+            SetTimer(hwnd, T_FUERA, 60, None);
+        }
+        actualizar_vistas();
+        pintar(hwnd);
+    }
+}
+
+/// El arrastre salio o se solto: se recoge en `ms` si el mouse ya no esta encima.
+pub fn fin_arrastre(hwnd: HWND, ms: u32) {
+    if RECIBE.with(|r| r.get()) == hwnd.0 as isize {
+        unsafe {
+            SetTimer(hwnd, T_CERRAR, ms, None);
+        }
+        actualizar_objetivos();
+        refrescar(hwnd);
+    }
+}
+
 fn arrastrando(hwnd: HWND) -> bool {
     con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).is_some_and(|i| i.arrastre.zona.is_some())).unwrap_or(false)
 }
@@ -2025,6 +2075,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 return LRESULT(0);
             }
             let z = con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).and_then(|i| zona_en(i, x, y))).flatten();
+            // Fila del estante: puede ser un clic o el comienzo de un arrastre hacia otra ventana.
+            let _ = crate::estante::tras_arrastre();
+            if let Some(i) = z.as_deref().and_then(|z| z.strip_prefix("es:abrir:")).and_then(|i| i.parse::<usize>().ok()) {
+                crate::estante::tomar(i, x as i32, y as i32);
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(hwnd);
+            }
             if let Some(z) = z.filter(|z| z.starts_with("slider:")) {
                 con_islas(|v| {
                     if let Some(i) = v.iter_mut().find(|i| i.hwnd == hwnd) {
@@ -2080,6 +2136,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if mover_tiron(x, y) {
                 return LRESULT(0);
             }
+            if crate::estante::mover(hwnd, x as i32, y as i32) {
+                SetTimer(hwnd, T_CERRAR, 380, None);
+                refrescar(hwnd);
+                return LRESULT(0);
+            }
             // Arrastrando un slider: sigue al mouse aunque salga del notch, y se ve al instante.
             if con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).is_some_and(|i| i.arrastre.zona.is_some())).unwrap_or(false) {
                 aplicar_arrastre(hwnd, x, false);
@@ -2105,6 +2166,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             })
             .unwrap_or((false, false, false));
             let _ = KillTimer(hwnd, T_CERRAR);
+            RECIBE.with(|r| r.set(0));
             // Sobre el aviso de Bluetooth no se abre solo: taparia el boton «No mostrar más».
             if entro && !aviso {
                 match modo.as_str() {
@@ -2146,7 +2208,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
                 return LRESULT(0);
             }
-            if en_borde(hwnd, x, y).is_some() {
+            if crate::estante::soltar_toma() {
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+            }
+            if crate::estante::tras_arrastre() || en_borde(hwnd, x, y).is_some() {
                 return LRESULT(0);
             }
             if con_islas(|v| v.iter().find(|i| i.hwnd == hwnd).is_some_and(|i| i.arrastre.zona.is_some())).unwrap_or(false) {
@@ -2175,6 +2240,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 T_CERRAR => {
                     let _ = KillTimer(hwnd, T_CERRAR);
+                    RECIBE.with(|r| r.set(0));
                     if !cursor_dentro(hwnd) {
                         cerrar(hwnd);
                     }
@@ -2187,8 +2253,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     }
                 }
                 T_FUERA => {
-                    // Abierto: un clic fuera de la forma lo recoge.
-                    if (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 && !cursor_dentro(hwnd) {
+                    // Abierto: un clic fuera de la forma lo recoge (el boton apretado de un arrastre no cuenta).
+                    if RECIBE.with(|r| r.get()) != hwnd.0 as isize && (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 && !cursor_dentro(hwnd) {
                         cerrar(hwnd);
                     }
                 }
@@ -2232,6 +2298,41 @@ mod pruebas {
         }
     }
     use windows::Win32::Graphics::Direct2D::{D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_CPU_READ, D2D1_MAP_OPTIONS_READ};
+
+    /// Un archivo arrastrado sobre el notch lo abre en el estante, no se cierra con el boton apretado
+    /// y al soltarlo queda guardado. APPDATA=<carpeta> cargo test notch_recibe -- --ignored
+    #[test]
+    #[ignore]
+    fn notch_recibe_arrastre() {
+        assert!(std::env::var("APPDATA").unwrap().contains("vantel-prueba"), "usa un APPDATA de prueba");
+        unsafe {
+            let _ = windows::Win32::System::Ole::OleInitialize(None);
+        }
+        crate::app_de_prueba(crate::config::cargar());
+        registrar();
+        crear(RECT { left: -30000, top: -30000, right: -28000, bottom: -28500 });
+        let h = con_islas(|v| v[0].hwnd).unwrap();
+        let estado = || con_islas(|v| (v[0].abierto, v[0].pestana.clone())).unwrap();
+        assert!(!estado().0);
+        let archivo = std::env::current_exe().unwrap().display().to_string();
+        crate::estante::simular(h, &archivo, false);
+        assert_eq!(estado(), (true, "estante".to_string()));
+        // El mouse esta lejos de este notch: sin la proteccion, el reloj lo cerraria.
+        assert_eq!(RECIBE.with(|r| r.get()), h.0 as isize);
+        unsafe { SendMessageW(h, WM_TIMER, WPARAM(T_FUERA), LPARAM(0)) };
+        assert!(estado().0);
+        // Sale sin soltar: pasado el momento de gracia, se recoge.
+        fin_arrastre(h, 900);
+        assert!(estado().0);
+        unsafe { SendMessageW(h, WM_TIMER, WPARAM(T_CERRAR), LPARAM(0)) };
+        assert!(!estado().0);
+        assert_eq!(crate::estante::cantidad(), 0);
+        // Ahora se suelta encima.
+        crate::estante::simular(h, &archivo, true);
+        assert!(estado().0);
+        assert_eq!(crate::estante::lista()[0].archivos, [archivo]);
+        quitar();
+    }
 
     /// Dibuja las pestañas del notch en PNG, para mirarlas sin abrir Vantel. Con APPDATA en otra
     /// carpeta no toca los datos de verdad:

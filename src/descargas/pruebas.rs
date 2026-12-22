@@ -22,7 +22,7 @@ fn servidor(rutas: Vec<(&'static str, Vec<u8>)>, rangos: bool, corta_cada: usize
             std::thread::spawn(move || {
                 let mut r = BufReader::new(c.try_clone().unwrap());
                 let mut c = c;
-                let (mut primera, mut rango) = (String::new(), None);
+                let (mut primera, mut rango, mut navegador) = (String::new(), None, false);
                 if r.read_line(&mut primera).unwrap_or(0) == 0 {
                     return;
                 }
@@ -31,6 +31,7 @@ fn servidor(rutas: Vec<(&'static str, Vec<u8>)>, rangos: bool, corta_cada: usize
                     if r.read_line(&mut l).unwrap_or(0) == 0 || l.trim().is_empty() {
                         break;
                     }
+                    navegador |= l.to_lowercase().starts_with("user-agent: mozilla");
                     if let Some(v) = l.to_lowercase().strip_prefix("range: bytes=") {
                         let (a, b) = v.trim().split_once('-').unwrap();
                         rango = Some((a.parse::<usize>().unwrap(), b.parse::<usize>().ok()));
@@ -42,6 +43,11 @@ fn servidor(rutas: Vec<(&'static str, Vec<u8>)>, rangos: bool, corta_cada: usize
                     let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                     return;
                 };
+                // Como Cloudflare: a lo que dice ser un navegador le pide una verificacion.
+                if navegador && ruta.starts_with("/sin-navegador") {
+                    let _ = c.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    return;
+                }
                 let (cab, cuerpo) = match rango.filter(|_| rangos) {
                     Some((a, _)) if a >= d.len() => ("416 Range Not Satisfiable".to_string(), &d[..0]),
                     Some((a, b)) => {
@@ -93,6 +99,19 @@ fn esperar(m: &Motor, id: u64) -> Datos {
         std::thread::sleep(Duration::from_millis(50));
     }
     panic!("no termino: {:?}", m.lista()[0].datos());
+}
+
+#[test]
+fn sitio_que_rechaza_navegadores() {
+    let dir = carpeta("propio");
+    let datos = azar(3_000_000);
+    let url = servidor(vec![("/sin-navegador.iso", datos.clone())], true, 0);
+    let m = motor(&dir);
+    let id = m.agregar(&format!("{url}/sin-navegador.iso"), None, None, "").unwrap();
+    let d = esperar(&m, id);
+    assert_eq!(d.estado, Estado::Lista, "{}", d.error);
+    assert!(std::fs::read(dir.join("sin-navegador.iso")).unwrap() == datos);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

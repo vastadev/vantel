@@ -1,5 +1,11 @@
 # Cambios
 
+## 2.5.10 - sin publicar
+
+- **Estante**: al arrastrar algo sobre el notch, se abre solo en el estante para recibirlo, y no se cierra mientras el arrastre sigue encima. En la barra se abre casi al instante al pasar sobre su widget.
+- **Descargas**: funcionan los sitios que rechazan a los programas que se presentan como navegador (como los espejos de Linux Mint detrás de Cloudflare).
+- **Estante**: en el notch, las filas también se pueden arrastrar hacia otra ventana. Lo que se saca del estante lo aceptan más programas (navegadores, chats).
+
 ## 2.5.9 - sin publicar
 
 - **Portapapeles**: al copiar, la barra y el dock ya no se quedan pegados: lo copiado se lee y las imágenes se guardan en otro hilo, y el portapapeles se suelta antes de guardar la imagen para que los demás programas puedan pegar.

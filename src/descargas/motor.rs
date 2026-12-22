@@ -24,6 +24,9 @@ use super::sitios::{self, Elemento};
 use super::{navegador, paginas, torrent};
 
 const AGENTE: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) VantelDescargas/2.0";
+/// Lo mismo sin parecer un navegador: Cloudflare le pide a todo «Mozilla» una verificacion que solo
+/// un navegador puede pasar, y deja bajar a los programas que se presentan como lo que son.
+const AGENTE_PROPIO: &str = "VantelDescargas/2.0";
 pub(super) const BLOQUE: usize = 64 * 1024;
 /// Un tramo mas corto que esto no vale la pena partirlo.
 const MIN_PARTIR: u64 = 1024 * 1024;
@@ -527,14 +530,33 @@ pub fn se_baja(s: &str) -> bool {
 }
 
 fn pedir(url: &str, c: &Credencial, rango: Rango) -> Result<ureq::Response, ureq::Error> {
+    // Los sitios que ya prefirieron el nombre propio: los demas pedazos van directo asi.
+    static PROPIO: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    if !c.agente.is_empty() {
+        return pedir_como(url, c, rango, &c.agente);
+    }
+    let sitio = url.split('/').nth(2).unwrap_or("").to_lowercase();
+    if llave(&PROPIO).contains(&sitio) {
+        return pedir_como(url, c, rango, AGENTE_PROPIO);
+    }
+    match pedir_como(url, c, rango, AGENTE) {
+        Err(ureq::Error::Status(403, r)) => match pedir_como(url, c, rango, AGENTE_PROPIO) {
+            Ok(r) => {
+                llave(&PROPIO).push(sitio);
+                Ok(r)
+            }
+            Err(_) => Err(ureq::Error::Status(403, r)),
+        },
+        r => r,
+    }
+}
+
+fn pedir_como(url: &str, c: &Credencial, rango: Rango, agente: &str) -> Result<ureq::Response, ureq::Error> {
     let referer = &c.referer;
-    let mut p = cliente().get(url).set("Accept-Encoding", "identity");
+    let mut p = cliente().get(url).set("Accept-Encoding", "identity").set("User-Agent", agente);
     // Las cookies son solo para ese sitio: al redirigir a otro, no se mandan.
     if !c.cookies.is_empty() {
         p = p.set("Cookie", &c.cookies);
-    }
-    if !c.agente.is_empty() {
-        p = p.set("User-Agent", &c.agente);
     }
     if !referer.is_empty() {
         p = p.set("Referer", referer);
