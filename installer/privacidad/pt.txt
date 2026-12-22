@@ -12,6 +12,8 @@ Estes recursos se conectam à internet, então o serviço recebe seu endereço I
 
 •  Google Calendar: só se você conectar sua conta.
 
+•  Vantel Mail: seu provedor de e-mail, só se você adicionar uma conta.
+
 •  Downloads e torrents: os sites e as pessoas de onde você baixa.
 
 Política completa: https://github.com/vastadev/vantel/blob/main/PRIVACY.md

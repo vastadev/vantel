@@ -12,6 +12,8 @@ Diese Funktionen verbinden sich mit dem Internet, der jeweilige Dienst erhält d
 
 •  Google Kalender: nur wenn du dein Konto verbindest.
 
+•  Vantel Mail: dein E-Mail-Anbieter, nur wenn du ein Konto hinzufügst.
+
 •  Downloads und Torrents: die Websites und Personen, von denen du herunterlädst.
 
 Vollständige Erklärung: https://github.com/vastadev/vantel/blob/main/PRIVACY.md

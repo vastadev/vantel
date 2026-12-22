@@ -12,6 +12,8 @@ Vantel 没有账户，也不收集遥测数据。您的文件、笔记、剪贴�
 
 •  Google 日历：仅在您连接账户后使用。
 
+•  Vantel Mail：仅在您添加账户后连接您的邮件服务商。
+
 •  下载和种子：您下载所用的网站和其他用户。
 
 完整政策：https://github.com/vastadev/vantel/blob/main/PRIVACY.md

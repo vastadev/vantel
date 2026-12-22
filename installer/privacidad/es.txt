@@ -12,6 +12,8 @@ Estas funciones se conectan a internet, así que el servicio recibe tu direcció
 
 •  Google Calendar: solo si conectas tu cuenta.
 
+•  Vantel Mail: tu proveedor de correo, solo si agregas una cuenta.
+
 •  Descargas y torrents: los sitios y las personas desde donde descargas.
 
 Política completa: https://github.com/vastadev/vantel/blob/main/PRIVACY.md

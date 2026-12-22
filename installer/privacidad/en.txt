@@ -12,6 +12,8 @@ These features connect to the internet, so the service receives your IP address:
 
 •  Google Calendar: only if you connect your account.
 
+•  Vantel Mail: your email provider, only if you add an account.
+
 •  Downloads and torrents: the sites and people you download from.
 
 Full policy: https://github.com/vastadev/vantel/blob/main/PRIVACY.md

@@ -15,6 +15,7 @@ Some features connect to the internet. As with any connection, the service recei
 | Song name | YouTube | When you ask for lyrics for a file that came from YouTube and has no artist | The video ID |
 | Radio and free music | Radio Browser, Audius, and the station or song you play | When you search or play | Your search and, for radio, your country |
 | Google Calendar | Google | Only if you connect your account | Sign-in and your calendar requests |
+| Vantel Mail | Your email provider | Only if you add an account | Sign-in, and the messages and changes you make |
 | Downloads | The sites you choose | When you download | The download request |
 | Torrents | Trackers, the DHT network and other peers | When you download a torrent | The torrent ID. Other peers can see your IP address |
 | Program updates | winget, Scoop, Chocolatey or pip | When you open the updater, or regularly if you add its widget | Whatever each manager sends |
@@ -34,6 +35,18 @@ This applies only if you connect your Google account. The connection goes direct
 - **How to delete it:** use **Disconnect Google** in Settings, which deletes the sign-in file. To also revoke the permission, go to [your Google Account connections](https://myaccount.google.com/connections). Events you created stay in your Google Calendar until you delete them.
 
 Vantel's use and transfer of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
+
+## Vantel Mail data
+
+This applies only if you add an email account. Your PC connects directly to your email provider. Vantel has no servers that receive your messages, passwords or contacts.
+
+- **What is saved on your PC:** your accounts, copies of your messages and attachments, drafts, scheduled emails, contacts, signatures, templates and rules, in `%APPDATA%\Vantel\mail`.
+- **How it is protected:** passwords and sign-in tokens are encrypted with your Windows session. Passwords are never sent to a mail server over an unencrypted connection. The messages, attachments and contacts saved on your PC are not encrypted by Vantel, so anyone with access to your Windows account could read them.
+- **Server lookup:** for domains Vantel does not recognize, it checks the domain's DNS records, the domain itself and, if needed, Thunderbird's public list (autoconfig.thunderbird.net). Only the domain is sent, not your full address.
+- **Images in messages:** images from the internet are blocked by default. If you allow them, the sites that host them receive your IP address and may learn that you opened the message.
+- **Scheduled emails:** they are sent from your PC by a Windows task, even if Mail is closed.
+- **Who it is shared with:** only your provider and the people you write to. It is not sold, used for advertising, or used to train AI models.
+- **How to delete it:** removing an account in Mail deletes its password and the copies of its messages from your PC. Your contacts and drafts stay. Your messages stay with your provider. Uninstalling Vantel does not delete this data; to remove all of it, close Vantel and delete the `%APPDATA%\Vantel\mail` folder.
 
 ## How to turn it off
 
@@ -60,6 +73,7 @@ Algunas funciones se conectan a internet. Como en cualquier conexión, el servic
 | Nombre de una canción | YouTube | Al pedir la letra de un archivo que viene de YouTube y no dice el artista | El identificador del video |
 | Radio y música libre | Radio Browser, Audius y la radio o canción que pongas | Cuando buscas o reproduces | Lo que buscas y, en la radio, tu país |
 | Google Calendar | Google | Solo si conectas tu cuenta | El inicio de sesión y las consultas a tu calendario |
+| Vantel Mail | Tu proveedor de correo | Solo si agregas una cuenta | El inicio de sesión, los mensajes y los cambios que haces |
 | Descargas | Los sitios que elijas | Cuando descargas | La solicitud de descarga |
 | Torrents | Trackers, la red DHT y otras personas | Cuando descargas un torrent | El identificador del torrent. Otras personas pueden ver tu IP |
 | Actualizar programas | winget, Scoop, Chocolatey o pip | Al abrir el actualizador, o cada cierto tiempo si agregas su widget | Lo que envíe cada gestor |
@@ -79,6 +93,18 @@ Esto se aplica solo si conectas tu cuenta de Google. La conexión va directo de 
 - **Cómo borrarlos:** usa **Desconectar Google** en Ajustes, que borra el archivo de acceso. Para revocar también el permiso, entra a [las conexiones de tu cuenta de Google](https://myaccount.google.com/connections). Los eventos que creaste siguen en tu Google Calendar hasta que los borres.
 
 El uso y la transferencia que hace Vantel de la información recibida de las API de Google cumplen la [Política de Datos del Usuario de los Servicios de las API de Google](https://developers.google.com/terms/api-services-user-data-policy), incluidos los requisitos de uso limitado.
+
+## Datos de Vantel Mail
+
+Esto se aplica solo si agregas una cuenta de correo. Tu PC se conecta directo con tu proveedor de correo. Vantel no tiene servidores que reciban tus mensajes, contraseñas ni contactos.
+
+- **Qué se guarda en tu PC:** tus cuentas, copias de tus mensajes y adjuntos, borradores, envíos programados, contactos, firmas, plantillas y reglas, en `%APPDATA%\Vantel\mail`.
+- **Cómo se protege:** las contraseñas y los datos de acceso se cifran con tu sesión de Windows. Las contraseñas nunca se envían a un servidor de correo por una conexión sin cifrar. Vantel no cifra los mensajes, adjuntos ni contactos guardados en tu PC, así que alguien con acceso a tu cuenta de Windows podría leerlos.
+- **Búsqueda de servidores:** si Vantel no reconoce tu dominio, consulta sus registros DNS, el propio dominio y, si hace falta, la lista pública de Thunderbird (autoconfig.thunderbird.net). Solo se envía el dominio, no tu dirección completa.
+- **Imágenes de los correos:** las imágenes de internet vienen bloqueadas. Si las permites, los sitios donde están reciben tu dirección IP y pueden saber que abriste el mensaje.
+- **Envíos programados:** salen desde tu PC con una tarea de Windows, aunque Mail esté cerrado.
+- **Con quién se comparten:** solo con tu proveedor y las personas a las que escribes. No se venden, no se usan para publicidad ni para entrenar modelos de IA.
+- **Cómo borrarlos:** al quitar una cuenta en Mail se borran de tu PC su contraseña y las copias de sus mensajes. Tus contactos y borradores se conservan. Tus mensajes siguen en tu proveedor. Desinstalar Vantel no borra estos datos; para eliminarlos todos, cierra Vantel y borra la carpeta `%APPDATA%\Vantel\mail`.
 
 ## Cómo desactivarlo
 

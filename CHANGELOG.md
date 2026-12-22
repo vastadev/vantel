@@ -1,5 +1,9 @@
 # Cambios
 
+## 2.5.11 - 2026-12-22
+
+- **Privacidad**: la política y el resumen del instalador explican qué guarda Vantel Mail, a qué se conecta y cómo borrarlo.
+
 ## 2.5.10 - sin publicar
 
 - **Estante**: al arrastrar algo sobre el notch, se abre solo en el estante para recibirlo, y no se cierra mientras el arrastre sigue encima. En la barra se abre casi al instante al pasar sobre su widget.

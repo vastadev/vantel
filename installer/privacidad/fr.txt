@@ -12,6 +12,8 @@ Ces fonctions se connectent à Internet ; le service reçoit donc votre adresse 
 
 •  Google Agenda : seulement si vous connectez votre compte.
 
+•  Vantel Mail : votre fournisseur de messagerie, seulement si vous ajoutez un compte.
+
 •  Téléchargements et torrents : les sites et les personnes depuis lesquels vous téléchargez.
 
 Politique complète : https://github.com/vastadev/vantel/blob/main/PRIVACY.md

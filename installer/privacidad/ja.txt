@@ -12,6 +12,8 @@ Vantel にはアカウントもテレメトリもありません。ファイル�
 
 •  Google カレンダー：アカウントを接続した場合のみ。
 
+•  Vantel Mail：アカウントを追加した場合のみ、ご利用のメールプロバイダーに接続します。
+
 •  ダウンロードとトレント：ダウンロード元のサイトや相手。
 
 ポリシー全文：https://github.com/vastadev/vantel/blob/main/PRIVACY.md
