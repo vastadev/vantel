@@ -2,7 +2,7 @@
 //! del mismo grosor, y los botones de `kit` que los usan. Las demas claves siguen saliendo de la fuente.
 
 use eframe::egui;
-use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2};
+use egui::{Align2, Color32, FontId, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2};
 
 use crate::kit;
 
@@ -53,28 +53,23 @@ fn trazos(clave: &str) -> &'static [&'static [(f32, f32)]] {
 
 /// Cada carpeta con su color, como en la referencia; mas oscuro en los temas claros para que se vea.
 pub fn tinte(clave: &str) -> Color32 {
-    let [r, g, b]: [u8; 3] = match clave {
-        "bandeja" | "sobre" => [64, 150, 255],
-        "estrella" => [245, 184, 10],
-        "alarma" | "reloj" => [20, 190, 160],
-        "enviar" => [40, 180, 235],
-        "calendario" => [124, 120, 250],
-        "archivar" => [160, 110, 250],
-        "alerta" => [245, 150, 25],
-        "basura" => [240, 90, 80],
-        "nota" => [225, 85, 220],
-        "fijar" => [240, 110, 150],
-        "pendiente" => [60, 185, 110],
+    // En la gama del tema: la bandeja siempre azul y la estrella siempre ambar, pero los de cada tema.
+    kit::tono(match clave {
+        "bandeja" | "sobre" => 0,
+        "estrella" | "alerta" => 3,
+        "alarma" | "reloj" | "enviar" => 5,
+        "calendario" | "archivar" => 4,
+        "basura" => 6,
+        "nota" | "fijar" => 1,
+        "pendiente" => 2,
         _ => return kit::mezcla(kit::tenue(), kit::texto(), 0.2),
-    };
-    let c = Color32::from_rgb(r, g, b);
-    if crate::tema::t().claro { kit::mezcla(c, Color32::BLACK, 0.22) } else { c }
+    })
 }
 
 /// Los ocho tonos de cuentas, etiquetas e iniciales.
 pub fn tono8(i: u8) -> Color32 {
-    let [r, g, b] = [[72, 133, 237], [219, 92, 134], [46, 160, 110], [214, 138, 40], [140, 105, 225], [32, 160, 175], [205, 85, 75], [120, 130, 145]][i as usize % 8];
-    Color32::from_rgb(r, g, b)
+    // El orden guardado en las etiquetas: azul, rosa, verde, ambar, violeta, turquesa, rojo y gris.
+    kit::tono(i as usize)
 }
 
 /// Las iniciales de alguien en un circulo de color. El tono sale de su direccion: siempre el mismo.
@@ -86,8 +81,9 @@ pub fn avatar_color(p: &egui::Painter, c: Pos2, radio: f32, nombre: &str, dir: &
     let n = if nombre.trim().is_empty() { dir } else { nombre };
     let mut i = n.split(|c: char| !c.is_alphanumeric()).filter_map(|w| w.chars().next());
     let ini: String = [i.next(), i.next().filter(|_| n != dir)].into_iter().flatten().flat_map(char::to_uppercase).collect();
-    p.circle_filled(c, radio, kit::mezcla(tono, Color32::BLACK, 0.12));
-    p.text(c, Align2::CENTER_CENTER, if ini.is_empty() { "?" } else { &ini }, FontId::proportional(radio * 0.82), Color32::WHITE);
+    // Un velo del tono y las iniciales en ese tono: distingue a cada uno sin manchas fuertes en la lista.
+    p.circle_filled(c, radio, kit::mezcla(kit::tarjeta(), tono, 0.24));
+    p.text(c, Align2::CENTER_CENTER, if ini.is_empty() { "?" } else { &ini }, FontId::proportional(radio * 0.82), kit::mezcla(tono, kit::texto(), 0.45));
 }
 
 /// Una ficha chica con su color: etiquetas y adjuntos.
@@ -96,7 +92,7 @@ pub fn ficha(p: &egui::Painter, izq: Pos2, t: &str, color: Color32, max: f32) ->
     let g = p.layout_no_wrap(t.to_string(), FontId::proportional(11.5), letra);
     let w = (g.size().x + 14.0).min(max);
     let r = Rect::from_min_size(Pos2::new(izq.x, izq.y - 9.0), Vec2::new(w, 18.0));
-    p.rect_filled(r, CornerRadius::same(6), kit::mezcla(kit::fondo(), color, 0.2));
+    p.rect_filled(r, kit::rchico(6), kit::mezcla(kit::hoja(), color, 0.2));
     p.with_clip_rect(r.shrink2(Vec2::new(5.0, 0.0)).intersect(p.clip_rect())).galley(Pos2::new(r.left() + 7.0, r.center().y - g.size().y / 2.0), g, letra);
     w
 }
@@ -138,12 +134,12 @@ fn boton_de(ui: &mut Ui, clave: &str, ayuda: &str, color: Option<Color32>, lado:
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(lado), Sense::click());
     let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() && ui.is_enabled(), 0.1);
     if t > 0.0 {
-        ui.painter().rect_filled(r, CornerRadius::same(kit::RADIO - 2), kit::texto().gamma_multiply(0.10 * t));
+        ui.painter().rect_filled(r, kit::rc(), kit::texto().gamma_multiply(0.10 * t));
     }
     let col = if !ui.is_enabled() { kit::tenue().gamma_multiply(0.5) } else { color.unwrap_or_else(|| kit::mezcla(kit::tenue(), kit::texto(), 0.4 + 0.6 * t)) };
     pintar(ui.painter(), r.center(), clave, tam, col);
     if resp.has_focus() {
-        ui.painter().rect_stroke(r, CornerRadius::same(kit::RADIO - 2), Stroke::new(1.5, kit::acento()), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(r, kit::rc(), Stroke::new(1.5, kit::acento()), egui::StrokeKind::Inside);
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, color.is_some(), ayuda));
     resp.on_hover_text(ayuda)
@@ -154,7 +150,7 @@ pub fn boton_texto(ui: &mut Ui, clave: &str, t: &str) -> Response {
     let g = ui.painter().layout_no_wrap(t.to_string(), FontId::proportional(13.5), kit::texto());
     let (r, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 46.0, 32.0), Sense::click());
     let p = ui.painter();
-    p.rect(r, CornerRadius::same(kit::RADIO), kit::mezcla(kit::tarjeta(), kit::texto(), if resp.hovered() { 0.10 } else { 0.03 }), Stroke::new(1.0, if resp.has_focus() { kit::acento() } else { kit::borde() }), egui::StrokeKind::Inside);
+    p.rect(r, kit::rc(), kit::mezcla(kit::tarjeta(), kit::texto(), if resp.hovered() { 0.10 } else { 0.03 }), if resp.has_focus() { Stroke::new(1.5, kit::acento()) } else { kit::pelo(kit::tarjeta()) }, egui::StrokeKind::Inside);
     pintar(p, Pos2::new(r.left() + 18.0, r.center().y), clave, 16.0, kit::tenue());
     p.galley(Pos2::new(r.left() + 33.0, r.center().y - g.size().y / 2.0), g, kit::texto());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t));
@@ -163,18 +159,16 @@ pub fn boton_texto(ui: &mut Ui, clave: &str, t: &str) -> Response {
 
 /// Un enlace chico, con el color que tienen los enlaces en Vantel.
 pub fn liga(ui: &mut Ui, t: &str) -> bool {
-    ui.link(egui::RichText::new(t).size(12.0).color(kit::acento())).clicked()
+    ui.link(egui::RichText::new(t).size(12.0).color(kit::tinta_acento())).clicked()
 }
 
 /// Las del riel de la izquierda.
 pub fn pestana(ui: &mut Ui, clave: &str, ayuda: &str, elegida: bool) -> Response {
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(38.0), Sense::click());
-    if elegida || resp.hovered() {
-        ui.painter().rect_filled(r, CornerRadius::same(kit::RADIO), if elegida { kit::acento().gamma_multiply(0.18) } else { kit::texto().gamma_multiply(0.06) });
-    }
-    pintar(ui.painter(), r.center(), clave, 20.0, if elegida { kit::acento() } else { kit::tenue() });
+    let (col, _) = kit::resaltar(ui.painter(), r, elegida as u8 as f32, resp.hovered() as u8 as f32);
+    pintar(ui.painter(), r.center(), clave, 20.0, col);
     if resp.has_focus() {
-        ui.painter().rect_stroke(r, CornerRadius::same(kit::RADIO), Stroke::new(1.5, kit::acento()), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(r, kit::rc(), Stroke::new(1.5, kit::acento()), egui::StrokeKind::Inside);
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, elegida, ayuda));
     resp.on_hover_text(ayuda)
@@ -182,27 +176,28 @@ pub fn pestana(ui: &mut Ui, clave: &str, ayuda: &str, elegida: bool) -> Response
 
 /// Como `kit::entrada`, con estos dibujos y una sangria para las carpetas de una cuenta.
 pub fn entrada(ui: &mut Ui, clave: &str, t: &str, cuenta: Option<usize>, elegido: bool, sangria: f32) -> Response {
-    entrada_color(ui, clave, t, cuenta, elegido, sangria, tinte(clave))
+    entrada_color(ui, clave, t, cuenta, elegido, sangria, Some(tinte(clave)))
 }
-pub fn entrada_color(ui: &mut Ui, clave: &str, t: &str, cuenta: Option<usize>, elegido: bool, sangria: f32, tono: Color32) -> Response {
+pub fn entrada_color(ui: &mut Ui, clave: &str, t: &str, cuenta: Option<usize>, elegido: bool, sangria: f32, tono: Option<Color32>) -> Response {
     let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), if sangria > 0.0 { 29.0 } else { 34.0 }), Sense::click());
     let p = ui.painter();
-    if elegido || resp.hovered() {
-        p.rect_filled(r, CornerRadius::same(kit::RADIO - 2), kit::texto().gamma_multiply(if elegido { 0.10 } else { 0.05 }));
-    }
+    let (ci, ct) = kit::resaltar(p, r, elegido as u8 as f32, resp.hovered() as u8 as f32);
+    // Sobre un bloque lleno el color propio no se leeria.
+    let lleno = elegido && crate::caracter::actual().seleccion == crate::caracter::Seleccion::Solida;
+    let tono = tono.filter(|_| !lleno).unwrap_or(ci);
     let x = r.left() + sangria;
     pintar(p, egui::pos2(x + 20.0, r.center().y), clave, 17.0, tono);
     let der = if cuenta.is_some_and(|n| n > 0) { 38.0 } else { 8.0 };
     let zona = Rect::from_min_max(egui::pos2(x + 38.0, r.top()), egui::pos2(r.right() - der, r.bottom()));
-    p.with_clip_rect(zona).text(egui::pos2(zona.left(), r.center().y), Align2::LEFT_CENTER, t, FontId::proportional(13.5), if elegido { kit::texto() } else { kit::mezcla(kit::tenue(), kit::texto(), 0.5) });
+    p.with_clip_rect(zona).text(egui::pos2(zona.left(), r.center().y), Align2::LEFT_CENTER, t, FontId::proportional(13.5), ct);
     if let Some(n) = cuenta.filter(|n| *n > 0) {
-        let g = p.layout_no_wrap(if n > 999 { "999+".into() } else { n.to_string() }, FontId::proportional(11.5), if elegido { kit::acento() } else { kit::mezcla(kit::tenue(), kit::texto(), 0.4) });
+        let g = p.layout_no_wrap(if n > 999 { "999+".into() } else { n.to_string() }, FontId::proportional(11.5), ct);
         let z = Rect::from_min_max(Pos2::new(r.right() - 18.0 - g.size().x, r.center().y - 9.0), Pos2::new(r.right() - 6.0, r.center().y + 9.0));
-        p.rect_filled(z, CornerRadius::same(7), if elegido { kit::acento().gamma_multiply(0.18) } else { kit::texto().gamma_multiply(0.08) });
-        p.galley(z.center() - g.size() / 2.0, g, kit::texto());
+        p.rect_filled(z, kit::rchico(7), ct.gamma_multiply(if elegido { 0.18 } else { 0.10 }));
+        p.galley(z.center() - g.size() / 2.0, g, ct);
     }
     if resp.has_focus() {
-        ui.painter().rect_stroke(r, CornerRadius::same(kit::RADIO - 2), Stroke::new(1.5, kit::acento()), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(r, kit::rc(), Stroke::new(1.5, kit::acento()), egui::StrokeKind::Inside);
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, elegido, t));
     resp

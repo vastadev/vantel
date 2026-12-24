@@ -599,6 +599,8 @@ pub struct Google {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Portapapeles {
+    /// Guardar lo que se copia. Apagado, Vantel ni lo lee.
+    pub activo: bool,
     /// Elementos sin fijar que se conservan.
     pub max_entradas: u32,
     /// Guardar el historial en disco para que siga despues de reiniciar.
@@ -810,7 +812,7 @@ impl Default for EstanteCfg {
 
 impl Default for Portapapeles {
     fn default() -> Self {
-        Self { max_entradas: 50, guardar: true, max_caracteres: 20 }
+        Self { activo: true, max_entradas: 50, guardar: true, max_caracteres: 20 }
     }
 }
 
@@ -934,6 +936,10 @@ pub struct Config {
     #[serde(default)]
     pub nombres_cortos: bool,
     pub barra: Barra,
+    /// Apariencia global, por encima del tema (ver `aspecto`).
+    pub aspecto: crate::aspecto::Aspecto,
+    /// Apps que no estan instaladas o activas (ver `modulos`).
+    pub modulos: crate::modulos::Modulos,
     pub reloj: Reloj,
     pub iconos: Iconos,
     pub energia: Energia,
@@ -1756,7 +1762,7 @@ pub fn fabrica() -> &'static Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let mut c = Self { nombres_cortos: false, tamanos: Default::default(), version: 0, idioma: String::new(), barra: Barra::default(), reloj: Reloj::default(), iconos: Iconos::default(), energia: Energia::default(), clima: Clima::default(), cuenta: Cuenta::default(), multimedia: Multimedia::default(), visualizador: Visualizador::default(), ventana: Ventana::default(), inicio: Inicio::default(), alarmas: Alarmas::default(), portapapeles: Portapapeles::default(), estante: EstanteCfg::default(), paquetes: Paquetes::default(), notch: Notch::default(), explorador: Explorador::default(), notas: NotasCfg::default(), pdf: PdfCfg::default(), google: Google::default(), animacion: Animacion::default(), notificaciones: Notificaciones::default(), widgets: Vec::new(), fondos: Fondos::default(), barra_tareas: BarraTareas::default() };
+        let mut c = Self { nombres_cortos: false, tamanos: Default::default(), version: 0, idioma: String::new(), barra: Barra::default(), aspecto: Default::default(), modulos: Default::default(), reloj: Reloj::default(), iconos: Iconos::default(), energia: Energia::default(), clima: Clima::default(), cuenta: Cuenta::default(), multimedia: Multimedia::default(), visualizador: Visualizador::default(), ventana: Ventana::default(), inicio: Inicio::default(), alarmas: Alarmas::default(), portapapeles: Portapapeles::default(), estante: EstanteCfg::default(), paquetes: Paquetes::default(), notch: Notch::default(), explorador: Explorador::default(), notas: NotasCfg::default(), pdf: PdfCfg::default(), google: Google::default(), animacion: Animacion::default(), notificaciones: Notificaciones::default(), widgets: Vec::new(), fondos: Fondos::default(), barra_tareas: BarraTareas::default() };
         c.normalizar();
         c
     }
@@ -1910,6 +1916,16 @@ pub fn cargar() -> Config {
         .filter(|cod| crate::i18n::indice_de(cod).is_some());
     crate::i18n::fijar(del_instalador.as_deref().unwrap_or(""));
     let mut c = cargar_archivo();
+    // Los modulos marcados en el instalador, tambien al reinstalar encima.
+    if let Some(m) = std::env::current_exe().ok().map(|e| e.with_file_name("modulos-instalador")) {
+        if let Ok(t) = std::fs::read_to_string(&m) {
+            // Si no se puede borrar la marca no se aplica: pisaria lo que se elija despues en Ajustes.
+            if std::fs::remove_file(&m).is_ok() {
+                crate::modulos::del_instalador(&t, &mut c);
+                guardar(&c);
+            }
+        }
+    }
     crate::i18n::fijar_cortos(c.nombres_cortos);
     if let Some(cod) = del_instalador {
         c.idioma = cod;
@@ -1922,6 +1938,9 @@ pub fn cargar() -> Config {
     crate::tema::fijar_forma(&c.barra.forma);
     crate::tema::fijar_seguir(c.barra.seguir_windows);
     crate::tema::fijar_color(&c.barra.color_mapple);
+    crate::aspecto::fijar(&c.aspecto);
+    crate::modulos::fijar(&c.modulos);
+    crate::temas_propios::olvidar();
     c
 }
 
@@ -1931,6 +1950,8 @@ fn cargar_archivo() -> Config {
         Ok(t) => {
             let mut c: Config = toml::from_str(&t).unwrap_or_else(|e| {
                 log(&format!("Error en config.toml, uso valores por defecto: {e}"));
+                // Lo siguiente que se guarde pisa el archivo: se deja aparte lo que habia.
+                let _ = std::fs::copy(&r, r.with_extension("toml.danado"));
                 Config::default()
             });
             c.normalizar();
@@ -2058,8 +2079,37 @@ impl Config {
 pub fn guardar(c: &Config) {
     let _ = std::fs::create_dir_all(carpeta());
     if let Ok(t) = toml::to_string_pretty(c) {
-        let _ = std::fs::write(ruta(), format!("{CABECERA}{t}"));
+        if let Err(e) = escribir_entero(&ruta(), format!("{CABECERA}{t}").as_bytes()) {
+            log(&format!("No se pudo guardar config.toml: {e}"));
+        }
     }
+}
+
+/// Escribe el archivo entero o no lo toca: va a uno temporal al lado y despues ocupa su lugar. Con
+/// `fs::write`, un corte de luz (u otra app de Vantel leyendo justo entonces) veia medio archivo, y
+/// media configuracion se lee como una de fabrica.
+pub fn escribir_entero(ruta: &std::path::Path, datos: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    static VEZ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let mut nombre = ruta.file_name().unwrap_or_default().to_os_string();
+    nombre.push(format!(".{}-{}.tmp", std::process::id(), VEZ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let tmp = ruta.with_file_name(nombre);
+    let r = std::fs::File::create(&tmp).and_then(|mut f| f.write_all(datos).and_then(|_| f.sync_all())).and_then(|_| {
+        // Un antivirus o un respaldo pueden tenerlo tomado un instante.
+        let mut r = std::fs::rename(&tmp, ruta);
+        for _ in 0..5 {
+            if r.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            r = std::fs::rename(&tmp, ruta);
+        }
+        r
+    });
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r
 }
 
 pub fn modificado() -> Option<SystemTime> {
@@ -2114,4 +2164,35 @@ pub fn color(hex: &str) -> (f32, f32, f32) {
     let h = hex.trim_start_matches('#');
     let p = |i: usize| u8::from_str_radix(h.get(i..i + 2).unwrap_or("ff"), 16).unwrap_or(255) as f32 / 255.0;
     (p(0), p(2), p(4))
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    /// Las configuraciones de antes de la 2.6 (sin las secciones nuevas) se leen igual y no pierden nada.
+    #[test]
+    fn config_vieja_se_conserva() {
+        let vieja = "version = 10\n[barra]\nestilo = \"mapple_oscuro\"\nalto = 41\n";
+        let mut c: Config = toml::from_str(vieja).unwrap();
+        c.normalizar();
+        assert_eq!((c.barra.estilo.as_str(), c.barra.alto), ("mapple_oscuro", 41));
+        assert_eq!(c.aspecto, Default::default());
+        let otra: Config = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
+        assert_eq!(otra.barra.alto, 41);
+    }
+
+    #[test]
+    fn escribir_no_deja_restos() {
+        let d = std::env::temp_dir().join(format!("vantel-escribir-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("config.toml");
+        for t in ["uno", "dos mas largo", "3"] {
+            escribir_entero(&f, t.as_bytes()).unwrap();
+            assert_eq!(std::fs::read_to_string(&f).unwrap(), t);
+        }
+        assert!(escribir_entero(&d.join("no/existe.toml"), b"x").is_err());
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(d);
+    }
 }

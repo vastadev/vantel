@@ -17,6 +17,7 @@ mod musica;
 #[cfg(test)]
 mod kit_foto;
 mod recorrido;
+mod asistente;
 mod recorte;
 mod atajos;
 mod colores_auto;
@@ -61,6 +62,10 @@ mod notas;
 mod editor;
 mod asociaciones;
 mod tema;
+mod temas_propios;
+mod caracter;
+mod aspecto;
+mod modulos;
 mod diseno;
 mod anim;
 mod temperatura;
@@ -585,6 +590,10 @@ fn correr() -> Result<()> {
         asociaciones::registrar();
         return Ok(());
     }
+    // Una app que la persona no instalo (o quito): lo explica y ofrece instalarla.
+    if modulos::atajar() {
+        return Ok(());
+    }
     // Sin argumentos especiales, este proceso es el guardian y la barra corre en un proceso hijo.
     if guardian::corresponde() {
         guardian::ejecutar();
@@ -680,6 +689,11 @@ fn correr() -> Result<()> {
         empacar::comprimir();
         return Ok(());
     }
+    if std::env::args().any(|a| a == "--asistente") {
+        let _ = config::cargar();
+        asistente::ejecutar();
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--recorrido") {
         let _ = config::cargar();
         recorrido::ejecutar();
@@ -713,7 +727,6 @@ fn correr() -> Result<()> {
         }
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         menus_oscuros();
-        std::thread::spawn(asociaciones::revisar_al_iniciar);
 
         let hinst = GetModuleHandleW(None)?;
         let wc = WNDCLASSEXW {
@@ -736,6 +749,14 @@ fn correr() -> Result<()> {
             cfg.explorador.reemplazar = true;
             config::guardar(&cfg);
         }
+        {
+            let c = cfg.clone();
+            std::thread::spawn(move || {
+                modulos::limpiar_apartados();
+                asociaciones::revisar_al_iniciar();
+                modulos::sincronizar(&c);
+            });
+        }
         marca("config");
         estante::iniciar(cfg.estante.vaciar_al_cerrar);
         paquetes::configurar(&cfg.paquetes, cfg.widgets.iter().any(|w| w.id == "paquetes" && w.activo));
@@ -749,8 +770,8 @@ fn correr() -> Result<()> {
             config::log("Primera instalacion: autoinicio con Windows activado (recomendado).");
         }
         actualizacion::iniciar();
-        // Recien instalado o actualizado: el recorrido por lo que trae (termina en los perfiles).
-        recorrido::al_iniciar();
+        // Recien instalado: el asistente. Recien actualizado a una version grande: lo nuevo.
+        recorrido::al_iniciar(es_nuevo);
         marca("previo");
         let gpu = Gpu::new()?;
         marca("gpu");
@@ -3472,10 +3493,12 @@ fn ajustar_panel() {
 
 fn clic(hwnd: HWND, id: &str) {
     if con_app(|a| a.bars.iter().any(|b| b.hwnd == hwnd && b.panel.as_deref() == Some(ID_TOAST))).unwrap_or(false) {
+        let noti = notificaciones::ultima_capsula();
         notificaciones::cerrar_capsula();
         cerrar_toast(hwnd);
-        // Clic en el aviso (no en la X): abre el reloj, donde esta la lista de notificaciones.
-        if id == "toast:abrir" {
+        // Clic en el aviso (no en la X): abre el programa que lo mando. Si no se sabe cual es, el reloj,
+        // donde esta la lista de notificaciones.
+        if id == "toast:abrir" && !noti.is_some_and(|n| notificaciones::abrir_programa(&n)) {
             let barra = con_app(|a| a.bars.iter().find(|b| b.panel.is_none() && b.zonas.iter().any(|(z, _)| z == "reloj")).map(|b| b.hwnd)).flatten();
             if let Some(b) = barra {
                 abrir_panel(b, "reloj");
@@ -3569,10 +3592,14 @@ fn clic(hwnd: HWND, id: &str) {
         return;
     }
     if id == ID_CAPSULA {
-        // La capsula abre el reloj, donde esta la lista de notificaciones.
+        // La capsula abre el programa que mando el aviso; si no se sabe cual es, el reloj, donde esta la
+        // lista de notificaciones.
+        let noti = notificaciones::ultima_capsula();
         notificaciones::cerrar_capsula();
         cerrar_panel();
-        abrir_panel(hwnd, "reloj");
+        if !noti.is_some_and(|n| notificaciones::abrir_programa(&n)) {
+            abrir_panel(hwnd, "reloj");
+        }
         return;
     }
     if let Some(clave) = id.strip_prefix("bandeja:") {
@@ -3703,7 +3730,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_CLIPBOARDUPDATE => {
-            portapapeles::pedir(hwnd, WM_COPIADO);
+            if con_app(|a| a.cfg.portapapeles.activo).unwrap_or(true) {
+                portapapeles::pedir(hwnd, WM_COPIADO);
+            }
             LRESULT(0)
         }
         actualizacion::WM_ACTUALIZAR => LRESULT(actualizacion::atender(wp.0)),
@@ -4248,7 +4277,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 /// Abre la carpeta de un archivo en el Explorador de Vantel, con el archivo marcado (o la
 /// carpeta, si es una). Si no se puede, cae al Explorador de Windows.
 pub(crate) fn abrir_ubicacion(ruta: &str) {
-    let ok = explorador::disponible() && asociaciones::lanzar("--explorador", &[std::ffi::OsStr::new(ruta)]);
+    let ok = explorador::disponible() && modulos::activa("--explorador") && asociaciones::lanzar("--explorador", &[std::ffi::OsStr::new(ruta)]);
     if !ok {
         abrir("explorer.exe", &format!("/select,\"{ruta}\""));
     }
@@ -4283,7 +4312,7 @@ pub(crate) fn abrir_desinstalador() {
 }
 
 pub(crate) fn abrir_tareas() {
-    let ok = asociaciones::lanzar("--tareas", &[]);
+    let ok = modulos::activa("--tareas") && asociaciones::lanzar("--tareas", &[]);
     if !ok {
         abrir("taskmgr.exe", "");
     }

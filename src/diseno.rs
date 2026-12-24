@@ -136,7 +136,7 @@ pub mod elevacion {
     /// Sombra de egui para el nivel `n`.
     pub fn sombra(n: usize, claro: bool) -> eframe::egui::Shadow {
         let (y, b, oscura, clara) = NIVELES[n.min(3)];
-        let a = if claro { clara } else { oscura };
+        let a = if claro { clara } else { oscura } * crate::aspecto::fuerza_sombra();
         eframe::egui::Shadow { offset: [0, y as i8], blur: b as u8, spread: 0, color: eframe::egui::Color32::from_black_alpha((a * 255.0) as u8) }
     }
 }

@@ -34,9 +34,15 @@ impl App {
             self.contactos.version = self.version;
             self.contactos.v = self.motor.al().contactos();
         }
-        let marco = egui::Frame::new().fill(kit::fondo()).inner_margin(egui::Margin::symmetric(10, 12));
-        egui::Panel::left("contactos").default_size(360.0).size_range(260.0..=520.0).resizable(true).frame(marco).show(ui, |ui| self.lista_contactos(ui));
-        egui::CentralPanel::default().frame(kit::centro()).show(ui, |ui| {
+        egui::CentralPanel::default().frame(kit::centro().inner_margin(egui::Margin::ZERO)).show(ui, |ui| {
+            let marco = egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 12));
+            egui::Panel::left("contactos").default_size(360.0).size_range(260.0..=520.0).resizable(true).frame(marco).show(ui, |ui| self.lista_contactos(ui));
+            egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 14))).show(ui, |ui| self.detalle_contactos(ui));
+        });
+    }
+
+    fn detalle_contactos(&mut self, ui: &mut Ui) {
+        {
             if self.contactos.repetidos.is_some() {
                 self.ver_repetidos(ui);
             } else if self.contactos.abierto.is_some() {
@@ -49,7 +55,7 @@ impl App {
                     kit::chico(ui, tr("Se guardan solo en este equipo. La libreta de tu proveedor no cambia."));
                 });
             }
-        });
+        }
     }
 
     fn lista_contactos(&mut self, ui: &mut Ui) {
@@ -68,7 +74,7 @@ impl App {
                         self.contactos.repetidos = Some(repetidos(&self.contactos.v));
                         ui.close();
                     }
-                    ui.checkbox(&mut self.contactos.propios, tr("Solo los que guardé yo"));
+                    crate::kit::marca(ui, &mut self.contactos.propios, tr("Solo los que guardé yo"));
                 });
                 if iconos::boton(ui, "sumar", tr("Contacto nuevo"), false).clicked() {
                     self.abrir_contacto(Contacto::default());
@@ -89,13 +95,12 @@ impl App {
                 let (z, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 48.0), Sense::click());
                 let sel = self.contactos.abierto.as_ref().is_some_and(|a| a.id == c.id);
                 let p = ui.painter().with_clip_rect(z.intersect(ui.clip_rect()));
-                if sel || resp.hovered() {
-                    p.rect_filled(z, CornerRadius::same(kit::RADIO), kit::texto().gamma_multiply(if sel { 0.10 } else { 0.045 }));
-                }
+                let (_, tinta) = kit::resaltar(&p, z, sel as u8 as f32, resp.hovered() as u8 as f32);
+                let (tinta, tinta2) = if sel { (tinta, kit::mezcla(tinta, kit::hoja(), 0.25)) } else { (kit::texto(), kit::tenue()) };
                 iconos::avatar(&p, egui::pos2(z.left() + 26.0, z.center().y), 15.0, &c.nombre, &c.correo);
                 let uno = if c.nombre.is_empty() { &c.correo } else { &c.nombre };
-                p.text(egui::pos2(z.left() + 52.0, z.top() + 16.0), egui::Align2::LEFT_CENTER, uno, egui::FontId::proportional(14.0), kit::texto());
-                p.text(egui::pos2(z.left() + 52.0, z.top() + 33.0), egui::Align2::LEFT_CENTER, &c.correo, egui::FontId::proportional(12.0), kit::tenue());
+                p.text(egui::pos2(z.left() + 52.0, z.top() + 16.0), egui::Align2::LEFT_CENTER, uno, egui::FontId::proportional(14.0), tinta);
+                p.text(egui::pos2(z.left() + 52.0, z.top() + 33.0), egui::Align2::LEFT_CENTER, &c.correo, egui::FontId::proportional(12.0), tinta2);
                 if c.favorito {
                     iconos::pintar(&p, egui::pos2(z.right() - 16.0, z.center().y), "estrella", 14.0, iconos::tinte("estrella"));
                 }

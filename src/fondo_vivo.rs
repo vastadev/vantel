@@ -733,8 +733,8 @@ pub fn onda_capa(i: u32, k: u32, u: f32, t: f32, tam: f32) -> f32 {
     let amp = 0.035 * tam;
     let f1 = 0.7 + azar(i, 11) * 0.6;
     let f2 = 1.6 + azar(i, 12) * 0.9;
-    let fase = azar(i, 13) * 6.28 + t * 0.045 * (0.6 + azar(i, 14));
-    let fase2 = azar(i, 15) * 6.28 - t * 0.03 * (0.6 + azar(i, 16));
+    let fase = azar(i, 13) * std::f32::consts::TAU + t * 0.045 * (0.6 + azar(i, 14));
+    let fase2 = azar(i, 15) * std::f32::consts::TAU - t * 0.03 * (0.6 + azar(i, 16));
     base + amp * (0.65 * (u * std::f32::consts::TAU * f1 + fase).sin() + 0.35 * (u * std::f32::consts::TAU * f2 + fase2).sin())
 }
 
@@ -743,8 +743,8 @@ pub fn linea_neon(i: u32, k: u32, u: f32, t: f32, tam: f32) -> f32 {
     let base = 0.2 + 0.6 * (i as f32 + 0.5) / k as f32;
     let amp = 0.12 * tam;
     let f1 = 0.5 + azar(i, 21) * 0.8;
-    let fase = azar(i, 22) * 6.28 + t * 0.05 * (0.5 + azar(i, 23));
-    let fase2 = azar(i, 24) * 6.28 - t * 0.035;
+    let fase = azar(i, 22) * std::f32::consts::TAU + t * 0.05 * (0.5 + azar(i, 23));
+    let fase2 = azar(i, 24) * std::f32::consts::TAU - t * 0.035;
     base + amp * (0.7 * (u * std::f32::consts::TAU * f1 + fase).sin() + 0.3 * (u * std::f32::consts::TAU * 2.3 + fase2).sin())
 }
 
@@ -853,8 +853,8 @@ unsafe fn formas(dc: &ID2D1DeviceContext, f: &Fondos, t: f32, w: f32, h: f32) {
             // Manchas grandes y suaves que se pasean en curvas lentas.
             for i in 0..n {
                 let (fx, fy) = (0.05 + azar(i, 1) * 0.08, 0.04 + azar(i, 2) * 0.07);
-                let cx = w * (0.5 + 0.42 * (t * fx + azar(i, 3) * 6.28).sin());
-                let cy = h * (0.5 + 0.40 * (t * fy + azar(i, 4) * 6.28).cos());
+                let cx = w * (0.5 + 0.42 * (t * fx + azar(i, 3) * std::f32::consts::TAU).sin());
+                let cy = h * (0.5 + 0.40 * (t * fy + azar(i, 4) * std::f32::consts::TAU).cos());
                 let r = lado * (0.25 + azar(i, 5) * 0.25) * tam;
                 mancha(dc, cx, cy, r, color(col(i), op * 0.8));
             }
@@ -865,7 +865,7 @@ unsafe fn formas(dc: &ID2D1DeviceContext, f: &Fondos, t: f32, w: f32, h: f32) {
                 let r = lado * (0.01 + azar(i, 2) * 0.035) * tam;
                 // Suben y al salir por arriba vuelven a aparecer abajo.
                 let y = h + r - ((t * vel + azar(i, 3)) % 1.0) * (h + 2.0 * r);
-                let x = w * azar(i, 4) + (t * 0.6 + azar(i, 5) * 6.28).sin() * r * 1.5;
+                let x = w * azar(i, 4) + (t * 0.6 + azar(i, 5) * std::f32::consts::TAU).sin() * r * 1.5;
                 let c = color(col(i), op);
                 if let Ok(b) = dc.CreateSolidColorBrush(&D2D1_COLOR_F { a: op * 0.25, ..c }, None) {
                     dc.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x, y }, radiusX: r, radiusY: r }, &b);
@@ -890,7 +890,7 @@ unsafe fn formas(dc: &ID2D1DeviceContext, f: &Fondos, t: f32, w: f32, h: f32) {
                 let pasos = pasos_curva(f);
                 for k in 0..=pasos {
                     let x = w * k as f32 / pasos as f32;
-                    let y = base + amp * (x / largo * 6.28 + fase).sin();
+                    let y = base + amp * (x / largo * std::f32::consts::TAU + fase).sin();
                     s.AddLine(D2D_POINT_2F { x, y });
                 }
                 s.AddLine(D2D_POINT_2F { x: w, y: h });

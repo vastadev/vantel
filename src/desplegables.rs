@@ -3616,10 +3616,9 @@ pub fn clic(app: &mut App, zona: &str, frac: f32) -> (bool, bool) {
     if let Some(id) = zona.strip_prefix("noti:abrir:").and_then(|x| x.parse::<u32>().ok()) {
         // Abre la app que la envio (si se sabe cual es) y la quita de la lista.
         if let Some(n) = crate::notificaciones::lista().into_iter().find(|n| n.id == id) {
-            if !n.aumid.is_empty() {
-                crate::abrir(&format!("shell:AppsFolder\\{}", n.aumid), "");
+            if !crate::notificaciones::abrir_programa(&n) {
+                crate::notificaciones::borrar(id);
             }
-            crate::notificaciones::borrar(id);
         }
         return (false, true);
     }

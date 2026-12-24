@@ -57,6 +57,16 @@ pub fn foto(nombre: &str, w: usize, h: usize, tema: &str, mut dibujar: impl FnMu
             let max = |f: fn(&egui::epaint::Vertex) -> f32| v.iter().map(f).fold(f32::MIN, f32::max);
             let (x0, x1) = ((min(|v| v.pos.x).max(cx0)).floor() as i32, (max(|v| v.pos.x).min(cx1)).ceil() as i32);
             let (y0, y1) = ((min(|v| v.pos.y).max(cy0)).floor() as i32, (max(|v| v.pos.y).min(cy1)).ceil() as i32);
+            // Relleno parejo (casi toda la superficie): el color se calcula una vez y no por pixel.
+            let igual = v[0].uv == v[1].uv && v[1].uv == v[2].uv && v[0].color == v[1].color && v[1].color == v[2].color;
+            let liso = igual.then(|| {
+                let (tu, tv) = (v[0].uv.x * t.w as f32 - 0.5, v[0].uv.y * t.h as f32 - 0.5);
+                let (fx, fy) = (tu - tu.floor(), tv - tv.floor());
+                let en = |dx: f32, dy: f32| t.px[((tv.floor() + dy).clamp(0.0, t.h as f32 - 1.0)) as usize * t.w + ((tu.floor() + dx).clamp(0.0, t.w as f32 - 1.0)) as usize];
+                let (a, b, c, d) = (en(0.0, 0.0), en(1.0, 0.0), en(0.0, 1.0), en(1.0, 1.0));
+                let q = v[0].color.to_array();
+                std::array::from_fn::<f32, 4, _>(|k| ((a[k] * (1.0 - fx) + b[k] * fx) * (1.0 - fy) + (c[k] * (1.0 - fx) + d[k] * fx) * fy) * q[k] as f32 / 255.0)
+            });
             for y in y0.max(0)..y1.min(h as i32) {
                 for x in x0.max(0)..x1.min(w as i32) {
                     let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
@@ -67,6 +77,13 @@ pub fn foto(nombre: &str, w: usize, h: usize, tema: &str, mut dibujar: impl FnMu
                     let (l2, l0, l1) = (e(0, 1), e(1, 2), e(2, 0));
                     // Un borde compartido por dos triangulos se pinta una sola vez.
                     if l0 < 0.0 || l1 < 0.0 || l2 < 0.0 || (l0 == 0.0 && area < 0.0) {
+                        continue;
+                    }
+                    if let Some(col) = liso {
+                        let f = &mut lienzo[y as usize * w + x as usize];
+                        for k in 0..3 {
+                            f[k] = (col[k] + f[k] * (1.0 - col[3])).clamp(0.0, 1.0);
+                        }
                         continue;
                     }
                     let mezcla = |f: &dyn Fn(usize) -> f32| f(0) * l0 + f(1) * l1 + f(2) * l2;
@@ -107,10 +124,11 @@ pub fn foto(nombre: &str, w: usize, h: usize, tema: &str, mut dibujar: impl FnMu
 #[test]
 fn piezas() {
     use crate::kit;
-    for tema in ["notched", "vantel", "papel", "mapple_claro", "mapple_oscuro", "premium_claro", "premium_oscuro"] {
+    for tema in crate::tema::TEMAS.iter().map(|t| t.id).chain(crate::temas_propios::incluidos().iter().map(|t| t.id)) {
         let (mut seg, mut on, mut q, mut v) = (1, true, String::new(), 0.4);
         foto(&format!("kit-{tema}"), 900, 560, tema, |ui| {
-            egui::Panel::left("l").exact_size(190.0).frame(kit::marco_lateral()).show(ui, |ui| {
+            kit::lienzo(ui);
+            kit::panel_lateral(ui, "--musica", |ui| {
                 kit::entrada(ui, "bajada", "Descargando", Some(3), true);
                 kit::entrada(ui, "pausa", "En pausa", None, false);
                 kit::entrada(ui, "musica", "Música", Some(128), false);
@@ -169,24 +187,28 @@ fn foto_convertir() {
 }
 
 #[test]
-fn foto_ventanas_de_siempre() {
-    // Configuracion guarda sola los cambios: que nunca toque la de la persona.
-    std::env::set_var("APPDATA", std::env::temp_dir().join("vantel-fotos-config"));
-    crate::ajustes::foto("notched");
+fn foto_tareas() {
     crate::tareas::foto("notched");
 }
 
-/// Mapple en las ventanas donde mas se nota. Separadas: asi corren a la vez.
-#[test]
-fn foto_mapple_ajustes_claro() {
-    std::env::set_var("APPDATA", std::env::temp_dir().join("vantel-fotos-config"));
-    crate::ajustes::foto("mapple_claro");
+/// Ajustes, por partes: cada una es una prueba y corren a la vez.
+macro_rules! foto_ajustes {
+    ($($nombre:ident => $tema:literal, $parte:literal);* $(;)?) => {$(
+        #[test]
+        fn $nombre() {
+            // Ajustes guarda solo los cambios: que nunca toque la configuracion de la persona.
+            std::env::set_var("APPDATA", std::env::temp_dir().join("vantel-fotos-config"));
+            crate::ajustes::foto_parte($tema, $parte);
+        }
+    )*};
 }
 
-#[test]
-fn foto_mapple_ajustes_oscuro() {
-    std::env::set_var("APPDATA", std::env::temp_dir().join("vantel-fotos-config"));
-    crate::ajustes::foto("mapple_oscuro");
+foto_ajustes! {
+    foto_ajustes_notched_0 => "notched", 0; foto_ajustes_notched_1 => "notched", 1; foto_ajustes_notched_2 => "notched", 2; foto_ajustes_notched_3 => "notched", 3;
+    foto_ajustes_mapple_claro_0 => "mapple_claro", 0; foto_ajustes_mapple_claro_1 => "mapple_claro", 1; foto_ajustes_mapple_claro_2 => "mapple_claro", 2; foto_ajustes_mapple_claro_3 => "mapple_claro", 3;
+    foto_ajustes_mapple_oscuro_0 => "mapple_oscuro", 0; foto_ajustes_mapple_oscuro_1 => "mapple_oscuro", 1; foto_ajustes_mapple_oscuro_2 => "mapple_oscuro", 2; foto_ajustes_mapple_oscuro_3 => "mapple_oscuro", 3;
+    foto_ajustes_oscuro_0 => "premium_oscuro", 0; foto_ajustes_oscuro_1 => "premium_oscuro", 1; foto_ajustes_oscuro_2 => "premium_oscuro", 2; foto_ajustes_oscuro_3 => "premium_oscuro", 3;
+    foto_ajustes_claro_0 => "premium_claro", 0; foto_ajustes_claro_1 => "premium_claro", 1; foto_ajustes_claro_2 => "premium_claro", 2; foto_ajustes_claro_3 => "premium_claro", 3;
 }
 
 #[test]
@@ -211,16 +233,62 @@ fn simbolos_con_dibujo() {
     assert!(faltan.is_empty(), "sin dibujo: {faltan:?}");
 }
 
-/// Vantel Premium, el tema del Design System, en las ventanas principales.
-#[test]
-fn foto_premium() {
-    std::env::set_var("APPDATA", std::env::temp_dir().join("vantel-fotos-config"));
-    for tema in ["premium_oscuro", "premium_claro"] {
-        crate::ajustes::foto(tema);
-        crate::mail::foto(tema);
-        crate::musica::foto(tema);
-        crate::descargas::foto(tema);
-        crate::convertir::foto(tema);
-        crate::tareas::foto(tema);
-    }
+/// Vantel Dark y Vantel Light, los temas del Design System, en las ventanas principales. Una prueba por
+/// ventana y tema: asi corren a la vez.
+macro_rules! foto_premium {
+    ($($nombre:ident => $ventana:path, $tema:literal);* $(;)?) => {$(
+        #[test]
+        fn $nombre() {
+            std::env::set_var("APPDATA", std::env::temp_dir().join("vantel-fotos-config"));
+            $ventana($tema);
+        }
+    )*};
+}
+
+foto_premium! {
+    foto_premium_mail_oscuro => crate::mail::foto, "premium_oscuro";
+    foto_premium_mail_claro => crate::mail::foto, "premium_claro";
+    foto_premium_musica_oscuro => crate::musica::foto, "premium_oscuro";
+    foto_premium_musica_claro => crate::musica::foto, "premium_claro";
+    foto_premium_descargas_oscuro => crate::descargas::foto, "premium_oscuro";
+    foto_premium_descargas_claro => crate::descargas::foto, "premium_claro";
+    foto_premium_convertir_oscuro => crate::convertir::foto, "premium_oscuro";
+    foto_premium_convertir_claro => crate::convertir::foto, "premium_claro";
+    foto_premium_tareas_oscuro => crate::tareas::foto, "premium_oscuro";
+    foto_premium_tareas_claro => crate::tareas::foto, "premium_claro";
+}
+
+/// Lo que se ve en cada app con temas de caracter distinto, repartido en pruebas que corren a la vez.
+foto_premium! {
+    foto_tema_musica_1 => en_varios_musica, "midnight graphite nord_oscuro";
+    foto_tema_musica_2 => en_varios_musica, "dracula_oscuro catppuccin_claro solarized_claro";
+    foto_tema_musica_3 => en_varios_musica, "contraste_claro bruto clasico fosforo";
+    foto_tema_mail_1 => crate::mail::foto, "graphite"; foto_tema_mail_2 => crate::mail::foto, "catppuccin_claro";
+    foto_tema_mail_3 => crate::mail::foto, "solarized_claro"; foto_tema_mail_4 => crate::mail::foto, "bruto";
+    foto_tema_tareas_1 => en_varios_tareas, "midnight catppuccin_claro solarized_claro";
+    foto_tema_tareas_2 => en_varios_tareas, "graphite dracula_oscuro bruto clasico";
+    foto_tema_descargas => en_varios_descargas, "graphite dracula_oscuro catppuccin_claro solarized_claro bruto";
+    foto_tema_convertir => en_varios_convertir, "graphite dracula_oscuro catppuccin_claro solarized_claro bruto";
+    foto_tema_espacio => en_varios_espacio, "premium_oscuro premium_claro graphite catppuccin_claro bruto";
+    foto_tema_desinstalador => en_varios_desinstalador, "premium_oscuro premium_claro graphite catppuccin_claro bruto";
+    foto_tema_actualizador => en_varios_actualizador, "premium_oscuro premium_claro graphite catppuccin_claro bruto";
+    foto_tema_propiedades => en_varios_propiedades, "premium_oscuro premium_claro graphite catppuccin_claro bruto";
+    foto_tema_recorrido => en_varios_recorrido, "premium_oscuro graphite catppuccin_claro";
+}
+
+macro_rules! en_varios {
+    ($($nombre:ident => $ventana:path);* $(;)?) => {$(
+        #[cfg(test)]
+        fn $nombre(temas: &str) {
+            for t in temas.split(' ') {
+                $ventana(t);
+            }
+        }
+    )*};
+}
+en_varios! {
+    en_varios_musica => crate::musica::foto; en_varios_tareas => crate::tareas::foto;
+    en_varios_descargas => crate::descargas::foto; en_varios_convertir => crate::convertir::foto; en_varios_espacio => crate::espacio::foto;
+    en_varios_desinstalador => crate::desinstalador::foto; en_varios_actualizador => crate::actualizador::foto;
+    en_varios_propiedades => crate::propiedades::foto; en_varios_recorrido => crate::recorrido::foto;
 }

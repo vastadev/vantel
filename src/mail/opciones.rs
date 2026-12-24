@@ -85,12 +85,12 @@ pub fn ver_firma(ui: &mut Ui, f: &Firma, o: &mut Opciones) {
 impl App {
     pub(super) fn ver_opciones(&mut self, ui: &mut Ui, p: Pagina) {
         let mut ir = None;
-        egui::Panel::left("opciones").exact_size(224.0).resizable(false).show_separator_line(false).frame(kit::marco_lateral()).show(ui, |ui| {
+        egui::Panel::left("opciones").exact_size(224.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 14))).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.label(RichText::new(tr("Ajustes de Mail")).size(16.0).strong().color(kit::texto()));
             ui.add_space(6.0);
             for (x, i, n) in [(Pagina::Cuentas, "sobre", tr("Cuentas")), (Pagina::General, "deslizadores", tr("Lectura y envío")), (Pagina::Avisos, "campana", tr("Avisos")), (Pagina::Firmas, "lapiz", tr("Firmas")), (Pagina::Plantillas, "nota", tr("Plantillas")), (Pagina::Reglas, "embudo", tr("Reglas")), (Pagina::Almacen, "base_datos", tr("Almacenamiento"))] {
-                if iconos::entrada_color(ui, i, n, None, p == x, 0.0, if p == x { kit::acento() } else { kit::tenue() }).clicked() {
+                if iconos::entrada_color(ui, i, n, None, p == x, 0.0, None).clicked() {
                     ir = Some(x);
                 }
             }
@@ -219,7 +219,7 @@ impl App {
                         for x in self.carpetas.iter().filter(|x| x.cuenta == c.id && matches!(x.tipo, Tipo::Entrada | Tipo::Otra | Tipo::Archivados)) {
                             let base = x.tipo == Tipo::Entrada;
                             let mut si = v.carpetas.get(&x.id).copied().unwrap_or(base);
-                            if ui.checkbox(&mut si, if base { tr("Bandeja de entrada") } else { &x.nombre }).changed() {
+                            if crate::kit::marca(ui, &mut si, if base { tr("Bandeja de entrada") } else { &x.nombre }).changed() {
                                 if si == base { v.carpetas.remove(&x.id) } else { v.carpetas.insert(x.id, si) };
                             }
                         }
@@ -395,7 +395,7 @@ impl App {
                 e.barra(ui, &mut p.cuerpo);
                 e.ver(ui, &mut p.cuerpo, "plantilla", tr("Hola {{nombre}}:"), 9);
             });
-            ui.checkbox(&mut p.rapida, tr("Respuesta rápida: aparece como botón debajo de cada correo"));
+            crate::kit::marca(ui, &mut p.rapida, tr("Respuesta rápida: aparece como botón debajo de cada correo"));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if kit::primario(ui, tr("Guardar"), !p.nombre.trim().is_empty() && !p.cuerpo.vacio()) {
@@ -426,7 +426,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&p.nombre).strong().color(kit::texto()));
                     if p.rapida {
-                        ui.label(RichText::new(tr("Respuesta rápida")).size(11.5).color(kit::acento()));
+                        ui.label(RichText::new(tr("Respuesta rápida")).size(11.5).color(kit::tinta_acento()));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if iconos::boton(ui, "basura", tr("Borrar"), false).clicked() {
@@ -571,7 +571,7 @@ impl App {
                 }
             });
             ui.add_space(4.0);
-            ui.checkbox(&mut r.ultima, tr("Si se cumple, no mirar las reglas de más abajo"));
+            crate::kit::marca(ui, &mut r.ultima, tr("Si se cumple, no mirar las reglas de más abajo"));
         });
         let mut fin = false;
         ui.horizontal(|ui| {

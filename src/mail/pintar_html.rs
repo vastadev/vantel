@@ -50,7 +50,7 @@ impl Pintor<'_> {
         if self.papel { Color32::from_rgb(28, 28, 30) } else { kit::texto() }
     }
     fn hoja(&self) -> Color32 {
-        if self.papel { Color32::WHITE } else { kit::fondo() }
+        if self.papel { Color32::WHITE } else { kit::tarjeta() }
     }
     /// Un color de letra. Adaptado al tema, si no contrasta con el fondo se acerca al del texto.
     fn tinta(&self, c: Option<Color>) -> Color32 {
@@ -73,7 +73,7 @@ impl Pintor<'_> {
     fn formato(&self, l: &Letra) -> TextFormat {
         let z = self.m.zoom.max(0.5);
         let tam = l.tam * z;
-        let color = if l.enlace.is_some() && l.color.is_none() { if self.papel { Color32::from_rgb(20, 90, 200) } else { kit::acento() } } else { self.tinta(l.color) };
+        let color = if l.enlace.is_some() && l.color.is_none() { if self.papel { Color32::from_rgb(20, 90, 200) } else { kit::tinta_acento() } } else { self.tinta(l.color) };
         let mut f = TextFormat { font_id: if l.mono { FontId::monospace(tam * 0.93) } else { FontId::proportional(tam) }, color, italics: l.cursiva, line_height: l.alto.map(|a| a * z).or(Some(tam * 1.42)), valign: egui::Align::Center, ..Default::default() };
         if l.negrita {
             f.coords = egui::epaint::text::VariationCoords::new([(b"wght", 700.0)]);

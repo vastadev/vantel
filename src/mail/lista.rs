@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use eframe::egui;
-use egui::{Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, Ui, Vec2};
+use egui::{Align, Align2, Color32, FontId, Layout, Rect, RichText, Sense, Ui, Vec2};
 
 use super::almacen::{Filtro, Marca};
 use super::modelo::*;
@@ -92,7 +92,7 @@ impl App {
                         });
                     }
                     ui.separator();
-                    if ui.checkbox(&mut self.ajustes.hilos, tr("Agrupar en conversaciones")).changed() {
+                    if crate::kit::marca(ui, &mut self.ajustes.hilos, tr("Agrupar en conversaciones")).changed() {
                         self.guardar_ajustes();
                         self.releer();
                     }
@@ -130,9 +130,9 @@ impl App {
             egui::Popup::menu(&b).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                 ui.set_min_width(230.0);
                 let mut q = self.rapidos;
-                ui.checkbox(&mut q.sin_leer, tr("Solo sin leer"));
-                ui.checkbox(&mut q.importantes, tr("Solo importantes"));
-                ui.checkbox(&mut q.adjuntos, tr("Solo con adjuntos"));
+                crate::kit::marca(ui, &mut q.sin_leer, tr("Solo sin leer"));
+                crate::kit::marca(ui, &mut q.importantes, tr("Solo importantes"));
+                crate::kit::marca(ui, &mut q.adjuntos, tr("Solo con adjuntos"));
                 if q != self.rapidos {
                     self.rapidos = q;
                     self.releer();
@@ -416,7 +416,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 1.0;
             let mut todos = self.elegidos.len() == self.lista.len();
-            if ui.checkbox(&mut todos, "").on_hover_text(tr("Elegir todos")).changed() {
+            if crate::kit::marca(ui, &mut todos, "").on_hover_text(tr("Elegir todos")).changed() {
                 self.elegidos = if todos { self.lista.iter().map(|m| m.id).collect() } else { Default::default() };
             }
             ui.label(RichText::new(fmt("{} elegidos", &[&self.elegidos.len()])).strong().color(kit::texto()));
@@ -540,9 +540,18 @@ impl App {
         let elegida = self.elegidos.contains(&m.id);
         let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
         let encima = resp.hovered() || resp.contains_pointer();
-        if abierta || elegida || encima {
-            p.rect_filled(r, CornerRadius::same(kit::RADIO), if elegida { kit::acento().gamma_multiply(0.16) } else { kit::texto().gamma_multiply(if abierta { 0.10 } else { 0.045 }) });
+        // El correo abierto se marca como en todo Vantel; los elegidos (pueden ser muchos), con un velo.
+        let mut tinta = kit::texto();
+        if elegida {
+            p.rect_filled(r, kit::rc(), kit::acento().gamma_multiply(0.14));
+        } else if abierta || encima {
+            let c = kit::resaltar(&p, r, abierta as u8 as f32, encima as u8 as f32);
+            if abierta {
+                tinta = c.1;
+            }
         }
+        let lleno = abierta && !elegida;
+        let suave = if lleno { kit::mezcla(tinta, kit::hoja(), 0.25) } else { kit::tenue() };
         let der = r.right() - 10.0;
         if !m.leido {
             p.circle_filled(egui::pos2(r.left() + 8.0, r.top() + 17.0), 3.6, kit::acento());
@@ -552,7 +561,7 @@ impl App {
         let casilla = ui.interact(Rect::from_center_size(c, Vec2::splat(36.0)), resp.id.with("casilla"), Sense::click());
         if elegida || casilla.hovered() || (!self.elegidos.is_empty() && encima) {
             let q = Rect::from_center_size(c, Vec2::splat(19.0));
-            p.rect(q, CornerRadius::same(5), if elegida { kit::acento() } else { Color32::TRANSPARENT }, egui::Stroke::new(1.5, if elegida { kit::acento() } else { kit::tenue() }), egui::StrokeKind::Inside);
+            p.rect(q, kit::rchico(5), if elegida { kit::acento() } else { Color32::TRANSPARENT }, egui::Stroke::new(1.5, if elegida { kit::acento() } else { kit::tenue() }), egui::StrokeKind::Inside);
             if elegida {
                 p.add(egui::Shape::line([(-4.5, 0.0), (-1.5, 3.5), (5.0, -3.5)].map(|(x, y)| c + Vec2::new(x, y)).to_vec(), egui::Stroke::new(2.0, kit::sobre_acento())));
             }
@@ -561,13 +570,13 @@ impl App {
             iconos::avatar(&p, c, 16.0, n, d);
         }
         let x = r.left() + 60.0;
-        let col = if m.leido { kit::mezcla(kit::tenue(), kit::texto(), 0.6) } else { kit::texto() };
+        let col = if m.leido && !lleno { kit::mezcla(kit::tenue(), kit::texto(), 0.6) } else { tinta };
         let hora = if m.pospuesto > 0 { fmt("vuelve {}", &[&cuando(m.pospuesto)]) } else { cuando(m.fecha) };
-        let f = p.text(egui::pos2(der, r.top() + 17.0), Align2::RIGHT_CENTER, hora, FontId::proportional(11.5), if m.pospuesto > 0 { iconos::tinte("alarma") } else { kit::tenue() });
+        let f = p.text(egui::pos2(der, r.top() + 17.0), Align2::RIGHT_CENTER, hora, FontId::proportional(11.5), if m.pospuesto > 0 { iconos::tinte("alarma") } else { suave });
         let mut ix = f.left() - 11.0;
         for (si, i) in [(m.fijado, "fijar"), (m.importante, "estrella"), (m.pendiente, "pendiente"), (m.adjuntos > 0, "clip"), (m.respondido, "responder")] {
             if si {
-                iconos::pintar(&p, egui::pos2(ix, r.top() + 17.0), i, 13.0, if matches!(i, "clip" | "responder") { kit::tenue() } else { iconos::tinte(i) });
+                iconos::pintar(&p, egui::pos2(ix, r.top() + 17.0), i, 13.0, if matches!(i, "clip" | "responder") { suave } else { iconos::tinte(i) });
                 ix -= 17.0;
             }
         }
@@ -577,7 +586,7 @@ impl App {
         let w = g.size().x;
         hasta(ix).galley(egui::pos2(x, r.top() + 17.0 - g.size().y / 2.0), g, col);
         if m.cuantos > 1 {
-            hasta(ix).text(egui::pos2(x + w + 6.0, r.top() + 17.5), Align2::LEFT_CENTER, m.cuantos, FontId::proportional(11.5), kit::tenue());
+            hasta(ix).text(egui::pos2(x + w + 6.0, r.top() + 17.5), Align2::LEFT_CENTER, m.cuantos, FontId::proportional(11.5), suave);
         }
         let asunto = if m.asunto.is_empty() { tr("(sin asunto)") } else { &m.asunto };
         let g = p.layout_job(linea(asunto, 13.2, col, !m.leido));
@@ -587,7 +596,7 @@ impl App {
         if self.cuentas.len() > 1 {
             if let Some(c) = self.cuenta(m.cuenta) {
                 let n = c.direccion.split('@').nth(1).filter(|_| self.cuentas.iter().filter(|o| o.direccion.split('@').nth(1) == c.direccion.split('@').nth(1)).count() == 1).unwrap_or(&c.direccion);
-                let g = p.text(egui::pos2(der, r.top() + 60.0), Align2::RIGHT_CENTER, n, FontId::proportional(11.0), kit::tenue());
+                let g = p.text(egui::pos2(der, r.top() + 60.0), Align2::RIGHT_CENTER, n, FontId::proportional(11.0), suave);
                 p.circle_filled(egui::pos2(g.left() - 8.0, r.top() + 60.0), 3.0, iconos::tono8(c.pref.color));
                 fin = g.left() - 16.0;
             }
@@ -598,7 +607,7 @@ impl App {
                 y += iconos::ficha(&p, egui::pos2(y, r.top() + 60.0), &e.nombre, iconos::tono8(e.color), (fin - y).min(120.0)) + 5.0;
             }
         }
-        hasta(fin).text(egui::pos2(y, r.top() + 60.0), Align2::LEFT_CENTER, &m.vista, FontId::proportional(12.0), kit::tenue());
+        hasta(fin).text(egui::pos2(y, r.top() + 60.0), Align2::LEFT_CENTER, &m.vista, FontId::proportional(12.0), suave);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, abierta || elegida, format!("{}{quien}, {asunto}, {}", if m.leido { "" } else { tr("Sin leer. ") }, cuando_largo(m.fecha))));
         casilla.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, elegida, asunto));
         let (ctrl, shift) = ui.input(|i| (i.modifiers.command, i.modifiers.shift));

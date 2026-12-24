@@ -10,9 +10,10 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use eframe::egui;
-use egui::{CornerRadius, RichText};
+use egui::RichText;
 
-use crate::ajustes::{tarjeta, tenue, texto, verde};
+use crate::ajustes::{tenue, texto, verde};
+use crate::kit;
 use crate::paquetes::{self as pq, Paquete, Resultado};
 
 fn tr(s: &'static str) -> &'static str {
@@ -127,21 +128,19 @@ impl App {
             pq::leer(|e| (e.lista.clone(), e.revisando, e.instalando, e.elegidos.clone(), e.resultados.clone(), e.halladas.clone(), e.ultima));
         let ocupado = revisando || instalando;
         ui.horizontal(|ui| {
-            if ui.add_enabled(!ocupado, egui::Button::new(tr("Revisar"))).clicked() {
+            if kit::secundario(ui, tr("Revisar"), !ocupado) {
                 pq::revisar_ahora();
             }
             if !lista.is_empty() {
                 let todos = elegidos.len() == lista.len();
-                if ui.add_enabled(!ocupado, egui::Button::new(if todos { tr("Ninguno") } else { tr("Todos") })).clicked() {
+                if kit::secundario(ui, if todos { tr("Ninguno") } else { tr("Todos") }, !ocupado) {
                     pq::alternar_todos();
                 }
             }
             let n = elegidos.len();
-            let b = egui::Button::new(RichText::new(crate::i18n::fmt("Actualizar ({})", &[&n])).color(crate::kit::sobre_acento())).fill(verde()).corner_radius(CornerRadius::same(8));
-            if ui.add_enabled(!ocupado && n > 0, b).clicked() {
+            if kit::primario(ui, &crate::i18n::fmt("Actualizar ({})", &[&n]), !ocupado && n > 0) {
                 pq::actualizar_elegidos();
             }
-            ui.separator();
             let estado = if revisando {
                 tr("Buscando versiones nuevas…").to_string()
             } else if instalando {
@@ -168,8 +167,7 @@ impl App {
             } else {
                 tr("Todo está al día.")
             };
-            ui.add_space(40.0);
-            ui.vertical_centered(|ui| ui.label(RichText::new(t).size(15.0).color(tenue())));
+            kit::vacio(ui, if revisando { "reiniciar" } else if ultima.is_some() && !halladas.is_empty() { "estrella" } else { "subida" }, t, "");
             return;
         }
         let f = self.filtro.to_lowercase();
@@ -178,11 +176,11 @@ impl App {
             for p in lista.iter().filter(|p| f.is_empty() || p.nombre.to_lowercase().contains(&f) || p.id.to_lowercase().contains(&f)) {
                 let k = p.clave();
                 let res = resultados.get(&k);
-                egui::Frame::new().fill(tarjeta()).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(16, 10)).show(ui, |ui| {
+                kit::marco().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         let mut on = elegidos.contains(&k);
-                        if ui.add_enabled(!ocupado, egui::Checkbox::without_text(&mut on)).changed() {
+                        if ui.add_enabled_ui(!ocupado, |ui| kit::marca(ui, &mut on, "").changed()).inner {
                             pq::alternar(&k);
                         }
                         ui.vertical(|ui| {
@@ -203,7 +201,7 @@ impl App {
                                     ui.spinner();
                                 }
                                 Some(Resultado::Listo) => {
-                                    ui.label(RichText::new(tr("✓ Listo")).color(verde()));
+                                    ui.label(RichText::new(tr("✓ Listo")).color(crate::kit::tinta_acento()));
                                 }
                                 Some(Resultado::Fallo(_)) => {
                                     ui.label(RichText::new(tr("✕ Error")).color(crate::kit::peligro()));
@@ -211,10 +209,10 @@ impl App {
                                 None => {}
                             }
                             if !ocupado && !matches!(res, Some(Resultado::Listo)) {
-                                if ui.button(tr("Ignorar")).on_hover_text(tr("No volver a ofrecer este programa. Puedes deshacerlo en «Ignorados».")).clicked() {
+                                if kit::boton_icono(ui, "volumen_mute", tr("No volver a ofrecer este programa. Puedes deshacerlo en «Ignorados»."), false).clicked() {
                                     ignorar = Some(p.clone());
                                 }
-                                if ui.button(tr("Actualizar")).clicked() {
+                                if kit::secundario(ui, tr("Actualizar"), true) {
                                     pq::actualizar(vec![k.clone()]);
                                 }
                             }
@@ -235,17 +233,15 @@ impl App {
         }
         ui.horizontal(|ui| {
             let n = self.ignorados.len();
-            if ui.add_enabled(n > 0, egui::Button::new(tr("Volver a ofrecer todos"))).clicked() {
+            if kit::secundario(ui, tr("Volver a ofrecer todos"), n > 0) {
                 let todos = self.ignorados.clone();
                 self.designorar(&todos);
             }
-            ui.separator();
             ui.label(RichText::new(tr("Estos programas no se revisan ni se actualizan solos.")).color(tenue()));
         });
         ui.add_space(6.0);
         if self.ignorados.is_empty() {
-            ui.add_space(40.0);
-            ui.vertical_centered(|ui| ui.label(RichText::new(tr("No has ignorado ningún programa.")).size(15.0).color(tenue())));
+            kit::vacio(ui, "campana", tr("No has ignorado ningún programa."), "");
             return;
         }
         let f = self.filtro.to_lowercase();
@@ -254,7 +250,7 @@ impl App {
             for k in self.ignorados.iter().filter(|k| f.is_empty() || k.to_lowercase().contains(&f) || self.vistos.get(*k).is_some_and(|p| p.nombre.to_lowercase().contains(&f))) {
                 let (fuente, id) = partes(k);
                 let visto = self.vistos.get(k);
-                egui::Frame::new().fill(tarjeta()).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(16, 10)).show(ui, |ui| {
+                kit::marco().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
@@ -266,7 +262,7 @@ impl App {
                             ui.label(RichText::new(detalle).small().color(tenue()));
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button(tr("Volver a ofrecer")).on_hover_text(tr("Deja de ignorarlo: vuelve a aparecer si tiene versión nueva.")).clicked() {
+                            if kit::secundario(ui, tr("Volver a ofrecer"), true) {
                                 quitar = Some(k.clone());
                             }
                         });
@@ -286,29 +282,30 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let ocupado = pq::leer(|e| e.revisando || e.instalando);
         ctx.request_repaint_after(Duration::from_millis(if ocupado { 250 } else { 1000 }));
-        egui::CentralPanel::default().frame(crate::kit::centro()).show_inside(ui, |ui| {
-            ui.horizontal(|ui| {
-                let n = pq::leer(|e| e.lista.len());
-                let pend = format!("{} ({n})", tr("Pendientes"));
-                let ign = format!("{} ({})", tr("Ignorados"), self.ignorados.len());
-                if ui.selectable_label(self.pest == Pest::Pendientes, pend).clicked() {
-                    self.pest = Pest::Pendientes;
-                }
-                if ui.selectable_label(self.pest == Pest::Ignorados, ign).clicked() {
-                    self.pest = Pest::Ignorados;
-                }
-                ui.separator();
-                ui.add(egui::TextEdit::singleline(&mut self.filtro).hint_text(tr("Buscar programa…")).desired_width(220.0));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::ayuda::boton(ui) {
-                        self.ayuda = !self.ayuda;
+        kit::lienzo(ui);
+        kit::panel_lateral(ui, "--actualizador", |ui| {
+            let n = pq::leer(|e| e.lista.len());
+            if kit::entrada(ui, "subida", tr("Pendientes"), Some(n), self.pest == Pest::Pendientes).clicked() {
+                self.pest = Pest::Pendientes;
+            }
+            if kit::entrada(ui, "volumen_mute", tr("Ignorados"), Some(self.ignorados.len()), self.pest == Pest::Ignorados).clicked() {
+                self.pest = Pest::Ignorados;
+            }
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                if kit::entrada(ui, "ajustes", tr("Opciones"), None, false).on_hover_text(tr("Fuentes, cada cuánto revisar y actualizar solo")).clicked() {
+                    if let Ok(exe) = std::env::current_exe() {
+                        let _ = std::process::Command::new(exe).args(["--configurar", "--seccion", "paquetes"]).spawn();
                     }
-                    if ui.button(tr("Opciones")).on_hover_text(tr("Fuentes, cada cuánto revisar y actualizar solo")).clicked() {
-                        if let Ok(exe) = std::env::current_exe() {
-                            let _ = std::process::Command::new(exe).args(["--configurar", "--seccion", "paquetes"]).spawn();
-                        }
-                    }
-                });
+                }
+            });
+        });
+        egui::CentralPanel::default().frame(kit::centro()).show(ui, |ui| {
+            let t = if self.pest == Pest::Pendientes { tr("Pendientes") } else { tr("Ignorados") };
+            kit::cabecera(ui, t, "", |ui| {
+                if crate::ayuda::boton(ui) {
+                    self.ayuda = !self.ayuda;
+                }
+                kit::buscar(ui, &mut self.filtro, tr("Buscar programa…"), 200.0);
             });
             if self.ayuda {
                 let mut a = true;
@@ -331,5 +328,16 @@ impl eframe::App for App {
                 Pest::Ignorados => self.ignorados(ui),
             }
         });
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn foto(tema: &str) {
+    let p = |fuente, id: &str, nombre: &str, a: &str, n: &str| Paquete { fuente, id: id.into(), nombre: nombre.into(), actual: a.into(), nueva: n.into(), donde: String::new() };
+    let l = vec![p(pq::Fuente::Winget, "Mozilla.Firefox", "Mozilla Firefox", "145.0", "146.0.1"), p(pq::Fuente::Winget, "Git.Git", "Git", "2.51.0", "2.52.0"), p(pq::Fuente::Scoop, "ripgrep", "ripgrep", "14.1.0", "15.0.0"), p(pq::Fuente::Pip, "requests", "requests", "2.31.0", "2.32.5")];
+    pq::ejemplo(l.clone(), &[l[1].clave()]);
+    for (n, pest) in [("pendientes", Pest::Pendientes), ("ignorados", Pest::Ignorados)] {
+        let mut a = App { pest, filtro: String::new(), ayuda: false, vistos: l.iter().map(|p| (p.clave(), p.clone())).collect(), ignorados: vec![l[3].clave()] };
+        crate::kit_foto::foto(&format!("actualizador-{n}-{tema}"), 940, 620, tema, |ui| eframe::App::ui(&mut a, ui, &mut eframe::Frame::_new_kittest()));
     }
 }

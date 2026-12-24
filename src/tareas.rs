@@ -562,6 +562,8 @@ fn velocidad(b: f64) -> String {
 // Interfaz
 // ---------------------------------------------------------------------------------------------
 
+use crate::kit;
+
 fn tarjeta_ui(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui)) {
     crate::kit::marco().show(ui, |ui| {
         f(ui);
@@ -725,23 +727,61 @@ impl eframe::App for App {
             self.iconos.insert(r, t);
         }
         self.eventos.truncate(500);
-        egui::CentralPanel::default().frame(crate::kit::centro()).show_inside(ui, |ui| {
+        kit::lienzo(ui);
+        let ram = if m.ram_total > 0 { m.ram_usada as f32 * 100.0 / m.ram_total as f32 } else { 0.0 };
+        let grabando = self.c.registro.lock().map(|r| r.is_some()).unwrap_or(false);
+        kit::panel_lateral(ui, "--tareas", |ui| {
             let tr = crate::i18n::tr;
-            ui.horizontal(|ui| {
-                // Pestanas como control segmentado: lo elegido se desliza, el acento queda para las acciones.
-                crate::kit::segmentos_de(ui, &mut self.pest, &[(Pest::Procesos, tr("Procesos")), (Pest::Rendimiento, tr("Rendimiento")), (Pest::Registro, tr("Registro"))], 360.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::ayuda::boton(ui) {
-                        self.ayuda = !self.ayuda;
-                    }
-                    let ram = if m.ram_total > 0 { m.ram_usada as f32 * 100.0 / m.ram_total as f32 } else { 0.0 };
-                    ui.label(RichText::new(format!("CPU {:.0} %   ·   {} {:.0} %   ·   {} {}", m.cpu, tr("Memoria"), ram, tr("Procesos"), m.procs.len())).color(tenue()));
-                    if self.c.registro.lock().map(|r| r.is_some()).unwrap_or(false) {
-                        ui.label(RichText::new(format!("● {}", tr("Grabando"))).color(crate::kit::peligro()));
-                    }
+            for (p, i, n, cuenta) in [(Pest::Procesos, "tareas", tr("Procesos"), Some(m.procs.len())), (Pest::Rendimiento, "actividad", tr("Rendimiento"), None), (Pest::Registro, "documento", tr("Registro"), None)] {
+                if kit::entrada(ui, i, n, cuenta, self.pest == p).clicked() {
+                    self.pest = p;
+                }
+            }
+            if grabando && ui.available_width() > 80.0 {
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    ui.label(RichText::new(format!("● {}", tr("Grabando"))).size(12.5).color(kit::peligro()));
                 });
+            }
+            // El estado del equipo, siempre a la vista sea cual sea la pagina. Un clic lleva al detalle.
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                let mut medidas = vec![("CPU", format!("{:.0} %", m.cpu), m.cpu / 100.0, kit::tono(0)), (tr("Memoria"), format!("{ram:.0} %"), ram / 100.0, kit::tono(4))];
+                if let Some(g) = m.equipo.gpu {
+                    medidas.push(("GPU", format!("{g:.0} %"), g / 100.0, kit::acento()));
+                }
+                for (n, v, f, c) in medidas.into_iter().rev() {
+                    if kit::medidor(ui, n, &v, f, c).clicked() {
+                        self.pest = Pest::Rendimiento;
+                    }
+                }
             });
-            ui.add_space(6.0);
+        });
+        egui::CentralPanel::default().frame(kit::centro()).show(ui, |ui| {
+            let tr = crate::i18n::tr;
+            let t = match self.pest {
+                Pest::Procesos => tr("Procesos"),
+                Pest::Rendimiento => tr("Rendimiento"),
+                Pest::Registro => tr("Registro"),
+            };
+            kit::cabecera(ui, t, "", |ui| {
+                if crate::ayuda::boton(ui) {
+                    self.ayuda = !self.ayuda;
+                }
+                if self.pest != Pest::Registro {
+                    let pausado = self.pausa.is_some();
+                    let r = kit::boton_icono(ui, if pausado { "play" } else { "pausa" }, if pausado { tr("Reanudar") } else { tr("Congela la lista para revisarla con calma (el muestreo sigue por detrás)") }, pausado);
+                    if r.clicked() {
+                        self.pausa = if pausado { None } else { Some((m.clone(), hora())) };
+                        self.hist_pausa = if pausado { None } else { self.c.hist.lock().ok().map(|h| h.clone()) };
+                    }
+                    if let Some((_, h)) = &self.pausa {
+                        kit::ficha(ui, &crate::i18n::fmt("En pausa · foto de las {}", &[h]), kit::aviso());
+                    }
+                }
+                if self.pest == Pest::Procesos {
+                    kit::buscar(ui, &mut self.filtro, tr("Buscar proceso o PID…"), 210.0);
+                }
+            });
             match self.pest {
                 Pest::Procesos => self.procesos(ui, &m),
                 Pest::Rendimiento => self.rendimiento(ui, &m),
@@ -773,12 +813,12 @@ impl eframe::App for App {
             egui::Window::new(tr("Finalizar")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(&ctx, |ui| {
                 ui.label(crate::i18n::fmt("¿Finalizar {}? Lo que no esté guardado se pierde.", &[&nombre]));
                 ui.horizontal(|ui| {
-                    if ui.add(egui::Button::new(RichText::new(tr("Finalizar")).color(Color32::WHITE)).fill(Color32::from_rgb(196, 43, 28))).clicked() {
+                    if kit::destructivo(ui, tr("Finalizar"), true) {
                         let n = finalizar(&pids);
                         self.aviso = Some(if n == pids.len() { crate::i18n::fmt("{} finalizado.", &[&nombre]) } else { crate::i18n::fmt("Se finalizaron {} de {}. Los demás necesitan permisos de administrador.", &[&n, &pids.len()]) });
                         self.confirmar = None;
                     }
-                    if ui.button(tr("Cancelar")).clicked() {
+                    if kit::secundario(ui, tr("Cancelar"), true) {
                         self.confirmar = None;
                     }
                 });
@@ -791,28 +831,10 @@ impl App {
     fn procesos(&mut self, ui: &mut egui::Ui, m: &Muestra) {
         let tr = crate::i18n::tr;
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.filtro).hint_text(tr("Buscar proceso o PID…")).desired_width(240.0));
-            ui.separator();
-            for (md, n) in [(Modo::Grupos, tr("Por programa")), (Modo::Lista, tr("Todos")), (Modo::Arbol, tr("Árbol"))] {
-                if ui.selectable_label(self.modo == md, n).clicked() {
-                    self.modo = md;
-                }
-            }
-            ui.separator();
-            let pausado = self.pausa.is_some();
-            let b = egui::Button::new(RichText::new(if pausado { tr("Reanudar") } else { tr("Pausar") }).color(if pausado { Color32::BLACK } else { texto() }))
-                .fill(if pausado { crate::kit::aviso() } else { mezcla(tarjeta(), texto(), 0.06) })
-                .corner_radius(CornerRadius::same(8));
-            if ui.add(b).on_hover_text(tr("Congela la lista para revisarla con calma (el muestreo sigue por detrás)")).clicked() {
-                self.pausa = if pausado { None } else { Some((m.clone(), hora())) };
-                self.hist_pausa = if pausado { None } else { self.c.hist.lock().ok().map(|h| h.clone()) };
-            }
-            if let Some((_, h)) = &self.pausa {
-                ui.label(RichText::new(crate::i18n::fmt("En pausa · foto de las {}", &[h])).color(crate::kit::aviso()));
-            }
+            kit::segmentos_de(ui, &mut self.modo, &[(Modo::Grupos, tr("Por programa")), (Modo::Lista, tr("Todos")), (Modo::Arbol, tr("Árbol"))], 330.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let sel = self.sel.and_then(|s| m.procs.iter().find(|p| p.pid == s));
-                if ui.add_enabled(sel.is_some(), egui::Button::new(tr("Finalizar tarea"))).clicked() {
+                if kit::secundario(ui, tr("Finalizar tarea"), sel.is_some()) {
                     if let Some(p) = sel {
                         self.confirmar = Some((self.pids_de(m, p), p.exe.clone()));
                     }
@@ -893,47 +915,50 @@ impl App {
         }
 
         // Cabecera
-        let anchos = [0.0, 70.0, 70.0, 100.0, 100.0, 60.0, 150.0];
-        let total_fijo: f32 = anchos[1..].iter().sum();
-        let disponible = (ui.available_width() - total_fijo - 20.0).max(260.0);
+        // En ventanas angostas la prioridad se deja para el detalle: el nombre necesita ese lugar.
+        let ancho_total = ui.available_width() - 12.0;
+        let anchos = [0.0, 66.0, 72.0, 96.0, 96.0, 60.0, if ancho_total > 820.0 { 120.0 } else { 0.0 }];
+        let disponible = (ancho_total - anchos[1..].iter().sum::<f32>()).max(180.0);
         // Nombre (con icono) y descripcion se reparten el espacio libre.
-        let ancho_nombre = (disponible * 0.45).max(170.0);
+        let ancho_nombre = if disponible > 280.0 { (disponible * 0.55).max(170.0) } else { disponible };
         let ancho_desc = disponible - ancho_nombre;
         let cab = [(Col::Nombre, tr("Nombre")), (Col::Pid, "PID"), (Col::Cpu, "CPU"), (Col::Ram, tr("Memoria")), (Col::Disco, tr("Disco")), (Col::Hilos, tr("Hilos"))];
-        ui.horizontal(|ui| {
+        {
+            // Los titulos usan las mismas medidas que las filas: cada uno queda sobre su columna.
+            let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), Sense::hover());
+            let (mut x, y) = (r.left() + 6.0, r.center().y);
+            let letra = egui::FontId::proportional(12.5);
             for (k, (c, n)) in cab.iter().enumerate() {
-                if k == 1 {
-                    ui.allocate_ui_with_layout(egui::vec2(ancho_desc, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.set_width(ancho_desc);
-                        ui.label(RichText::new(tr("Descripción")).strong().color(tenue()));
-                    });
-                }
                 let w = if k == 0 { ancho_nombre } else { anchos[k] };
-                let flecha = if self.col == *c { if self.desc { " ↓" } else { " ↑" } } else { "" };
-                let boton = egui::Button::new(RichText::new(format!("{n}{flecha}")).strong().color(tenue())).frame(false);
-                let r = if k == 0 {
-                    ui.allocate_ui_with_layout(egui::vec2(w, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.set_width(w);
-                        ui.add_space(24.0);
-                        ui.add(boton)
-                    })
-                    .inner
-                } else {
-                    ui.add_sized([w, 22.0], boton)
-                };
-                if r.clicked() {
-                    if self.col == *c {
+                let zona = egui::Rect::from_min_size(egui::pos2(x - 4.0, r.top()), egui::vec2(w, r.height()));
+                let resp = ui.interact(zona, ui.id().with(("col", k)), Sense::click());
+                let elegida = self.col == *c;
+                let flecha = if elegida { if self.desc { " ↓" } else { " ↑" } } else { "" };
+                let (pos, al) = if k == 0 { (egui::pos2(x + 24.0, y), egui::Align2::LEFT_CENTER) } else { (egui::pos2(x + w - 14.0, y), egui::Align2::RIGHT_CENTER) };
+                ui.painter().text(pos, al, format!("{n}{flecha}"), letra.clone(), if elegida || resp.hovered() { texto() } else { tenue() });
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, *n));
+                if resp.clicked() {
+                    if elegida {
                         self.desc = !self.desc;
                     } else {
                         self.col = *c;
                         self.desc = *c != Col::Nombre && *c != Col::Pid;
                     }
                 }
+                x += w;
+                if k == 0 {
+                    if ancho_desc > 0.0 {
+                        ui.painter().text(egui::pos2(x, y), egui::Align2::LEFT_CENTER, tr("Descripción"), letra.clone(), tenue());
+                    }
+                    x += ancho_desc;
+                }
             }
-            ui.add_sized([anchos[6], 22.0], egui::Label::new(RichText::new(tr("Prioridad")).strong().color(tenue())));
-        });
+            if anchos[6] > 0.0 {
+                ui.painter().text(egui::pos2(x, y), egui::Align2::LEFT_CENTER, tr("Prioridad"), letra, tenue());
+            }
+        }
         ui.separator();
-        let alto_fila = 26.0;
+        let alto_fila = 30.0 + crate::aspecto::holgura();
         let todos = m.procs.clone();
         let elegido_p = self.sel.and_then(|s| m.procs.iter().find(|p| p.pid == s)).cloned();
         let alto_det = if elegido_p.is_some() { 190.0 } else { 0.0 };
@@ -941,21 +966,23 @@ impl App {
             for (nivel, p, n) in &filas[rango] {
                 let elegido = self.sel == Some(p.pid);
                 let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), alto_fila), Sense::click());
-                if elegido {
-                    ui.painter().rect_filled(r, CornerRadius::same(6), mezcla(tarjeta(), verde(), 0.22));
-                } else if resp.hovered() {
-                    ui.painter().rect_filled(r, CornerRadius::same(6), mezcla(tarjeta(), texto(), 0.05));
-                }
+                let (_, tinta) = kit::resaltar(ui.painter(), r, elegido as u8 as f32, resp.hovered() as u8 as f32);
+                let tinta = if elegido { tinta } else { texto() };
+                let tinta2 = if elegido { mezcla(tinta, kit::hoja(), 0.25) } else { tenue() };
                 // Mapa de calor suave en CPU y memoria, como el de Windows.
-                let calor = |v: f32| mezcla(tarjeta(), crate::kit::aviso(), (v / 100.0).clamp(0.0, 0.45));
+                // Sin carga no hay celda: solo se pinta lo que trabaja, de ambar a rojo.
+                let calor = |v: f32| {
+                    let v = (v / 100.0).clamp(0.0, 1.0);
+                    (v > 0.02 && !elegido).then(|| mezcla(kit::hoja(), mezcla(kit::aviso(), kit::peligro(), (v * 1.4 - 0.4).max(0.0)), 0.08 + 0.40 * v))
+                };
                 let mut x = r.left() + 6.0;
                 let y = r.center().y;
                 let pinta = |ui: &egui::Ui, x: f32, w: f32, t: &str, fondo: Option<Color32>, der: bool| {
                     if let Some(f) = fondo {
-                        ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(x - 4.0, r.top() + 2.0), egui::vec2(w - 4.0, r.height() - 4.0)), CornerRadius::same(4), f);
+                        ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(x - 4.0, r.top() + 2.0), egui::vec2(w - 4.0, r.height() - 4.0)), kit::rchico(5), f);
                     }
                     let (pos, al) = if der { (egui::pos2(x + w - 14.0, y), egui::Align2::RIGHT_CENTER) } else { (egui::pos2(x, y), egui::Align2::LEFT_CENTER) };
-                    ui.painter().text(pos, al, t, egui::FontId::proportional(13.5), texto());
+                    ui.painter().text(pos, al, t, egui::FontId::proportional(13.0), tinta);
                 };
                 let sangria = *nivel as f32 * 16.0;
                 let nombre = if *n > 1 { format!("{} ({n})", p.exe) } else { p.exe.clone() };
@@ -972,28 +999,30 @@ impl App {
                             self.iconos.insert(clave.clone(), None);
                             self.cola_iconos.lock().unwrap().0.push_back(p.ruta.clone());
                         }
-                        ui.painter().rect_filled(ir.shrink(1.0), CornerRadius::same(4), mezcla(tarjeta(), verde(), 0.25));
+                        ui.painter().rect_filled(ir.shrink(1.0), kit::rchico(4), mezcla(tarjeta(), verde(), 0.25));
                         let ini: String = p.exe.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-                        ui.painter().text(ir.center(), egui::Align2::CENTER_CENTER, ini, egui::FontId::proportional(11.0), texto());
+                        ui.painter().text(ir.center(), egui::Align2::CENTER_CENTER, ini, egui::FontId::proportional(11.0), tinta);
                     }
                 }
-                let corto: String = nombre.chars().take(((ancho_nombre - sangria - 24.0) / 7.5) as usize).collect();
-                pinta(ui, x + sangria + 24.0, ancho_nombre - sangria - 24.0, &corto, None, false);
+                kit::recortado(ui.painter(), x + sangria + 24.0, y, ancho_nombre - sangria - 34.0, &nombre, 13.0, tinta);
                 x += ancho_nombre;
-                let desc: String = p.descripcion.chars().take((ancho_desc / 7.0) as usize).collect();
-                ui.painter().text(egui::pos2(x, y), egui::Align2::LEFT_CENTER, desc, egui::FontId::proportional(13.0), tenue());
+                if ancho_desc > 0.0 {
+                    kit::recortado(ui.painter(), x, y, ancho_desc - 12.0, &p.descripcion, 12.5, tinta2);
+                }
                 x += ancho_desc;
                 pinta(ui, x, anchos[1], &if *n > 1 { String::new() } else { p.pid.to_string() }, None, true);
                 x += anchos[1];
-                pinta(ui, x, anchos[2], &format!("{:.1} %", p.cpu), Some(calor(p.cpu * 4.0)), true);
+                pinta(ui, x, anchos[2], &format!("{:.1} %", p.cpu), calor(p.cpu * 4.0), true);
                 x += anchos[2];
-                pinta(ui, x, anchos[3], &crate::procesos::memoria(p.ram), Some(calor((p.ram as f32 / m.ram_total.max(1) as f32) * 400.0)), true);
+                pinta(ui, x, anchos[3], &crate::procesos::memoria(p.ram), calor((p.ram as f32 / m.ram_total.max(1) as f32) * 400.0), true);
                 x += anchos[3];
                 pinta(ui, x, anchos[4], &velocidad(p.disco), None, true);
                 x += anchos[4];
                 pinta(ui, x, anchos[5], &p.hilos.to_string(), None, true);
                 x += anchos[5];
-                pinta(ui, x, anchos[6], tr(nombre_prioridad(p.prioridad)), None, false);
+                if anchos[6] > 0.0 {
+                    pinta(ui, x, anchos[6], tr(nombre_prioridad(p.prioridad)), None, false);
+                }
                 if resp.clicked() || resp.secondary_clicked() {
                     self.sel = Some(p.pid);
                 }
@@ -1164,7 +1193,7 @@ impl App {
                         let usado = (d.total_gb - d.libre_gb).max(0.0);
                         let f = usado / d.total_gb.max(0.1);
                         ui.add(egui::Label::new(RichText::new(format!("{} {}", d.letra, d.nombre)).color(texto())).truncate());
-                        ui.add(egui::ProgressBar::new(f).desired_height(6.0).fill(if f > 0.9 { crate::kit::peligro() } else { verde_ }));
+                        kit::avance(ui, Some(f), if f > 0.9 { kit::peligro() } else { verde_ });
                         ui.label(RichText::new(crate::i18n::fmt("{} libres de {}", &[&gb(d.libre_gb), &gb(d.total_gb)])).small().color(tenue()));
                     }
                 });
@@ -1196,8 +1225,7 @@ impl App {
             ui.horizontal(|ui| {
                 match &grabando {
                     None => {
-                        let b = egui::Button::new(RichText::new(format!("● {}", tr("Empezar a grabar"))).color(Color32::WHITE)).fill(Color32::from_rgb(196, 43, 28));
-                        if ui.add(b).clicked() {
+                        if kit::destructivo(ui, &format!("● {}", tr("Empezar a grabar")), true) {
                             let dir = carpeta_registros();
                             let _ = std::fs::create_dir_all(&dir);
                             let ruta = dir.join(format!("tareas-{}.csv", fecha_archivo()));
@@ -1214,14 +1242,14 @@ impl App {
                         }
                     }
                     Some((ruta, filas)) => {
-                        if ui.button(format!("■ {}", tr("Detener"))).clicked() {
+                        if kit::secundario(ui, &format!("■ {}", tr("Detener")), true) {
                             *self.c.registro.lock().unwrap() = None;
                             self.aviso = Some(crate::i18n::fmt("Registro guardado en {}", &[&ruta.display()]));
                         }
                         ui.label(RichText::new(crate::i18n::fmt("{} filas en {}", &[filas, &ruta.display()])).color(tenue()));
                     }
                 }
-                if ui.button(tr("Abrir la carpeta de registros")).clicked() {
+                if kit::secundario(ui, tr("Abrir la carpeta de registros"), true) {
                     let d = carpeta_registros();
                     let _ = std::fs::create_dir_all(&d);
                     if std::env::current_exe().is_ok() {

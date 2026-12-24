@@ -27,7 +27,7 @@ pub struct Editor {
 
 fn formato(e: &Estilo) -> TextFormat {
     let tam = [14.5, 18.5, 24.0, 12.5][e.tam.min(3) as usize];
-    let base = if e.enlace.is_empty() { kit::texto() } else { kit::acento() };
+    let base = if e.enlace.is_empty() { kit::texto() } else { kit::tinta_acento() };
     // Un color elegido tiene que leerse tambien en un tema oscuro.
     let color = e.color.map_or(base, |[r, g, b]| if crate::tema::t().claro { Color32::from_rgb(r, g, b) } else { kit::mezcla(Color32::from_rgb(r, g, b), Color32::WHITE, 0.3) });
     let mut f = TextFormat { font_id: FontId::proportional(tam), color, italics: e.cursiva, line_height: Some(tam * 1.5), ..Default::default() };

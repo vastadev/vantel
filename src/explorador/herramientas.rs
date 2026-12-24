@@ -605,6 +605,9 @@ pub(super) fn submenu_abrir_con(m: HMENU, ext: &str) {
         } else {
             None
         };
+        // Las que la persona no tiene instaladas o desactivo no se ofrecen.
+        let ofrece = |n: &str| crate::modulos::LISTA.iter().any(|m| m.nombre == n && matches!(m.clase, crate::modulos::Clase::App(b, _) if crate::modulos::activa(b)));
+        let propia = propia.filter(|p| ofrece(p.1));
         if let Some((id, n)) = propia {
             item(sub, id, n, true, false);
         }
@@ -629,7 +632,7 @@ pub(super) fn submenu_abrir_con(m: HMENU, ext: &str) {
         if !lista.is_empty() || propia.is_some() {
             sep(sub);
         }
-        if propia.map(|p| p.0) != Some(190) {
+        if propia.map(|p| p.0) != Some(190) && ofrece("Vantel Notas") {
             item(sub, 198, tr("Vantel Notas (como texto)"), true, false);
             sep(sub);
         }

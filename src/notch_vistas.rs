@@ -47,6 +47,19 @@ pub fn grupo(id: &str) -> &'static str {
     }
 }
 
+/// Icono de cada grupo de pestañas.
+pub fn icono_grupo(g: &str) -> &'static str {
+    match g {
+        "Controles" => "deslizadores",
+        "Agenda" => "calendario",
+        "Ventanas" => "ventana",
+        "Copiado" => "portapapeles",
+        "Equipo" => "actividad",
+        "Música" => "musica",
+        _ => "cuadricula",
+    }
+}
+
 /// Las pestañas elegidas, por grupo: en el orden en que aparecen y con «Más» al final.
 pub fn grupos(widgets: &[String]) -> Vec<(&'static str, Vec<String>)> {
     let mut v: Vec<(&'static str, Vec<String>)> = Vec::new();
@@ -151,6 +164,11 @@ fn notis(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, 
     }
 }
 
+/// Brillo de la pantalla (0 a 1), si alguna deja cambiarlo.
+fn brillo_de(a: &App) -> Option<f32> {
+    crate::brillo::interno().map(|v| v as f32 / 100.0).or_else(|| a.brillo.leer().first().map(|m| m.porcentaje() / 100.0))
+}
+
 /// Cuantos iconos de la bandeja caben por fila.
 fn bandeja_por_fila(w: f32, d: f32) -> usize {
     (((w / d - 2.0 * MARGEN + 2.0) / 38.0) as usize).max(1)
@@ -159,7 +177,7 @@ fn bandeja_por_fila(w: f32, d: f32) -> usize {
 /// Alto (en pixeles) de una vista propia de `w` pixeles de ancho: su contenido mas el margen.
 pub fn alto(a: &App, id: &str, w: f32, d: f32) -> Option<f32> {
     let contenido = match id {
-        "control" => 344.0 + alto_notis(),
+        "control" => (if brillo_de(a).is_some() { 344.0 } else { 282.0 }) + alto_notis(),
         "musica" => {
             if a.media.leer().is_some() {
                 215.0
@@ -266,6 +284,24 @@ fn txt(a: &App, dc: &ID2D1DeviceContext, s: &str, r: D2D_RECT_F, tam: f32, peso:
     }
 }
 
+/// Nombre de un mosaico: en una linea, o en dos si no cabe. Nunca cortado a media palabra.
+#[allow(clippy::too_many_arguments)]
+fn rotulo(a: &App, dc: &ID2D1DeviceContext, s: &str, r: D2D_RECT_F, tam: f32, peso: i32, c: D2D1_COLOR_F) {
+    let Some(f) = crate::notch::fmt(a, tam, peso) else { return };
+    if render::medir(&a.gpu.dwrite, &f, s) <= r.right - r.left {
+        return txt(a, dc, s, r, tam, peso, c, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+    // El formato se comparte: se deja como estaba.
+    unsafe {
+        let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_WHOLE_WORD);
+        let _ = f.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_WORD, delimiter: 0, delimiterCount: 0 }, None);
+    }
+    render::draw_text(dc, &f, s, rect(r.left, r.top - tam * 0.35, r.right, r.bottom + tam * 0.55), c, DWRITE_TEXT_ALIGNMENT_CENTER);
+    unsafe {
+        let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    }
+}
+
 fn ico(a: &App, dc: &ID2D1DeviceContext, clave: &str, r: D2D_RECT_F, tam: f32, c: D2D1_COLOR_F) {
     let estilo = &a.cfg.iconos.estilo;
     if let Ok(f) = render::icon_format(&a.gpu, estilo, tam) {
@@ -315,7 +351,8 @@ fn barra_grande(a: &App, dc: &ID2D1DeviceContext, r: D2D_RECT_F, v: f32, icono: 
     // Como el Centro de Control del Mac: tarjeta con titulo y valor, barra fina con perilla.
     let v = v.clamp(0.0, 1.0);
     tarjeta(dc, r, 16.0 * d, activo);
-    let titulo = if icono == "brillo" { crate::i18n::tr("Pantalla") } else { crate::i18n::tr("Sonido") };
+    let mudo = icono == "volumen_mute";
+    let titulo = if icono == "brillo" { crate::i18n::tr("Pantalla") } else if mudo { crate::i18n::tr("Silenciado") } else { crate::i18n::tr("Sonido") };
     txt(a, dc, titulo, rect(r.left + 14.0 * d, r.top + 4.0 * d, r.right - 60.0 * d, r.top + 20.0 * d), 11.5 * d, 600, blanco(0.9), DWRITE_TEXT_ALIGNMENT_LEADING);
     txt(a, dc, &format!("{} %", (v * 100.0).round()), rect(r.right - 70.0 * d, r.top + 4.0 * d, r.right - 14.0 * d, r.top + 20.0 * d), 11.0 * d, 500, blanco(0.5), DWRITE_TEXT_ALIGNMENT_TRAILING);
     let th = 18.0 * d;
@@ -323,10 +360,10 @@ fn barra_grande(a: &App, dc: &ID2D1DeviceContext, r: D2D_RECT_F, v: f32, icono: 
     rr(dc, pista, th / 2.0, blanco(0.14));
     let w = th + (pista.right - pista.left - th) * v;
     let refinado = crate::tema::t().refinado;
-    rr(dc, rect(pista.left, pista.top, pista.left + w, pista.bottom), th / 2.0, if refinado { crate::tema::acento() } else { blanco(0.92) });
+    rr(dc, rect(pista.left, pista.top, pista.left + w, pista.bottom), th / 2.0, if mudo { blanco(0.34) } else if refinado { crate::tema::acento() } else { blanco(0.92) });
     // Perilla
     circ(dc, pista.left + w - th / 2.0, (pista.top + pista.bottom) / 2.0, th / 2.0 - 1.0 * d, rgba(1.0, 1.0, 1.0, 1.0));
-    ico(a, dc, icono, rect(pista.left, pista.top, pista.left + th + 6.0 * d, pista.bottom), 11.0 * d, if refinado { crate::tema::sobre_acento() } else { rgba(0.25, 0.25, 0.27, 1.0) });
+    ico(a, dc, icono, rect(pista.left, pista.top, pista.left + th + 6.0 * d, pista.bottom), 11.0 * d, if mudo { blanco(1.0) } else if refinado { crate::tema::sobre_acento() } else { rgba(0.25, 0.25, 0.27, 1.0) });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -443,22 +480,18 @@ fn control(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>
     // Pantalla y Sonido (en ese orden, como en el Mac).
     let arrastrando = |k: &str| (arr.zona.as_deref() == Some(k)).then_some(arr.frac);
     let y2 = c1.bottom + g;
-    let bri = crate::brillo::interno().map(|v| v as f32 / 100.0).or_else(|| a.brillo.leer().first().map(|m| m.porcentaje() / 100.0));
-    let rb = rect(p, y2, w - p, y2 + 52.0 * d);
-    match bri {
-        Some(b) => {
-            let b = arrastrando("slider:nt:bri").unwrap_or(b);
-            barra_grande(a, dc, rb, b, "brillo", arrastrando("slider:nt:bri").is_some(), d);
-            z.push(("slider:nt:bri".into(), rb));
-        }
-        None => {
-            tarjeta(dc, rb, 16.0 * d, false);
-            txt(a, dc, tr("Este monitor no deja cambiar el brillo"), rb, 11.5 * d, 500, blanco(0.4), DWRITE_TEXT_ALIGNMENT_CENTER);
-        }
+    // Si ninguna pantalla deja cambiar el brillo, no hay control que mostrar: ese lugar no se ocupa.
+    let mut abajo = c1.bottom;
+    if let Some(b) = brillo_de(a) {
+        let rb = rect(p, y2, w - p, y2 + 52.0 * d);
+        let b = arrastrando("slider:nt:bri").unwrap_or(b);
+        barra_grande(a, dc, rb, b, "brillo", arrastrando("slider:nt:bri").is_some(), d);
+        z.push(("slider:nt:bri".into(), rb));
+        abajo = rb.bottom;
     }
     let (vol, mudo) = crate::audio::leer(false).map(|(v, m)| (v / 100.0, m)).unwrap_or((0.0, false));
     let vol = arrastrando("slider:nt:vol").unwrap_or(vol);
-    let rv = rect(p, rb.bottom + g, w - p, rb.bottom + g + 52.0 * d);
+    let rv = rect(p, abajo + g, w - p, abajo + g + 52.0 * d);
     barra_grande(a, dc, rv, vol, if mudo { "volumen_mute" } else { "volumen" }, arrastrando("slider:nt:vol").is_some(), d);
     z.push(("slider:nt:vol".into(), rv));
 
@@ -710,7 +743,7 @@ fn mas(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, ca
         let y = 6.0 * d + (i / 4) as f32 * (chh + g);
         let k = format!("nt:item:{}", it.id);
         let r = rect(x, y, x + cw, y + chh);
-        rr(dc, r, 16.0 * d, blanco(if sobre(hover, &k) { 0.15 } else { 0.07 }));
+        tarjeta(dc, r, 16.0 * d, sobre(hover, &k));
         let clave_def = icono(&it.id);
         let ic_r = rect(r.left, r.top + 8.0 * d, r.right, r.top + 36.0 * d);
         match it.icono {
@@ -722,7 +755,7 @@ fn mas(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, ca
             None => ico(a, dc, clave_def, ic_r, 18.0 * d, blanco(0.9)),
         }
         let texto = if it.texto.trim().is_empty() { nombre(&it.id) } else { it.texto.clone() };
-        txt(a, dc, &texto, rect(r.left + 4.0 * d, r.top + 38.0 * d, r.right - 4.0 * d, r.bottom - 8.0 * d), 11.0 * d, 550, blanco(0.8), DWRITE_TEXT_ALIGNMENT_CENTER);
+        rotulo(a, dc, &texto, rect(r.left + 6.0 * d, r.top + 38.0 * d, r.right - 6.0 * d, r.bottom - 8.0 * d), 11.0 * d, 550, blanco(0.8));
         z.push((k, r));
     }
     if bandeja.is_empty() {
@@ -1072,10 +1105,10 @@ fn interruptores(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option
         tarjeta(dc, r, 16.0 * d, sobre(hover, &k));
         let rad = 16.0 * d;
         let (cx, cy) = ((r.left + r.right) / 2.0, r.top + 12.0 * d + rad);
-        let fondo = if on { if *id == "mic" { rgba(1.0, 0.27, 0.23, 1.0) } else { acento } } else { blanco(0.16) };
+        let fondo = if on { if *id == "mic" { crate::tema::estado(crate::tema::Estado::Peligro) } else { acento } } else { blanco(0.16) };
         circ(dc, cx, cy, rad, fondo);
         ico(a, dc, icono, rect(cx - rad, cy - rad, cx + rad, cy + rad), 15.0 * d, if on { sobre_circulo(true, fondo) } else { blanco(0.88) });
-        txt(a, dc, crate::i18n::tr(nombre), rect(r.left + 4.0 * d, cy + rad + 4.0 * d, r.right - 4.0 * d, r.bottom - 4.0 * d), 10.5 * d, 550, blanco(0.82), DWRITE_TEXT_ALIGNMENT_CENTER);
+        rotulo(a, dc, crate::i18n::tr(nombre), rect(r.left + 6.0 * d, cy + rad + 4.0 * d, r.right - 6.0 * d, r.bottom - 6.0 * d), 10.5 * d, 550, blanco(0.82));
         z.push((k, r));
     }
 }

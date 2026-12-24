@@ -208,8 +208,8 @@ fn icono_vantel(f: &IWICImagingFactory, ext: &str, tam: i32) -> Option<(u32, u32
     use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, LoadImageW, HICON, IMAGE_ICON, LR_DEFAULTCOLOR};
     // Estos los abre el explorador con Vantel aunque Windows tenga otro (ver `ops::abrir`).
     let exe = match ext {
-        "txt" | "log" => EXE_NOTAS,
-        "pdf" if crate::pdf::pdfium::disponible() => EXE_PDF,
+        "txt" | "log" if crate::modulos::activa("--notas") => EXE_NOTAS,
+        "pdf" if crate::modulos::activa("--pdf") && crate::pdf::pdfium::disponible() => EXE_PDF,
         _ => app_que_abre(ext)?,
     };
     let recurso = APPS.iter().find(|a| a.1 == exe)?.2;

@@ -6,7 +6,7 @@ use egui::RichText;
 /// Boton «?» de la barra: devuelve true si se presiono (o F1).
 pub fn boton(ui: &mut egui::Ui) -> bool {
     let f1 = ui.input(|i| i.key_pressed(egui::Key::F1));
-    ui.button(RichText::new("?  ".to_string() + crate::i18n::tr("Comandos")).strong()).on_hover_text(crate::i18n::tr("Comandos, atajos y ayuda (F1)")).clicked() || f1
+    crate::kit::boton_ayuda(ui, crate::i18n::tr("Comandos, atajos y ayuda (F1)")).clicked() || f1
 }
 
 /// Ventana con los comandos: (nombre, atajo o como se usa).

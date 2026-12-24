@@ -835,7 +835,7 @@ const SUITE_BUSQUEDA: [(&str, &str, &str); 12] = [
     ("vantel:video", "Vantel Video", "video|reproductor de video|pelicula|player"),
     ("vantel:imagenes", "Vantel Imágenes", "imagenes|imágenes|fotos|visor de imagenes|visor de fotos|galeria|photos|imageglass"),
     ("vantel:musica", "Vantel Música", "musica|reproductor de musica|canciones|music"),
-    ("vantel:connect", "Vantel Connect", "connect|correo|correos|email|mail|mensajes|bandeja de entrada|chat|telegram|matrix|slack|discord"),
+    ("vantel:mail", "Vantel Mail", "connect|correo|correos|email|mail|mensajes|bandeja de entrada|chat|telegram|matrix|slack|discord"),
     ("vantel:actualizador", "Vantel Actualizador", "actualizador|actualizar|actualizaciones|actualizar programas|updates|winget"),
     ("vantel:configurar", "Vantel Ajustes", "ajustes de vantel|ajustes|configuracion|configurar vantel|vantel"),
 ];
@@ -858,6 +858,7 @@ pub fn buscar(texto: &str, max: usize) -> Vec<Entrada> {
     // Apps de Vantel (no estan en el menu Inicio de Windows: se abren por dentro).
     let mut suite: Vec<(u8, usize, Entrada)> = SUITE_BUSQUEDA
         .iter()
+        .filter(|s| crate::modulos::activa(s.0))
         .filter_map(|(ruta, nombre, otros)| {
             let nombre = crate::i18n::tr(nombre);
             let mejor = std::iter::once(nombre.to_string()).chain(otros.split('|').map(|s| s.to_string())).filter_map(|n| puntaje(&plegar(&n), &q, &palabras, true)).min()?;

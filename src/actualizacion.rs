@@ -345,24 +345,21 @@ fn carpeta_descarga() -> std::path::PathBuf {
     crate::config::carpeta().join("actualizacion")
 }
 
-fn sha256_de(bytes: &[u8]) -> String {
+pub(crate) fn sha256_de(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn instalar_trabajo() -> Result<(), String> {
-    let (url, url_sig, _, ver) = destino().lock().map(|g| g.clone()).unwrap_or_default();
-    if url.is_empty() || url_sig.is_empty() {
-        return Err(crate::i18n::tr("No se encontro la descarga. Intenta mas tarde.").into());
-    }
+/// Baja un instalador de las releases y lo devuelve (con su sha256) solo si la firma y el hash calzan.
+fn bajar_verificado(url: &str, url_sig: &str, ver: &str) -> Result<(Vec<u8>, String), String> {
     // Solo se baja desde las releases del repo oficial en GitHub.
-    if !url_permitida(&url) || !url_permitida(&url_sig) {
+    if !url_permitida(url) || !url_permitida(url_sig) {
         return Err(crate::i18n::tr("La direccion de descarga no es valida. Intenta mas tarde.").into());
     }
     // Primero la firma (.sig): su version tiene que ser la del release y su sha256 un hash completo.
-    let sig = bajar_texto(&url_sig).map_err(|_| crate::i18n::tr("No se pudo bajar la actualizacion. Revisa tu internet.").to_string())?;
+    let sig = bajar_texto(url_sig).map_err(|_| crate::i18n::tr("No se pudo bajar la actualizacion. Revisa tu internet.").to_string())?;
     let (ver_sig, sha, firma) = leer_sig(&sig);
-    if !es_sha256(&sha) || version(&ver_sig) != version(&ver) {
+    if !es_sha256(&sha) || version(&ver_sig) != version(ver) {
         return Err(crate::i18n::tr("La actualizacion no trae una verificacion valida. Intenta mas tarde.").into());
     }
     let ver = ver_sig;
@@ -373,7 +370,7 @@ fn instalar_trabajo() -> Result<(), String> {
     if !firma_valida(&ver, &sha, &firma) {
         return Err(crate::i18n::tr("La actualizacion no trae una firma valida. Avisa a soporte.").into());
     }
-    let r = ureq::get(&url).set("User-Agent", "Vantel").timeout(std::time::Duration::from_secs(120)).call()
+    let r = ureq::get(url).set("User-Agent", "Vantel").timeout(std::time::Duration::from_secs(120)).call()
         .map_err(|_| "No se pudo bajar la actualizacion. Revisa tu internet.".to_string())?;
     // Tope de tamano: el instalador pesa ~13 MB; nada de llenar la memoria con una descarga enorme.
     const MAX_DESCARGA: u64 = 100 * 1024 * 1024;
@@ -389,6 +386,29 @@ fn instalar_trabajo() -> Result<(), String> {
     if sha256_de(&bytes) != sha {
         return Err(crate::i18n::tr("El archivo llego corrupto (no coincide el sha256).").into());
     }
+    Ok((bytes, sha))
+}
+
+/// Trae el motor de PDF del instalador de esta misma version (ver `modulos::motor`).
+pub fn instalar_motor() -> Result<(), String> {
+    const V: &str = env!("CARGO_PKG_VERSION");
+    let url = format!("{PREFIJO_DESCARGA}v{V}/{ASSET}");
+    let (bytes, sha) = bajar_verificado(&url, &format!("{url}.sig"), V)?;
+    let destino = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.display().to_string())).ok_or("sin carpeta")?;
+    let dir = crate::config::carpeta().join("componentes");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let setup = dir.join(ASSET);
+    let r = std::fs::write(&setup, &bytes).map_err(|e| e.to_string()).and_then(|_| lanzar_verificado(&setup, &sha, &["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS", "/SOLOMOTOR", &format!("/DIR={destino}")])).and_then(|mut h| h.wait().map_err(|e| e.to_string())).and_then(|s| if s.success() { Ok(()) } else { Err(crate::i18n::tr("El motor de PDF no quedó instalado. Inténtalo de nuevo.").into()) });
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
+fn instalar_trabajo() -> Result<(), String> {
+    let (url, url_sig, _, ver) = destino().lock().map(|g| g.clone()).unwrap_or_default();
+    if url.is_empty() || url_sig.is_empty() {
+        return Err(crate::i18n::tr("No se encontro la descarga. Intenta mas tarde.").into());
+    }
+    let (bytes, sha) = bajar_verificado(&url, &url_sig, &ver)?;
     let dir = carpeta_descarga();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     std::fs::write(dir.join(ASSET), &bytes).map_err(|e| e.to_string())?;
@@ -492,7 +512,9 @@ fn es_sha256(s: &str) -> bool {
 /// antes de salir. False si no se pudo: Vantel sigue abierto y lo explica en su panel.
 pub fn abrir_instalador() -> bool {
     let sha = destino().lock().map(|g| g.2.clone()).unwrap_or_default();
-    let r = lanzar_verificado(&carpeta_descarga().join(ASSET), &sha);
+    // /SILENT muestra el avance (no pregunta nada). /ACTUALIZAR es propio: espera a que Vantel cierre y
+    // lo vuelve a abrir al terminar.
+    let r = lanzar_verificado(&carpeta_descarga().join(ASSET), &sha, &["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/FORCECLOSEAPPLICATIONS", "/ACTUALIZAR"]);
     if let Err(e) = &r {
         crate::config::log(&format!("Actualizacion: {e}"));
         SALIDA.store(false, Ordering::Relaxed);
@@ -506,7 +528,7 @@ pub fn abrir_instalador() -> bool {
     r.is_ok()
 }
 
-fn lanzar_verificado(setup: &std::path::Path, sha: &str) -> Result<(), String> {
+fn lanzar_verificado(setup: &std::path::Path, sha: &str, args: &[&str]) -> Result<std::process::Child, String> {
     use std::io::Read;
     use std::os::windows::fs::OpenOptionsExt;
     // Entre la descarga y este momento pudo pasar mas de un minuto: se comprueba otra vez, con el
@@ -518,11 +540,9 @@ fn lanzar_verificado(setup: &std::path::Path, sha: &str) -> Result<(), String> {
     if !es_sha256(sha) || sha256_de(&bytes) != sha {
         return Err("el instalador cambio despues de verificarlo".into());
     }
-    // /SILENT muestra el avance (no pregunta nada). /ACTUALIZAR es propio: espera a que Vantel cierre y
-    // lo vuelve a abrir al terminar.
-    let r = std::process::Command::new(setup).args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/FORCECLOSEAPPLICATIONS", "/ACTUALIZAR"]).spawn();
+    let r = std::process::Command::new(setup).args(args).spawn();
     drop(f);
-    r.map(|_| ()).map_err(|e| e.to_string())
+    r.map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -554,11 +574,11 @@ mod pruebas_verificacion {
         let f = std::env::temp_dir().join(format!("vantel-setup-{}.exe", std::process::id()));
         std::fs::write(&f, b"abc").unwrap();
         // Otro hash, hash vacio y archivo que no esta: nunca se llega a ejecutar.
-        assert!(lanzar_verificado(&f, &"0".repeat(64)).unwrap_err().contains("cambio"));
-        assert!(lanzar_verificado(&f, "").unwrap_err().contains("cambio"));
-        assert!(lanzar_verificado(&f.with_extension("nada"), &"0".repeat(64)).is_err());
+        assert!(lanzar_verificado(&f, &"0".repeat(64), &[]).unwrap_err().contains("cambio"));
+        assert!(lanzar_verificado(&f, "", &[]).unwrap_err().contains("cambio"));
+        assert!(lanzar_verificado(&f.with_extension("nada"), &"0".repeat(64), &[]).is_err());
         // Calza: se intenta abrir (y Windows lo rechaza, porque no es un programa).
-        assert!(!lanzar_verificado(&f, &sha256_de(b"abc")).unwrap_err().contains("cambio"));
+        assert!(!lanzar_verificado(&f, &sha256_de(b"abc"), &[]).unwrap_err().contains("cambio"));
         let _ = std::fs::remove_file(&f);
     }
 

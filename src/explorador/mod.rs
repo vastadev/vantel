@@ -603,7 +603,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         if de_windows && inicio.is_dir() {
             responder::anunciar(hwnd, &inicio);
         }
-        let dpi = GetDpiForWindow(hwnd) as f32 / 96.0;
+        let dpi = crate::aspecto::dpi(hwnd);
         SELECTOR_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
         if let Some(s) = selector() {
             let _ = SetWindowTextW(hwnd, crate::i18n::w(if s.guardar { crate::i18n::tr("Guardar como") } else { crate::i18n::tr("Abrir") }));
@@ -684,6 +684,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         if de_windows {
             crate::explorador_windows::al_frente(hwnd);
         }
+        crate::aspecto::seguir_ventana(hwnd);
         SetTimer(hwnd, TIMER_CURSOR, 530, None);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).into() {

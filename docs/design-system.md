@@ -67,7 +67,7 @@ modo claro exige un tono distinto.
 5. **Sin regresiones:** es un tema nuevo de la vía refinada. Los 14 temas de antes quedan idénticos
    (la prueba `los_otros_temas_no_cambian` lo verifica con un hash) y Mapple conserva su selector de color.
 
-Se elige en Ajustes › Apariencia › Tema: «Vantel Premium oscuro» o «Vantel Premium claro».
+Desde la 2.6 se llama Vantel Dark y Vantel Light. Se elige en Ajustes › Apariencia › Tema: «Vantel Dark» o «Vantel Light».
 
 ### Los demás temas, llevados al mismo nivel
 
@@ -85,6 +85,63 @@ Una sola receta de superficie en todo Vantel: **tarjeta del tema + borde de un p
 en oscuro**. La usan las ventanas (`kit::marco`), las tarjetas del notch y las de los paneles de la barra.
 Las ventanas de trabajo (Archivos, Notas) separan **marco** (cromo) de **contenido** (tarjeta flotante
 con radio 12), y las páginas de PDF llevan elevación en capas.
+
+## La colección y los temas propios (2.6)
+
+`src/temas_propios.rs` arma un tema completo desde cinco colores: fondo, superficie, texto, acento y segundo
+acento. Así están hechos Midnight, Graphite, Nord, Dracula, Catppuccin, Solarized, Fluent y Contrast, y los
+que crea la persona. Reglas que se cumplen con cualquier entrada (hay una prueba que las combina):
+
+- el fondo se aleja del gris medio, donde ningún texto se lee;
+- texto ≥ 7:1; acento, estados y texto secundario ≥ 4,5:1 sobre tarjeta, paneles y barra;
+- el texto secundario es lo más tenue que cumpla, también sobre el vidrio.
+
+Para agregar uno: una línea en `COLECCION` y su lugar en `FAMILIAS` (`ajustes_temas.rs`).
+
+## El armazón de las ventanas (2.7)
+
+Lo que hace que una ventana sea de Vantel, con cualquier tema. Todo está en `src/kit.rs`:
+
+1. `kit::lienzo(ui)`, siempre primero: pinta el marco.
+2. `kit::panel_lateral(ui, "--bandera", |ui| ..)`: ícono y nombre de la app, y sus páginas con `kit::entrada`.
+   En ventanas de menos de 700 px quedan solo los íconos.
+3. `CentralPanel` con `kit::centro()`: la hoja del contenido. Los diálogos sin menú usan `kit::dialogo()`.
+4. `kit::cabecera(ui, título, detalle, |ui| ..)`: las acciones van a la derecha.
+
+Una acción principal por vista (`kit::primario`). Casillas con `kit::marca`, textos que pueden no caber con
+`kit::recortado`, y colores para distinguir cosas (etiquetas, tipos de archivo) con `kit::tono`.
+
+## El carácter de cada tema (`src/caracter.rs`)
+
+Un tema no es solo una paleta. `Caracter` fija los radios, cómo se marca lo elegido, el botón principal, la
+fuerza de los bordes y el tinte del marco. Una prueba impide que dos temas de la colección coincidan en todo.
+
+| Marca | Cómo se ve | Temas |
+| --- | --- | --- |
+| Marca | capa neutra y una marca del acento | Vantel Dark y Light, Fluent |
+| Contorno | borde del acento y un velo | Midnight, Neón |
+| Sólida | bloque del acento | Graphite, Contrast, Bruto, Clásico, Fósforo |
+| Plana | bloque teñido, sin borde | Nord, Cristal |
+| Velo | del acento a nada, hacia la derecha | Dracula |
+| Píldora | redonda y teñida | Catppuccin, Aurora |
+| Filo | una línea y el texto en el acento | Solarized, Papel |
+
+En egui se dibuja con `kit::resaltar`, `kit::rc()` (controles) y `kit::rt()` (tarjetas). En Direct2D, con
+`caracter::marcar`, `caracter::principal` y `caracter::radio`. Nunca un radio o un color fijo. Donde se eligen
+muchos a la vez (correos, programas) va un velo del acento con su casilla, no la marca plena.
+
+## Lo que va por encima del tema (`src/aspecto.rs`)
+
+| Ajuste | Dónde actúa |
+| --- | --- |
+| Acento | temas modernos, en todo Vantel |
+| Transparencia y efectos | vidrio, halos y sombras, en todo Vantel |
+| Movimiento reducido | todo lo que usa `accesible::sin_animacion` |
+| Tamaño de la interfaz | ventanas de apps y Ajustes; barra y dock tienen su propio alto |
+| Espaciado | ventanas hechas con egui; Archivos tiene su propia densidad |
+
+Una ventana nueva hecha con `kit::abrir` ya sigue los cambios. Una con Direct2D llama a
+`aspecto::seguir_ventana` y atiende `WM_ASPECTO`.
 
 ## 2. Tokens (`src/diseno.rs`)
 

@@ -212,6 +212,24 @@ pub fn sonar(c: &crate::config::Notificaciones) {
     }
 }
 
+/// Con el mouse encima el aviso no se va ni lo reemplaza otro: se alcanza a leer y a tocar.
+pub fn retener_capsula() {
+    if let Ok(mut e) = estado().lock() {
+        if let Some((_, t)) = e.capsula.as_mut() {
+            *t = Instant::now();
+        }
+    }
+}
+
+/// Clic en un aviso: abre el programa que lo mando y lo quita de la lista. False si no se sabe cual es.
+pub fn abrir_programa(n: &Noti) -> bool {
+    let ok = crate::apps::abrir_origen(n);
+    if ok {
+        borrar(n.id);
+    }
+    ok
+}
+
 /// Cierra la capsula antes de tiempo (al hacerle clic).
 pub fn cerrar_capsula() {
     if let Ok(mut e) = estado().lock() {

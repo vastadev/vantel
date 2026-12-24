@@ -48,7 +48,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use egui::{Align, Align2, CornerRadius, FontId, Key, Layout, Modifiers, RichText, Sense, Ui, Vec2};
+use egui::{Align, Align2, FontId, Key, Layout, Modifiers, RichText, Sense, Ui, Vec2};
 
 use crate::i18n::{fmt, tr};
 use crate::kit;
@@ -411,17 +411,8 @@ impl App {
 
     fn lateral(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = 2.0;
-        let (z, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
-        let p = ui.painter();
-        p.rect_filled(z, CornerRadius::same(kit::RADIO), kit::mezcla(kit::acento(), kit::texto(), if r.hovered() { 0.14 } else { 0.0 }));
-        let g = p.layout_job(lista::linea(tr("Redactar"), 14.5, kit::sobre_acento(), true));
-        let x = z.center().x - (g.size().x + 24.0) / 2.0;
-        iconos::pintar(p, egui::pos2(x + 8.0, z.center().y), "lapiz", 17.0, kit::sobre_acento());
-        p.galley(egui::pos2(x + 24.0, z.center().y - g.size().y / 2.0), g, kit::sobre_acento());
-        if r.has_focus() {
-            p.rect_stroke(z, CornerRadius::same(kit::RADIO), egui::Stroke::new(2.0, kit::texto()), egui::StrokeKind::Inside);
-        }
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Redactar")));
+        let ancho = ui.available_width();
+        let r = kit::primario_ancho(ui, tr("Redactar"), ancho, |p, c, col| iconos::pintar(p, c, "lapiz", 17.0, col));
         if r.on_hover_text("Ctrl+N").clicked() {
             self.escribir(Borrador::default());
         }
@@ -467,7 +458,7 @@ impl App {
                 titulo(ui, tr("Etiquetas"));
                 for e in etq {
                     let v = Vista::Correo(Filtro::Etiqueta(e.nombre.clone()));
-                    let r = iconos::entrada_color(ui, "etiqueta", &e.nombre, None, self.vista == v, 0.0, iconos::tono8(e.color));
+                    let r = iconos::entrada_color(ui, "etiqueta", &e.nombre, None, self.vista == v, 0.0, Some(iconos::tono8(e.color)));
                     if r.clicked() {
                         ir = Some(v);
                     }
@@ -668,7 +659,7 @@ impl App {
         let mut quitar = None;
         let mut volver = false;
         egui::Area::new(egui::Id::unique("avisos")).anchor(Align2::RIGHT_BOTTOM, [-16.0, -16.0]).order(egui::Order::Foreground).show(ctx, |ui| {
-            let marco = |mal: bool| egui::Frame::new().fill(kit::mezcla(kit::tarjeta(), kit::texto(), 0.06)).stroke(egui::Stroke::new(1.0, if mal { kit::peligro() } else { kit::borde() })).corner_radius(CornerRadius::same(kit::RADIO)).inner_margin(egui::Margin::symmetric(14, 10));
+            let marco = |mal: bool| egui::Frame::new().fill(kit::mezcla(kit::tarjeta(), kit::texto(), 0.06)).stroke(egui::Stroke::new(1.0, if mal { kit::peligro() } else { kit::borde() })).corner_radius(kit::rc()).inner_margin(egui::Margin::symmetric(14, 10));
             if let Some((_, _, t, _)) = &self.deshacer {
                 marco(false).show(ui, |ui| {
                     ui.set_width(330.0);
@@ -781,10 +772,11 @@ impl App {
 
     fn pintar(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        kit::lienzo(ui);
         self.refrescar(&ctx);
         let sola = self.ajustes.disposicion == Disposicion::Lectura && (self.abierta.is_some() || self.redactor.is_some()) && matches!(self.vista, Vista::Correo(_) | Vista::Borradores | Vista::Programados);
         if !sola {
-            egui::Panel::left("riel").exact_size(52.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(kit::lateral()).inner_margin(egui::Margin { left: 8, right: 6, top: 14, bottom: 12 })).show(ui, |ui| self.riel(ui));
+            egui::Panel::left("riel").exact_size(52.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 6, top: 12, bottom: 12 })).show(ui, |ui| self.riel(ui));
         }
         if self.cuentas.is_empty() && !matches!(self.vista, Vista::Opciones(_)) {
             egui::CentralPanel::default().frame(kit::centro()).show(ui, |ui| {
@@ -806,22 +798,26 @@ impl App {
                 // En una ventana angosta las carpetas se esconden solas: lo primero es poder leer.
                 let ancho = ctx.content_rect().width();
                 if !sola && self.ajustes.lateral && ancho > 900.0 {
-                    egui::Panel::left("lateral").default_size(224.0).size_range(180.0..=340.0).resizable(true).show_separator_line(false).frame(egui::Frame::new().fill(kit::lateral()).inner_margin(egui::Margin { left: 4, right: 10, top: 14, bottom: 8 })).show(ui, |ui| self.lateral(ui));
+                    egui::Panel::left("lateral").default_size(224.0).size_range(180.0..=340.0).resizable(true).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin { left: 4, right: 10, top: 12, bottom: 8 })).show(ui, |ui| self.lateral(ui));
                 }
                 let leyendo = self.abierta.is_some() || self.redactor.is_some();
                 let dividida = self.ajustes.disposicion == Disposicion::Dividida && ancho > 820.0;
-                let marco = egui::Frame::new().fill(kit::fondo()).inner_margin(egui::Margin { left: 10, right: 6, top: 12, bottom: 4 });
                 let lista = |s: &mut App, ui: &mut Ui| match v {
                     Vista::Borradores | Vista::Programados => s.lista_borradores(ui),
                     _ => s.ver_lista(ui),
                 };
-                if dividida {
-                    egui::Panel::left("lista").default_size(370.0).size_range(270.0..=620.0).resizable(true).frame(marco).show(ui, |ui| lista(self, ui));
-                } else if !leyendo {
-                    egui::CentralPanel::default().frame(marco).show(ui, |ui| lista(self, ui));
-                    return;
-                }
-                egui::CentralPanel::default().frame(egui::Frame::new().fill(kit::fondo()).inner_margin(egui::Margin { left: 16, right: 8, top: 12, bottom: 8 })).show(ui, |ui| if self.redactor.is_some() { self.redactar(ui) } else { self.leer(ui, !dividida) });
+                // Lista y lectura comparten una misma hoja, separadas por una linea que se arrastra.
+                let hoja = kit::centro().inner_margin(egui::Margin::ZERO).outer_margin(egui::Margin { left: if sola { 8 } else { 0 }, right: 8, top: 8, bottom: 8 });
+                egui::CentralPanel::default().frame(hoja).show(ui, |ui| {
+                    let marco = egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 6, top: 10, bottom: 4 });
+                    if dividida {
+                        egui::Panel::left("lista").default_size(370.0).size_range(270.0..=620.0).resizable(true).frame(marco).show(ui, |ui| lista(self, ui));
+                    } else if !leyendo {
+                        egui::CentralPanel::default().frame(marco).show(ui, |ui| lista(self, ui));
+                        return;
+                    }
+                    egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 8, top: 10, bottom: 8 })).show(ui, |ui| if self.redactor.is_some() { self.redactar(ui) } else { self.leer(ui, !dividida) });
+                });
             }
         }
     }

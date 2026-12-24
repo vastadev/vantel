@@ -317,7 +317,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         ) else {
             return;
         };
-        let dpi = GetDpiForWindow(hwnd) as f32 / 96.0;
+        let dpi = crate::aspecto::dpi(hwnd);
         // Tamano inicial segun el monitor: alto casi completo, ancho de lectura comodo.
         let hm = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -399,6 +399,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
             abrir(r, String::new());
         }
         let _ = ShowWindow(hwnd, SW_SHOW);
+        crate::aspecto::seguir_ventana(hwnd);
         SetTimer(hwnd, TIMER_CURSOR, 530, None);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).into() {
@@ -840,7 +841,7 @@ struct Col {
 fn colores(v: &Visor) -> Col {
     let tm = crate::tema::por_id(&v.cfg.barra.estilo);
     if let Some(e) = tm.estados {
-        let barra = crate::tema::lleno(if tm.claro { rgba(1.0, 1.0, 1.0, 1.0) } else { tm.panel_arriba });
+        let barra = crate::tema::lleno(if tm.claro { tm.tarjeta.unwrap_or(rgba(1.0, 1.0, 1.0, 1.0)) } else { tm.panel_arriba });
         return Col { tinta: tm.texto, fondo: D2D1_COLOR_F { a: 0.9, ..tm.panel_abajo }, barra, acento: tm.acento, peligro: e[3] };
     }
     if tm.claro {
@@ -978,7 +979,7 @@ fn dibujar(v: &mut Visor) {
                 mover::dibujar(&dc, v, c.acento);
                 // Texto que se esta escribiendo: un campo encima de su lugar.
                 if let Some(r) = caja_texto {
-                    caja(&dc, rect(r.left - px(2.0), r.top - px(2.0), r.right + px(2.0), r.bottom + px(2.0)), px(6.0), c.acento);
+                    caja(&dc, rect(r.left - px(2.0), r.top - px(2.0), r.right + px(2.0), r.bottom + px(2.0)), px(crate::caracter::radio(6.0)), c.acento);
                     caja(&dc, r, px(4.0), rgba(1.0, 1.0, 1.0, 1.0));
                     campo(&dc, v, &f_txt, r, rgba(0.08, 0.08, 0.1, 1.0), c.acento);
                     zonas.push((Zona::CuadroTexto, r));
@@ -987,8 +988,8 @@ fn dibujar(v: &mut Visor) {
                         let bx = r.right + px(8.0) + k as f32 * (lado + px(4.0));
                         let rb = rect(bx, medio - lado / 2.0, bx + lado, medio + lado / 2.0);
                         let encima = v.hover.as_ref() == Some(&z);
-                        caja(&dc, rect(rb.left - px(1.5), rb.top - px(1.5), rb.right + px(1.5), rb.bottom + px(1.5)), px(7.0), rgba(1.0, 1.0, 1.0, if encima { 1.0 } else { 0.6 }));
-                        caja(&dc, rb, px(6.0), col);
+                        caja(&dc, rect(rb.left - px(1.5), rb.top - px(1.5), rb.right + px(1.5), rb.bottom + px(1.5)), px(crate::caracter::radio(7.0)), rgba(1.0, 1.0, 1.0, if encima { 1.0 } else { 0.6 }));
+                        caja(&dc, rb, px(crate::caracter::radio(6.0)), col);
                         sim(&dc, &f_sim, ch, rb, rgba(1.0, 1.0, 1.0, 1.0));
                         zonas.push((z, rb));
                     }
@@ -1013,7 +1014,7 @@ fn dibujar(v: &mut Visor) {
                 if v.foco == Foco::Clave {
                     let cx = (a.left + a.right) / 2.0;
                     let rc = rect(cx - px(160.0), cy - px(10.0), cx + px(160.0), cy + px(26.0));
-                    caja(&dc, rc, px(6.0), t(0.10));
+                    caja(&dc, rc, px(crate::caracter::radio(6.0)), t(0.10));
                     // La contrasena se ve con puntos.
                     let puntos: String = v.campo.texto.chars().map(|_| '•').collect();
                     let real = std::mem::replace(&mut v.campo.texto, puntos.clone());
@@ -1069,14 +1070,15 @@ fn dibujar(v: &mut Visor) {
                     break;
                 }
                 let r = rect(px(8.0), y, cuerpo.right - px(8.0), y + fila - px(2.0));
+                let mut tinta_f = t(if *nivel == 0 { 0.92 } else { 0.75 });
                 if vigente == Some(k) {
-                    caja(&dc, r, px(5.0), con_a(c.acento, 0.22));
+                    tinta_f = crate::caracter::marcar(&dc, r, d, c.tinta, c.acento, 1.0).1;
                 } else if v.hover == Some(Zona::Indice(k)) {
-                    caja(&dc, r, px(5.0), t(0.07));
+                    caja(&dc, r, px(crate::caracter::radio(5.0)), t(0.07));
                 }
                 let sangria = px(10.0) + *nivel as f32 * px(14.0);
                 if let Some(f) = f_peq.as_ref() {
-                    render::draw_text(&dc, f, titulo, rect(r.left + sangria, r.top, r.right - px(40.0), r.bottom), t(if *nivel == 0 { 0.92 } else { 0.75 }), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    render::draw_text(&dc, f, titulo, rect(r.left + sangria, r.top, r.right - px(40.0), r.bottom), tinta_f, DWRITE_TEXT_ALIGNMENT_LEADING);
                     if *pag >= 0 {
                         render::draw_text(&dc, f, &(pag + 1).to_string(), rect(r.right - px(40.0), r.top, r.right - px(6.0), r.bottom), t(0.4), DWRITE_TEXT_ALIGNMENT_TRAILING);
                     } else if e.destino != Destino::Nada {
@@ -1100,7 +1102,7 @@ fn dibujar(v: &mut Visor) {
                 let w = f_txt.as_ref().map(|f| render::medir(&v.gpu.dwrite, f, s)).unwrap_or(50.0) + px(20.0);
                 let r = rect(x, rm.top + px(4.0), x + w, rm.bottom - px(5.0));
                 if v.hover == Some(Zona::MenuBarra(k as u8)) {
-                    caja(&dc, r, px(6.0), t(0.08));
+                    caja(&dc, r, px(crate::caracter::radio(6.0)), t(0.08));
                 }
                 if let Some(f) = f_txt.as_ref() {
                     render::draw_text(&dc, f, s, r, t(0.85), DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -1120,9 +1122,9 @@ fn dibujar(v: &mut Visor) {
             for (z, ch, activo, on) in bs {
                 let r = rect(x, rm.top + px(3.0), x + px(34.0), rm.bottom - px(4.0));
                 if on {
-                    caja(&dc, r, px(6.0), con_a(c.acento, 0.25));
+                    caja(&dc, r, px(crate::caracter::radio(6.0)), con_a(c.acento, 0.25));
                 } else if activo && v.hover.as_ref() == Some(&z) {
-                    caja(&dc, r, px(6.0), t(0.08));
+                    caja(&dc, r, px(crate::caracter::radio(6.0)), t(0.08));
                 }
                 sim(&dc, &f_sim, ch, r, t(if activo { 0.85 } else { 0.3 }));
                 zonas.push((z, r));
@@ -1139,9 +1141,9 @@ fn dibujar(v: &mut Visor) {
             let boton = |dc: &ID2D1DeviceContext, zonas: &mut Vec<(Zona, D2D_RECT_F)>, z: Zona, ch: char, x: f32, activo: bool, on: bool| -> f32 {
                 let r = rect(x, px(8.0), x + px(36.0), px(BARRA) - px(8.0));
                 if on {
-                    caja(dc, r, px(6.0), con_a(c.acento, 0.25));
+                    caja(dc, r, px(crate::caracter::radio(6.0)), con_a(c.acento, 0.25));
                 } else if activo && hover.as_ref() == Some(&z) {
-                    caja(dc, r, px(6.0), t(0.08));
+                    caja(dc, r, px(crate::caracter::radio(6.0)), t(0.08));
                 }
                 sim(dc, &f_sim, ch, r, t(if activo { 0.85 } else { 0.3 }));
                 zonas.push((z, r));
@@ -1170,7 +1172,7 @@ fn dibujar(v: &mut Visor) {
             // Centro: pagina, zoom y vista.
             let mut x = cx0;
             let rp = rect(x, px(9.0), x + px(92.0), px(BARRA) - px(9.0));
-            caja(&dc, rp, px(6.0), t(if v.foco == Foco::IrA { 0.12 } else { 0.06 }));
+            caja(&dc, rp, px(crate::caracter::radio(6.0)), t(if v.foco == Foco::IrA { 0.12 } else { 0.06 }));
             if v.foco == Foco::IrA {
                 campo(&dc, v, &f_txt, rect(rp.left + px(2.0), rp.top, rp.right - px(2.0), rp.bottom), c.tinta, c.acento);
             } else if let Some(f) = f_txt.as_ref() {
@@ -1182,7 +1184,7 @@ fn dibujar(v: &mut Visor) {
             x = boton(&dc, &mut zonas, Zona::Menos, g::MENOS, x, listo, false);
             let rz = rect(x, px(9.0), x + px(58.0), px(BARRA) - px(9.0));
             if hover == Some(Zona::Porcentaje) {
-                caja(&dc, rz, px(6.0), t(0.08));
+                caja(&dc, rz, px(crate::caracter::radio(6.0)), t(0.08));
             }
             if let Some(f) = f_txt.as_ref() {
                 render::draw_text(&dc, f, &format!("{} %", (v.zoom * 100.0).round()), rz, t(0.85), DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -1207,7 +1209,7 @@ fn dibujar(v: &mut Visor) {
             let fin = wf - bw * 3.0 - px(10.0);
             let ancho_b = px(250.0).min((fin - x - px(140.0)).max(px(140.0)));
             let rs = rect(fin - ancho_b, px(9.0), fin, px(BARRA) - px(9.0));
-            caja(&dc, rs, px(6.0), t(if v.foco == Foco::Buscar { 0.12 } else { 0.06 }));
+            caja(&dc, rs, px(crate::caracter::radio(6.0)), t(if v.foco == Foco::Buscar { 0.12 } else { 0.06 }));
             sim(&dc, &f_sim_p, g::BUSCAR, rect(rs.left + px(4.0), rs.top, rs.left + px(28.0), rs.bottom), t(0.55));
             // Contador y flechas de resultados.
             let hay = !v.texto_busq.is_empty();
@@ -1251,7 +1253,7 @@ fn dibujar(v: &mut Visor) {
                     let w = render::medir(&v.gpu.dwrite, f, m) + px(32.0);
                     let cx = (a.left + a.right) / 2.0;
                     let r = rect(cx - w / 2.0, a.bottom - px(64.0), cx + w / 2.0, a.bottom - px(28.0));
-                    caja(&dc, r, px(18.0), rgba(0.0, 0.0, 0.0, 0.75));
+                    caja(&dc, r, px(crate::caracter::radio(18.0)), rgba(0.0, 0.0, 0.0, 0.75));
                     render::draw_text(&dc, f, m, r, rgba(1.0, 1.0, 1.0, 0.95), DWRITE_TEXT_ALIGNMENT_CENTER);
                 }
                 sigue = true;
@@ -1711,11 +1713,28 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_DPICHANGED => {
             con(|v| {
-                v.dpi = (wp.0 & 0xFFFF) as f32 / 96.0;
+                v.dpi = (wp.0 & 0xFFFF) as f32 / 96.0 * crate::aspecto::escala();
                 v.gen += 1;
             });
             let r = &*(lp.0 as *const RECT);
             let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            LRESULT(0)
+        }
+        crate::aspecto::WM_ASPECTO => {
+            let cfg = crate::config::cargar();
+            let claro = crate::tema::por_id(&cfg.barra.estilo).claro;
+            crate::aspecto::marco(hwnd, claro);
+            con(|v| {
+                v.cfg = cfg;
+                let dpi = crate::aspecto::dpi(hwnd);
+                if dpi != v.dpi {
+                    v.dpi = dpi;
+                    v.gen += 1;
+                    reajustar(v);
+                    limitar(v);
+                }
+            });
+            pintar();
             LRESULT(0)
         }
         WM_GETMINMAXINFO => {

@@ -41,7 +41,7 @@ const T_CURSOR: usize = 4;
 const VENTANA_W: f32 = 820.0;
 const VENTANA_H: f32 = 960.0;
 /// Alto de la fila de grupos y, si el grupo abierto tiene varias pestañas, el de la segunda fila.
-const PESTANAS: f32 = 46.0;
+const PESTANAS: f32 = 60.0;
 const SUBPESTANAS: f32 = 30.0;
 
 static SOLO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -257,6 +257,11 @@ fn hasta_la_3(n: &mut crate::config::Notch) {
 /// El aviso de un dispositivo Bluetooth esta a la vista en esta isla (tiene boton para silenciarlo).
 fn aviso_bt(isla: &Isla) -> bool {
     isla.vista == Vista::Dispositivo && SONDEO.with(|s| s.try_borrow().is_ok_and(|s| s.disp.0 == "bluetooth"))
+}
+
+/// Hay una notificacion a la vista en esta isla: un clic abre el programa que la mando.
+fn aviso_noti(isla: &Isla) -> bool {
+    !isla.abierto && isla.vista == Vista::Aviso
 }
 
 /// Silencia (o vuelve a activar) los avisos de conexion de un dispositivo Bluetooth.
@@ -648,6 +653,11 @@ pub fn tic() {
     let mut repintar = false;
     // Con el mouse encima, el aviso de Bluetooth se queda (para alcanzar a tocar su boton).
     let retenido = con_islas(|v| v.iter().any(|i| i.sobre && aviso_bt(i))).unwrap_or(false);
+    // Y una notificacion tambien, mientras se lee.
+    let leyendo = con_islas(|v| v.iter().any(|i| i.sobre && aviso_noti(i))).unwrap_or(false);
+    if leyendo {
+        crate::notificaciones::retener_capsula();
+    }
     SONDEO.with(|s| {
         let mut g = s.borrow_mut();
         let s = &mut *g;
@@ -723,6 +733,9 @@ pub fn tic() {
         }
         if retenido {
             s.disp_hasta = s.disp_hasta.map(|t| t.max(ahora + Duration::from_millis(900)));
+        }
+        if leyendo {
+            s.aviso_hasta = s.aviso_hasta.map(|t| t.max(ahora + Duration::from_millis(900)));
         }
         // Lo momentaneo que vencio vuelve a reposo.
         for t in [&mut s.vol_hasta, &mut s.can_hasta, &mut s.aviso_hasta, &mut s.bri_hasta, &mut s.disp_hasta] {
@@ -1063,7 +1076,7 @@ fn pintar_en(a: &App, isla: &mut Isla, surf: &mut Surface, ww: u32, wh: u32) {
             if let Ok(cl) = dc.CreateCommandList() {
                 if let Ok(prev) = dc.GetTarget() {
                     dc.SetTarget(&cl);
-                    if let Ok(b) = render::pincel(&dc, &rgba(0.0, 0.0, 0.0, if crate::tema::t().refinado { 0.28 } else { 0.55 } * grande)) {
+                    if let Ok(b) = render::pincel(&dc, &rgba(0.0, 0.0, 0.0, if crate::tema::t().refinado { 0.28 } else { 0.55 } * grande * crate::aspecto::fuerza_sombra())) {
                         dc.SetTransform(&mover(0.0, 6.0 * d));
                         dc.FillGeometry(&geo, &b, None);
                         dc.SetTransform(&ID);
@@ -1089,7 +1102,7 @@ fn pintar_en(a: &App, isla: &mut Isla, surf: &mut Surface, ww: u32, wh: u32) {
             dc.FillGeometry(&geo, &b, None);
         }
         // Borde de luz muy sutil (se nota al estar abierto).
-        if let Ok(b) = render::pincel(&dc, &crate::notch_vistas::blanco(0.035 + 0.05 * grande)) {
+        if let Ok(b) = render::pincel(&dc, &crate::notch_vistas::blanco(if crate::tema::fuerte() { 0.7 } else { 0.035 + 0.05 * grande })) {
             dc.DrawGeometry(&geo, &b, 1.0, None);
         }
 
@@ -1296,7 +1309,8 @@ fn contenido(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, vista: &Vista, b
         Vista::Dispositivo => {
             let (ic, titulo, detalle) = SONDEO.with(|s| s.borrow().disp.clone());
             let ym = (fila.top + fila.bottom) / 2.0;
-            if let Some(fi) = icono(16.0 * d) {
+            placa(dc, bx + 25.0 * d, ym, ((fila.bottom - fila.top) / 2.0 - 3.0 * d).min(13.0 * d));
+            if let Some(fi) = icono(15.0 * d) {
                 render::draw_icono(dc, &a.gpu.dwrite, &fi, &crate::iconos::glifo(&estilo, &ic).to_string(), rect(bx + 14.0 * d, ym - 10.0 * d, bx + 36.0 * d, ym + 10.0 * d), crate::tema::acento_a(1.0));
             }
             // Bluetooth: boton para que ese dispositivo no avise mas.
@@ -1330,11 +1344,11 @@ fn contenido(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, vista: &Vista, b
             let ym = (fila.top + fila.bottom) / 2.0;
             let ic = if *vista == Vista::Brillo { "brillo" } else if mudo { "volumen_mute" } else { "volumen" };
             if let Some(fi) = icono(16.0 * d) {
-                render::draw_icono(dc, &a.gpu.dwrite, &fi, &crate::iconos::glifo(&estilo, ic).to_string(), rect(bx + 14.0 * d, ym - 10.0 * d, bx + 36.0 * d, ym + 10.0 * d), blanco(0.95));
+                render::draw_icono(dc, &a.gpu.dwrite, &fi, &crate::iconos::glifo(&estilo, ic).to_string(), rect(bx + 14.0 * d, ym - 10.0 * d, bx + 36.0 * d, ym + 10.0 * d), if mudo { crate::tema::estado(crate::tema::Estado::Peligro) } else { blanco(0.95) });
             }
             let (x0, x1) = (bx + 46.0 * d, bx + bw - 54.0 * d);
             let alto = 5.0 * d;
-            if let (Ok(fondo), Ok(lleno)) = (render::pincel(dc, &blanco(0.16)), render::pincel(dc, &if mudo { blanco(0.35) } else { blanco(0.95) })) {
+            if let (Ok(fondo), Ok(lleno)) = (render::pincel(dc, &blanco(0.16)), render::pincel(dc, &if mudo { blanco(0.35) } else if crate::tema::t().refinado { crate::tema::acento_a(1.0) } else { blanco(0.95) })) {
                 let r = |x1: f32| D2D1_ROUNDED_RECT { rect: rect(x0, ym - alto / 2.0, x1, ym + alto / 2.0), radiusX: alto / 2.0, radiusY: alto / 2.0 };
                 unsafe {
                     dc.FillRoundedRectangle(&r(x1), &fondo);
@@ -1379,6 +1393,7 @@ fn contenido(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, vista: &Vista, b
                 texto(dc, &f, crate::i18n::tr("ahora"), rect(cx, fila.top, bx + bw - 18.0 * d, fila.bottom), blanco(0.45), DWRITE_TEXT_ALIGNMENT_TRAILING);
             }
             let y = h0 + 4.0 * d;
+            placa(dc, bx + 30.0 * d, y + 18.0 * d, 18.0 * d);
             if let Some(fi) = icono(18.0 * d) {
                 render::draw_icono(dc, &a.gpu.dwrite, &fi, &crate::iconos::glifo(&estilo, "campana").to_string(), rect(bx + 16.0 * d, y + 4.0 * d, bx + 44.0 * d, y + 32.0 * d), crate::tema::acento_a(1.0));
             }
@@ -1391,6 +1406,13 @@ fn contenido(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, vista: &Vista, b
             }
             let _ = bh;
         }
+    }
+}
+
+/// Circulo tenue del acento detras del icono de lo que acaba de pasar.
+fn placa(dc: &ID2D1DeviceContext, cx: f32, cy: f32, r: f32) {
+    if let Ok(b) = render::pincel(dc, &crate::tema::acento_a(0.18)) {
+        unsafe { dc.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: cx, y: cy }, radiusX: r, radiusY: r }, &b) };
     }
 }
 
@@ -1416,14 +1438,20 @@ fn ondas(a: &App, dc: &ID2D1DeviceContext, x: f32, ym: f32, ancho: f32, alto: f3
 }
 
 /// Medidas de un grupo en la primera fila y de una pestaña en la segunda.
-const G_TAM: f32 = 12.5;
-const G_AIRE: f32 = 26.0;
+const G_TAM: f32 = 11.0;
+const G_AIRE: f32 = 28.0;
+/// Lo minimo de un grupo: que los de nombre corto se puedan tocar igual.
+const G_MIN: f32 = 62.0;
 const S_TAM: f32 = 11.5;
 const S_AIRE: f32 = 20.0;
 
 fn anchos(a: &App, nombres: &[String], tam: f32, aire: f32, d: f32) -> Vec<f32> {
     let Some(f) = fmt(a, tam * d, 600) else { return vec![60.0 * d; nombres.len()] };
     nombres.iter().map(|n| render::medir(&a.gpu.dwrite, &f, n) + aire * d).collect()
+}
+
+fn anchos_grupo(a: &App, nombres: &[String], d: f32) -> Vec<f32> {
+    anchos(a, nombres, G_TAM, G_AIRE, d).into_iter().map(|w| w.max(G_MIN * d)).collect()
 }
 
 /// Las pestañas del grupo abierto, si son varias (una sola no necesita segunda fila).
@@ -1439,7 +1467,7 @@ fn alto_pestanas(a: &App, id: &str, d: f32) -> f32 {
 fn ancho_pestanas(a: &App, id: &str, d: f32) -> f32 {
     let g: Vec<String> = crate::notch_vistas::grupos(&a.cfg.notch.widgets).iter().map(|x| crate::i18n::tr(x.0).to_string()).collect();
     let s: Vec<String> = hermanas(a, id).iter().map(|x| crate::notch_vistas::corto(x)).collect();
-    anchos(a, &g, G_TAM, G_AIRE, d).iter().sum::<f32>().max(anchos(a, &s, S_TAM, S_AIRE, d).iter().sum())
+    anchos_grupo(a, &g, d).iter().sum::<f32>().max(anchos(a, &s, S_TAM, S_AIRE, d).iter().sum())
 }
 
 /// Pestañas del notch abierto: arriba los grupos por su nombre (el indicador se desliza como una
@@ -1452,17 +1480,16 @@ fn pestanas(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, h0: f32, ancho_v:
     }
     let abierto = crate::notch_vistas::grupo(&isla.pestana);
     let nombres: Vec<String> = grupos.iter().map(|g| crate::i18n::tr(g.0).to_string()).collect();
-    let an = anchos(a, &nombres, G_TAM, G_AIRE, d);
+    let an = anchos_grupo(a, &nombres, d);
     let total: f32 = an.iter().sum();
     let x0 = ancho_v / 2.0 - total / 2.0;
-    let (y, alto) = (h0 + 6.0 * d, 30.0 * d);
+    let (y, alto) = (h0 + 6.0 * d, 44.0 * d);
     let pastilla = |r: D2D_RECT_F, al: f32| {
         if let Ok(b) = render::pincel(dc, &crate::notch_vistas::blanco(al)) {
-            let rad = (r.bottom - r.top) / 2.0;
+            let rad = ((r.bottom - r.top) / 2.0).min(14.0 * d);
             unsafe { dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: rad, radiusY: rad }, &b) };
         }
     };
-    pastilla(rect(x0 - 2.0 * d, y - 2.0 * d, x0 + total + 2.0 * d, y + alto + 2.0 * d), 0.07);
     if let Some(i) = grupos.iter().position(|g| g.0 == abierto) {
         let centro = x0 + an[..i].iter().sum::<f32>() + an[i] / 2.0;
         if isla.tab_x.x == 0.0 {
@@ -1475,7 +1502,7 @@ fn pestanas(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, h0: f32, ancho_v:
         let v = isla.tab_x.v.abs();
         let (w, h) = (isla.tab_w.x + (v * 0.025).min(20.0 * d), alto - (v * 0.004).min(6.0 * d));
         let (cx, cy) = (isla.tab_x.x, y + alto / 2.0);
-        pastilla(rect((cx - w / 2.0).max(x0), cy - h / 2.0, (cx + w / 2.0).min(x0 + total), cy + h / 2.0), 0.17);
+        pastilla(rect((cx - w / 2.0).max(x0), cy - h / 2.0, (cx + w / 2.0).min(x0 + total), cy + h / 2.0), 0.12);
     }
     let sobre = isla.zona.clone().unwrap_or_default();
     let tinte = |elegida: bool, k: &str| crate::notch_vistas::blanco(if elegida { 1.0 } else if sobre == k { 0.9 } else { 0.58 });
@@ -1483,8 +1510,14 @@ fn pestanas(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, h0: f32, ancho_v:
     for ((g, n), w) in grupos.iter().zip(&nombres).zip(&an) {
         let r = rect(x, y, x + w, y + alto);
         let k = format!("nt:grupo:{}", g.0);
+        let elegida = g.0 == abierto;
+        // Icono arriba y nombre debajo: se reconoce de reojo y no hay que adivinar.
+        if let Ok(f) = render::icon_format(&a.gpu, &a.cfg.iconos.estilo, 17.0 * d) {
+            let c = if elegida { crate::tema::acento_a(1.0) } else { tinte(false, &k) };
+            render::draw_icono(dc, &a.gpu.dwrite, &f, &crate::iconos::glifo(&a.cfg.iconos.estilo, crate::notch_vistas::icono_grupo(g.0)).to_string(), rect(r.left, r.top + 4.0 * d, r.right, r.top + 25.0 * d), c);
+        }
         if let Some(f) = fmt(a, G_TAM * d, 600) {
-            texto(dc, &f, n, r, tinte(g.0 == abierto, &k), DWRITE_TEXT_ALIGNMENT_CENTER);
+            texto(dc, &f, n, rect(r.left, r.top + 25.0 * d, r.right, r.bottom - 4.0 * d), tinte(elegida, &k), DWRITE_TEXT_ALIGNMENT_CENTER);
         }
         zonas.push((k, r));
         x += w;
@@ -1883,6 +1916,17 @@ fn clic(hwnd: HWND, zona: &str, x: f32) {
         refrescar(hwnd);
         return;
     }
+    if zona == "nt:cuerpo" && con_islas(|v| v.iter().any(|i| i.hwnd == hwnd && aviso_noti(i))).unwrap_or(false) {
+        // Clic en una notificacion: a su programa, no al notch. Solo si no se sabe cual es se abre el notch.
+        let noti = crate::notificaciones::ultima_capsula();
+        SONDEO.with(|s| s.borrow_mut().aviso_hasta = None);
+        crate::notificaciones::cerrar_capsula();
+        if noti.is_some_and(|n| crate::notificaciones::abrir_programa(&n)) {
+            actualizar_vistas();
+            pintar_todo();
+            return;
+        }
+    }
     if zona == "nt:cuerpo" {
         // Clic en el aviso de Bluetooth: se abre en la pestaña de dispositivos.
         con_islas(|v| {
@@ -2162,12 +2206,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     i.sucio = true;
                 }
                 i.zona = z;
-                (entro, cambio, aviso_bt(i))
+                (entro, cambio, aviso_bt(i) || aviso_noti(i))
             })
             .unwrap_or((false, false, false));
             let _ = KillTimer(hwnd, T_CERRAR);
             RECIBE.with(|r| r.set(0));
-            // Sobre el aviso de Bluetooth no se abre solo: taparia el boton «No mostrar más».
+            // Sobre un aviso no se abre solo: taparia el boton «No mostrar más» del Bluetooth o la
+            // notificacion que se va a tocar.
             if entro && !aviso {
                 match modo.as_str() {
                     "hover" => abrir(hwnd),
@@ -2234,7 +2279,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             match wp.0 {
                 T_ESPERA => {
                     let _ = KillTimer(hwnd, T_ESPERA);
-                    if cursor_dentro(hwnd) {
+                    let aviso = con_islas(|v| v.iter().any(|i| i.hwnd == hwnd && aviso_noti(i))).unwrap_or(false);
+                    if cursor_dentro(hwnd) && !aviso {
                         abrir(hwnd);
                     }
                 }
@@ -2347,6 +2393,11 @@ mod pruebas {
         let cfg = crate::config::cargar();
         let mas = ["control", "bluetooth_nt", "interruptores", "reloj", "alarmas", "tareas", "selector", "escritorios_nt", "estante", "cpu", "ram", "discos", "sonido", "musica", "mas"];
         crate::app_de_prueba(cfg);
+        // VANTEL_TEMA=nord_oscuro: el mismo notch con otro tema.
+        if let Ok(t) = std::env::var("VANTEL_TEMA") {
+            crate::con_app(|a| a.cfg.barra.estilo = t.clone());
+            crate::tema::fijar(&t);
+        }
         crate::con_app(|a| {
             a.cfg.notch.widgets = mas.iter().map(|s| s.to_string()).collect();
             a.tareas.escribir(None, "Llamar al contador");
@@ -2404,7 +2455,7 @@ mod pruebas {
                 unsafe {
                     dc.SetTarget(&todo);
                     dc.BeginDraw();
-                    dc.Clear(Some(&rgba(0.0, 0.0, 0.0, 1.0)));
+                    dc.Clear(Some(&D2D1_COLOR_F { a: 1.0, ..color_fondo(a) }));
                     pestanas(a, &mut isla, &dc, 0.0, w as f32, &mut Vec::new());
                     let x = (w as f32 - cw) / 2.0;
                     dc.DrawBitmap(&lienzo, Some(&rect(x, y, x + cw, y + ch)), 1.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None);

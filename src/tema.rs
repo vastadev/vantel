@@ -278,7 +278,7 @@ pub const TEMAS: [Tema; 18] = [
     // imperceptible, superficies en tres alturas, menta solo en la accion principal y en lo activo.
     Tema {
         id: "premium_oscuro",
-        nombre: "Vantel Premium oscuro",
+        nombre: "Vantel Dark",
         desc: "Grafito profundo con un dejo de bosque, tres alturas de superficie y el menta de Vantel solo en lo importante.",
         acento: c(0.2392, 0.8392, 0.5490, 1.0),
         acento2: c(0.5451, 0.9216, 0.7529, 1.0),
@@ -313,7 +313,7 @@ pub const TEMAS: [Tema; 18] = [
     },
     Tema {
         id: "premium_claro",
-        nombre: "Vantel Premium claro",
+        nombre: "Vantel Light",
         desc: "Papel cálido sobre blanco, sombras discretas y un verde bosque que se lee: Vantel a plena luz.",
         acento: c(0.0431, 0.4784, 0.2941, 1.0),
         acento2: c(0.2902, 0.6863, 0.5020, 1.0),
@@ -774,9 +774,6 @@ pub const INTER: &str = "Inter Variable Text";
 /// Inter es un 8 % mas ancha que la letra de Windows: a este tamano ocupa lo mismo y no corta textos.
 pub const INTER_ESCALA: f32 = 0.95;
 
-/// Hoja de arce propia, de cinco puntas, en un cuadro de -1 a 1. Desde el centro se ve todo el borde.
-pub const HOJA: [(f32, f32); 15] = [(0.0, -1.0), (0.20, -0.42), (0.76, -0.62), (0.55, -0.10), (0.96, 0.12), (0.34, 0.36), (0.045, 0.42), (0.045, 0.95), (-0.045, 0.95), (-0.045, 0.42), (-0.34, 0.36), (-0.96, 0.12), (-0.55, -0.10), (-0.76, -0.62), (-0.20, -0.42)];
-
 thread_local! {
     static ACTUAL: RefCell<Tema> = RefCell::new(TEMAS[1]);
 }
@@ -811,10 +808,11 @@ pub fn modulo(del_tema: Modulo) -> Modulo {
 /// Con colores automaticos, el acento sale del fondo de pantalla.
 pub fn por_id(id: &str) -> Tema {
     let id = if id == "islas" { "aurora" } else { id };
-    let mut t = TEMAS.iter().find(|t| t.id == id).copied().unwrap_or(TEMAS[1]);
+    let mut t = crate::temas_propios::buscar(id).unwrap_or(TEMAS[1]);
     if let Some(p) = t.par.filter(|_| SEGUIR.load(std::sync::atomic::Ordering::Relaxed) && crate::accesible::windows_claro() != t.claro) {
-        t = TEMAS.iter().find(|t| t.id == p).copied().unwrap_or(t);
+        t = crate::temas_propios::buscar(p).unwrap_or(t);
     }
+    con_aspecto(&mut t);
     // Sin transparencia en Windows no hay desenfoque: los mismos colores, lisos.
     if t.refinado && crate::accesible::sin_transparencia() {
         t.desenfoque = false;
@@ -825,7 +823,7 @@ pub fn por_id(id: &str) -> Tema {
     t.modulo = modulo(t.modulo);
     if t.refinado {
         // Cualquier acento, tambien el del fondo de pantalla, queda en un tono que se lee.
-        let elegido = crate::colores_auto::acento().or_else(|| color_mapple(t.claro).filter(|_| con_color_elegible(&t)));
+        let elegido = crate::colores_auto::acento().or_else(|| crate::aspecto::acento().map(de_hex)).or_else(|| color_mapple(t.claro).filter(|_| con_color_elegible(&t)));
         return elegido.map_or(t, |c| con_acento(t, c));
     }
     if let Some(c) = crate::colores_auto::acento() {
@@ -833,6 +831,24 @@ pub fn por_id(id: &str) -> Tema {
         t.acento2 = D2D1_COLOR_F { r: c.r + (1.0 - c.r) * 0.45, g: c.g + (1.0 - c.g) * 0.45, b: c.b + (1.0 - c.b) * 0.45, a: 1.0 };
     }
     t
+}
+
+/// Lo que la persona ajusto en Apariencia, encima de cualquier tema: transparencia, vidrio y halos.
+fn con_aspecto(t: &mut Tema) {
+    use crate::aspecto;
+    let k = aspecto::transparencia();
+    if k < 1.0 {
+        for c in [&mut t.barra, &mut t.panel_arriba, &mut t.panel_abajo] {
+            c.a = 1.0 - (1.0 - c.a) * k;
+        }
+    }
+    if !aspecto::con_desenfoque() || k <= 0.0 {
+        t.desenfoque = false;
+        for c in [&mut t.barra, &mut t.panel_arriba, &mut t.panel_abajo] {
+            c.a = 1.0;
+        }
+    }
+    t.resplandor &= aspecto::con_halos();
 }
 
 /// Colores listos para Mapple: (clave, nombre, en claro, en oscuro). El primero es el de siempre.
@@ -847,7 +863,7 @@ pub const COLORES_MAPPLE: [(&str, &str, u32, u32); 5] = [
 /// Color elegido para Mapple: 0 = el suyo, 1 a 4 = uno de la lista, o 0x01RRGGBB si es propio.
 static MAPPLE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-fn de_hex(v: u32) -> D2D1_COLOR_F {
+pub(crate) fn de_hex(v: u32) -> D2D1_COLOR_F {
     let f = |d: u32| (v >> d & 255) as f32 / 255.0;
     c(f(16), f(8), f(0), 1.0)
 }
@@ -879,20 +895,20 @@ pub fn con_color_elegible(t: &Tema) -> bool {
     t.refinado && t.id.starts_with("mapple")
 }
 
-fn luz(c: D2D1_COLOR_F) -> f32 {
+pub(crate) fn luz(c: D2D1_COLOR_F) -> f32 {
     let l = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
     0.2126 * l(c.r) + 0.7152 * l(c.g) + 0.0722 * l(c.b)
 }
 
 /// Contraste entre dos colores (WCAG): 4,5 o mas para textos.
-fn contraste_de(a: D2D1_COLOR_F, b: D2D1_COLOR_F) -> f32 {
+pub(crate) fn contraste_de(a: D2D1_COLOR_F, b: D2D1_COLOR_F) -> f32 {
     let (x, y) = (luz(a), luz(b));
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
 /// Pone `color` de acento, mas oscuro en claro o mas claro en oscuro hasta que se lea como texto sobre
 /// sus fondos y con letra encima.
-fn con_acento(mut t: Tema, color: D2D1_COLOR_F) -> Tema {
+pub(crate) fn con_acento(mut t: Tema, color: D2D1_COLOR_F) -> Tema {
     let hacia = if t.claro { 0.0 } else { 1.0 };
     let tono = |k: f32| c(color.r + (hacia - color.r) * k, color.g + (hacia - color.g) * k, color.b + (hacia - color.b) * k, 1.0);
     let fondos = [t.tarjeta.unwrap_or(t.panel_arriba), lleno(t.panel_arriba), lleno(t.panel_abajo), lleno(t.barra)];
@@ -955,7 +971,9 @@ pub fn lleno(x: D2D1_COLOR_F) -> D2D1_COLOR_F {
 
 /// Fija el tema con que se dibuja a continuacion.
 pub fn fijar(id: &str) {
-    ACTUAL.with(|a| *a.borrow_mut() = por_id(id));
+    let t = por_id(id);
+    crate::caracter::fijar(&t);
+    ACTUAL.with(|a| *a.borrow_mut() = t);
 }
 
 /// Temas que usan los colores, letra y radio que elige el usuario en Barra (Vantel y Notched).
@@ -968,6 +986,11 @@ pub fn colores_propios(id: &str) -> bool {
 pub fn vidrio_paneles(id: &str) -> bool {
     let t = por_id(id);
     t.desenfoque && t.id != "notched"
+}
+
+/// Temas de alto contraste: los bordes se dibujan marcados.
+pub fn fuerte() -> bool {
+    t().id.starts_with("contraste")
 }
 
 /// Tema actual.

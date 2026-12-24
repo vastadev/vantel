@@ -130,6 +130,18 @@ pub fn leer<R>(f: impl FnOnce(&Estado) -> R) -> R {
     f(&e)
 }
 
+/// Datos de muestra para las fotos de prueba.
+#[cfg(test)]
+pub(crate) fn ejemplo(lista: Vec<Paquete>, elegidos: &[String]) {
+    INICIADO.store(true, Ordering::SeqCst);
+    cambiar(|e| {
+        e.lista = lista;
+        e.elegidos = elegidos.iter().cloned().collect();
+        e.halladas = vec![Fuente::Winget, Fuente::Scoop, Fuente::Pip];
+        e.ultima = Some(1_790_000_000);
+    });
+}
+
 fn cambiar<R>(f: impl FnOnce(&mut Estado) -> R) -> R {
     let mut e = estado().lock().unwrap_or_else(|p| p.into_inner());
     f(&mut e)

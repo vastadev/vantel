@@ -17,7 +17,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 
 use eframe::egui;
-use egui::{Align, CornerRadius, Layout, RichText, Sense, Vec2};
+use egui::{Align, Layout, RichText, Sense, Vec2};
 
 use crate::explorador::datos::tamano;
 use crate::i18n::{fmt, tr};
@@ -202,12 +202,11 @@ impl App {
                 self.vista = Vista::Opciones;
             }
             let v: u64 = datos.iter().map(|d| d.0.velocidad.load(Relaxed)).sum();
+            // Mientras baja algo: la velocidad de todo junto y cuanto va del total.
             if v > 0 {
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(10.0);
-                    ui.label(RichText::new(format!("{}/s", tamano(v))).size(18.0).strong().color(kit::texto()));
-                });
+                let activas = datos.iter().filter(|d| matches!(d.1.estado, Estado::Bajando));
+                let (suma, n) = activas.filter_map(|d| d.1.fraccion()).fold((0.0, 0), |a, f| (a.0 + f, a.1 + 1));
+                kit::medidor(ui, tr("Velocidad"), &format!("{}/s", tamano(v)), if n > 0 { suma / n as f32 } else { 0.0 }, kit::acento());
             }
         });
     }
@@ -229,7 +228,7 @@ impl App {
         if let Some(u) = self.ofrecido.clone() {
             kit::caja(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(kit::icono("portapapeles", 18.0, kit::acento()));
+                    ui.label(kit::icono("portapapeles", 18.0, kit::tinta_acento()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if kit::boton_icono(ui, "mas", tr("Descargar"), true).clicked() {
                             self.agregar(&u);
@@ -255,12 +254,15 @@ impl App {
             _ => kit::acento(),
         };
         let f = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
-        ui.painter().rect_filled(r, CornerRadius::same(kit::RADIO), kit::mezcla(kit::tarjeta(), kit::texto(), 0.03 * f));
+        ui.painter().rect(r, kit::rt(), kit::mezcla(kit::tarjeta(), kit::texto(), 0.03 * f), kit::pelo(kit::tarjeta()), egui::StrokeKind::Inside);
         let dentro = r.shrink2(Vec2::new(14.0, 8.0));
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(dentro).layout(Layout::left_to_right(Align::Center)));
         let ui = &mut ui;
-        ui.label(kit::icono(tipo_de(&d.nombre).icono(), 24.0, if d.estado == Estado::Lista { kit::acento() } else { kit::tenue() }));
-        ui.add_space(4.0);
+        // El tipo de archivo sobre una placa con el color de su estado: se distingue de reojo.
+        let (z, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
+        ui.painter().rect_filled(z, kit::rc(), kit::mezcla(kit::tarjeta(), color, 0.14));
+        kit::pintar_icono(ui.painter(), z.center(), tipo_de(&d.nombre).icono(), 21.0, color);
+        ui.add_space(6.0);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             if kit::boton_icono(ui, "basura", tr("Quitar de la lista"), false).clicked() {
@@ -348,13 +350,13 @@ impl App {
         let ver: Vec<_> = datos.iter().filter(|d| self.vista.tiene(d.1.estado) && (f.is_empty() || d.1.nombre.to_lowercase().contains(&f))).collect();
         ui.horizontal(|ui| {
             ui.set_min_height(kit::ALTO);
-            ui.label(RichText::new(match self.vista {
+            ui.label(RichText::new(crate::tema::titulo(match self.vista {
                 Vista::Activas => tr("Activas"),
                 Vista::Pausadas => tr("En pausa"),
                 Vista::Listas => tr("Terminadas"),
                 Vista::Fallidas => tr("Con error"),
                 _ => tr("Todas"),
-            }).size(18.0).strong().color(kit::texto()));
+            })).size(crate::diseno::tipo::TITULO).strong().color(kit::texto()));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if datos.len() > 8 || !self.filtro.is_empty() {
                     kit::buscar(ui, &mut self.filtro, tr("Buscar…"), 160.0);
@@ -387,8 +389,7 @@ impl App {
     fn opciones(&mut self, ui: &mut egui::Ui) {
         let mut o: Opciones = self.motor.opciones();
         let antes = o.clone();
-        kit::titulo(ui, tr("Opciones"), "");
-        ui.add_space(4.0);
+        kit::cabecera(ui, tr("Opciones"), "", |_| {});
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             kit::caja(ui, |ui| {
                 kit::opcion(ui, tr("Carpeta"), &o.carpeta.display().to_string(), |ui| {
@@ -525,7 +526,7 @@ impl App {
                     let x = &d.elementos[i];
                     let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::click());
                     if resp.hovered() {
-                        ui.painter().rect_filled(r, CornerRadius::same(6), kit::texto().gamma_multiply(0.05));
+                        ui.painter().rect_filled(r, kit::rc(), kit::texto().gamma_multiply(0.05));
                     }
                     if resp.clicked() {
                         e.marcas[i] = !e.marcas[i];
@@ -594,7 +595,8 @@ impl App {
 
     fn pintar(&mut self, ui: &mut egui::Ui) {
         let datos: Vec<_> = self.motor.lista().into_iter().map(|t| (t.clone(), t.datos())).collect();
-        egui::Panel::left("lateral").exact_size(200.0).resizable(false).show_separator_line(false).frame(kit::marco_lateral()).show(ui, |ui| self.lateral(ui, &datos));
+        kit::lienzo(ui);
+        kit::panel_lateral(ui, "--descargas", |ui| self.lateral(ui, &datos));
         egui::CentralPanel::default().frame(kit::centro()).show(ui, |ui| {
             if self.vista == Vista::Opciones {
                 self.opciones(ui);

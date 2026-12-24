@@ -284,7 +284,7 @@ impl App {
                 let puesta = r.global == Some(x.total) && x.general.iter().all(|(c, p)| r.general.get(c).is_some_and(|q| q.max_bytes == p.max_bytes && q.dias == p.dias));
                 ui.horizontal(|ui| {
                     if puesta {
-                        ui.label(RichText::new(format!("✓ {}", tr("En uso"))).color(kit::acento()));
+                        ui.label(RichText::new(format!("✓ {}", tr("En uso"))).color(kit::tinta_acento()));
                     } else if kit::primario(ui, tr("Aceptar"), true) {
                         x.aplicar(&mut r);
                         self.motor.guardar_reglas(&r);
@@ -563,7 +563,7 @@ impl App {
                 kit::chico(ui, fmt("{} elementos se quedan: están fijados, son importantes, borradores o están en uso.", &[&p.protegidos]));
             }
             if p.irrecuperables > 0 || self.panel.irrecuperables {
-                ui.checkbox(&mut self.panel.irrecuperables, RichText::new(fmt("Incluir {} que no se pueden volver a descargar", &[&p.irrecuperables])).color(kit::aviso()));
+                crate::kit::marca(ui, &mut self.panel.irrecuperables, RichText::new(fmt("Incluir {} que no se pueden volver a descargar", &[&p.irrecuperables])).color(kit::aviso()));
             }
             ui.add_space(8.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

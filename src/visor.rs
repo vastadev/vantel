@@ -388,6 +388,17 @@ fn vecinos(p: &Path) -> Vec<PathBuf> {
     v
 }
 
+/// Barra de titulo de Windows con los colores del tema.
+unsafe fn pintar_marco(hwnd: HWND) {
+    let t = crate::tema::t();
+    let fondo = fondo_color(&t);
+    let rgb = |c: D2D1_COLOR_F| (c.r * 255.0) as u32 | ((c.g * 255.0) as u32) << 8 | ((c.b * 255.0) as u32) << 16;
+    let (oscuro, cap, txt) = (!t.claro as i32, rgb(fondo), rgb(t.texto));
+    let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(20), &oscuro as *const _ as *const _, 4);
+    let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(35), &cap as *const _ as *const _, 4);
+    let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(36), &txt as *const _ as *const _, 4);
+}
+
 pub fn ejecutar() {
     let cfg = crate::config::cargar();
     crate::tema::fijar(&cfg.barra.estilo);
@@ -410,16 +421,10 @@ pub fn ejecutar() {
         };
         RegisterClassExW(&wc);
         let Ok(hwnd) = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW | WS_EX_ACCEPTFILES, CLASE, crate::i18n::w("Vantel Imágenes"), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1100, 720, None, None, hinst, None) else { return };
-        let t = crate::tema::t();
-        let fondo = fondo_color(&t);
-        let rgb = |c: D2D1_COLOR_F| (c.r * 255.0) as u32 | ((c.g * 255.0) as u32) << 8 | ((c.b * 255.0) as u32) << 16;
-        let (oscuro, cap, txt) = (!t.claro as i32, rgb(fondo), rgb(t.texto));
-        let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(20), &oscuro as *const _ as *const _, 4);
-        let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(35), &cap as *const _ as *const _, 4);
-        let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(36), &txt as *const _ as *const _, 4);
+        pintar_marco(hwnd);
         DragAcceptFiles(hwnd, true);
         crate::asociaciones::nombrar_ventana(hwnd);
-        let dpi = GetDpiForWindow(hwnd) as f32 / 96.0;
+        let dpi = crate::aspecto::dpi(hwnd);
         let (tx, rx) = channel();
         let hecho: Arc<Mutex<Vec<Hecho>>> = Default::default();
         let gen = Arc::new(AtomicU64::new(0));
@@ -468,6 +473,7 @@ pub fn ejecutar() {
             abrir(PathBuf::from(p));
         }
         let _ = ShowWindow(hwnd, SW_SHOW);
+        crate::aspecto::seguir_ventana(hwnd);
         SetTimer(hwnd, TIMER_MIRAR, 250, None);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -821,9 +827,7 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
         let visto = rect(cx - iw * e / 2.0, cy - ih * e / 2.0, cx + iw * e / 2.0, cy + ih * e / 2.0);
         // Sombra suave: la foto se apoya sobre el fondo.
         if e < 1.0 || v.zoom.is_none() {
-            for (ex, dy, al) in [(10.0, 6.0, 0.10), (4.0, 2.0, 0.14)] {
-                caja(dc, rect(visto.left - ex * d, visto.top - ex * d + dy * d, visto.right + ex * d, visto.bottom + ex * d + dy * d), (ex + 2.0) * d, rgba(0.0, 0.0, 0.0, al));
-            }
+            crate::caracter::sombra(dc, visto, 2.0 * d, d, 1.0);
         }
         if let Some(b) = damero.filter(|_| puede_transparencia(&a.ruta)) {
             dc.FillRectangle(&visto, &b);
@@ -850,15 +854,15 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
         // Vacío: qué hacer.
         let cy = (ar.top + ar.bottom) / 2.0;
         let placa = rect((ar.left + ar.right) / 2.0 - 40.0 * d, cy - 110.0 * d, (ar.left + ar.right) / 2.0 + 40.0 * d, cy - 30.0 * d);
-        caja(dc, placa, 22.0 * d, tinta(0.06));
-        borde(dc, placa, 22.0 * d, tinta(0.08));
+        caja(dc, placa, crate::caracter::radio(22.0) * d, tinta(0.06));
+        borde(dc, placa, crate::caracter::radio(22.0) * d, tinta(0.08));
         simbolo(v, dc, '\u{EB9F}', 34.0, placa, tinta(0.6));
         texto(v, dc, tr("Arrastra una imagen aquí"), 18.0, true, rect(ar.left, cy - 14.0 * d, ar.right, cy + 14.0 * d), tinta(0.92), DWRITE_TEXT_ALIGNMENT_CENTER);
         texto(v, dc, tr("O ábrela con Ctrl+O. Después, las flechas pasan por toda la carpeta."), 13.0, false, rect(ar.left, cy + 16.0 * d, ar.right, cy + 38.0 * d), tinta(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
         let bw = 150.0 * d;
         let rb = rect((ar.left + ar.right - bw) / 2.0, cy + 56.0 * d, (ar.left + ar.right + bw) / 2.0, cy + 92.0 * d);
-        caja(dc, rb, 8.0 * d, if v.hover == Some(Zona::Abrir) { crate::tema::acento_a(0.88) } else { crate::tema::acento() });
-        texto(v, dc, tr("Abrir imagen"), 14.0, true, rb, crate::tema::sobre_acento(), DWRITE_TEXT_ALIGNMENT_CENTER);
+        let letra = crate::caracter::principal(dc, rb, d, t.acento, t.acento2, v.hover == Some(Zona::Abrir));
+        texto(v, dc, tr("Abrir imagen"), 14.0, true, rb, letra, DWRITE_TEXT_ALIGNMENT_CENTER);
         v.zonas.push((rb, Zona::Abrir));
     }
 
@@ -871,8 +875,8 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
             let medida = |s: &str, t: f32, b: bool| render::text_format(&v.gpu.dwrite, crate::tema::t().fuente, t * d, b).map(|f| render::medir(&v.gpu.dwrite, &f, s)).unwrap_or(100.0);
             let an = (medida(&n, 13.0, true) + medida(&pos, 12.0, false) + 44.0 * d).min(ar.right - ar.left - 32.0 * d);
             let r = rect(ar.left + 16.0 * d, ar.top + 14.0 * d, ar.left + 16.0 * d + an, ar.top + 46.0 * d);
-            caja(dc, r, 16.0 * d, D2D1_COLOR_F { a: 0.82, ..crate::tema::lleno(t.panel_arriba) });
-            borde(dc, r, 16.0 * d, tinta(0.08));
+            caja(dc, r, crate::caracter::radio(16.0) * d, D2D1_COLOR_F { a: 0.82, ..crate::tema::lleno(t.panel_arriba) });
+            borde(dc, r, crate::caracter::radio(16.0) * d, tinta(0.08));
             let pw = medida(&pos, 12.0, false);
             texto(v, dc, &n, 13.0, true, rect(r.left + 14.0 * d, r.top, r.right - pw - 26.0 * d, r.bottom), tinta(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
             texto(v, dc, &pos, 12.0, false, rect(r.right - pw - 16.0 * d, r.top, r.right - 12.0 * d, r.bottom), tinta(0.55), DWRITE_TEXT_ALIGNMENT_TRAILING);
@@ -904,11 +908,9 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
         let cx = (ar.left + ar.right) / 2.0;
         let y = ar.bottom - 64.0 * d;
         let barra = rect(cx - an / 2.0, y, cx + an / 2.0, y + 48.0 * d);
-        for (ex, dy, al) in [(12.0, 8.0, 0.10), (4.0, 2.0, 0.14)] {
-            caja(dc, rect(barra.left - ex * d, barra.top - ex * d + dy * d, barra.right + ex * d, barra.bottom + ex * d + dy * d), (24.0 + ex) * d, rgba(0.0, 0.0, 0.0, al));
-        }
-        caja(dc, barra, 24.0 * d, D2D1_COLOR_F { a: 0.9, ..crate::tema::lleno(t.panel_arriba) });
-        borde(dc, barra, 24.0 * d, tinta(0.09));
+        crate::caracter::sombra(dc, barra, crate::caracter::radio(24.0) * d, d, 1.0);
+        caja(dc, barra, crate::caracter::radio(24.0) * d, D2D1_COLOR_F { a: 0.9, ..crate::tema::lleno(t.panel_arriba) });
+        borde(dc, barra, crate::caracter::radio(24.0) * d, tinta(0.09));
         let mut x = barra.left + 8.0 * d;
         let ey = barra.top + 6.0 * d;
         let ajustado = v.zoom.is_none();
@@ -933,14 +935,14 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
                 _ => false,
             };
             if v.hover == Some(*z) {
-                caja(dc, r, 10.0 * d, tinta(if *z == Zona::Papelera { 0.0 } else { 0.10 }));
+                caja(dc, r, crate::caracter::radio(10.0) * d, tinta(if *z == Zona::Papelera { 0.0 } else { 0.10 }));
                 if *z == Zona::Papelera {
-                    caja(dc, r, 10.0 * d, crate::tema::estado_a(crate::tema::Estado::Peligro, 0.18));
+                    caja(dc, r, crate::caracter::radio(10.0) * d, crate::tema::estado_a(crate::tema::Estado::Peligro, 0.18));
                 }
             } else if activo {
-                caja(dc, r, 10.0 * d, tinta(0.08));
+                caja(dc, r, crate::caracter::radio(10.0) * d, tinta(0.08));
             }
-            let col = if *z == Zona::Papelera && v.hover == Some(*z) { crate::tema::estado(crate::tema::Estado::Peligro) } else if activo { crate::tema::acento() } else { tinta(0.86) };
+            let col = if *z == Zona::Papelera && v.hover == Some(*z) { crate::tema::estado(crate::tema::Estado::Peligro) } else if activo { crate::caracter::tinta_acento() } else { tinta(0.86) };
             if *z == Zona::Real {
                 texto(v, dc, "1:1", 12.5, true, r, col, DWRITE_TEXT_ALIGNMENT_CENTER);
             } else {
@@ -956,8 +958,8 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
                 let an = f.map(|f| render::medir(&v.gpu.dwrite, &f, ayuda)).unwrap_or(120.0) + 20.0 * d;
                 let c = (r.left + r.right) / 2.0;
                 let g = rect((c - an / 2.0).max(ar.left + 8.0 * d), barra.top - 38.0 * d, (c + an / 2.0).max(ar.left + 8.0 * d + an), barra.top - 10.0 * d);
-                caja(dc, g, 8.0 * d, D2D1_COLOR_F { a: 0.96, ..crate::tema::lleno(t.panel_arriba) });
-                borde(dc, g, 8.0 * d, tinta(0.1));
+                caja(dc, g, crate::caracter::radio(8.0) * d, D2D1_COLOR_F { a: 0.96, ..crate::tema::lleno(t.panel_arriba) });
+                borde(dc, g, crate::caracter::radio(8.0) * d, tinta(0.1));
                 texto(v, dc, ayuda, 12.0, false, g, tinta(0.9), DWRITE_TEXT_ALIGNMENT_CENTER);
             }
         }
@@ -972,7 +974,7 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
             let an = f.map(|f| render::medir(&v.gpu.dwrite, &f, &s)).unwrap_or(80.0) + 32.0 * d;
             let c = ((ar.left + ar.right) / 2.0, (ar.top + ar.bottom) / 2.0);
             let r = rect(c.0 - an / 2.0, c.1 - 20.0 * d, c.0 + an / 2.0, c.1 + 20.0 * d);
-            caja(dc, r, 20.0 * d, rgba(0.0, 0.0, 0.0, 0.62 * al));
+            caja(dc, r, crate::caracter::radio(20.0) * d, rgba(0.0, 0.0, 0.0, 0.62 * al));
             texto(v, dc, &s, 14.0, true, r, rgba(1.0, 1.0, 1.0, al), DWRITE_TEXT_ALIGNMENT_CENTER);
             let _ = SetTimer(v.hwnd, TIMER_MIRAR, 30, None);
         } else {
@@ -1006,11 +1008,11 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
                     dc.PopAxisAlignedClip();
                 }
                 Some(None) => {
-                    caja(dc, c, 6.0 * d, tinta(0.06));
+                    caja(dc, c, crate::caracter::radio(6.0) * d, tinta(0.06));
                     simbolo(v, dc, '\u{EB9F}', 18.0, c, tinta(0.35));
                 }
                 None => {
-                    caja(dc, c, 6.0 * d, tinta(0.05));
+                    caja(dc, c, crate::caracter::radio(6.0) * d, tinta(0.05));
                     if v.pedidas.insert(ruta.clone()) {
                         let _ = v.pedir.send(Pedido::Mini(ruta));
                     }
@@ -1019,10 +1021,10 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
             if k == v.idx {
                 let s = rect(c.left - 3.0 * d, c.top - 3.0 * d, c.right + 3.0 * d, c.bottom + 3.0 * d);
                 if let Ok(b) = render::pincel(dc, &crate::tema::acento()) {
-                    dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: s, radiusX: 8.0 * d, radiusY: 8.0 * d }, &b, 2.0 * d, None);
+                    dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: s, radiusX: crate::caracter::radio(8.0) * d, radiusY: crate::caracter::radio(8.0) * d }, &b, 2.0 * d, None);
                 }
             } else if v.hover == Some(Zona::Mini(k)) {
-                borde(dc, c, 6.0 * d, tinta(0.4));
+                borde(dc, c, crate::caracter::radio(6.0) * d, tinta(0.4));
             }
             v.zonas.push((c, Zona::Mini(k)));
         }
@@ -1307,11 +1309,21 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_DPICHANGED => {
             con(|v| {
-                v.dpi = (wp.0 & 0xFFFF) as f32 / 96.0;
+                v.dpi = (wp.0 & 0xFFFF) as f32 / 96.0 * crate::aspecto::escala();
                 v.damero = None;
             });
             let r = &*(lp.0 as *const RECT);
             let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            LRESULT(0)
+        }
+        crate::aspecto::WM_ASPECTO => {
+            crate::tema::fijar(&crate::config::cargar().barra.estilo);
+            pintar_marco(h);
+            con(|v| {
+                v.dpi = crate::aspecto::dpi(h);
+                v.damero = None;
+            });
+            repintar();
             LRESULT(0)
         }
         WM_LISTO => {
@@ -1484,5 +1496,38 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         _ => DefWindowProcW(h, msg, wp, lp),
+    }
+}
+
+#[cfg(test)]
+mod foto {
+    use super::*;
+
+    /// El visor con una imagen inventada, sin abrir ventana, en temas de caracter distinto.
+    #[test]
+    fn foto_visor() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        crate::i18n::fijar("es");
+        for tema in ["premium_oscuro", "premium_claro", "graphite", "catppuccin_claro", "bruto"] {
+            crate::tema::fijar(tema);
+            let Ok(gpu) = Gpu::con_video() else { return eprintln!("saltada: sin tarjeta gráfica") };
+            for vacio in [false, true] {
+                let ruta = |n: &str| PathBuf::from(format!("C:\\Fotos\\{n}.jpg"));
+                let mut v = Visor { hwnd: HWND::default(), gpu: gpu.clone(), surface: None, dpi: 1.0, lista: if vacio { vec![] } else { vec![ruta("cerro"), ruta("playa"), ruta("puerto")] }, idx: if vacio { 0 } else { 1 }, actual: None, cuadro: 0, vecinas: vec![], sentido: 1, error: None, cargando: false, pedir: std::sync::mpsc::channel().0, hecho: Default::default(), gen: Default::default(), zoom: None, desp: (0.0, 0.0), giro: 0, arrastre: None, raton: (-1.0, -1.0), movido: Instant::now(), hover: Some(if vacio { Zona::Abrir } else { Zona::Girar }), zonas: vec![], info: false, tira: !vacio, minis: HashMap::new(), pedidas: Default::default(), completa: None, aviso: None, damero: None, detalles: None };
+                let (w, h) = (1000u32, 640u32);
+                let px = crate::video::pintar_aparte(&gpu, w, h, |dc| unsafe {
+                    if !vacio {
+                        let img: Vec<u8> = (0..300u32 * 200).flat_map(|i| [(120 + i / 300 / 2) as u8, 150, (i % 300 / 2 + 60) as u8, 255]).collect();
+                        v.actual = Some(Mostrada { ruta: ruta("playa"), w: 300, h: 200, bmps: vec![(render::bitmap_bgra(dc, 300, 200, &img).unwrap(), 0)], completo: true, bw: 300 });
+                    }
+                    dibujar(&mut v, dc, w as f32, h as f32, None);
+                })
+                .unwrap();
+                let dir = std::env::var_os("VANTEL_FOTOS").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+                crate::imagenes::guardar_png(&dir.join(format!("visor-{}{tema}.png", if vacio { "vacio-" } else { "" })), w, h, &px).unwrap();
+            }
+        }
     }
 }

@@ -4,7 +4,7 @@
 
 # Vantel
 
-**Barra, dock y nueve apps para Windows 10 y 11, en una sola instalación liviana.**<br>
+**Barra, dock y las apps que elijas para Windows 10 y 11, en una sola instalación liviana.**<br>
 Gratis y de código abierto.
 
 <br>
@@ -47,7 +47,8 @@ Todo está disponible para todos.
 
 ## Por qué una sola instalación
 
-- **Un programa de unos 22 MB** en lugar de una docena con sus instaladores y actualizadores.
+- **Tú eliges qué instalar.** Agrega o quita apps después desde Ajustes.
+- **Un programa de unos 28 MB** en lugar de una docena con sus instaladores y actualizadores.
 - **Rust y tarjeta gráfica.** Las ventanas no llevan un navegador por dentro.
 - **Cada app corre solo mientras la usas.** Al cerrarla, devuelve su memoria. No instala servicios de Windows.
 - **Tus archivos se procesan en tu PC**: convertir, firmar o comprimir no sube nada a internet.

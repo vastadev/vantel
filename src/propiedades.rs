@@ -446,14 +446,14 @@ fn leyenda(ui: &mut egui::Ui, color: egui::Color32, t: &str, grande: &str, detal
 fn herramienta(ui: &mut egui::Ui, ancho: f32, t: &str, ayuda: &str) -> bool {
     let (r, resp) = ui.allocate_exact_size(egui::vec2(ancho, 58.0), egui::Sense::click());
     let fondo = if resp.hovered() { mezcla(tarjeta(), verde(), 0.16) } else { mezcla(tarjeta(), texto(), 0.05) };
-    ui.painter().rect(r, CornerRadius::same(10), fondo, Stroke::new(1.0, if resp.hovered() { verde() } else { borde() }), egui::StrokeKind::Inside);
+    ui.painter().rect(r, crate::kit::rc(), fondo, Stroke::new(1.0, if resp.hovered() { verde() } else { borde() }), egui::StrokeKind::Inside);
     ui.painter().text(r.left_top() + egui::vec2(12.0, 10.0), egui::Align2::LEFT_TOP, t, egui::FontId::proportional(14.0), texto());
     ui.painter().text(r.left_top() + egui::vec2(12.0, 32.0), egui::Align2::LEFT_TOP, ayuda, egui::FontId::proportional(11.5), tenue());
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 fn tarjeta_ui(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new().fill(tarjeta()).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
+    crate::kit::marco().show(ui, |ui| {
         ui.set_width(ui.available_width());
         f(ui);
     });
@@ -477,7 +477,7 @@ impl eframe::App for App {
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        egui::CentralPanel::default().frame(crate::kit::centro()).show_inside(ui, |ui| {
+        egui::CentralPanel::default().frame(crate::kit::dialogo()).show_inside(ui, |ui| {
             // Cabecera: insignia con la extension (o la letra de la unidad) y el nombre.
             if !self.compacto {
                 ui.horizontal(|ui| {
@@ -496,7 +496,7 @@ impl eframe::App for App {
                         // Icono real de Windows (el mismo que se ve en el explorador).
                         ui.painter().image(t.id(), r.shrink(2.0), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
                     } else {
-                        ui.painter().rect(r, CornerRadius::same(14), mezcla(tarjeta(), verde(), 0.18), Stroke::new(1.0, mezcla(tarjeta(), verde(), 0.45)), egui::StrokeKind::Inside);
+                        ui.painter().rect(r, crate::kit::rt(), mezcla(tarjeta(), verde(), 0.18), Stroke::new(1.0, mezcla(tarjeta(), verde(), 0.45)), egui::StrokeKind::Inside);
                         ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, insignia.chars().take(5).collect::<String>(), egui::FontId::proportional(if self.unidad.is_some() { 22.0 } else { 15.0 }), verde());
                     }
                     ui.add_space(6.0);
@@ -526,19 +526,8 @@ impl eframe::App for App {
                     if !self.dir {
                         tabs.push((Pest::Hash, crate::i18n::tr("Hash")));
                     }
-                    let solo = tabs.len() < 2;
-                    for (p, n) in tabs {
-                        if solo {
-                            break;
-                        }
-                        let sel = self.pest == p;
-                        let b = egui::Button::new(RichText::new(n).color(if sel { crate::kit::sobre_acento() } else { texto() })).fill(if sel { verde() } else { mezcla(tarjeta(), texto(), 0.05) }).corner_radius(CornerRadius::same(8)).min_size(egui::vec2(96.0, 28.0));
-                        if ui.add(b).clicked() {
-                            self.pest = p;
-                            if p == Pest::Hash {
-                                self.empezar_hash(&ctx);
-                            }
-                        }
+                    if tabs.len() > 1 && crate::kit::segmentos_de(ui, &mut self.pest, &tabs, 240.0) && self.pest == Pest::Hash {
+                        self.empezar_hash(&ctx);
                     }
                 });
                 ui.separator();
@@ -571,10 +560,10 @@ impl eframe::App for App {
                         ui.label(RichText::new(t).color(if *error { crate::kit::peligro() } else { tenue() }));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(egui::Button::new(crate::i18n::tr("Cerrar")).min_size(egui::vec2(90.0, 30.0))).clicked() {
+                        if crate::kit::secundario(ui, crate::i18n::tr("Cerrar"), true) {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
-                        if ui.add(egui::Button::new(RichText::new(crate::i18n::tr("Aplicar")).color(crate::kit::sobre_acento())).fill(verde()).min_size(egui::vec2(90.0, 30.0))).clicked() {
+                        if crate::kit::primario(ui, crate::i18n::tr("Aplicar"), true) {
                             self.aplicar();
                         }
                     });
@@ -636,9 +625,9 @@ impl App {
         tarjeta_ui(ui, |ui| {
             subtitulo(ui, tr("ATRIBUTOS"));
             ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut self.solo_lectura, tr("Solo lectura"));
-                ui.checkbox(&mut self.oculto, tr("Oculto"));
-                ui.checkbox(&mut self.archivo, tr("Listo para archivar"));
+                crate::kit::marca(ui, &mut self.solo_lectura, tr("Solo lectura"));
+                crate::kit::marca(ui, &mut self.oculto, tr("Oculto"));
+                crate::kit::marca(ui, &mut self.archivo, tr("Listo para archivar"));
             });
             let mut extra = Vec::new();
             if self.sistema {
@@ -655,7 +644,7 @@ impl App {
             }
         });
         if self.bloqueado {
-            egui::Frame::new().fill(mezcla(tarjeta(), crate::kit::aviso(), 0.15)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+            egui::Frame::new().fill(mezcla(tarjeta(), crate::kit::aviso(), 0.15)).corner_radius(crate::kit::rt()).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(RichText::new(tr("Este archivo se descargó de internet: Windows puede bloquearlo o avisar al abrirlo.")).color(texto()));
                 if ui.button(tr("Desbloquear")).clicked() {
@@ -805,4 +794,10 @@ fn miles(n: u64) -> String {
         out.push(c);
     }
     out
+}
+
+#[cfg(test)]
+pub(crate) fn foto(tema: &str) {
+    let mut a = App::nueva(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")), false);
+    crate::kit_foto::foto(&format!("propiedades-{tema}"), 560, 680, tema, |ui| eframe::App::ui(&mut a, ui, &mut eframe::Frame::_new_kittest()));
 }

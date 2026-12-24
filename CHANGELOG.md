@@ -1,5 +1,40 @@
 # Cambios
 
+## 2.7.1 - sin publicar
+
+- **Interno**: las animaciones de los fondos usan el valor exacto de una vuelta completa en vez de 6,28, y `cargo clippy` ya no da errores.
+
+## 2.7.0 - sin publicar
+
+- **Una misma casa para todas las apps**: Música, Mail, Monitor, Descargas, Actualizador, Desinstalador, Espacio y Ajustes comparten el mismo armazón: menú a la izquierda con el ícono de la app, contenido en una hoja y los mismos botones, buscadores, casillas y listas.
+- **Cada tema con carácter propio**: además del color cambian la curva de las esquinas, cómo se marca lo elegido, el botón principal, los bordes y el tono del marco. Se nota también en Video, Imágenes, Archivos, Notas y PDF. En tus temas eliges la «Marca de lo elegido» entre siete.
+- **Notificaciones**: un clic en el aviso abre el programa que lo mandó, tanto en el notch como en la barra. Antes se desplegaba el notch al pasar el mouse y tapaba el aviso. Mientras el mouse está encima, el aviso espera.
+- **Monitor**: menú con Procesos, Rendimiento y Registro, y CPU, memoria y gráfica siempre a la vista. Las celdas se tiñen de ámbar a rojo solo cuando hay carga, y los títulos calzan con sus columnas.
+- **Espacio**: tus unidades en el menú, con lo llena que está cada una; un clic la analiza.
+- **Desinstalador**: los filtros pasan al menú con su cantidad, y los nombres se leen completos en ventanas chicas.
+- **Música**: el reproductor cruza toda la ventana, y las carátulas de lo que no trae imagen usan los colores del tema.
+- **Mail**: lista y lectura en una misma hoja; etiquetas, cuentas e iniciales usan los colores del tema.
+- **Video**: el color del tema se aclara cuando es muy oscuro para leerse sobre la imagen.
+
+## 2.6.0 - sin publicar
+
+- **Temas para todo Vantel**: al cambiar el tema, el modo claro u oscuro o el acento cambian al momento la barra, el dock, el notch y también las ventanas que ya están abiertas (antes había que cerrarlas y abrirlas).
+- **Colección de temas**: Midnight, Graphite, Nord, Dracula, Catppuccin, Solarized, Fluent y alto contraste, con versión clara y oscura casi todos. «Vantel Premium» pasa a llamarse Vantel Dark y Vantel Light. El contraste de todos se comprueba con pruebas.
+- **Tus propios temas**: se crean con cinco colores, se exportan y se importan en un archivo `.vanteltema`. Si una combinación no se lee, Vantel la corrige lo justo.
+- **Apariencia**: color de acento para cualquier tema moderno, tamaño de la interfaz (90 a 130 %), espaciado, transparencia, intensidad de los efectos y movimiento reducido.
+- **Administrar aplicaciones**, en Ajustes > Aplicaciones: instala, desactiva o desinstala cada app. Quitar una borra su acceso, su «Abrir con» y sus archivos propios; tus datos se conservan. El dock, el notch, el buscador, el menú Inicio, las capturas, los fondos y el portapapeles se activan por separado.
+- **Instalador**: eliges qué instalar, por grupos, con una selección recomendada que no obliga. Al actualizar se respeta lo que tengas.
+- **Primera vez**: un asistente de cinco pasos (apariencia, apps, escritorio y atajos) que se puede saltar y repetir. El recorrido largo queda como opción, y al actualizar se abre directo en las novedades.
+- **Ajustes**: un solo menú a la izquierda en vez de pestañas arriba y dos listas al costado. «Restablecer todo» pasó a Tus datos y ahora vuelve de verdad a la configuración de fábrica, sin perder el idioma ni las apps.
+- **Notch**: grupos con ícono y nombre, volumen y brillo con el color del tema, silencio en su propio color, nombres largos en dos líneas en vez de cortados, y sin la tarjeta de brillo cuando la pantalla no deja cambiarlo.
+- **Dock**: un punto por cada ventana abierta (hasta tres), la app en uso sobre una placa tenue y nombres con el material del tema.
+- **Portapapeles**: se puede apagar el historial. Apagado, Vantel no lee lo que copias.
+- **Buscador**: Vantel Mail volvía a salir como «Vantel Connect» y no se abría.
+- **Configuración**: se guarda entera o no se guarda (un corte de luz podía dejarla a medias), y si alguna vez llega dañada se conserva una copia en `config.toml.danado`.
+- **Exportar tus datos** incluye tus temas.
+- **Ajustes** toma los cambios que hace la barra mientras está abierto, en vez de pisarlos con lo que tenía.
+- **Archivos, PDF y Notas** usan el color de tarjeta del tema en los temas claros, no siempre blanco.
+
 ## 2.5.12 - 2026-12-22
 
 - **Ajustes**: página nueva «Actualizar Vantel», siempre a la vista en el menú. Muestra tu versión, revisa si hay una nueva, la instala con un botón y tiene la casilla de actualizaciones automáticas (antes en «Idioma y arranque»).

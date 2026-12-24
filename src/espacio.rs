@@ -20,6 +20,8 @@ use egui::{Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use windows::core::HSTRING;
 use windows::Win32::Storage::FileSystem::*;
 
+use crate::kit;
+
 const NINGUNO: u32 = u32::MAX;
 
 #[derive(Clone)]
@@ -354,6 +356,7 @@ enum Pest {
 }
 
 struct App {
+    unidades: Vec<(String, f32, u64)>,
     raiz: PathBuf,
     escaneo: Arc<Escaneo>,
     arbol: Option<Arbol>,
@@ -385,19 +388,19 @@ fn tam_txt(b: u64) -> String {
 }
 
 /// Color de un archivo segun su tipo (las carpetas van en gris oscuro).
+/// Color por tipo de archivo, en la gama del tema.
 fn color_tipo(nombre: &str) -> Color32 {
     let ext = Path::new(nombre).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let (r, g, b) = match ext.as_str() {
-        "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv" => (229, 72, 77),
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "heic" | "raw" | "psd" => (62, 183, 232),
-        "mp3" | "flac" | "wav" | "ogg" | "m4a" | "aac" => (229, 77, 160),
-        "zip" | "rar" | "7z" | "tar" | "gz" | "iso" | "cab" => (245, 194, 17),
-        "exe" | "dll" | "sys" | "msi" | "bin" | "pak" | "dat" => (110, 124, 255),
-        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "md" => (48, 164, 108),
-        "vhd" | "vhdx" | "vmdk" | "img" => (247, 107, 21),
-        _ => (139, 141, 152),
-    };
-    Color32::from_rgb(r, g, b)
+    crate::kit::tono(match ext.as_str() {
+        "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv" => 6,
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "heic" | "raw" | "psd" => 5,
+        "mp3" | "flac" | "wav" | "ogg" | "m4a" | "aac" => 1,
+        "zip" | "rar" | "7z" | "tar" | "gz" | "iso" | "cab" => 3,
+        "exe" | "dll" | "sys" | "msi" | "bin" | "pak" | "dat" => 4,
+        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "md" => 2,
+        "vhd" | "vhdx" | "vmdk" | "img" => 0,
+        _ => 7,
+    })
 }
 
 /// Reparte `items` (tamanos) en `r` con el algoritmo squarified. Devuelve un rectangulo por item.
@@ -445,9 +448,23 @@ fn squarify(tams: &[f64], r: Rect) -> Vec<Rect> {
     out
 }
 
-/// Texto de la lista: gris `g` en los temas oscuros, la tinta del tema en los claros.
-fn letra(g: u8) -> Color32 {
-    if crate::tema::t().claro { crate::kit::texto() } else { Color32::from_gray(g) }
+/// Unidades del equipo: (raiz, usado de 0 a 1, libre). Solo las fijas y extraibles: preguntarle a una de
+/// red puede tardar segundos.
+fn unidades() -> Vec<(String, f32, u64)> {
+    let mascara = unsafe { GetLogicalDrives() };
+    (0..26u32)
+        .filter(|k| mascara & (1 << k) != 0)
+        .filter_map(|k| {
+            let r = format!("{}:\\", (b'A' + k as u8) as char);
+            let h = HSTRING::from(&r);
+            if !matches!(unsafe { GetDriveTypeW(&h) }, 2 | 3) {
+                return None;
+            }
+            let (mut libre, mut total) = (0u64, 0u64);
+            unsafe { GetDiskFreeSpaceExW(&h, Some(&mut libre), Some(&mut total), None) }.ok()?;
+            (total > 0).then(|| (r, 1.0 - libre as f32 / total as f32, libre))
+        })
+        .collect()
 }
 
 pub fn ejecutar(ruta: Option<PathBuf>, duplicados: bool) {
@@ -479,6 +496,7 @@ pub fn ejecutar(ruta: Option<PathBuf>, duplicados: bool) {
                 confirmar: None,
                 ruta_texto: raiz.display().to_string(),
                 ayuda: false,
+                unidades: unidades(),
             };
             a.analizar(raiz);
             Ok(Box::new(a))
@@ -558,47 +576,59 @@ impl App {
         }
     }
 
-    fn barra(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.pest, Pest::Uso, crate::i18n::tr("Uso del disco"));
-            ui.selectable_value(&mut self.pest, Pest::Duplicados, crate::i18n::tr("Duplicados"));
-            ui.separator();
-            // Unidades.
-            let mut elegida = None;
-            egui::ComboBox::from_id_salt("unidad").selected_text(crate::i18n::tr("Unidad")).show_ui(ui, |ui| {
-                let mascara = unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() };
-                for k in 0..26u32 {
-                    if mascara & (1 << k) != 0 {
-                        let r = format!("{}:\\", (b'A' + k as u8) as char);
-                        if ui.button(&r).clicked() {
-                            elegida = Some(PathBuf::from(r));
-                        }
-                    }
-                }
+    fn lateral(&mut self, ui: &mut egui::Ui) {
+        use crate::i18n::{fmt, tr};
+        for (p, i, n) in [(Pest::Uso, "disco", tr("Uso del disco")), (Pest::Duplicados, "documento", tr("Duplicados"))] {
+            if kit::entrada(ui, i, n, None, self.pest == p).clicked() {
+                self.pest = p;
+            }
+        }
+        ui.add_space(12.0);
+        if ui.available_width() > 80.0 {
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                kit::rotulo(ui, tr("Unidades"));
             });
-            let r = ui.add(egui::TextEdit::singleline(&mut self.ruta_texto).desired_width(320.0).hint_text(crate::i18n::tr("Ruta de una carpeta")));
-            let ir = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if ir || ui.button(crate::i18n::tr("Analizar")).clicked() {
+        }
+        // Cada unidad con lo llena que esta: se elige cual analizar mirandolas.
+        let mut elegida = None;
+        egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+            for (r, f, libre) in &self.unidades {
+                let col = if *f > 0.9 { kit::peligro() } else { kit::acento() };
+                let n = r.trim_end_matches('\\');
+                if kit::medidor(ui, n, &fmt("{} libres", &[&tam_txt(*libre)]), *f, col).clicked() {
+                    elegida = Some(PathBuf::from(r));
+                }
+            }
+        });
+        if let Some(p) = elegida {
+            self.analizar(p);
+        }
+    }
+
+    fn barra(&mut self, ui: &mut egui::Ui) {
+        use crate::i18n::tr;
+        let t = if self.pest == Pest::Uso { tr("Uso del disco") } else { tr("Duplicados") };
+        let detalle = self.arbol.as_ref().map(|a| format!("{} · {} {} · {:.1} s", tam_txt(a.nodos[0].tam), a.nodos[0].archivos, tr("archivos"), *self.escaneo.segundos.lock().unwrap())).unwrap_or_default();
+        let mut elegida = None;
+        kit::cabecera(ui, t, &detalle, |ui| {
+            if crate::ayuda::boton(ui) {
+                self.ayuda = !self.ayuda;
+            }
+            let ir = kit::secundario(ui, tr("Analizar"), true);
+            let r = ui.add(egui::TextEdit::singleline(&mut self.ruta_texto).desired_width(280.0).hint_text(tr("Ruta de una carpeta")).margin(egui::Margin::symmetric(10, 7)));
+            if ir || r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 let p = PathBuf::from(self.ruta_texto.trim());
                 if p.is_dir() {
                     elegida = Some(p);
                 } else {
-                    self.avisar(crate::i18n::tr("Esa carpeta no existe"));
+                    self.avisar(tr("Esa carpeta no existe"));
                 }
             }
-            if let Some(p) = elegida {
-                self.analizar(p);
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::ayuda::boton(ui) {
-                    self.ayuda = !self.ayuda;
-                }
-                if let Some(a) = self.arbol.as_ref() {
-                    let n = &a.nodos[0];
-                    ui.label(RichText::new(format!("{} · {} {} · {:.1} s", tam_txt(n.tam), n.archivos, crate::i18n::tr("archivos"), *self.escaneo.segundos.lock().unwrap())).weak());
-                }
-            });
         });
+        if let Some(p) = elegida {
+            self.analizar(p);
+        }
     }
 
     fn uso(&mut self, ui: &mut egui::Ui) {
@@ -606,7 +636,7 @@ impl App {
         // Ruta actual con segmentos clicables.
         let mut ir_a = None;
         ui.horizontal(|ui| {
-            if ui.add_enabled(self.actual != 0, egui::Button::new("↑")).on_hover_text(crate::i18n::tr("Subir")).clicked() {
+            if ui.add_enabled_ui(self.actual != 0, |ui| kit::boton_icono(ui, "chevron_arriba", crate::i18n::tr("Subir"), false).clicked()).inner {
                 ir_a = Some(a.nodos[self.actual as usize].padre);
             }
             let mut cadena = Vec::new();
@@ -634,15 +664,15 @@ impl App {
         ui.horizontal_top(|ui| {
             // Lista.
             ui.allocate_ui_with_layout(Vec2::new(390.0, alto), egui::Layout::top_down(egui::Align::Min), |ui| {
-                egui::ScrollArea::vertical().id_salt("lista").auto_shrink([false, false]).show_rows(ui, 26.0, hijos.len(), |ui, filas| {
+                egui::ScrollArea::vertical().id_salt("lista").auto_shrink([false, false]).show_rows(ui, 30.0, hijos.len(), |ui, filas| {
                     for k in filas {
                         let i = hijos[k];
                         let n = &a.nodos[i as usize];
-                        let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::click());
+                        let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::click());
                         let marcado = self.elegido == Some(i);
-                        if marcado || resp.hovered() {
-                            ui.painter().rect_filled(r, CornerRadius::same(5), Color32::from_white_alpha(if marcado { 22 } else { 10 }));
-                        }
+                        let (_, tinta) = kit::resaltar(ui.painter(), r, marcado as u8 as f32, resp.hovered() as u8 as f32);
+                        let tinta = if marcado { tinta } else { kit::texto() };
+                        let tinta2 = if marcado { kit::mezcla(tinta, kit::hoja(), 0.25) } else { kit::tenue() };
                         let p = ui.painter();
                         let col_icono = if n.dir { crate::kit::aviso() } else { color_tipo(&n.nombre) };
                         // Icono dibujado: carpeta (pestana + cuerpo) o documento.
@@ -654,13 +684,13 @@ impl App {
                             p.rect_filled(Rect::from_min_size(c + Vec2::new(-5.0, -7.0), Vec2::new(10.0, 14.0)), CornerRadius::same(2), col_icono);
                         }
                         let nombre_r = Rect::from_min_max(r.min + Vec2::new(28.0, 0.0), Pos2::new(r.right() - 170.0, r.bottom()));
-                        p.with_clip_rect(nombre_r).text(nombre_r.left_center(), egui::Align2::LEFT_CENTER, n.nombre.as_ref(), egui::FontId::proportional(13.0), letra(230));
-                        p.text(Pos2::new(r.right() - 104.0, r.center().y), egui::Align2::RIGHT_CENTER, tam_txt(n.tam), egui::FontId::proportional(12.5), letra(220));
+                        p.with_clip_rect(nombre_r).text(nombre_r.left_center(), egui::Align2::LEFT_CENTER, n.nombre.as_ref(), egui::FontId::proportional(13.0), tinta);
+                        p.text(Pos2::new(r.right() - 104.0, r.center().y), egui::Align2::RIGHT_CENTER, tam_txt(n.tam), egui::FontId::proportional(12.5), tinta);
                         let frac = n.tam as f32 / total as f32;
                         let bar = Rect::from_min_size(Pos2::new(r.right() - 96.0, r.center().y - 2.5), Vec2::new(44.0, 5.0));
-                        p.rect_filled(bar, CornerRadius::same(2), if crate::tema::t().claro { crate::kit::texto().gamma_multiply(0.1) } else { Color32::from_white_alpha(18) });
-                        p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(44.0 * frac.clamp(0.0, 1.0), 5.0)), CornerRadius::same(2), crate::kit::acento());
-                        p.text(Pos2::new(r.right() - 8.0, r.center().y), egui::Align2::RIGHT_CENTER, format!("{:.0} %", frac * 100.0), egui::FontId::proportional(11.5), if crate::tema::t().claro { crate::kit::tenue() } else { Color32::from_gray(150) });
+                        p.rect_filled(bar, kit::rchico(2), tinta.gamma_multiply(0.12));
+                        p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(44.0 * frac.clamp(0.0, 1.0), 5.0)), kit::rchico(2), if marcado { tinta } else { kit::acento() });
+                        p.text(Pos2::new(r.right() - 8.0, r.center().y), egui::Align2::RIGHT_CENTER, format!("{:.0} %", frac * 100.0), egui::FontId::proportional(11.5), tinta2);
                         if resp.clicked() {
                             self.elegido = Some(i);
                         }
@@ -675,13 +705,13 @@ impl App {
                     }
                 });
             });
-            ui.separator();
+            ui.add_space(6.0);
             // Mapa.
             let (r, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click());
             let mut sobre: Option<u32> = None;
             let puntero = resp.hover_pos();
             let p = ui.painter_at(r);
-            p.rect_filled(r, CornerRadius::same(6), Color32::from_gray(24));
+            p.rect_filled(r, kit::rt(), kit::fondo());
             dibujar_mapa(&p, a, self.actual, r.shrink(2.0), 0, puntero, &mut sobre, self.elegido);
             if let Some(i) = sobre {
                 let n = &a.nodos[i as usize];
@@ -716,21 +746,21 @@ impl App {
         if self.arbol.is_none() {
             return;
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(crate::i18n::tr("Tamaño mínimo"));
             ui.add(egui::DragValue::new(&mut self.minimo_kb).range(0..=10_000_000).suffix(" KB").speed(16.0));
             let corriendo = self.dup.as_ref().is_some_and(|d| !d.listo.load(Ordering::Acquire));
-            if ui.add_enabled(!corriendo, egui::Button::new(crate::i18n::tr("Buscar duplicados"))).clicked() {
+            if kit::primario(ui, crate::i18n::tr("Buscar duplicados"), !corriendo) {
                 self.buscar_dups();
             }
-            if corriendo && ui.button(crate::i18n::tr("Detener")).clicked() {
+            if corriendo && kit::secundario(ui, crate::i18n::tr("Detener"), true) {
                 if let Some(d) = &self.dup {
                     d.cancelar.store(true, Ordering::Relaxed);
                 }
             }
             if !self.grupos.is_empty() {
                 ui.separator();
-                if ui.button(crate::i18n::tr("Conservar el más reciente")).clicked() {
+                if kit::secundario(ui, crate::i18n::tr("Conservar el más reciente"), true) {
                     for g in &mut self.grupos {
                         let mejor = g.archivos.iter().enumerate().max_by_key(|x| x.1 .1).map(|x| x.0).unwrap_or(0);
                         for (k, a) in g.archivos.iter_mut().enumerate() {
@@ -738,7 +768,7 @@ impl App {
                         }
                     }
                 }
-                if ui.button(crate::i18n::tr("Conservar el más antiguo")).clicked() {
+                if kit::secundario(ui, crate::i18n::tr("Conservar el más antiguo"), true) {
                     for g in &mut self.grupos {
                         let mejor = g.archivos.iter().enumerate().min_by_key(|x| x.1 .1).map(|x| x.0).unwrap_or(0);
                         for (k, a) in g.archivos.iter_mut().enumerate() {
@@ -746,7 +776,7 @@ impl App {
                         }
                     }
                 }
-                if ui.button(crate::i18n::tr("Desmarcar todo")).clicked() {
+                if kit::secundario(ui, crate::i18n::tr("Desmarcar todo"), true) {
                     for g in &mut self.grupos {
                         for a in &mut g.archivos {
                             a.2 = false;
@@ -756,7 +786,7 @@ impl App {
                 let marcados: Vec<PathBuf> = self.grupos.iter().flat_map(|g| g.archivos.iter().filter(|a| a.2).map(|a| a.0.clone())).collect();
                 let bytes: u64 = self.grupos.iter().map(|g| g.tam * g.archivos.iter().filter(|a| a.2).count() as u64).sum();
                 let txt = crate::i18n::fmt("Mover {} a la papelera ({})", &[&marcados.len().to_string(), &tam_txt(bytes)]);
-                if ui.add_enabled(!marcados.is_empty(), egui::Button::new(RichText::new(txt).strong()).fill(crate::kit::acento())).clicked() {
+                if kit::destructivo(ui, &txt, !marcados.is_empty()) {
                     self.confirmar = Some(marcados);
                 }
             }
@@ -787,7 +817,7 @@ impl App {
         let mut ubicar: Option<PathBuf> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for (gi, g) in self.grupos.iter_mut().enumerate().take(2000) {
-                egui::Frame::new().fill(Color32::from_white_alpha(6)).corner_radius(CornerRadius::same(6)).inner_margin(8.0).show(ui, |ui| {
+                kit::marco().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         let nombre = g.archivos[0].0.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -796,7 +826,7 @@ impl App {
                     });
                     for (k, a) in g.archivos.iter_mut().enumerate() {
                         ui.horizontal(|ui| {
-                            ui.checkbox(&mut a.2, "");
+                            crate::kit::marca(ui, &mut a.2, "");
                             let r = ui.add(egui::Label::new(RichText::new(a.0.display().to_string()).size(12.5)).sense(Sense::click()).truncate());
                             if r.double_clicked() {
                                 abrir = Some(a.0.clone());
@@ -836,7 +866,7 @@ impl App {
                 (crate::i18n::tr("Clic derecho"), crate::i18n::tr("Abrir, abrir la ubicación en Vantel Archivos, copiar la ruta o mandar a la papelera.")),
                 (crate::i18n::tr("↑ y la ruta de arriba"), crate::i18n::tr("Vuelven a una carpeta anterior.")),
                 (crate::i18n::tr("Duplicados"), crate::i18n::tr("Busca archivos con el mismo contenido. Marca los que sobran y muévelos a la papelera.")),
-                (crate::i18n::tr("Colores"), crate::i18n::tr("Rojo video · celeste imágenes · rosado música · amarillo comprimidos · índigo programas · verde documentos.")),
+                (crate::i18n::tr("Colores"), crate::i18n::tr("Rojo video · turquesa imágenes · rosado música · ámbar comprimidos · violeta programas · verde documentos.")),
                 (crate::i18n::tr("Seguridad"), crate::i18n::tr("Nada se borra sin confirmar y todo va a la papelera (se puede recuperar).")),
             ];
             egui::Grid::new("ayuda").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
@@ -869,12 +899,13 @@ fn dibujar_mapa(p: &egui::Painter, a: &Arbol, nodo: u32, r: Rect, nivel: u32, pu
         }
         let caja = rr.shrink(1.0);
         if n.dir {
-            p.rect_filled(caja, CornerRadius::same(3), Color32::from_gray(38 + (nivel * 8) as u8));
-            p.rect_stroke(caja, CornerRadius::same(3), Stroke::new(1.0, Color32::from_gray(58)), egui::StrokeKind::Inside);
+            let suelo = kit::mezcla(kit::fondo(), kit::texto(), 0.06 + nivel as f32 * 0.03);
+            p.rect_filled(caja, kit::rchico(6), suelo);
+            p.rect_stroke(caja, kit::rchico(6), Stroke::new(1.0, kit::mezcla(suelo, kit::texto(), 0.10)), egui::StrokeKind::Inside);
             let titulo = caja.height() > 30.0 && caja.width() > 50.0;
             if titulo {
                 let t = Rect::from_min_size(caja.min + Vec2::new(5.0, 3.0), Vec2::new(caja.width() - 8.0, 14.0));
-                p.with_clip_rect(t).text(t.left_center(), egui::Align2::LEFT_CENTER, format!("{}  {}", n.nombre, tam_txt(n.tam)), egui::FontId::proportional(11.0), Color32::from_gray(215));
+                p.with_clip_rect(t).text(t.left_center(), egui::Align2::LEFT_CENTER, format!("{}  {}", n.nombre, tam_txt(n.tam)), egui::FontId::proportional(11.0), kit::texto());
             }
             if nivel < 2 && caja.width() > 24.0 && caja.height() > 30.0 {
                 let dentro = Rect::from_min_max(caja.min + Vec2::new(3.0, if titulo { 19.0 } else { 3.0 }), caja.max - Vec2::new(3.0, 3.0));
@@ -882,14 +913,15 @@ fn dibujar_mapa(p: &egui::Painter, a: &Arbol, nodo: u32, r: Rect, nivel: u32, pu
             }
         } else {
             let col = color_tipo(&n.nombre);
-            p.rect_filled(caja, CornerRadius::same(4), col.gamma_multiply(0.8));
+            let relleno = kit::mezcla(kit::fondo(), col, 0.78);
+            p.rect_filled(caja, kit::rchico(5), relleno);
             if caja.width() > 60.0 && caja.height() > 30.0 {
                 let t = caja.shrink(5.0);
-                p.with_clip_rect(t).text(t.left_top(), egui::Align2::LEFT_TOP, format!("{}\n{}", tam_txt(n.tam), n.nombre), egui::FontId::proportional(11.0), Color32::WHITE);
+                p.with_clip_rect(t).text(t.left_top(), egui::Align2::LEFT_TOP, format!("{}\n{}", tam_txt(n.tam), n.nombre), egui::FontId::proportional(11.0), kit::sobre(relleno));
             }
         }
         if hover || elegido == Some(*i) {
-            p.rect_stroke(caja, CornerRadius::same(3), Stroke::new(1.5, Color32::WHITE), egui::StrokeKind::Inside);
+            p.rect_stroke(caja, kit::rchico(6), Stroke::new(2.0, kit::texto()), egui::StrokeKind::Inside);
         }
     }
 }
@@ -904,9 +936,10 @@ impl eframe::App for App {
                 self.buscar_dups();
             }
         }
-        egui::CentralPanel::default().frame(crate::kit::centro()).show_inside(ui, |ui| {
+        kit::lienzo(ui);
+        kit::panel_lateral(ui, "--espacio", |ui| self.lateral(ui));
+        egui::CentralPanel::default().frame(kit::centro()).show(ui, |ui| {
             self.barra(ui);
-            ui.separator();
             if self.arbol.is_none() {
                 let e = &self.escaneo;
                 ui.add_space(40.0);
@@ -961,7 +994,7 @@ impl eframe::App for App {
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new(crate::i18n::tr("Mover a la papelera")).strong()).clicked() {
+                    if kit::destructivo(ui, crate::i18n::tr("Mover a la papelera"), true) {
                         let ok = unsafe { crate::explorador::ops::papelera_sin_dialogo(&lista).is_ok() };
                         if ok {
                             let quitados: std::collections::HashSet<PathBuf> = lista.iter().cloned().collect();
@@ -985,7 +1018,7 @@ impl eframe::App for App {
                         }
                         cerrar = true;
                     }
-                    if ui.button(crate::i18n::tr("Cancelar")).clicked() {
+                    if kit::secundario(ui, crate::i18n::tr("Cancelar"), true) {
                         cerrar = true;
                     }
                 });
@@ -1020,4 +1053,29 @@ pub(crate) fn abrir(ruta: &Path, duplicados: bool) {
         c.arg("--duplicados");
     }
     let _ = c.arg(ruta).spawn();
+}
+
+#[cfg(test)]
+pub(crate) fn foto(tema: &str) {
+    // Un arbol inventado: la raiz, tres carpetas y sus archivos.
+    let mut nodos = vec![Nodo { nombre: "C:".into(), padre: NINGUNO, tam: 0, archivos: 0, dir: true, fecha: 0, hijos: vec![] }];
+    for (carpeta, archivos) in [("Videos", [("viaje.mkv", 5200u64), ("clase.mp4", 2100), ("corto.webm", 700)]), ("Fotos", [("playa.heic", 1900), ("cerro.jpg", 900), ("album.psd", 1400)]), ("Programas", [("motor.dll", 1500), ("datos.pak", 2600), ("copia.zip", 1200)])] {
+        let d = nodos.len() as u32;
+        nodos.push(Nodo { nombre: carpeta.into(), padre: 0, tam: 0, archivos: 3, dir: true, fecha: 0, hijos: vec![] });
+        nodos[0].hijos.push(d);
+        for (n, mb) in archivos {
+            let i = nodos.len() as u32;
+            nodos.push(Nodo { nombre: n.into(), padre: d, tam: mb << 20, archivos: 1, dir: false, fecha: 0, hijos: vec![] });
+            nodos[d as usize].hijos.push(i);
+            nodos[d as usize].tam += mb << 20;
+        }
+        nodos[0].tam += nodos[d as usize].tam;
+        nodos[0].archivos += 3;
+    }
+    for (n, pest) in [("uso", Pest::Uso), ("duplicados", Pest::Duplicados)] {
+        let e: Arc<Escaneo> = Arc::default();
+        e.listo.store(true, Ordering::SeqCst);
+        let mut a = App { unidades: vec![("C:\\".into(), 0.62, 180 << 30), ("D:\\".into(), 0.94, 12 << 30)], raiz: "C:\\".into(), escaneo: e, arbol: Some(Arbol { nodos: nodos.clone(), raiz: "C:\\".into() }), actual: 0, elegido: Some(1), pest, dup: None, grupos: Vec::new(), minimo_kb: 64, aviso: None, confirmar: None, ruta_texto: "C:\\".into(), ayuda: false };
+        crate::kit_foto::foto(&format!("espacio-{n}-{tema}"), 1180, 680, tema, |ui| eframe::App::ui(&mut a, ui, &mut eframe::Frame::_new_kittest()));
+    }
 }

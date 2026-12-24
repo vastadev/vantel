@@ -36,7 +36,8 @@ Sin esas variables, Vantel funciona igual y cada quien puede poner sus credencia
 **Instalador:** `installer/vantel.iss` con [Inno Setup](https://jrsoftware.org/isinfo.php).
 
 ## Ideas para empezar
-- Temas y estilos de fondo nuevos (`tema.rs`, `fondo_vivo.rs`).
+- Temas (una línea en `COLECCION`, `temas_propios.rs`) y estilos de fondo nuevos (`fondo_vivo.rs`).
+- Una app o función nueva se declara en `modulos.rs` y en `[Components]` de `installer/vantel.iss`.
 - Traducciones.
 - Widgets nuevos (`config::CATALOGO`).
 

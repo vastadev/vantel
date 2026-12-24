@@ -20,13 +20,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eframe::egui;
-use egui::{Color32, CornerRadius, RichText, Sense, Stroke};
+use egui::{Color32, RichText, Sense};
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Registry::*;
 
 use crate::ajustes::{mezcla, tarjeta, tenue, texto, verde};
 use crate::explorador::datos::tamano;
+use crate::kit;
 
 const UNINST: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
 
@@ -1424,12 +1425,19 @@ pub fn ejecutar() {
     );
 }
 
-fn rojo() -> Color32 {
-    Color32::from_rgb(196, 43, 28)
+fn boton_peligro(ui: &mut egui::Ui, t: &str, activo: bool) -> bool {
+    kit::destructivo(ui, t, activo)
 }
 
-fn boton_peligro(ui: &mut egui::Ui, t: &str, activo: bool) -> bool {
-    ui.add_enabled(activo, egui::Button::new(RichText::new(t).color(Color32::WHITE)).fill(rojo()).corner_radius(CornerRadius::same(8))).clicked()
+impl Filtro {
+    fn tiene(self, p: &Prog) -> bool {
+        match self {
+            Filtro::Todos => true,
+            Filtro::Escritorio => p.origen != Origen::Tienda,
+            Filtro::Tienda => p.origen == Origen::Tienda,
+            Filtro::Rotos => p.roto,
+        }
+    }
 }
 
 impl App {
@@ -1459,12 +1467,7 @@ impl App {
         let mut v: Vec<&Prog> = self
             .progs
             .iter()
-            .filter(|p| match self.filtro {
-                Filtro::Todos => true,
-                Filtro::Escritorio => p.origen != Origen::Tienda,
-                Filtro::Tienda => p.origen == Origen::Tienda,
-                Filtro::Rotos => p.roto,
-            })
+            .filter(|p| self.filtro.tiene(p))
             .filter(|p| f.is_empty() || p.nombre.to_lowercase().contains(&f) || p.editor.to_lowercase().contains(&f) || p.clave.to_lowercase().contains(&f))
             .collect();
         v.sort_by(|a, b| {
@@ -1493,33 +1496,31 @@ impl eframe::App for App {
         let ocupado = self.c.cargando.load(Ordering::SeqCst) || self.c.cola.lock().unwrap().activa || self.c.buscando_restos.load(Ordering::SeqCst);
         ctx.request_repaint_after(Duration::from_millis(if ocupado { 250 } else { 1000 }));
 
-        egui::CentralPanel::default().frame(crate::kit::centro()).show_inside(ui, |ui| {
-            // Barra superior.
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.buscar).hint_text(tr("Buscar programa o editor…")).desired_width(260.0));
-                ui.separator();
-                let rotos = self.progs.iter().filter(|p| p.roto).count();
-                let rot = format!("{} ({rotos})", tr("Rotos"));
-                for (f, n) in [(Filtro::Todos, tr("Todos")), (Filtro::Escritorio, tr("Escritorio")), (Filtro::Tienda, tr("Tienda")), (Filtro::Rotos, rot.as_str())] {
-                    if ui.selectable_label(self.filtro == f, n).clicked() {
-                        self.filtro = f;
-                    }
+        kit::lienzo(ui);
+        kit::panel_lateral(ui, "--desinstalador", |ui| {
+            let cuenta = |f: Filtro| self.progs.iter().filter(|p| f.tiene(p)).count();
+            for (f, i, n) in [(Filtro::Todos, "cuadricula", tr("Todos")), (Filtro::Escritorio, "monitor", tr("Escritorio")), (Filtro::Tienda, "portatil", tr("Tienda")), (Filtro::Rotos, "enchufe", tr("Rotos"))] {
+                if kit::entrada(ui, i, n, Some(cuenta(f)), self.filtro == f).clicked() {
+                    self.filtro = f;
                 }
-                ui.separator();
-                if ui.button(tr("Actualizar")).clicked() {
+            }
+        });
+        egui::CentralPanel::default().frame(kit::centro()).show(ui, |ui| {
+            let t = match self.filtro {
+                Filtro::Todos => tr("Todos"),
+                Filtro::Escritorio => tr("Escritorio"),
+                Filtro::Tienda => tr("Tienda"),
+                Filtro::Rotos => tr("Rotos"),
+            };
+            let nombre = self.buscar.trim().to_string();
+            kit::cabecera(ui, t, "", |ui| {
+                if crate::ayuda::boton(ui) {
+                    self.ayuda = !self.ayuda;
+                }
+                if kit::boton_icono(ui, "reiniciar", tr("Actualizar"), false).clicked() {
                     cargar(&self.c);
                 }
-                // Programas ya quitados (o que se borraron solos): se busca por el nombre escrito.
-                let nombre = self.buscar.trim().to_string();
-                let r = ui.add_enabled(norm(&nombre).len() >= 3 && !ocupado, egui::Button::new(tr("Escanear restos")));
-                if r.on_hover_text(tr("Busca carpetas, accesos directos y registro de un programa que ya no está en la lista. Escribe su nombre en el buscador.")).clicked() {
-                    escanear_nombre(&self.c, &nombre);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::ayuda::boton(ui) {
-                        self.ayuda = !self.ayuda;
-                    }
-                });
+                kit::buscar(ui, &mut self.buscar, tr("Buscar programa o editor…"), 220.0);
             });
             if self.ayuda {
                 let mut a = true;
@@ -1544,15 +1545,20 @@ impl eframe::App for App {
             ui.horizontal(|ui| {
                 let el = self.elegidos();
                 let n = el.len();
-                let b = egui::Button::new(RichText::new(format!("{} ({n})", tr("Desinstalar"))).color(crate::kit::sobre_acento())).fill(verde()).corner_radius(CornerRadius::same(8));
-                if ui.add_enabled(n > 0, b).clicked() {
+                if kit::primario(ui, &format!("{} ({n})", tr("Desinstalar")), n > 0) {
                     self.confirmar = Some(Confirmar::Desinstalar(el.clone()));
                 }
                 let rotos_sel: Vec<Prog> = el.iter().filter(|p| p.roto).cloned().collect();
-                if ui.add_enabled(!rotos_sel.is_empty(), egui::Button::new(tr("Quitar entrada…"))).on_hover_text(tr("Quita del registro las entradas rotas elegidas")).clicked() {
+                if !rotos_sel.is_empty() && kit::secundario(ui, tr("Quitar entrada…"), true) {
                     self.confirmar = Some(Confirmar::QuitarEntradas(rotos_sel));
                 }
-                ui.checkbox(&mut self.silencioso, tr("Silencioso si se puede"));
+                // Programas ya quitados (o que se borraron solos): se busca por el nombre escrito.
+                let r = ui.scope(|ui| kit::secundario(ui, tr("Escanear restos"), norm(&nombre).len() >= 3 && !ocupado));
+                r.response.on_hover_text(tr("Busca carpetas, accesos directos y registro de un programa que ya no está en la lista. Escribe su nombre en el buscador."));
+                if r.inner {
+                    escanear_nombre(&self.c, &nombre);
+                }
+                crate::kit::marca(ui, &mut self.silencioso, tr("Silencioso si se puede"));
             });
             ui.add_space(4.0);
 
@@ -1560,7 +1566,7 @@ impl eframe::App for App {
             {
                 let q = self.c.cola.lock().unwrap();
                 if q.activa || self.c.buscando_restos.load(Ordering::SeqCst) {
-                    egui::Frame::new().fill(tarjeta()).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(16, 10)).show(ui, |ui| {
+                    kit::marco().show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spinner();
                             if let Some(a) = &q.actual {
@@ -1570,7 +1576,7 @@ impl eframe::App for App {
                                 ui.label(if t.is_empty() { tr("Escaneando restos…").to_string() } else { t });
                             }
                         });
-                        ui.add(egui::ProgressBar::new(q.hechos.len() as f32 / q.total.max(1) as f32).desired_height(6.0));
+                        kit::avance(ui, Some(q.hechos.len() as f32 / q.total.max(1) as f32), kit::acento());
                     });
                     ui.add_space(4.0);
                 } else if !q.hechos.is_empty() && self.aviso.is_none() {
@@ -1602,9 +1608,10 @@ impl eframe::App for App {
 impl App {
     fn tabla(&mut self, ui: &mut egui::Ui) {
         let filas: Vec<Prog> = self.visibles().into_iter().cloned().collect();
-        let anchos = [28.0, 0.0, 180.0, 110.0, 86.0, 96.0, 130.0];
-        let fijo: f32 = anchos.iter().sum::<f32>() + 28.0;
-        let ancho_nombre = (ui.available_width() - fijo - 20.0).max(160.0);
+        // En ventanas angostas se guardan el origen (esta en el menu) y despues la fecha: el nombre manda.
+        let ancho = ui.available_width();
+        let anchos = [28.0, 0.0, if ancho > 900.0 { 180.0 } else { 140.0 }, 90.0, 86.0, if ancho > 680.0 { 96.0 } else { 0.0 }, if ancho > 1000.0 { 130.0 } else { 0.0 }];
+        let ancho_nombre = (ancho - anchos.iter().sum::<f32>() - 28.0 - 12.0).max(160.0);
         let cab = [(Col::Nombre, tr("Nombre")), (Col::Editor, tr("Editor")), (Col::Version, tr("Versión")), (Col::Tam, tr("Tamaño")), (Col::Fecha, tr("Instalado")), (Col::Origen, tr("Origen"))];
         {
             let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), Sense::hover());
@@ -1613,10 +1620,7 @@ impl App {
             let todos = !filas.is_empty() && filas.iter().all(|p| self.sel.contains(&p.id));
             let cr = egui::Rect::from_center_size(egui::pos2(r.left() + 14.0, y), egui::vec2(14.0, 14.0));
             let rc = ui.interact(cr.expand(4.0), ui.id().with("todos"), Sense::click());
-            ui.painter().rect_stroke(cr, CornerRadius::same(3), Stroke::new(1.2, if todos { verde() } else { tenue() }), egui::StrokeKind::Inside);
-            if todos {
-                ui.painter().rect_filled(cr.shrink(3.0), CornerRadius::same(2), verde());
-            }
+            kit::casilla(ui.painter(), cr.center(), todos);
             if rc.clicked() {
                 for p in &filas {
                     if todos { self.sel.remove(&p.id); } else { self.sel.insert(p.id.clone()); }
@@ -1625,6 +1629,9 @@ impl App {
             let mut x = r.left() + 6.0 + anchos[0] + 28.0;
             for (k, (c, n)) in cab.iter().enumerate() {
                 let w = if k == 0 { ancho_nombre } else { anchos[k + 1] };
+                if w == 0.0 {
+                    continue;
+                }
                 let der = *c == Col::Tam;
                 let flecha = if self.col == *c { if self.desc { " ↓" } else { " ↑" } } else { "" };
                 let zona = egui::Rect::from_min_size(egui::pos2(x - 4.0, r.top()), egui::vec2(w, r.height()));
@@ -1652,19 +1659,15 @@ impl App {
             for p in &filas[rango] {
                 let elegido = self.sel.contains(&p.id);
                 let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), alto), Sense::click());
-                if elegido {
-                    ui.painter().rect_filled(r, CornerRadius::same(6), mezcla(tarjeta(), verde(), 0.22));
-                } else if resp.hovered() {
-                    ui.painter().rect_filled(r, CornerRadius::same(6), mezcla(tarjeta(), texto(), 0.05));
+                // Se pueden marcar muchas: un velo del acento y la casilla, en vez del resalte pleno.
+                if elegido || resp.hovered() {
+                    ui.painter().rect_filled(r, kit::rc(), if elegido { mezcla(kit::hoja(), verde(), 0.14) } else { mezcla(kit::hoja(), texto(), 0.05) });
                 }
                 let y = r.center().y;
                 let mut x = r.left() + 6.0;
                 // Casilla.
                 let cr = egui::Rect::from_center_size(egui::pos2(x + 8.0, y), egui::vec2(14.0, 14.0));
-                ui.painter().rect_stroke(cr, CornerRadius::same(3), Stroke::new(1.2, if elegido { verde() } else { tenue() }), egui::StrokeKind::Inside);
-                if elegido {
-                    ui.painter().rect_filled(cr.shrink(3.0), CornerRadius::same(2), verde());
-                }
+                kit::casilla(ui.painter(), cr.center(), elegido);
                 x += anchos[0];
                 // Icono.
                 let ir = egui::Rect::from_center_size(egui::pos2(x + 11.0, y), egui::vec2(22.0, 22.0));
@@ -1672,28 +1675,28 @@ impl App {
                     ui.painter().image(t.id(), ir, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
                 } else {
                     // Sin icono: cuadro con la inicial.
-                    ui.painter().rect_filled(ir, CornerRadius::same(5), mezcla(tarjeta(), verde(), 0.25));
+                    ui.painter().rect_filled(ir, kit::rchico(5), mezcla(tarjeta(), verde(), 0.25));
                     let ini: String = p.nombre.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_default();
                     ui.painter().text(ir.center(), egui::Align2::CENTER_CENTER, ini, egui::FontId::proportional(13.0), texto());
                 }
                 x += 28.0;
                 let pinta = |x: f32, w: f32, t: &str, col: Color32, der: bool| {
-                    let max = ((w - 12.0) / 7.2).max(3.0) as usize;
-                    let corto: String = if t.chars().count() > max { format!("{}…", t.chars().take(max - 1).collect::<String>()) } else { t.to_string() };
-                    let (pos, al) = if der { (egui::pos2(x + w - 14.0, y), egui::Align2::RIGHT_CENTER) } else { (egui::pos2(x, y), egui::Align2::LEFT_CENTER) };
-                    ui.painter().text(pos, al, corto, egui::FontId::proportional(13.5), col);
+                    if w == 0.0 {
+                        return;
+                    }
+                    if der {
+                        ui.painter().text(egui::pos2(x + w - 14.0, y), egui::Align2::RIGHT_CENTER, t, egui::FontId::proportional(13.0), col);
+                    } else {
+                        kit::recortado(ui.painter(), x, y, w - 12.0, t, 13.0, col);
+                    }
                 };
                 let nombre = if p.roto { format!("⚠ {}", p.nombre) } else { p.nombre.clone() };
                 {
                     let w = ancho_nombre - if p.clase().is_some() { 105.0 } else { 0.0 };
-                    let corta = |t: &str, w: f32, px: f32| -> String {
-                        let max = ((w - 12.0) / px).max(3.0) as usize;
-                        if t.chars().count() > max { format!("{}…", t.chars().take(max - 1).collect::<String>()) } else { t.to_string() }
-                    };
-                    ui.painter().text(egui::pos2(x, y - 8.0), egui::Align2::LEFT_CENTER, corta(&nombre, w, 7.2), egui::FontId::proportional(13.5), if p.roto { de_estado(crate::tema::Estado::Alerta, 232, 150, 60) } else { texto() });
+                    kit::recortado(ui.painter(), x, y - 8.0, w - 12.0, &nombre, 13.5, if p.roto { de_estado(crate::tema::Estado::Alerta, 232, 150, 60) } else { texto() });
                     let d = p.descripcion_corta();
                     if !d.is_empty() {
-                        ui.painter().text(egui::pos2(x, y + 9.0), egui::Align2::LEFT_CENTER, corta(d.lines().next().unwrap_or(""), ancho_nombre, 6.0), egui::FontId::proportional(11.5), tenue());
+                        kit::recortado(ui.painter(), x, y + 9.0, ancho_nombre - 12.0, d.lines().next().unwrap_or(""), 11.5, tenue());
                     }
                 }
                 x += ancho_nombre;
@@ -1711,7 +1714,7 @@ impl App {
                     let col = if delicado { de_estado(crate::tema::Estado::Alerta, 232, 150, 60) } else { tenue() };
                     let g = ui.painter().layout_no_wrap(et.to_string(), egui::FontId::proportional(11.0), col);
                     let bx = egui::Rect::from_min_size(egui::pos2(r.left() + 6.0 + anchos[0] + 28.0 + ancho_nombre - g.size().x - 18.0, y - 17.0), egui::vec2(g.size().x + 10.0, 18.0));
-                    ui.painter().rect_filled(bx, CornerRadius::same(9), mezcla(tarjeta(), col, 0.18));
+                    ui.painter().rect_filled(bx, kit::rchico(9), mezcla(tarjeta(), col, 0.18));
                     ui.painter().galley(egui::pos2(bx.left() + 5.0, bx.center().y - g.size().y / 2.0), g, col);
                 }
                 let mut ayuda = String::new();
@@ -1794,7 +1797,7 @@ impl App {
                             ui.label(format!("• {}", p.nombre));
                         }
                     });
-                    ui.checkbox(&mut self.silencioso, tr("Silencioso si se puede (sin preguntas del desinstalador)"));
+                    crate::kit::marca(ui, &mut self.silencioso, tr("Silencioso si se puede (sin preguntas del desinstalador)"));
                     ui.label(RichText::new(tr("Al terminar se buscarán restos; nada se borra sin preguntarte.")).color(tenue()));
                     ui.horizontal(|ui| {
                         if boton_peligro(ui, tr("Desinstalar"), true) {
@@ -1805,7 +1808,7 @@ impl App {
                             self.aviso = None;
                             cerrar = true;
                         }
-                        if ui.button(tr("Cancelar")).clicked() {
+                        if kit::secundario(ui, tr("Cancelar"), true) {
                             cerrar = true;
                         }
                     });
@@ -1827,7 +1830,7 @@ impl App {
                             quitar_entradas(&self.c, lista.clone());
                             cerrar = true;
                         }
-                        if ui.button(tr("Cancelar")).clicked() {
+                        if kit::secundario(ui, tr("Cancelar"), true) {
                             cerrar = true;
                         }
                     });
@@ -1844,7 +1847,7 @@ impl App {
                             self.restos = None;
                             cerrar = true;
                         }
-                        if ui.button(tr("Cancelar")).clicked() {
+                        if kit::secundario(ui, tr("Cancelar"), true) {
                             cerrar = true;
                         }
                     });
@@ -1867,7 +1870,7 @@ impl App {
                     egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
                         for r in restos.iter_mut() {
                             ui.horizontal(|ui| {
-                                ui.checkbox(&mut r.marcado, "");
+                                crate::kit::marca(ui, &mut r.marcado, "");
                                 ui.label(if r.carpeta { "📁" } else { "🔑" });
                                 ui.label(&r.ruta);
                                 if r.tam > 0 {
@@ -1885,7 +1888,7 @@ impl App {
                         if boton_peligro(ui, &format!("{} ({n})…", tr("Borrar seleccionados")), n > 0) {
                             borrar = true;
                         }
-                        if ui.button(tr("Conservar todo")).clicked() {
+                        if kit::secundario(ui, tr("Conservar todo"), true) {
                             omitir = true;
                         }
                     });
@@ -1908,4 +1911,13 @@ mod pruebas_tienda {
     fn un_paquete_que_no_existe_da_error() {
         assert!(super::quitar_de_la_tienda("Vantel.NoExiste_1.0.0.0_x64__8wekyb3d8bbwe").is_err());
     }
+}
+
+#[cfg(test)]
+pub(crate) fn foto(tema: &str) {
+    let p = |id: &str, nombre: &str, editor: &str, mb: u64, origen, roto| Prog { id: id.into(), nombre: nombre.into(), editor: editor.into(), version: "2.4.1".into(), tam: mb << 20, fecha: "2026-11-08".into(), icono: String::new(), desinst: "x".into(), silencioso: String::new(), ubicacion: String::new(), origen, clave: id.into(), msi: false, roto, descripcion: String::new() };
+    let c = Arc::new(Comp::default());
+    let progs = vec![p("a", "Blender", "Blender Foundation", 912, Origen::Hklm64, false), p("b", "Inkscape", "Inkscape Project", 540, Origen::Hklm64, false), p("c", "Editor antiguo", "Estudio Sur", 0, Origen::Hkcu, true), p("d", "Calculadora", "Microsoft", 12, Origen::Tienda, false), p("e", "Microsoft Visual C++ 2022 Redistributable", "Microsoft", 24, Origen::Hklm32, false)];
+    let mut a = App { ayuda: false, c, progs, texturas: HashMap::new(), buscar: String::new(), filtro: Filtro::Todos, col: Col::Nombre, desc: false, sel: ["b".to_string()].into_iter().collect(), silencioso: false, confirmar: None, restos: None, aviso: None };
+    crate::kit_foto::foto(&format!("desinstalador-{tema}"), 1060, 640, tema, |ui| eframe::App::ui(&mut a, ui, &mut eframe::Frame::_new_kittest()));
 }

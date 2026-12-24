@@ -574,39 +574,42 @@ impl App {
                     self.arrastra = Some(i);
                 }
                 if self.arrastra == Some(i) {
-                    ui.painter().rect_filled(r, CornerRadius::same(kit::RADIO), kit::acento().gamma_multiply(0.16));
+                    ui.painter().rect_filled(r, kit::rc(), kit::acento().gamma_multiply(0.16));
                 }
                 let sonando = if self.vista == Vista::Cola { e.idx == Some(i) } else { actual.as_deref() == Some(&c.ruta) };
                 let encima = resp.contains_pointer();
+                let mut colores = (kit::tenue(), kit::texto());
                 if encima || sonando {
-                    ui.painter().rect_filled(r, CornerRadius::same(kit::RADIO), kit::texto().gamma_multiply(if sonando { 0.07 } else { 0.045 }));
+                    colores = kit::resaltar(ui.painter(), r, sonando as u8 as f32, encima as u8 as f32);
                 }
+                let (c_ico, c_tit) = colores;
+                let c_det = if sonando { kit::mezcla(c_tit, kit::hoja(), 0.25) } else { kit::tenue() };
                 let cy = r.center().y;
                 let rp = Rect::from_center_size(egui::pos2(r.left() + 30.0, cy), Vec2::splat(42.0));
                 let clave = c.clave_portada().to_string();
                 let ic = if c.origen == Origen::Radio { "ondas" } else { "musica" };
                 if numeradas {
                     if !encima {
-                        ui.painter().text(rp.center(), Align2::CENTER_CENTER, if c.pista > 0 { c.pista } else { i as u32 + 1 }, FontId::proportional(13.0), if sonando { kit::acento() } else { kit::tenue() });
+                        ui.painter().text(rp.center(), Align2::CENTER_CENTER, if c.pista > 0 { c.pista } else { i as u32 + 1 }, FontId::proportional(13.0), if sonando { c_ico } else { kit::tenue() });
                     }
                 } else {
-                    self.pintar_portada(ui, &clave, rp, 6, ic);
+                    self.pintar_portada(ui, &clave, rp, kit::rchico(8).nw, ic);
                 }
                 if encima {
                     if !numeradas {
-                        ui.painter().rect_filled(rp, CornerRadius::same(6), Color32::from_black_alpha(140));
+                        ui.painter().rect_filled(rp, kit::rchico(8), Color32::from_black_alpha(140));
                     }
-                    kit::pintar_icono(ui.painter(), rp.center(), if sonando && e.suena { "pausa" } else { "play" }, 18.0, if numeradas { kit::texto() } else { Color32::WHITE });
+                    kit::pintar_icono(ui.painter(), rp.center(), if sonando && e.suena { "pausa" } else { "play" }, 18.0, if numeradas { c_tit } else { Color32::WHITE });
                 }
                 let der = r.right() - 14.0;
                 let dura = if c.dura > 0.0 { kit::duracion(c.dura) } else { c.album.clone() };
-                ui.painter().text(egui::pos2(der, cy), Align2::RIGHT_CENTER, if c.origen == Origen::Archivo || c.dura > 0.0 { dura } else { c.album.clone() }, FontId::proportional(12.5), kit::tenue());
+                ui.painter().text(egui::pos2(der, cy), Align2::RIGHT_CENTER, if c.origen == Origen::Archivo || c.dura > 0.0 { dura } else { c.album.clone() }, FontId::proportional(12.5), c_det);
                 let fav = self.es_favorita(c);
                 let rf = Rect::from_center_size(egui::pos2(der - 78.0, cy), Vec2::splat(30.0));
                 let mut en_fav = false;
                 if encima || fav {
                     en_fav = encima && ui.rect_contains_pointer(rf);
-                    kit::pintar_icono(ui.painter(), rf.center(), "corazon", 16.0, if fav { kit::acento() } else if en_fav { kit::texto() } else { kit::tenue() });
+                    kit::pintar_icono(ui.painter(), rf.center(), "corazon", 16.0, if fav && sonando { c_ico } else if fav { kit::tinta_acento() } else if en_fav { c_tit } else { c_det });
                 }
                 let x0 = rp.right() + 12.0;
                 let fin = rf.left() - 12.0;
@@ -616,13 +619,13 @@ impl App {
                     ui.painter().with_clip_rect(z.intersect(ui.clip_rect())).text(egui::pos2(x, y), Align2::LEFT_CENTER, t, FontId::proportional(tam), col);
                 };
                 if c.artista.is_empty() {
-                    pinta(&c.titulo, x0, medio, cy, 14.0, if sonando { kit::acento() } else { kit::texto() });
+                    pinta(&c.titulo, x0, medio, cy, 14.0, if sonando { c_tit } else { kit::texto() });
                 } else {
-                    pinta(&c.titulo, x0, medio, cy - 9.0, 14.0, if sonando { kit::acento() } else { kit::texto() });
-                    pinta(&c.artista, x0, medio, cy + 10.0, 12.0, kit::tenue());
+                    pinta(&c.titulo, x0, medio, cy - 9.0, 14.0, if sonando { c_tit } else { kit::texto() });
+                    pinta(&c.artista, x0, medio, cy + 10.0, 12.0, c_det);
                 }
                 if medio < fin {
-                    pinta(&c.album, medio, fin, cy, 12.5, kit::tenue());
+                    pinta(&c.album, medio, fin, cy, 12.5, c_det);
                 }
                 if resp.clicked() {
                     let donde = resp.interact_pointer_pos().unwrap_or_default();
@@ -717,7 +720,7 @@ impl App {
                 let capa = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("arrastra")));
                 let g = capa.layout_no_wrap(lista[de].titulo.clone(), FontId::proportional(13.5), kit::texto());
                 let caja = Rect::from_min_size(p + Vec2::new(14.0, 4.0), g.size() + Vec2::new(20.0, 12.0));
-                capa.rect_filled(caja, CornerRadius::same(kit::RADIO), kit::mezcla(kit::fondo(), kit::texto(), 0.16));
+                capa.rect_filled(caja, kit::rc(), kit::mezcla(kit::fondo(), kit::texto(), 0.16));
                 capa.galley(caja.min + Vec2::new(10.0, 6.0), g, kit::texto());
             }
         });
@@ -779,8 +782,10 @@ impl App {
         item(ui, Vista::Radio, "ondas", tr("Radios"), None, v == Vista::Radio);
         ui.add_space(12.0);
         ui.horizontal(|ui| {
-            ui.add_space(10.0);
-            kit::rotulo(ui, tr("Listas"));
+            if ui.available_width() > 80.0 {
+                ui.add_space(10.0);
+                kit::rotulo(ui, tr("Listas"));
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if kit::boton_icono_de(ui, "mas", tr("Lista nueva"), false, 26.0, 14.0).clicked() {
                     self.g.listas.push(Lista { nombre: fmt("Lista {}", &[&(self.g.listas.len() + 1)]), canciones: Vec::new() });
@@ -805,10 +810,17 @@ impl App {
             if matches!(self.vista, Vista::Album(_) | Vista::Artista(_)) && kit::boton_icono(ui, "chevron_izq", tr("Volver"), false).clicked() {
                 self.vista = self.atras.pop().unwrap_or(Vista::Canciones);
             }
+            // Un album o un artista se presenta con su portada, no solo con su nombre.
+            if let (Vista::Album(_) | Vista::Artista(_), Some(c)) = (&self.vista, lista.first()) {
+                let (clave, redondo) = (c.clave_portada().to_string(), matches!(self.vista, Vista::Artista(_)));
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(92.0), Sense::hover());
+                self.pintar_portada(ui, &clave, r, if redondo { 46 } else { kit::rt().nw }, if redondo { "microfono" } else { "musica" });
+                ui.add_space(8.0);
+            }
             ui.vertical(|ui| {
                 ui.set_max_width((ui.available_width() - 110.0).max(100.0));
                 ui.spacing_mut().item_spacing.y = 2.0;
-                kit::titulo(ui, t, detalle);
+                kit::titulo(ui, &crate::tema::titulo(t), detalle);
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if lista.len() > 1 && lista[0].origen != Origen::Radio {
@@ -845,7 +857,7 @@ impl App {
                         let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
                         let rp = Rect::from_min_size(r.min, Vec2::splat(lado)).expand(2.0 * t - 2.0);
                         let clave = a.canciones.first().map(|c| self.bib.canciones[*c].clave_portada().to_string()).unwrap_or_default();
-                        self.pintar_portada(ui, &clave, rp, 10, "musica");
+                        self.pintar_portada(ui, &clave, rp, kit::rt().nw, "musica");
                         let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
                         p.text(egui::pos2(r.left(), r.top() + lado + 12.0), Align2::LEFT_CENTER, &a.nombre, FontId::proportional(13.5), kit::texto());
                         p.text(egui::pos2(r.left(), r.top() + lado + 31.0), Align2::LEFT_CENTER, &a.artista, FontId::proportional(12.0), kit::tenue());
@@ -871,7 +883,7 @@ impl App {
             for &i in &ver[r] {
                 let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), FILA), Sense::click());
                 if resp.hovered() {
-                    ui.painter().rect_filled(r, CornerRadius::same(kit::RADIO), kit::texto().gamma_multiply(0.045));
+                    ui.painter().rect_filled(r, kit::rc(), kit::texto().gamma_multiply(0.045));
                 }
                 let (n, c) = self.bib.artistas[i].clone();
                 let clave = c.first().map(|c| self.bib.canciones[*c].clave_portada().to_string()).unwrap_or_default();
@@ -952,9 +964,10 @@ impl App {
         self.pedir_letra(&c, e, false);
         // El fondo toma el color de la portada.
         let clave = c.clave_portada().to_string();
-        let todo = ui.max_rect().expand2(Vec2::new(20.0, 16.0));
+        let todo = ui.max_rect().expand2(Vec2::new(19.0, 0.0));
         if let Some(col) = self.color_portada(&clave) {
-            let (a, b) = (kit::mezcla(kit::fondo(), col, 0.5), kit::fondo());
+            // Se apaga hacia abajo hasta el color de la hoja, asi no se nota donde termina.
+            let (a, b) = (kit::mezcla(kit::hoja(), col, 0.42), kit::hoja());
             let mut m = egui::Mesh::default();
             for (p, c) in [(todo.left_top(), a), (todo.right_top(), a), (todo.left_bottom(), b), (todo.right_bottom(), b)] {
                 m.colored_vertex(p, c);
@@ -972,7 +985,7 @@ impl App {
         let izq = Rect::from_min_size(ui.cursor().min, Vec2::new(col, alto));
         let y0 = izq.center().y - (lado + 80.0) / 2.0;
         let rp = Rect::from_min_size(egui::pos2(izq.center().x - lado / 2.0, y0.max(izq.top())), Vec2::splat(lado));
-        self.pintar_portada(ui, &clave, rp, 16, if c.origen == Origen::Radio { "ondas" } else { "musica" });
+        self.pintar_portada(ui, &clave, rp, kit::rt().nw + 4, if c.origen == Origen::Radio { "ondas" } else { "musica" });
         let mut abajo = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(egui::pos2(izq.left() + 8.0, rp.bottom() + 14.0), egui::pos2(izq.right() - 8.0, izq.bottom()))).layout(Layout::top_down(Align::Center)));
         abajo.spacing_mut().item_spacing.y = 4.0;
         kit::truncado(&mut abajo, RichText::new(&c.titulo).size(21.0).strong().color(kit::texto()));
@@ -1009,7 +1022,7 @@ impl App {
                     for (i, (t, s)) in l.iter().enumerate() {
                         let sel = va == Some(i);
                         let f = ui.ctx().animate_bool_with_time(egui::Id::new(("linea", i)), sel || !con_tiempo, 0.25);
-                        let col = kit::mezcla(kit::mezcla(kit::fondo(), kit::texto(), 0.42), kit::texto(), f);
+                        let col = kit::mezcla(kit::mezcla(kit::hoja(), kit::texto(), 0.42), kit::texto(), f);
                         let r = ui.add(egui::Label::new(RichText::new(if s.is_empty() { "♪" } else { s }).size(if con_tiempo { 20.0 } else { 16.0 }).strong().color(col)).wrap().selectable(false).sense(Sense::click()));
                         if con_tiempo && r.clicked() {
                             self.motor.mandar(Pedido::Buscar(*t));
@@ -1088,7 +1101,7 @@ impl App {
         let rp = Rect::from_center_size(egui::pos2(r.left() + 30.0, r.center().y), Vec2::splat(56.0));
         if let Some(c) = &c {
             let clave = c.clave_portada().to_string();
-            self.pintar_portada(ui, &clave, rp, 8, if c.origen == Origen::Radio { "ondas" } else { "musica" });
+            self.pintar_portada(ui, &clave, rp, kit::rc().nw, if c.origen == Origen::Radio { "ondas" } else { "musica" });
             let zona = Rect::from_min_max(egui::pos2(rp.right() + 12.0, r.top()), egui::pos2(cen.left() - 44.0, r.bottom()));
             let p = ui.painter().with_clip_rect(zona);
             let (t2, col) = match &e.error {
@@ -1223,7 +1236,7 @@ impl App {
                     _ => tr("Canciones"),
                 };
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(t).size(22.0).strong().color(kit::texto()));
+                    ui.label(RichText::new(crate::tema::titulo(t)).size(crate::diseno::tipo::TITULO + 1.0).strong().color(kit::texto()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         kit::buscar(ui, &mut self.buscar, tr("Buscar…"), 230.0);
                         if self.vista == Vista::Canciones {
@@ -1365,8 +1378,11 @@ impl App {
 
     fn pintar(&mut self, ui: &mut egui::Ui, e: &Estado) {
         self.cuadro += 1;
-        egui::Panel::bottom("pie").exact_size(PIE).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(kit::mezcla(kit::fondo(), kit::texto(), 0.055)).inner_margin(egui::Margin::symmetric(18, 0))).show(ui, |ui| self.pie(ui, e));
-        egui::Panel::left("lateral").exact_size(208.0).resizable(false).show_separator_line(false).frame(kit::marco_lateral()).show(ui, |ui| self.lateral(ui));
+        kit::lienzo(ui);
+        // El reproductor es una tarjeta que cruza toda la ventana: lo mas a mano de la app.
+        let marco = kit::marco().inner_margin(egui::Margin::symmetric(14, 0)).outer_margin(egui::Margin { left: 8, right: 8, top: 0, bottom: 8 });
+        egui::Panel::bottom("pie").exact_size(PIE + 8.0).resizable(false).show_separator_line(false).frame(marco).show(ui, |ui| self.pie(ui, e));
+        kit::panel_lateral(ui, "--musica", |ui| self.lateral(ui));
         egui::CentralPanel::default().frame(kit::centro()).show(ui, |ui| self.centro(ui, e));
     }
 
@@ -1569,23 +1585,11 @@ mod pruebas {
 /// mismo album), dos luces suaves y el simbolo encima. Una biblioteca sin portadas se ve cuidada.
 fn portada_generada(p: &egui::Painter, clave: &str, r: Rect, radio: u8, icono: &str) {
     let h = clave.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
-    let tono = (h % 360) as f32;
+    // Dos tonos del tema elegidos por el nombre: siempre los mismos para un album, y en la gama de cada tema.
+    let i = (h % 7) as usize;
+    let (uno, dos) = (kit::tono(i), kit::tono(i + 1 + (h / 7 % 3) as usize));
     let claro = crate::tema::t().claro;
-    let hsl = |l: f32, s: f32| {
-        let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-        let x = c * (1.0 - ((tono / 60.0) % 2.0 - 1.0).abs());
-        let (r1, g1, b1) = match (tono / 60.0) as u32 {
-            0 => (c, x, 0.0),
-            1 => (x, c, 0.0),
-            2 => (0.0, c, x),
-            3 => (0.0, x, c),
-            4 => (x, 0.0, c),
-            _ => (c, 0.0, x),
-        };
-        let m = l - c / 2.0;
-        Color32::from_rgb(((r1 + m) * 255.0) as u8, ((g1 + m) * 255.0) as u8, ((b1 + m) * 255.0) as u8)
-    };
-    let (base, luz, sombra) = if claro { (hsl(0.80, 0.38), hsl(0.90, 0.45), hsl(0.70, 0.35)) } else { (hsl(0.24, 0.32), hsl(0.36, 0.40), hsl(0.16, 0.30)) };
+    let (base, luz, sombra) = (kit::mezcla(kit::tarjeta(), uno, if claro { 0.30 } else { 0.34 }), kit::mezcla(kit::tarjeta(), uno, if claro { 0.55 } else { 0.72 }), kit::mezcla(kit::tarjeta(), dos, if claro { 0.45 } else { 0.55 }));
     let rad = CornerRadius::same(radio);
     p.rect_filled(r, rad, base);
     // Luces lejos de las esquinas, para no salirse de la curva.
@@ -1595,10 +1599,10 @@ fn portada_generada(p: &egui::Painter, clave: &str, r: Rect, radio: u8, icono: &
     for (cx, cy, rad, col) in [(0.32, 0.28, 0.42, luz), (0.74, 0.76, 0.38, sombra)] {
         for k in 0..10 {
             let f = 1.0 - k as f32 / 10.0;
-            q.circle_filled(egui::pos2(r.left() + w * cx, r.top() + hh * cy), w * rad * f, col.gamma_multiply(0.09));
+            q.circle_filled(egui::pos2(r.left() + w * cx, r.top() + hh * cy), w * rad * f, col.gamma_multiply(0.10));
         }
     }
     p.rect_stroke(r, rad, egui::Stroke::new(1.0, Color32::from_white_alpha(if claro { 40 } else { 14 })), egui::StrokeKind::Inside);
-    let tinta = if claro { Color32::from_black_alpha(120) } else { Color32::from_white_alpha(150) };
+    let tinta = kit::mezcla(uno, kit::texto(), 0.55);
     kit::pintar_icono(p, r.center(), icono, r.height() * 0.36, tinta);
 }

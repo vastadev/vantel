@@ -29,7 +29,7 @@ const VENTANA: Duration = Duration::from_secs(90);
 pub fn corresponde() -> bool {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Los procesos de ventanas sueltas (explorador, editores, dialogos, tareas) no son la barra.
-    const PROPIOS: &[&str] = &["--hijo", "--configurar", "--explorador", "--pdf", "--notas", "--sin-guardian", "--propiedades", "--comprimir", "--tareas", "--desinstalador", "--actualizador", "--espacio", "--descargas", "--video", "--imagenes", "--musica", "--mail", "--mail-fondo", "--convertir", "--extraer", "--recorrido"];
+    const PROPIOS: &[&str] = &["--hijo", "--configurar", "--explorador", "--pdf", "--notas", "--sin-guardian", "--propiedades", "--comprimir", "--tareas", "--desinstalador", "--actualizador", "--espacio", "--descargas", "--video", "--imagenes", "--musica", "--mail", "--mail-fondo", "--convertir", "--extraer", "--recorrido", "--asistente"];
     if crate::asociaciones::modo_por_nombre().is_some() {
         return false;
     }

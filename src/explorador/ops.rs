@@ -347,7 +347,7 @@ pub fn abrir(ruta: &Path) {
     let r = ruta.to_path_buf();
     std::thread::spawn(move || super::biblioteca::registrar(&r));
     // Las notas de texto (.txt, .log) se abren en Vantel Notas.
-    if ruta.extension().map(|e| e.eq_ignore_ascii_case("txt") || e.eq_ignore_ascii_case("log")).unwrap_or(false) {
+    if ruta.extension().map(|e| e.eq_ignore_ascii_case("txt") || e.eq_ignore_ascii_case("log")).unwrap_or(false) && crate::modulos::activa("--notas") {
         if std::env::current_exe().is_ok() {
             if std::process::Command::new(crate::asociaciones::exe_para("--notas")).arg("--notas").arg(ruta).spawn().is_ok() {
                 return;
@@ -356,13 +356,13 @@ pub fn abrir(ruta: &Path) {
     }
     // Las imagenes se abren en Vantel Imagenes, como los PDF en Vantel PDF: asi no depende de que
     // Windows la muestre en su «Abrir con» (no siempre aparece en seguida tras registrarla).
-    if ruta.extension().map(|e| e.to_string_lossy().to_lowercase()).is_some_and(|e| crate::visor::EXTENSIONES.contains(&e.as_str())) {
+    if ruta.extension().map(|e| e.to_string_lossy().to_lowercase()).is_some_and(|e| crate::visor::EXTENSIONES.contains(&e.as_str())) && crate::modulos::activa("--imagenes") {
         if std::process::Command::new(crate::asociaciones::exe_para("--imagenes")).arg("--imagenes").arg(ruta).spawn().is_ok() {
             return;
         }
     }
     // Los PDF se abren en Vantel PDF (otro proceso) si el motor esta instalado.
-    if ruta.extension().map(|e| e.eq_ignore_ascii_case("pdf")).unwrap_or(false) && crate::pdf::pdfium::disponible() {
+    if ruta.extension().map(|e| e.eq_ignore_ascii_case("pdf")).unwrap_or(false) && crate::modulos::activa("--pdf") && crate::pdf::pdfium::disponible() {
         if std::env::current_exe().is_ok() {
             if std::process::Command::new(crate::asociaciones::exe_para("--pdf")).arg("--pdf").arg(ruta).spawn().is_ok() {
                 return;

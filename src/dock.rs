@@ -239,7 +239,7 @@ fn aviso_shell(codigo: u32, h: isize) {
 }
 
 /// Identificador de app (AUMID) de una ventana, si lo tiene. Se guarda por ventana.
-fn aumid_ventana(h: isize) -> Option<String> {
+pub(crate) fn aumid_ventana(h: isize) -> Option<String> {
     if let Some(v) = AUMIDS.with(|m| m.borrow().get(&h).cloned()) {
         return v;
     }
@@ -1941,6 +1941,11 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
                 let e2 = 6.0 * d;
                 rr(rect(ir.left - e2, ir.top - e2, ir.right + e2, ir.bottom + e2), lado * 0.3, D2D1_COLOR_F { a: 0.30 * an.hover, ..tm.acento });
             }
+            // La app en uso descansa sobre una placa tenue (los estilos con placa ya traen la suya).
+            if t.estilo_iconos == "original" && e.tipo == Tipo::App && e.ventanas.contains(&fg) {
+                let m = 4.0 * d;
+                rr(rect(ir.left - m, ir.top - m, ir.right + m, ir.bottom + m), lado * 0.26, D2D1_COLOR_F { a: crate::diseno::capa::ELEGIDO * alfa, ..tinta });
+            }
             // Estilo de los iconos: original, sobre una placa o en un circulo.
             let interior = match t.estilo_iconos.as_str() {
                 "placa" | "placa_color" => {
@@ -2012,14 +2017,22 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
             // aviso (mas ancha y del color de alerta) en la que pide atencion.
             if !e.ventanas.is_empty() {
                 let activa = e.ventanas.contains(&fg);
-                let (pw, pc) = if an.atento {
-                    (16.0 * d, crate::tema::estado(crate::tema::Estado::Alerta))
+                // Con varias ventanas, un punto por cada una (hasta tres): se sabe sin pasar el mouse.
+                let (pw, pc, puntos) = if an.atento {
+                    (16.0 * d, crate::tema::estado(crate::tema::Estado::Alerta), 1)
                 } else if activa {
-                    (12.0 * d, tm.acento)
+                    (12.0 * d, tm.acento, e.ventanas.len().min(3))
                 } else {
-                    (4.0 * d, D2D1_COLOR_F { a: 0.7 * ap, ..tinta })
+                    (4.0 * d, D2D1_COLOR_F { a: 0.7 * ap, ..tinta }, e.ventanas.len().min(3))
                 };
-                rr(rect(cx - pw / 2.0, fondo.bottom - 6.0 * d, cx + pw / 2.0, fondo.bottom - 3.0 * d), 1.5 * d, pc);
+                let (lado_p, aire) = (4.0 * d, 3.0 * d);
+                let mut px = cx - (pw + (puntos - 1) as f32 * (lado_p + aire)) / 2.0;
+                for j in 0..puntos {
+                    // En la app activa el primero es la pastilla.
+                    let w = if j == 0 { pw } else { lado_p };
+                    rr(rect(px, fondo.bottom - 6.0 * d, px + w, fondo.bottom - 3.0 * d), 1.5 * d, pc);
+                    px += w + aire;
+                }
             }
             // Insignia con el numero de notificaciones de la app.
             let cuantas = insignia(e, &conteo);
@@ -2070,7 +2083,12 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
             // Por encima del icono y del fondo (que en forma de notch sube 5 px mas).
             let base_n = (ir.top - 10.0 * d).min(fondo.top - 0.25 * m.s * extra - 6.0 * d);
             let q = rect(left, base_n - th, left + tw, base_n);
-            rr(q, th / 2.0, rgba(r * 0.95, g * 0.95, bl * 0.95, 0.96));
+            // El mismo material que los demas globos: tarjeta del tema y borde de un pelo.
+            let rad_g = (crate::diseno::radio::CONTROL as f32 * tm.radio.min(1.4)).min(th / 2.0 / d) * d;
+            rr(q, rad_g, tm.tarjeta.filter(|_| tm.refinado).unwrap_or(rgba(r * 0.95, g * 0.95, bl * 0.95, 0.96)));
+            if let Ok(br) = render::pincel(&dc, &D2D1_COLOR_F { a: if crate::tema::fuerte() { 0.7 } else { 0.14 }, ..tinta }) {
+                dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(q.left + 0.5, q.top + 0.5, q.right - 0.5, q.bottom - 0.5), radiusX: rad_g, radiusY: rad_g }, &br, 1.0, None);
+            }
             render::draw_text(&dc, f, &nombre, rect(q.left, q.top + 4.0 * d, q.right, q.bottom), tinta, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
         let _ = dc.EndDraw(None, None);

@@ -106,7 +106,7 @@ pub fn app_que_abre(ext: &str) -> Option<&'static str> {
 /// Le dice a Windows como se llama cada app («Abrir con»). Todas son el mismo archivo con otro
 /// nombre, y sin esto salian todas como «Vantel».
 pub fn nombrar_lanzadores() {
-    for (_, exe, ..) in APPS {
+    for (_, exe, ..) in APPS.into_iter().filter(|a| activa(a.1)) {
         let ap = format!("Software\\Classes\\Applications\\{exe}");
         if let Some(n) = nombre_app(exe) {
             let icono = icono_registro(exe);
@@ -194,7 +194,7 @@ pub fn asegurar_lanzadores() -> bool {
     let Ok(origen) = std::env::current_exe() else { return false };
     let Ok(m0) = std::fs::metadata(&origen) else { return false };
     let mut ok = true;
-    for n in APPS.iter().map(|a| a.1) {
+    for n in APPS.iter().filter(|a| crate::modulos::instalada(a.0)).map(|a| a.1) {
         let Some(dest) = lanzador(n) else { return false };
         if dest == origen {
             continue;
@@ -289,10 +289,77 @@ fn avisar_a_windows() {
 // Tipos de archivo
 // ---------------------------------------------------------------------------------------------
 
-/// ¿Esta registrado Vantel con sus tipos (aparece en "Abrir con")?
+/// La app de ese exe esta instalada y activa (ver `modulos`).
+fn activa(exe: &str) -> bool {
+    APPS.iter().find(|a| a.1 == exe).is_none_or(|a| crate::modulos::activa(a.0))
+}
+
+/// ¿Esta registrado Vantel con los tipos de sus apps activas (aparece en "Abrir con")?
 pub fn registrado() -> bool {
-    let Some(l) = lanzador(EXE_NOTAS) else { return false };
-    leer("Software\\RegisteredApplications", "Vantel").is_some() && leer("Software\\RegisteredApplications", "Vantel Descargas").is_some() && leer(&format!("Software\\Classes\\{PROGID_DESCARGAS}\\DefaultIcon"), "").as_deref() == Some(icono_registro(EXE_DESCARGAS).as_str()) && leer(&format!("Software\\Classes\\{PROGID_TEXTO}\\shell\\open\\command"), "").map(|c| c.contains(&l.display().to_string())).unwrap_or(false)
+    leer("Software\\RegisteredApplications", "Vantel").is_some()
+        && TIPOS.iter().filter(|t| activa(t.3)).all(|t| {
+            let orden = leer(&format!("Software\\Classes\\{}\\shell\\open\\command", t.0), "");
+            leer("Software\\RegisteredApplications", t.2).is_some()
+                && leer(&format!("Software\\Classes\\{}\\DefaultIcon", t.0), "").as_deref() == Some(icono_registro(t.3).as_str())
+                && lanzador(t.3).is_some_and(|l| orden.is_some_and(|o| o.contains(&l.display().to_string())))
+        })
+}
+
+/// Las apps que no estan activas salen de «Abrir con», y las que no estan instaladas pierden su exe.
+/// Las que volvieron se registran otra vez, si la persona dejo a Vantel en «Abrir con».
+pub fn ajustar_a_modulos() {
+    let ofrecido = leer("Software\\RegisteredApplications", "Vantel").is_some();
+    let mut cambio = false;
+    for (bandera, exe, ..) in APPS {
+        let base = format!("Software\\Classes\\Applications\\{exe}");
+        if !activa(exe) {
+            for t in TIPOS.iter().filter(|t| t.3 == exe) {
+                cambio |= leer(&format!("Software\\Classes\\{}", t.0), "").is_some();
+                quitar_tipo(t);
+            }
+            borrar_arbol(&base);
+        }
+        if !crate::modulos::instalada(bandera) {
+            if let Some(l) = lanzador(exe).filter(|l| l.exists() && std::env::current_exe().ok().as_ref() != Some(l)) {
+                // Abierta en este momento: se aparta y se borra en el proximo arranque.
+                if std::fs::remove_file(&l).is_err() {
+                    let _ = std::fs::rename(&l, l.with_extension(format!("{}.viejo", std::process::id())));
+                }
+            }
+        }
+    }
+    if ofrecido && !registrado() {
+        registrar();
+    } else {
+        asegurar_lanzadores();
+        if cambio {
+            avisar_a_windows();
+        }
+    }
+    nombrar_lanzadores();
+}
+
+/// Quita del registro todo lo de un tipo de `TIPOS`.
+fn quitar_tipo((progid, _, app, lanz, lista): &(&str, &str, &str, &str, &[&str])) {
+    borrar_arbol(&format!("Software\\Classes\\{progid}"));
+    for x in *lista {
+        borrar_valor(&format!("Software\\Classes\\.{x}\\OpenWithProgids"), progid);
+        if leer(&format!("{APP}\\FileAssociations"), &format!(".{x}")).as_deref() == Some(progid) {
+            borrar_valor(&format!("{APP}\\FileAssociations"), &format!(".{x}"));
+        }
+    }
+    borrar_arbol(&format!("Software\\Classes\\Applications\\{lanz}"));
+    borrar_arbol(&format!("Software\\Vantel\\{}", lanz.trim_end_matches(".exe")));
+    borrar_valor("Software\\RegisteredApplications", app);
+    if *progid == PROGID_DESCARGAS {
+        borrar_arbol(&format!("Software\\Classes\\{PROGID_MAGNET}"));
+        if leer("Software\\Classes\\magnet\\shell\\open\\command", "").is_some_and(|c| c.contains("VantelDescargas")) {
+            borrar_arbol("Software\\Classes\\magnet");
+        }
+        if leer("Software\\Classes\\.torrent", "").as_deref() == Some(PROGID_DESCARGAS) {
+            borrar_valor("Software\\Classes\\.torrent", "");
+        }
+    }
 }
 
 /// Registra Vantel Notas y Vantel PDF para sus extensiones (no cambia la predeterminada).
@@ -304,7 +371,7 @@ pub fn registrar() -> bool {
     let mut ok = true;
     // Registro viejo (un solo exe para todo): se quita.
     borrar_arbol("Software\\Classes\\Applications\\vantel.exe");
-    for (progid, nombre, app, lanz, lista) in TIPOS {
+    for (progid, nombre, app, lanz, lista) in TIPOS.into_iter().filter(|t| activa(t.3)) {
         let l = lanzador(lanz).map(|p| p.display().to_string()).unwrap_or_default();
         let base = format!("Software\\Classes\\{progid}");
         ok &= poner(&base, "", crate::i18n::tr(nombre));
@@ -330,7 +397,7 @@ pub fn registrar() -> bool {
         ok &= poner("Software\\RegisteredApplications", app, &cap);
     }
     // Enlaces magnet: de las paginas.
-    if let Some(l) = lanzador(EXE_DESCARGAS) {
+    if let Some(l) = lanzador(EXE_DESCARGAS).filter(|_| activa(EXE_DESCARGAS)) {
         let base = format!("Software\\Classes\\{PROGID_MAGNET}");
         ok &= poner(&base, "", crate::i18n::tr("Enlace magnet (Vantel Descargas)"));
         ok &= poner(&base, "URL Protocol", "");
@@ -391,28 +458,13 @@ pub fn revisar_al_iniciar() {
 
 /// Quita el registro de tipos (Windows vuelve a ofrecer la aplicacion anterior).
 pub fn quitar_tipos() {
-    for (progid, _, _, _, lista) in TIPOS {
-        borrar_arbol(&format!("Software\\Classes\\{progid}"));
-        for x in lista {
-            borrar_valor(&format!("Software\\Classes\\.{x}\\OpenWithProgids"), progid);
-        }
-    }
-    borrar_arbol("Software\\Classes\\Applications\\vantel.exe");
-    for (_, _, app, lanz, _) in TIPOS {
-        borrar_arbol(&format!("Software\\Classes\\Applications\\{lanz}"));
-        borrar_arbol(&format!("Software\\Vantel\\{}", lanz.trim_end_matches(".exe")));
-        borrar_valor("Software\\RegisteredApplications", app);
-        if let Some(l) = lanzador(lanz) {
+    for t in &TIPOS {
+        quitar_tipo(t);
+        if let Some(l) = lanzador(t.3) {
             let _ = std::fs::remove_file(l);
         }
     }
-    borrar_arbol(&format!("Software\\Classes\\{PROGID_MAGNET}"));
-    if leer("Software\\Classes\\magnet\\shell\\open\\command", "").is_some_and(|c| c.contains("VantelDescargas")) {
-        borrar_arbol("Software\\Classes\\magnet");
-    }
-    if leer("Software\\Classes\\.torrent", "").as_deref() == Some(PROGID_DESCARGAS) {
-        borrar_valor("Software\\Classes\\.torrent", "");
-    }
+    borrar_arbol("Software\\Classes\\Applications\\vantel.exe");
     borrar_arbol("Software\\Vantel\\Capabilities");
     borrar_valor("Software\\RegisteredApplications", "Vantel");
     avisar_a_windows();

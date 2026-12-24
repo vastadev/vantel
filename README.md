@@ -4,7 +4,7 @@
 
 # Vantel
 
-**A bar, a dock and nine apps for Windows 10 and 11, in a single lightweight install.**<br>
+**A bar, a dock and the apps you choose for Windows 10 and 11, in a single lightweight install.**<br>
 Free and open source.
 
 <br>
@@ -47,7 +47,8 @@ Everything is available to everyone.
 
 ## Why a single install
 
-- **One program of about 22 MB** instead of a dozen, each with its own installer and updater.
+- **You choose what to install.** Add or remove apps later from Settings.
+- **One program of about 28 MB** instead of a dozen, each with its own installer and updater.
 - **Rust and the graphics card.** Its windows do not embed a browser.
 - **Each app runs only while you use it.** When you close it, it gives back its memory. No Windows services installed.
 - **Your files are processed on your PC**: converting, signing or compressing uploads nothing.

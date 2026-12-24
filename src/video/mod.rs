@@ -211,7 +211,7 @@ pub fn ejecutar() {
         let _ = DwmExtendFrameIntoClientArea(hwnd, &MARGINS { cxLeftWidth: 1, cxRightWidth: 1, cyTopHeight: 1, cyBottomHeight: 1 });
         DragAcceptFiles(hwnd, true);
         crate::asociaciones::nombrar_ventana(hwnd);
-        let dpi = GetDpiForWindow(hwnd) as f32 / 96.0;
+        let dpi = crate::aspecto::dpi(hwnd);
         let Some(mut v) = nuevo(gpu, hwnd, dpi, g) else { return };
         let (o, h) = (v.ordenes.clone(), hwnd.0 as isize);
         v.sistema = Sistema::nuevo(hwnd, move |x| {
@@ -225,6 +225,7 @@ pub fn ejecutar() {
             abrir_pedido(&p);
         }
         let _ = ShowWindow(hwnd, SW_SHOW);
+        crate::aspecto::seguir_ventana(hwnd);
         bucle();
     }
     con(|v| recordar(v));
@@ -926,6 +927,26 @@ fn simbolo(v: &Visor, dc: &ID2D1DeviceContext, s: char, tam: f32, r: D2D_RECT_F,
     }
 }
 
+/// El acento del tema sobre lo oscuro del video: el de los temas claros puede ser muy hondo y se aclara.
+fn acento(a: f32) -> D2D1_COLOR_F {
+    let mut c = crate::tema::acento();
+    let luz = |c: &D2D1_COLOR_F| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    for _ in 0..8 {
+        if luz(&c) >= 0.42 {
+            break;
+        }
+        c = rgba(c.r + (1.0 - c.r) * 0.16, c.g + (1.0 - c.g) * 0.16, c.b + (1.0 - c.b) * 0.16, 1.0);
+    }
+    D2D1_COLOR_F { a, ..c }
+}
+
+/// Fondo de los paneles: el tono oscuro del tema (o uno neutro en los claros).
+fn panel(a: f32) -> D2D1_COLOR_F {
+    let tm = crate::tema::t();
+    let base = if tm.claro { rgba(0.085, 0.085, 0.095, 1.0) } else { crate::tema::lleno(tm.barra) };
+    D2D1_COLOR_F { a, ..base }
+}
+
 fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32) {
     let d = v.dpi;
     v.zonas.clear();
@@ -959,7 +980,7 @@ fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32) {
     if let Some((t, _)) = v.aviso.clone() {
         let an = (medir(v, &t, 14.0) + 28.0 * d).min(w - 32.0 * d);
         let r = rect(16.0 * d, (BARRA + 8.0) * d, 16.0 * d + an, (BARRA + 42.0) * d);
-        caja(dc, r, 10.0 * d, rgba(0.07, 0.07, 0.08, 0.85));
+        caja(dc, r, crate::caracter::radio(10.0) * d, rgba(0.07, 0.07, 0.08, 0.85));
         texto(v, dc, &t, 14.0, true, rect(r.left + 14.0 * d, r.top, r.right - 14.0 * d, r.bottom), rgba(1.0, 1.0, 1.0, 1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
     }
 }
@@ -981,12 +1002,8 @@ fn dibujar_vacio(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32) {
     texto(v, dc, &s, 13.0, false, rect(20.0 * d, cy + 34.0 * d, w - 20.0 * d, cy + 60.0 * d), blanco(0.6), DWRITE_TEXT_ALIGNMENT_CENTER);
     let an = medir(v, tr("Abrir archivo"), 14.0) + 40.0 * d;
     let r = rect((w - an) / 2.0, cy + 78.0 * d, (w + an) / 2.0, cy + 114.0 * d);
-    let mut c = crate::tema::acento();
-    if v.hover == Some(Zona::Abrir) {
-        c = rgba(c.r + (1.0 - c.r) * 0.2, c.g + (1.0 - c.g) * 0.2, c.b + (1.0 - c.b) * 0.2, 1.0);
-    }
-    caja(dc, r, 10.0 * d, c);
-    texto(v, dc, tr("Abrir archivo"), 14.0, true, r, crate::tema::sobre_acento(), DWRITE_TEXT_ALIGNMENT_CENTER);
+    let letra = crate::caracter::principal(dc, r, d, acento(1.0), crate::tema::t().acento2, v.hover == Some(Zona::Abrir));
+    texto(v, dc, tr("Abrir archivo"), 14.0, true, r, letra, DWRITE_TEXT_ALIGNMENT_CENTER);
     v.zonas.push((r, Zona::Abrir));
 }
 
@@ -1004,7 +1021,7 @@ fn dibujar_subs(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32) {
         let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
         let t: Vec<u16> = s.encode_utf16().collect();
         // Con los controles a la vista, el texto sube para no quedar debajo.
-        let pie = h * 0.045 + v.ver * 112.0 * d;
+        let pie = h * 0.045 * (1.0 - v.ver) + v.ver * 160.0 * d;
         let Ok(l) = v.gpu.dwrite.CreateTextLayout(&t, &f, w * 0.86, (h - pie).max(1.0)) else { return };
         // Contorno: el mismo texto en negro corrido en ocho direcciones.
         let g = (tam * 0.055).max(1.0);
@@ -1024,9 +1041,9 @@ fn boton(v: &mut Visor, dc: &ID2D1DeviceContext, z: Zona, s: char, r: D2D_RECT_F
     let d = v.dpi;
     let sobre = v.hover == Some(z);
     if sobre {
-        caja(dc, r, 8.0 * d, rgba(1.0, 1.0, 1.0, 0.14 * a));
+        caja(dc, r, crate::caracter::radio(8.0) * d, rgba(1.0, 1.0, 1.0, 0.14 * a));
     }
-    let c = if elegido { crate::tema::acento_a(a) } else { rgba(1.0, 1.0, 1.0, a * if sobre { 1.0 } else { 0.85 }) };
+    let c = if elegido { acento(a) } else { rgba(1.0, 1.0, 1.0, a * if sobre { 1.0 } else { 0.85 }) };
     simbolo(v, dc, s, tam, r, c);
     v.zonas.push((r, z));
 }
@@ -1071,7 +1088,7 @@ fn linea(v: &Visor, dc: &ID2D1DeviceContext, r: D2D_RECT_F, f: f32, viva: bool, 
     let x = r.left + (r.right - r.left) * f.clamp(0.0, 1.0);
     caja(dc, rect(r.left, cy - g, r.right, cy + g), g, rgba(1.0, 1.0, 1.0, 0.22 * a));
     if x > r.left + 0.5 {
-        caja(dc, rect(r.left, cy - g, x.max(r.left + g * 2.0), cy + g), g, crate::tema::acento_a(a));
+        caja(dc, rect(r.left, cy - g, x.max(r.left + g * 2.0), cy + g), g, acento(a));
     }
     if viva {
         caja(dc, rect(x - 6.5 * d, cy - 6.5 * d, x + 6.5 * d, cy + 6.5 * d), 6.5 * d, rgba(1.0, 1.0, 1.0, a));
@@ -1084,15 +1101,11 @@ fn dibujar_control(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, a: f3
     let (l, t) = ((w - an) / 2.0, h - (24.0 + 96.0) * d + (1.0 - a) * 12.0 * d);
     let r = rect(l, t, l + an, t + 96.0 * d);
     // Sombra suave y el tono oscuro del tema: el panel se despega de cualquier imagen.
-    for (ex, dy, al) in [(14.0, 8.0, 0.10), (6.0, 4.0, 0.14)] {
-        caja(dc, rect(r.left - ex * d, r.top - ex * d + dy * d, r.right + ex * d, r.bottom + ex * d + dy * d), (18.0 + ex) * d, rgba(0.0, 0.0, 0.0, al * a));
-    }
-    let tm = crate::tema::t();
-    let base = if tm.claro { rgba(0.085, 0.085, 0.095, 1.0) } else { crate::tema::lleno(tm.barra) };
-    caja(dc, r, 18.0 * d, D2D1_COLOR_F { a: 0.88 * a, ..base });
+    crate::caracter::sombra(dc, r, crate::caracter::radio(18.0) * d, d, a);
+    caja(dc, r, crate::caracter::radio(18.0) * d, panel(0.88 * a));
     unsafe {
         if let Ok(b) = render::pincel(dc, &rgba(1.0, 1.0, 1.0, 0.1 * a)) {
-            dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: 18.0 * d, radiusY: 18.0 * d }, &b, 1.0, None);
+            dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: crate::caracter::radio(18.0) * d, radiusY: crate::caracter::radio(18.0) * d }, &b, 1.0, None);
         }
     }
     v.zonas.push((r, Zona::Panel));
@@ -1112,9 +1125,9 @@ fn dibujar_control(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, a: f3
     // Reproducir: redondo y del color del tema, es la accion principal.
     let rp = cuadro(cx, if v.hover == Some(Zona::Play) { 46.0 } else { 44.0 });
     let halo = if v.hover == Some(Zona::Play) { 0.30 } else { 0.18 };
-    caja(dc, rect(rp.left - 5.0 * d, rp.top - 5.0 * d, rp.right + 5.0 * d, rp.bottom + 5.0 * d), 28.0 * d, crate::tema::acento_a(halo * a));
-    caja(dc, rp, 23.0 * d, crate::tema::acento_a(a));
-    let s = crate::tema::sobre_acento();
+    caja(dc, rect(rp.left - 5.0 * d, rp.top - 5.0 * d, rp.right + 5.0 * d, rp.bottom + 5.0 * d), 28.0 * d, acento(halo * a));
+    caja(dc, rp, 23.0 * d, acento(a));
+    let s = crate::tema::sobre(acento(1.0));
     simbolo(v, dc, if pausado { '\u{F5B0}' } else { '\u{F8AE}' }, 17.0, rp, D2D1_COLOR_F { a, ..s });
     v.zonas.push((rp, Zona::Play));
     let mudo = v.mudo || v.g.volumen <= 0.0;
@@ -1136,9 +1149,9 @@ fn dibujar_control(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, a: f3
         let rv = cuadro(l + an - 140.0 * d, 34.0);
         let t = format!("{}×", coma(v.vel));
         if v.hover == Some(Zona::Velocidad) {
-            caja(dc, rv, 8.0 * d, rgba(1.0, 1.0, 1.0, 0.14 * a));
+            caja(dc, rv, crate::caracter::radio(8.0) * d, rgba(1.0, 1.0, 1.0, 0.14 * a));
         }
-        texto(v, dc, &t, 12.0, true, rv, if v.vel != 1.0 { crate::tema::acento_a(a) } else { rgba(1.0, 1.0, 1.0, 0.85 * a) }, DWRITE_TEXT_ALIGNMENT_CENTER);
+        texto(v, dc, &t, 12.0, true, rv, if v.vel != 1.0 { acento(a) } else { rgba(1.0, 1.0, 1.0, 0.85 * a) }, DWRITE_TEXT_ALIGNMENT_CENTER);
         v.zonas.push((rv, Zona::Velocidad));
     }
     // Linea de tiempo.
@@ -1156,7 +1169,7 @@ fn dibujar_control(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, a: f3
         let s = duracion(dura * ((x - rt.left) / (rt.right - rt.left)) as f64);
         let an = medir(v, &s, 12.0) + 16.0 * d;
         let g = rect(x - an / 2.0, t - 32.0 * d, x + an / 2.0, t - 6.0 * d);
-        caja(dc, g, 8.0 * d, rgba(0.07, 0.075, 0.08, 0.94));
+        caja(dc, g, crate::caracter::radio(8.0) * d, rgba(0.07, 0.075, 0.08, 0.94));
         texto(v, dc, &s, 12.0, true, g, rgba(1.0, 1.0, 1.0, 1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
     }
 }
@@ -1168,7 +1181,7 @@ fn dibujar_lista(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, a: f32)
     if r.bottom - r.top < 80.0 * d {
         return;
     }
-    caja(dc, r, 14.0 * d, rgba(0.085, 0.085, 0.095, 0.9 * a));
+    caja(dc, r, crate::caracter::radio(14.0) * d, panel(0.9 * a));
     v.zonas.push((r, Zona::Panel));
     let fila = 34.0 * d;
     let dentro = rect(r.left + 8.0 * d, r.top + 8.0 * d, r.right - 8.0 * d, r.bottom - 8.0 * d);
@@ -1180,11 +1193,14 @@ fn dibujar_lista(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, a: f32)
         let y = dentro.top + i as f32 * fila - v.desliza;
         let rf = rect(dentro.left, y, dentro.right, y + fila);
         let (sel, sobre) = (i == v.idx, v.hover == Some(Zona::Elemento(i)));
-        if sel || sobre {
-            caja(dc, rf, 8.0 * d, rgba(1.0, 1.0, 1.0, if sel { 0.12 } else { 0.07 } * a));
+        let mut letra = rgba(1.0, 1.0, 1.0, 0.85 * a);
+        if sel {
+            letra = crate::caracter::marcar(dc, rf, d, rgba(1.0, 1.0, 1.0, 1.0), acento(1.0), a).1;
+        } else if sobre {
+            caja(dc, rf, crate::caracter::radio(8.0) * d, rgba(1.0, 1.0, 1.0, 0.07 * a));
         }
         let t = v.lista[i].file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        texto(v, dc, &t, 13.0, sel, rect(rf.left + 10.0 * d, rf.top, rf.right - 8.0 * d, rf.bottom), if sel { crate::tema::acento_a(a) } else { rgba(1.0, 1.0, 1.0, 0.85 * a) }, DWRITE_TEXT_ALIGNMENT_LEADING);
+        texto(v, dc, &t, 13.0, sel, rect(rf.left + 10.0 * d, rf.top, rf.right - 8.0 * d, rf.bottom), letra, DWRITE_TEXT_ALIGNMENT_LEADING);
         v.zonas.push((rect(rf.left, rf.top.max(dentro.top), rf.right, rf.bottom.min(dentro.bottom)), Zona::Elemento(i)));
     }
     unsafe { dc.PopAxisAlignedClip() };
@@ -1694,9 +1710,15 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             DefWindowProcW(h, msg, wp, lp)
         }
         WM_DPICHANGED => {
-            con(|v| v.dpi = (wp.0 & 0xFFFF) as f32 / 96.0);
+            con(|v| v.dpi = (wp.0 & 0xFFFF) as f32 / 96.0 * crate::aspecto::escala());
             let r = &*(lp.0 as *const RECT);
             let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            LRESULT(0)
+        }
+        crate::aspecto::WM_ASPECTO => {
+            crate::tema::fijar(&crate::config::cargar().barra.estilo);
+            con(|v| v.dpi = crate::aspecto::dpi(h));
+            repintar();
             LRESULT(0)
         }
         WM_GETMINMAXINFO => {
@@ -1739,13 +1761,13 @@ mod pruebas {
     use super::*;
 
     /// Reproduce un video de los que trae Windows, sin ventana, y guarda como se ve con los controles.
-    fn foto(ext: &str, n: &str) {
+    fn foto(ext: &str, n: &str, tema: &'static str) {
         let Some(ruta) = medios::muestra(ext) else { return eprintln!("saltada: no hay {ext} de muestra") };
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
         }
         crate::i18n::fijar("es");
-        crate::tema::fijar("notched");
+        crate::tema::fijar(tema);
         let Ok(gpu) = Gpu::con_video() else { return eprintln!("saltada: sin tarjeta gráfica") };
         let mut v = nuevo(gpu, HWND::default(), 1.0, Guardado::default()).unwrap();
         v.mudo = true;
@@ -1776,10 +1798,16 @@ mod pruebas {
 
     #[test]
     fn foto_video_mp4() {
-        foto("mp4", "video-mp4");
+        foto("mp4", "video-mp4", "notched");
+    }
+    #[test]
+    fn foto_video_temas() {
+        for t in ["premium_claro", "graphite", "catppuccin_oscuro", "neon", "clasico"] {
+            foto("mp4", &format!("video-{t}"), t);
+        }
     }
     #[test]
     fn foto_video_mkv() {
-        foto("mkv", "video-mkv");
+        foto("mkv", "video-mkv", "notched");
     }
 }

@@ -28,14 +28,20 @@ fn serie(v: &str) -> Option<(u32, u32)> {
 }
 
 /// Lo abre si esta version (sin contar los arreglos) todavia no se mostro en este equipo.
-pub fn al_iniciar() {
+/// A quien recien llega le abre el asistente, que ofrece el recorrido al final.
+pub fn al_iniciar(nuevo: bool) {
     let visto = std::fs::read_to_string(marca()).ok().and_then(|t| serie(&t));
     if visto >= serie(VERSION) {
         return;
     }
     let _ = std::fs::create_dir_all(crate::config::carpeta());
     let _ = std::fs::write(marca(), VERSION);
-    abrir();
+    if nuevo || visto.is_none() {
+        crate::asistente::abrir();
+    } else if let Ok(exe) = std::env::current_exe() {
+        // Ya conoce Vantel: directo a lo nuevo, no a las catorce paradas desde el principio.
+        let _ = std::process::Command::new(exe).args(["--recorrido", "--novedades"]).spawn();
+    }
 }
 
 pub fn abrir() {
@@ -66,9 +72,9 @@ struct Parada {
 }
 
 const PARADAS: [Parada; 14] = [
-    Parada { icono: "casa", nombre: "Bienvenida", titulo: "Esto es Vantel 2", texto: "Una barra, un dock y nueve apps que trabajan juntas. Date una vuelta: son tres minutos.", teclas: &["←", "→"], datos: ["Recorre con las flechas o elige una parada a la izquierda.", "Puedes volver cuando quieras desde Ajustes, en la pestaña Inicio."], ventaja: "", probar: &[], escena: bienvenida },
-    Parada { icono: "cohete", nombre: "Novedades", titulo: "Lo nuevo de la 2.1", texto: "Papelera propia, portapapeles en el notch, paneles del tamaño que quieras y unos Ajustes más ordenados.", teclas: &[], datos: ["En Ajustes, Ctrl + F encuentra cualquier opción.", "Las notificaciones quedan guardadas hasta tres días, aunque la app las retire."], ventaja: "Vantel puede abrir tus carpetas en lugar del Explorador de Windows. Viene apagado: lo activas tú y lo deshaces cuando quieras.", probar: &[Probar::Ajustes("explorador", "Usar como explorador"), Probar::Ajustes("notch", "Configurar el notch")], escena: novedades },
-    Parada { icono: "rayo", nombre: "Por qué Vantel", titulo: "Una instalación en lugar de doce", texto: "Barra, dock, explorador, buscador, lector de PDF, descargas, música, video y más comparten un solo programa de unos 22 MB.", teclas: &[], datos: ["Hecho en Rust y dibujado por la tarjeta gráfica: las ventanas no cargan un navegador por dentro.", "Cada app corre solo mientras la usas. Al cerrarla, devuelve toda su memoria."], ventaja: "Con programas sueltos tendrías doce instaladores, doce actualizadores y doce diseños. Aquí hay uno, sin cuentas ni publicidad.", probar: &[], escena: por_que },
+    Parada { icono: "casa", nombre: "Bienvenida", titulo: "Esto es Vantel 2", texto: "Una barra, un dock y apps que trabajan juntas. Date una vuelta por las que te interesen.", teclas: &["←", "→"], datos: ["Recorre con las flechas o elige una parada a la izquierda.", "Puedes volver cuando quieras desde Ajustes > Inicio."], ventaja: "", probar: &[], escena: bienvenida },
+    Parada { icono: "cohete", nombre: "Novedades", titulo: "Lo nuevo de la 2.7", texto: "Temas para todo Vantel, apps que instalas y quitas cuando quieras, y unos Ajustes más fáciles de recorrer.", teclas: &[], datos: ["Al cambiar el tema cambian también las ventanas que ya están abiertas.", "Crea tu propio tema con cinco colores y compártelo en un archivo."], ventaja: "Todo lo que tenías instalado sigue igual. Si no usas una app, ahora puedes quitarla sin perder tus datos.", probar: &[Probar::Ajustes("tema", "Elegir un tema"), Probar::Ajustes("aplicaciones", "Administrar aplicaciones")], escena: novedades },
+    Parada { icono: "rayo", nombre: "Por qué Vantel", titulo: "Una instalación en lugar de doce", texto: "Barra, dock, explorador, buscador, lector de PDF, descargas, música, video y más comparten un solo programa de unos 28 MB.", teclas: &[], datos: ["Hecho en Rust y dibujado por la tarjeta gráfica: las ventanas no cargan un navegador por dentro.", "Cada app corre solo mientras la usas. Al cerrarla, devuelve toda su memoria."], ventaja: "Con programas sueltos tendrías doce instaladores, doce actualizadores y doce diseños. Aquí hay uno, sin cuentas ni publicidad.", probar: &[], escena: por_que },
     Parada { icono: "deslizadores", nombre: "Notch", titulo: "Todo a mano, arriba al centro", texto: "Wi-Fi, sonido, brillo, agenda, ventanas, música y lo que copiaste, en un solo lugar que se abre y se guarda.", teclas: &[], datos: ["Muestra la hora, lo que suena, el volumen y tus avisos.", "La tarjeta «Hoy» junta el clima, tu próximo evento, la alarma y los pendientes."], ventaja: "Reemplaza a varias utilidades que quedarían abiertas todo el día. Sus animaciones se detienen cuando nada se mueve.", probar: &[Probar::Ajustes("notch", "Configurar el notch")], escena: notch },
     Parada { icono: "monitor", nombre: "Barra y dock", titulo: "Tu escritorio, a tu manera", texto: "Elige qué ves arriba y qué apps llevas abajo. Hay temas, íconos y fondos animados.", teclas: &[], datos: ["Arrastra el borde de abajo de un panel para cambiarle el tamaño.", "La barra puede tomar el color de tu fondo de pantalla."], ventaja: "Barra, dock y fondo animado viven en un mismo proceso. El fondo puede pausarse cuando no se ve, para cuidar la batería.", probar: &[Probar::Ajustes("tema", "Elegir un tema"), Probar::Ajustes("dock", "Configurar el dock")], escena: barra },
     Parada { icono: "carpeta", nombre: "Archivos", titulo: "Un explorador más rápido", texto: "Pestañas, doble panel, vista previa y búsqueda al instante en todo el equipo.", teclas: &["Espacio"], datos: ["Espacio muestra el archivo sin abrirlo, también lo de adentro de un ZIP.", "Los comprimidos se abren como carpetas, y desde la papelera restauras lo borrado."], ventaja: "Explorador, compresor y vista previa en la misma ventana. Los íconos se cargan aparte para que la lista no se trabe.", probar: &[Probar::App("--explorador", "Abrir Vantel Archivos")], escena: archivos },
@@ -103,7 +109,9 @@ impl App {
     fn nueva(ctx: &egui::Context) -> Self {
         let carga = |n: &'static str, px: &[u8]| (n, ctx.load_texture(n, egui::ColorImage::from_rgba_unmultiplied([96, 96], px), egui::TextureOptions::LINEAR));
         let iconos = APPS.iter().map(|a| carga(a.0, a.4)).chain([carga("vantel", aso::RGBA_VANTEL)]).collect();
-        Self { paso: 0, desde: -1.0, iconos }
+        // Recien actualizado: parte en «Novedades».
+        let paso = std::env::args().any(|a| a == "--novedades") as usize;
+        Self { paso, desde: -1.0, iconos }
     }
 
     fn ir(&mut self, i: usize) {
@@ -124,7 +132,8 @@ impl App {
         if cierra {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        egui::Panel::left("paradas").exact_size(210.0).resizable(false).show_separator_line(false).frame(kit::marco_lateral()).show(ui, |ui| {
+        kit::lienzo(ui);
+        egui::Panel::left("paradas").exact_size(210.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 16))).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             for (i, p) in PARADAS.iter().enumerate() {
                 if kit::entrada(ui, p.icono, tr(p.nombre), None, i == self.paso).clicked() {
@@ -132,7 +141,7 @@ impl App {
                 }
             }
         });
-        egui::Panel::bottom("pie").exact_size(64.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(kit::fondo()).inner_margin(egui::Margin::symmetric(28, 0))).show(ui, |ui| {
+        egui::Panel::bottom("pie").exact_size(64.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(28, 0))).show(ui, |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let paso = self.paso;
                 if paso + 1 == PARADAS.len() {
@@ -150,7 +159,7 @@ impl App {
                 });
             });
         });
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(kit::fondo()).inner_margin(egui::Margin { left: 28, right: 28, top: 24, bottom: 0 })).show(ui, |ui| self.parada(ui));
+        egui::CentralPanel::default().frame(kit::centro().inner_margin(egui::Margin { left: 20, right: 20, top: 20, bottom: 8 })).show(ui, |ui| self.parada(ui));
     }
 
     fn parada(&mut self, ui: &mut egui::Ui) {
@@ -188,16 +197,16 @@ impl App {
         ui.spacing_mut().item_spacing.y = 5.0;
         for d in p.datos {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("•").color(kit::acento()));
+                ui.label(RichText::new("•").color(kit::tinta_acento()));
                 ui.label(RichText::new(tr(d)).color(kit::tenue()));
             });
         }
         if !p.ventaja.is_empty() {
             ui.add_space(4.0);
-            egui::Frame::new().fill(kit::mezcla(kit::fondo(), kit::acento(), 0.12)).corner_radius(CornerRadius::same(kit::RADIO)).inner_margin(egui::Margin::symmetric(14, 9)).show(ui, |ui| {
+            egui::Frame::new().fill(kit::mezcla(kit::fondo(), kit::acento(), 0.12)).corner_radius(kit::rc()).inner_margin(egui::Margin::symmetric(14, 9)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(kit::icono("rayo", 17.0, kit::acento()));
+                    ui.label(kit::icono("rayo", 17.0, kit::tinta_acento()));
                     ui.add(egui::Label::new(RichText::new(tr(p.ventaja)).color(kit::texto())).wrap());
                 });
             });
@@ -207,6 +216,15 @@ impl App {
             for a in p.probar {
                 match *a {
                     Probar::App(bandera, n) => {
+                        // Sin la app no hay que probar: la parada lleva a donde se instala.
+                        if !crate::modulos::instalada(bandera) {
+                            if kit::secundario(ui, tr("Administrar aplicaciones"), true) {
+                                if let Ok(exe) = std::env::current_exe() {
+                                    let _ = std::process::Command::new(exe).args(["--configurar", "--seccion", "aplicaciones"]).spawn();
+                                }
+                            }
+                            break;
+                        }
                         if kit::secundario(ui, tr(n), true) {
                             aso::lanzar(bandera, &[]);
                         }
@@ -289,7 +307,9 @@ fn bienvenida(e: &Escena) {
     e.app(320.0, 106.0, "vantel", 60.0 + 36.0 * k, k);
     for (i, a) in APPS.iter().enumerate() {
         let k = e.k(0.25 + i as f32 * 0.05, 0.6);
-        e.app(320.0 + (i as f32 - 4.0) * 62.0 * k, 222.0, a.0, 46.0, k);
+        // Repartidas en el ancho del lienzo, sean las que sean.
+        let paso = (580.0 / APPS.len() as f32).min(62.0);
+        e.app(320.0 + (i as f32 - (APPS.len() - 1) as f32 / 2.0) * paso * k, 222.0, a.0, paso * 0.76, k);
     }
 }
 
@@ -306,7 +326,7 @@ fn novedades(e: &Escena) {
         e.ico(240.0, y, ic, 18.0, if i < 2 { kit::acento() } else { kit::tenue() }.gamma_multiply(k));
         e.linea(260.0, y - 3.0, 120.0 - (i * 29 % 60) as f32, k);
     }
-    for (i, (ic, n)) in [("basura", "Papelera"), ("portapapeles", "Portapapeles"), ("campana", "Notificaciones"), ("ajustes", "Ajustes")].iter().enumerate() {
+    for (i, (ic, n)) in [("imagen", "Temas"), ("cuadricula", "Aplicaciones"), ("deslizadores", "Notch"), ("ajustes", "Ajustes")].iter().enumerate() {
         let k = e.k(0.4 + i as f32 * 0.1, 0.5);
         let lado = if i % 2 == 0 { -1.0 } else { 1.0 };
         let x = 320.0 + lado * (206.0 + 24.0 * (1.0 - k));
@@ -336,7 +356,7 @@ fn por_que(e: &Escena) {
     e.p.line_segment([e.pt(372.0 + w, 134.0), e.pt(364.0 + w, 126.0)], trazo);
     e.p.line_segment([e.pt(372.0 + w, 134.0), e.pt(364.0 + w, 142.0)], trazo);
     e.app(508.0, 134.0, "vantel", 70.0 + 46.0 * junta, junta);
-    e.txt(508.0, 254.0, Align2::CENTER_CENTER, "Vantel · 22 MB", 13.0, kit::texto().gamma_multiply(junta));
+    e.txt(508.0, 254.0, Align2::CENTER_CENTER, "Vantel · 28 MB", 13.0, kit::texto().gamma_multiply(junta));
 }
 
 fn notch(e: &Escena) {
@@ -619,4 +639,10 @@ mod pruebas {
             });
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn foto(tema: &str) {
+    let mut app = None;
+    crate::kit_foto::foto(&format!("recorrido-{tema}"), 1080, 780, tema, |ui| app.get_or_insert_with(|| App { paso: 1, ..App::nueva(ui.ctx()) }).pintar(ui));
 }

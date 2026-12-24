@@ -369,7 +369,7 @@ impl App {
             }
             ui.label(RichText::new(if nuevo { tr("Mensaje nuevo") } else { tr("Responder") }).size(17.0).strong().color(kit::texto()));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let b = ui.add_enabled(listo && cuenta != 0, egui::Button::new(kit::icono("chevron_abajo", 13.0, kit::sobre_acento())).fill(kit::acento()).corner_radius(kit::RADIO).min_size(Vec2::new(28.0, kit::ALTO))).on_hover_text(tr("Enviar más tarde"));
+                let b = ui.add_enabled(listo && cuenta != 0, egui::Button::new(kit::icono("chevron_abajo", 13.0, kit::sobre_acento())).fill(kit::acento()).corner_radius(kit::rc()).min_size(Vec2::new(28.0, kit::ALTO))).on_hover_text(tr("Enviar más tarde"));
                 egui::Popup::menu(&b).show(|ui| {
                     if let Some(t) = self.elegir_momento(ui, Para::Enviar) {
                         *accion = 'e';
@@ -717,7 +717,7 @@ fn ficha(ui: &mut Ui, quien: &str, asunto: &str, vista: &str, hora: &str, actual
     let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 68.0), Sense::click());
     let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
     if actual || resp.hovered() {
-        p.rect_filled(r, egui::CornerRadius::same(kit::RADIO), kit::texto().gamma_multiply(if actual { 0.10 } else { 0.045 }));
+        p.rect_filled(r, kit::rc(), kit::texto().gamma_multiply(if actual { 0.10 } else { 0.045 }));
     }
     let x = r.left() + 12.0;
     let h = p.text(egui::pos2(r.right() - 10.0, r.top() + 15.0), egui::Align2::RIGHT_CENTER, hora, egui::FontId::proportional(11.5), kit::tenue());

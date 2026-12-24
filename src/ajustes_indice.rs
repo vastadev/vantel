@@ -7,6 +7,7 @@ use crate::ajustes::Seccion;
 pub const OPCIONES: &[(Seccion, &str, &str)] = &[
     (Seccion::Bienvenida, "Empezar aquí", ""),
     (Seccion::General, "Idioma y arranque", ""),
+    (Seccion::Aplicaciones, "Administrar aplicaciones", "Elige qué partes de Vantel usas. Lo que quites se puede volver a instalar aquí cuando quieras."),
     (Seccion::Predeterminadas, "Apps predeterminadas", ""),
     (Seccion::Estilo, "Tema", ""),
     (Seccion::Apariencia, "Letra y efectos", ""),
@@ -35,6 +36,15 @@ pub const OPCIONES: &[(Seccion, &str, &str)] = &[
     (Seccion::Datos, "Tus datos", ""),
     (Seccion::Acerca, "Acerca de", ""),
     (Seccion::Estilo, "Forma de la barra", "Vale para cualquier tema. \"Según el tema\" usa la forma con que viene cada uno."),
+    (Seccion::Estilo, "Modo", "Automático sigue el modo claro u oscuro de Windows."),
+    (Seccion::Estilo, "Color de acento", "Marca la acción principal y lo activo. Se ajusta solo para que siempre se lea sobre tu tema."),
+    (Seccion::Apariencia, "Tamaño de la interfaz", "El texto y los controles de las ventanas de Vantel. Se suma a la escala de Windows."),
+    (Seccion::Apariencia, "Espaciado", "Compacta muestra más en menos espacio; cómoda es más fácil de tocar."),
+    (Seccion::Apariencia, "Transparencia del tema", "100 % es la del tema; 0 % deja todo sólido. Necesita los efectos de transparencia de Windows."),
+    (Seccion::Apariencia, "Intensidad de los efectos", "Sobrio quita los halos y acorta las sombras. Mínimo quita también el desenfoque: es lo más liviano."),
+    (Seccion::Apariencia, "Reducir el movimiento", "Todo llega a su lugar sin animarse. Si Windows ya lo pide, Vantel lo respeta aunque esté apagado."),
+    (Seccion::Portapapeles, "Guardar lo que copio", "Si lo apagas, Vantel no lee ni guarda nada de lo que copias. Lo que ya estaba guardado sigue ahí hasta que lo borres."),
+    (Seccion::Datos, "Restablecer todo", "Vuelve todos los ajustes a como venían de fábrica. Tus apps instaladas, tu idioma, tus notas y tus temas se conservan."),
     (Seccion::Tamano, "Alto", "Qué tan alta es la barra."),
     (Seccion::Tamano, "Esquinas redondeadas", "0 deja las esquinas rectas."),
     (Seccion::Tamano, "Espacio entre widgets", "Más espacio deja la barra más despejada."),
@@ -217,7 +227,15 @@ pub fn sinonimos(opcion: &str) -> &'static str {
         "Pausar cuando no se ve" => "consumo rendimiento batería",
         "Reemplazar la barra de tareas de Windows" => "ocultar dock",
         "Actualizar Vantel" => "actualización buscar versión nueva update instalar",
-        "Tema" => "color apariencia claro oscuro estilo",
+        "Tema" => "color apariencia claro oscuro estilo nord dracula catppuccin solarized midnight graphite fluent contraste importar exportar",
+        "Modo" => "claro oscuro automático noche día dark light",
+        "Administrar aplicaciones" => "instalar desinstalar quitar agregar módulos componentes activar desactivar",
+        "Color de acento" => "color principal resaltado",
+        "Tamaño de la interfaz" => "escala zoom grande chico letra accesibilidad",
+        "Espaciado" => "densidad compacta cómoda",
+        "Reducir el movimiento" => "animaciones accesibilidad",
+        "Guardar lo que copio" => "historial privacidad copiar pegar",
+        "Restablecer todo" => "fábrica borrar ajustes reset",
         "Idioma" => "lenguaje language inglés español",
         _ => "",
     }
@@ -229,7 +247,7 @@ mod pruebas {
 
     #[test]
     fn no_falta_ninguna_opcion() {
-        let codigo = include_str!("ajustes.rs");
+        let codigo = [include_str!("ajustes.rs"), include_str!("ajustes_temas.rs")].concat().replace("c |= fila(ui, tr(", "c |= fila(ui, crate::i18n::tr(");
         let faltan: Vec<&str> = codigo
             .split("c |= fila(ui, crate::i18n::tr(\"")
             .skip(1)
@@ -237,7 +255,7 @@ mod pruebas {
             .filter(|t| !OPCIONES.iter().any(|o| o.1 == *t))
             .collect();
         // Los controles repetidos de las formas del fondo no tienen nombre propio que buscar.
-        let formas = ["Formas", "Fondo oscuro", "Cantidad", "Rapidez", "Tamaño", "Intensidad"];
+        let formas = ["Nombre", "Esquinas", "Formas", "Fondo oscuro", "Cantidad", "Rapidez", "Tamaño", "Intensidad"];
         let faltan: Vec<&str> = faltan.into_iter().filter(|t| !formas.contains(t)).collect();
         assert!(faltan.is_empty(), "agrega a OPCIONES: {faltan:?}");
     }

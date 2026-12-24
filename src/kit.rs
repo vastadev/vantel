@@ -9,11 +9,37 @@ use eframe::egui;
 use egui::{Align, Align2, Color32, CornerRadius, FontFamily, FontId, Layout, Margin, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
 pub(crate) use crate::ajustes::{borde, c32, fondo, interruptor, mezcla, tarjeta, tenue, texto, verde as acento};
+use crate::caracter::{actual as caracter, Principal, Seleccion};
 use crate::diseno::{alto, capa, espacio, foco, movimiento, radio, tipo};
 use crate::tema::{estado, Estado};
 
-pub const RADIO: u8 = radio::CONTROL;
 pub const ALTO: f32 = alto::CONTROL;
+
+/// Radio de los controles segun el tema.
+pub fn radio_control() -> u8 {
+    caracter().control
+}
+/// Esquinas de controles, filas y campos.
+pub fn rc() -> CornerRadius {
+    CornerRadius::same(caracter().control)
+}
+/// Esquinas de tarjetas.
+pub fn rt() -> CornerRadius {
+    CornerRadius::same(caracter().tarjeta)
+}
+/// Esquinas de lo que va adentro de otra cosa con margen `m`.
+fn rc_dentro(m: u8) -> CornerRadius {
+    CornerRadius::same(radio::interno(caracter().control, m))
+}
+/// Esquinas de cosas chicas (fichas, casillas): siguen la curva del tema sin pasar de `max`.
+pub fn rchico(max: u8) -> CornerRadius {
+    CornerRadius::same((caracter().control * 3 / 4).min(max))
+}
+/// Borde de un pelo sobre `base`, con la fuerza del tema.
+pub fn pelo(base: Color32) -> Stroke {
+    let f = caracter().borde;
+    Stroke::new(if f > 0.0 { crate::tema::t().grosor.clamp(1.0, 2.0) } else { 0.0 }, mezcla(base, texto(), (capa::BORDE * f).min(0.95)))
+}
 
 /// Avance de una animacion de estado con la duracion del sistema (cero si Windows pide no animar).
 fn anim(ui: &Ui, id: egui::Id, on: bool, dur: f32) -> f32 {
@@ -29,11 +55,37 @@ fn anillo(p: &egui::Painter, r: Rect, rad: u8) {
 pub fn sobre_acento() -> Color32 {
     c32(crate::tema::sobre_acento())
 }
+/// Letra que se lee encima de un relleno opaco `c`.
+pub fn sobre(c: Color32) -> Color32 {
+    let f = |v: u8| v as f32 / 255.0;
+    c32(crate::tema::sobre(windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F { r: f(c.r()), g: f(c.g()), b: f(c.b()), a: 1.0 }))
+}
 pub fn peligro() -> Color32 {
     c32(estado(Estado::Peligro))
 }
 pub fn aviso() -> Color32 {
     c32(estado(Estado::Aviso))
+}
+/// El acento para letras e iconos: siempre legible (ver `caracter::tinta_acento`).
+pub fn tinta_acento() -> Color32 {
+    c32(crate::caracter::tinta_acento())
+}
+
+/// Los ocho tonos para distinguir cosas (cuentas, etiquetas, tipos de archivo, portadas). Salen de los
+/// colores de estado del tema: siempre el mismo orden, pero en la gama de cada uno.
+/// 0 azul, 1 rosa, 2 verde, 3 ambar, 4 violeta, 5 turquesa, 6 rojo, 7 gris.
+pub fn tono(i: usize) -> Color32 {
+    let e = |x| c32(estado(x));
+    match i % 8 {
+        0 => e(Estado::Info),
+        1 => mezcla(e(Estado::Peligro), e(Estado::Extra), 0.45),
+        2 => e(Estado::Bien),
+        3 => e(Estado::Aviso),
+        4 => e(Estado::Extra),
+        5 => mezcla(e(Estado::Info), e(Estado::Bien), 0.5),
+        6 => e(Estado::Peligro),
+        _ => tenue(),
+    }
 }
 /// Relleno de los controles en reposo.
 pub fn control() -> Color32 {
@@ -55,7 +107,268 @@ fn sobre_elegido() -> Color32 {
 }
 /// Fondo de los paneles laterales, apenas distinto del de la ventana.
 pub fn lateral() -> Color32 {
-    mezcla(fondo(), texto(), 0.03)
+    fondo()
+}
+/// La hoja del contenido: un paso mas cerca que el marco. Las tarjetas van encima.
+pub fn hoja() -> Color32 {
+    let t = crate::tema::t();
+    if t.claro { mezcla(fondo(), tarjeta(), 0.6) } else { mezcla(fondo(), tarjeta(), 0.38) }
+}
+
+/// Dibuja el fondo de una fila elegida (`e` de 0 a 1) o con el mouse encima (`h`), como lo hace el tema,
+/// y devuelve los colores que se leen encima: (icono, texto). Todas las listas y menus pasan por aqui.
+pub fn resaltar(p: &egui::Painter, r: Rect, e: f32, h: f32) -> (Color32, Color32) {
+    let k = caracter();
+    let (ac, tx) = (acento(), texto());
+    let rad = if k.seleccion == Seleccion::Pildora { CornerRadius::same((r.height() / 2.0).min(k.control as f32) as u8) } else { rc() };
+    if h > 0.0 && e < 1.0 {
+        p.rect_filled(r, rad, tx.gamma_multiply(capa::ENCIMA * h * (1.0 - e)));
+    }
+    let quieto = (mezcla(tenue(), tx, 0.3 * h), mezcla(tenue(), tx, 0.5 + 0.5 * h));
+    if e <= 0.0 {
+        return quieto;
+    }
+    let marca = |alto: f32, x: f32| p.rect_filled(Rect::from_center_size(egui::pos2(r.left() + x, r.center().y), Vec2::new(3.0, alto * movimiento::salida(e))), CornerRadius::same(if k.control == 0 { 0 } else { 2 }), ac);
+    let elegido = match k.seleccion {
+        Seleccion::Marca => {
+            p.rect_filled(r, rad, tx.gamma_multiply(capa::ELEGIDO * e));
+            marca(16.0f32.min(r.height() * 0.6), 1.5);
+            (tinta_acento(), tx)
+        }
+        Seleccion::Pildora => {
+            p.rect_filled(r, rad, ac.gamma_multiply(0.20 * e));
+            (tinta_acento(), tx)
+        }
+        Seleccion::Plana => {
+            p.rect_filled(r, rad, ac.gamma_multiply(0.17 * e));
+            (tinta_acento(), tx)
+        }
+        Seleccion::Solida => {
+            p.rect_filled(r, rad, ac.gamma_multiply(e));
+            (sobre_acento(), sobre_acento())
+        }
+        Seleccion::Contorno => {
+            p.rect_filled(r, rad, ac.gamma_multiply(0.09 * e));
+            p.rect_stroke(r, rad, Stroke::new(1.0, ac.gamma_multiply(0.75 * e)), egui::StrokeKind::Inside);
+            (tinta_acento(), tx)
+        }
+        Seleccion::Filo => {
+            marca(r.height() - 4.0, 1.5);
+            (tinta_acento(), tinta_acento())
+        }
+        Seleccion::Velo => {
+            degradado(p, r, rad, ac.gamma_multiply(0.34 * e), ac.gamma_multiply(0.03 * e));
+            (tinta_acento(), tx)
+        }
+    };
+    (mezcla(quieto.0, elegido.0, e), mezcla(quieto.1, elegido.1, e))
+}
+
+/// Rectangulo redondeado con un degradado de izquierda a derecha.
+pub fn degradado(p: &egui::Painter, r: Rect, rad: CornerRadius, a: Color32, b: Color32) {
+    // Se tesela la forma y se tiñe cada vertice segun su x: respeta las esquinas y es una sola malla.
+    let mut m = egui::Mesh::default();
+    let rr = (rad.nw as f32).min(r.height() / 2.0).min(r.width() / 2.0);
+    let mut borde = Vec::with_capacity(28);
+    for (c, desde) in [(egui::pos2(r.right() - rr, r.top() + rr), -90.0f32), (egui::pos2(r.right() - rr, r.bottom() - rr), 0.0), (egui::pos2(r.left() + rr, r.bottom() - rr), 90.0), (egui::pos2(r.left() + rr, r.top() + rr), 180.0)] {
+        for k in 0..=6 {
+            let g = (desde + 15.0 * k as f32).to_radians();
+            borde.push(c + Vec2::new(g.cos(), g.sin()) * rr);
+        }
+    }
+    let tono = |x: f32| {
+        let t = ((x - r.left()) / r.width().max(1.0)).clamp(0.0, 1.0);
+        let f = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+        Color32::from_rgba_premultiplied(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()), f(a.a(), b.a()))
+    };
+    m.colored_vertex(r.center(), tono(r.center().x));
+    for q in &borde {
+        m.colored_vertex(*q, tono(q.x));
+    }
+    let n = borde.len() as u32;
+    for i in 0..n {
+        m.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    p.add(egui::Shape::mesh(m));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Armazon de las ventanas: marco, menu lateral con la marca de la app y contenido en una hoja
+// ---------------------------------------------------------------------------------------------
+
+/// Pinta el marco de la ventana. Va primero, antes de los paneles.
+pub fn lienzo(ui: &Ui) {
+    let r = ui.ctx().content_rect();
+    let p = ui.painter();
+    p.rect_filled(r, CornerRadius::ZERO, fondo());
+    let k = caracter().ambiente * if crate::aspecto::con_halos() { 1.0 } else { 0.0 };
+    if k > 0.0 {
+        // Una luz del acento que nace arriba a la izquierda, detras del menu, y se apaga enseguida.
+        let (ancho, alto) = ((r.width() * 0.55).min(620.0), (r.height() * 0.6).min(420.0));
+        let mut m = egui::Mesh::default();
+        for (d, f) in [(Vec2::ZERO, k * 1.6), (Vec2::new(ancho, 0.0), 0.0), (Vec2::new(ancho * 0.6, alto * 0.6), 0.0), (Vec2::new(0.0, alto), 0.0)] {
+            m.colored_vertex(r.min + d, mezcla(fondo(), acento(), f));
+        }
+        m.add_triangle(0, 1, 2);
+        m.add_triangle(0, 2, 3);
+        p.add(egui::Shape::mesh(m));
+    }
+}
+
+const LATERAL: f32 = 208.0;
+/// En ventanas angostas el menu queda solo con los iconos.
+const LATERAL_CHICO: f32 = 60.0;
+
+/// El menu lateral de una app: su icono y su nombre arriba, y lo que ponga `f`.
+pub fn panel_lateral<R>(ui: &mut Ui, bandera: &'static str, f: impl FnOnce(&mut Ui) -> R) -> R {
+    let chico = ui.ctx().content_rect().width() < 700.0;
+    let marco = egui::Frame::new().inner_margin(Margin { left: 10, right: 10, top: 12, bottom: 10 });
+    egui::Panel::left("lateral").exact_size(if chico { LATERAL_CHICO } else { LATERAL }).resizable(false).show_separator_line(false).frame(marco).show(ui, |ui| {
+        marca_app(ui, bandera);
+        ui.add_space(espacio::S);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        f(ui)
+    }).inner
+}
+
+/// Icono y nombre de la app, sin «Vantel» (ya lo dice la barra de titulo).
+pub fn marca_app(ui: &mut Ui, bandera: &'static str) {
+    let espacio = bandera == "--espacio";
+    let Some(a) = crate::asociaciones::APPS.iter().find(|a| a.0 == if espacio { "--explorador" } else { bandera }) else { return };
+    let id = egui::Id::unique(("marca", bandera));
+    let t: egui::TextureHandle = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| {
+        let t = ui.ctx().load_texture(bandera, egui::ColorImage::from_rgba_unmultiplied([96, 96], a.4), egui::TextureOptions::LINEAR);
+        ui.data_mut(|d| d.insert_temp(id, t.clone()));
+        t
+    });
+    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::hover());
+    let chico = r.width() < 80.0;
+    let q = Rect::from_center_size(egui::pos2(if chico { r.center().x } else { r.left() + 20.0 }, r.center().y), Vec2::splat(26.0));
+    ui.painter().image(t.id(), q, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+    if !chico {
+        // Vantel Espacio corre con el programa de Archivos, pero es otra ventana.
+        let n = if espacio { crate::i18n::tr("Vantel Espacio") } else { crate::asociaciones::nombre_app(a.1).unwrap_or_default() };
+        let n = n.strip_prefix("Vantel ").unwrap_or(n);
+        ui.painter().with_clip_rect(r).text(egui::pos2(r.left() + 42.0, r.center().y), Align2::LEFT_CENTER, n, FontId::proportional(tipo::SUBTITULO), texto());
+    }
+}
+
+/// La hoja del contenido, al lado del menu lateral.
+pub fn centro() -> egui::Frame {
+    egui::Frame::new()
+        .fill(hoja())
+        .stroke(pelo(hoja()))
+        .corner_radius(CornerRadius::same(caracter().hoja))
+        .inner_margin(Margin::symmetric(espacio::XL as i8 - 4, espacio::L as i8))
+        .outer_margin(Margin { left: 0, right: 8, top: 8, bottom: 8 })
+}
+
+/// Ventanas sin menu (dialogos como Convertir o Propiedades): la hoja ocupa todo.
+pub fn dialogo() -> egui::Frame {
+    egui::Frame::new().fill(hoja()).inner_margin(Margin::symmetric(espacio::XL as i8, espacio::L as i8 + 4))
+}
+
+/// Titulo de una vista con sus acciones a la derecha. Igual en todas las apps.
+pub fn cabecera<R>(ui: &mut Ui, t: &str, detalle: &str, acciones: impl FnOnce(&mut Ui) -> R) -> R {
+    let r = ui
+        .allocate_ui_with_layout(Vec2::new(ui.available_width(), if detalle.is_empty() { ALTO + 4.0 } else { ALTO + 14.0 }), Layout::right_to_left(Align::Center), |ui| {
+            let r = acciones(ui);
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    if detalle.is_empty() {
+                        ui.add_space(3.0);
+                    }
+                    ui.add(egui::Label::new(RichText::new(crate::tema::titulo(t)).size(tipo::TITULO + 1.0).strong().color(texto())).truncate().selectable(false));
+                    if !detalle.is_empty() {
+                        ui.add(egui::Label::new(RichText::new(detalle).size(tipo::CHICO).color(tenue())).truncate().selectable(false));
+                    }
+                });
+            });
+            r
+        })
+        .inner;
+    ui.add_space(espacio::XS);
+    r
+}
+
+/// Casilla de una lista (para marcar varios).
+pub fn casilla(p: &egui::Painter, c: egui::Pos2, si: bool) {
+    let r = Rect::from_center_size(c, Vec2::splat(16.0));
+    let rad = rchico(5);
+    if si {
+        p.rect_filled(r, rad, acento());
+        p.add(egui::Shape::line([(-3.8, 0.2), (-1.2, 2.9), (4.0, -2.9)].map(|(x, y)| c + Vec2::new(x, y)).to_vec(), Stroke::new(1.8, sobre_acento())));
+    } else {
+        p.rect_stroke(r, rad, Stroke::new(1.4, tenue()), egui::StrokeKind::Inside);
+    }
+}
+
+/// Casilla con su texto (puede ir vacio), igual en todos los temas.
+pub fn marca(ui: &mut Ui, si: &mut bool, t: impl Into<egui::WidgetText>) -> egui::Response {
+    let t: egui::WidgetText = t.into();
+    let nombre = t.text().to_string();
+    let g = (!nombre.is_empty()).then(|| t.into_galley(ui, None, (ui.available_width() - 26.0).max(60.0), egui::TextStyle::Body));
+    let medida = g.as_ref().map(|g| g.size()).unwrap_or_default();
+    let ancho = if g.is_some() { 24.0 + medida.x } else { 18.0 };
+    let (r, mut resp) = ui.allocate_exact_size(Vec2::new(ancho, medida.y.max(24.0)), Sense::click());
+    if resp.clicked() {
+        *si = !*si;
+        resp.mark_changed();
+    }
+    let p = ui.painter();
+    let c = egui::pos2(r.left() + 9.0, r.center().y);
+    if resp.hovered() {
+        p.circle_filled(c, 12.0, texto().gamma_multiply(capa::ENCIMA));
+    }
+    casilla(p, c, *si);
+    if let Some(g) = g {
+        p.galley(egui::pos2(r.left() + 24.0, r.center().y - medida.y / 2.0), g, if ui.is_enabled() { texto() } else { tenue() });
+    }
+    if resp.has_focus() {
+        anillo(p, r.expand(2.0), 5);
+    }
+    let v = *si;
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, v, &nombre));
+    resp
+}
+
+/// Una linea de texto desde `x`, centrada en `y`. Lo que no cabe en `ancho` termina en «…».
+pub fn recortado(p: &egui::Painter, x: f32, y: f32, ancho: f32, t: &str, tam: f32, color: Color32) {
+    let mut j = egui::text::LayoutJob::simple_singleline(t.into(), FontId::proportional(tam), color);
+    j.wrap = egui::text::TextWrapping::truncate_at_width(ancho.max(10.0));
+    let g = p.layout_job(j);
+    p.galley(egui::pos2(x, y - g.size().y / 2.0), g, color);
+}
+
+/// Etiqueta corta con el color de lo que significa. Lleva texto: no depende solo del color.
+pub fn ficha(ui: &mut Ui, t: &str, color: Color32) {
+    egui::Frame::new().fill(mezcla(tarjeta(), color, 0.14)).corner_radius(rchico(9)).inner_margin(Margin::symmetric(8, 2)).show(ui, |ui| {
+        ui.add(egui::Label::new(RichText::new(t).size(tipo::NOTA).strong().color(color)).selectable(false));
+    });
+}
+
+/// Medidor en miniatura para el menu lateral: nombre, valor y una barra.
+pub fn medidor(ui: &mut Ui, t: &str, valor: &str, f: f32, color: Color32) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::click());
+    let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+    let h = anim(ui, resp.id, resp.hovered(), movimiento::RAPIDO);
+    if h > 0.0 {
+        p.rect_filled(r, rc(), texto().gamma_multiply(capa::ENCIMA * h));
+    }
+    let z = r.shrink2(Vec2::new(10.0, 6.0));
+    if r.width() > 80.0 {
+        p.text(z.left_top(), Align2::LEFT_TOP, t, FontId::proportional(tipo::CHICO), tenue());
+        p.text(z.right_top(), Align2::RIGHT_TOP, valor, FontId::proportional(tipo::CHICO), texto());
+    } else {
+        p.text(z.center_top(), Align2::CENTER_TOP, valor, FontId::proportional(tipo::NOTA), texto());
+    }
+    let via = Rect::from_min_max(egui::pos2(z.left(), z.bottom() - 4.0), z.max);
+    p.rect_filled(via, rchico(2), texto().gamma_multiply(0.10));
+    let v = ui.ctx().animate_value_with_time(resp.id.with("valor"), f.clamp(0.0, 1.0), movimiento::dur(movimiento::AMPLIO));
+    p.rect_filled(Rect::from_min_size(via.min, Vec2::new(via.width() * v, via.height())), rchico(2), color);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{t} {valor}")));
+    resp
 }
 
 /// Variable con el punto de la pantalla sobre el que se centra un dialogo («x,y»).
@@ -256,11 +569,12 @@ pub fn truncado(ui: &mut Ui, t: RichText) -> egui::Response {
 
 pub fn marco() -> egui::Frame {
     // Un borde de un pelo define la tarjeta sobre fondos parecidos sin agregar ruido.
-    egui::Frame::new()
-        .fill(tarjeta())
-        .stroke(Stroke::new(1.0, mezcla(tarjeta(), texto(), capa::BORDE * 0.6)))
-        .corner_radius(CornerRadius::same(radio::TARJETA))
-        .inner_margin(Margin::symmetric(espacio::L as i8, espacio::M as i8 + 2))
+    let t = crate::tema::t();
+    let b = pelo(tarjeta());
+    let f = egui::Frame::new().fill(tarjeta()).stroke(Stroke::new(b.width, mezcla(tarjeta(), b.color, if caracter().borde > 1.0 { 1.0 } else { 0.7 }))).corner_radius(rt());
+    // Neo brutalista: sombra dura corrida, sin desenfoque.
+    let f = if t.sombra_dura { f.shadow(egui::Shadow { offset: [3, 3], blur: 0, spread: 0, color: texto() }) } else { f };
+    f.inner_margin(Margin::symmetric(espacio::L as i8, espacio::M as i8 + 2))
 }
 
 pub fn caja<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
@@ -272,23 +586,14 @@ pub fn caja<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
-/// Panel del centro, con el margen de siempre.
-pub fn centro() -> egui::Frame {
-    egui::Frame::new().fill(fondo()).inner_margin(Margin::symmetric(espacio::XL as i8, espacio::L as i8 + 4))
-}
-
-pub fn marco_lateral() -> egui::Frame {
-    egui::Frame::new().fill(lateral()).inner_margin(Margin::symmetric(espacio::S as i8 + 2, espacio::L as i8))
-}
-
 /// Lo que se ve cuando no hay nada: un icono, que pasa y que hacer.
 pub fn vacio(ui: &mut Ui, clave: &str, t: &str, detalle: &str) {
     ui.vertical_centered(|ui| {
         ui.add_space((ui.available_height() * 0.28).max(espacio::XL));
         // El icono va en una placa suave: se lee como ilustracion, no como un boton.
         let (r, _) = ui.allocate_exact_size(Vec2::splat(72.0), Sense::hover());
-        ui.painter().rect_filled(r, CornerRadius::same(22), mezcla(fondo(), texto(), 0.06));
-        ui.painter().rect_stroke(r, CornerRadius::same(22), Stroke::new(1.0, mezcla(fondo(), texto(), capa::BORDE)), egui::StrokeKind::Inside);
+        ui.painter().rect_filled(r, CornerRadius::same(caracter().hoja + 6), mezcla(hoja(), texto(), 0.06));
+        ui.painter().rect_stroke(r, CornerRadius::same(caracter().hoja + 6), pelo(hoja()), egui::StrokeKind::Inside);
         pintar_icono(ui.painter(), r.center(), clave, 32.0, mezcla(fondo(), texto(), 0.55));
         ui.add_space(espacio::M);
         ui.label(RichText::new(t).size(tipo::SUBTITULO + 1.0).strong().color(texto()));
@@ -316,6 +621,16 @@ enum Variante {
 
 /// Boton con texto dibujado a mano: mismo alto, radio, estados y movimiento en todas las ventanas.
 fn boton(ui: &mut Ui, t: &str, activo: bool, v: Variante) -> bool {
+    let r = boton_de(ui, t, activo, v, None, None::<fn(&egui::Painter, egui::Pos2, Color32)>);
+    activo && r.clicked()
+}
+
+/// La accion principal a lo ancho de un menu lateral, con un dibujo antes del texto.
+pub fn primario_ancho(ui: &mut Ui, t: &str, ancho: f32, icono: impl Fn(&egui::Painter, egui::Pos2, Color32)) -> egui::Response {
+    boton_de(ui, t, true, Variante::Primario, Some(ancho), Some(icono))
+}
+
+fn boton_de(ui: &mut Ui, t: &str, activo: bool, v: Variante, fijo: Option<f32>, icono: Option<impl Fn(&egui::Painter, egui::Pos2, Color32)>) -> egui::Response {
     let fuente = FontId::proportional(tipo::CUERPO);
     let (fondo_base, letra) = match v {
         Variante::Primario => (acento(), sobre_acento()),
@@ -330,7 +645,7 @@ fn boton(ui: &mut Ui, t: &str, activo: bool, v: Variante) -> bool {
     };
     let g = ui.painter().layout_no_wrap(t.to_string(), fuente.clone(), letra);
     let minimo = if v == Variante::Primario { 96.0 } else { 0.0 };
-    let ancho = (g.size().x + espacio::L * 2.0).max(minimo);
+    let ancho = fijo.unwrap_or((g.size().x + espacio::L * 2.0).max(minimo));
     let (r, resp) = ui.allocate_exact_size(Vec2::new(ancho, ALTO), if activo { Sense::click() } else { Sense::hover() });
     let encima = anim(ui, resp.id.with("encima"), activo && resp.hovered(), movimiento::RAPIDO);
     let hundido = anim(ui, resp.id.with("hundido"), activo && resp.is_pointer_button_down_on(), movimiento::RAPIDO * 0.5);
@@ -344,21 +659,52 @@ fn boton(ui: &mut Ui, t: &str, activo: bool, v: Variante) -> bool {
         relleno = control();
         tinta = mezcla(tarjeta(), texto(), capa::APAGADO);
     }
-    let caja = r.shrink(hundido * 0.5);
-    let rad = CornerRadius::same(RADIO);
-    p.rect_filled(caja, rad, relleno);
-    if v == Variante::Secundario || !activo {
-        p.rect_stroke(caja, rad, Stroke::new(1.0, mezcla(tarjeta(), texto(), capa::BORDE + 0.06 * encima)), egui::StrokeKind::Inside);
+    let mut caja = r.shrink(hundido * 0.5);
+    let rad = rc();
+    let estilo = if activo && v == Variante::Primario { caracter().principal } else { Principal::Solido };
+    let bruto = crate::tema::t().sombra_dura && activo;
+    if bruto {
+        // La sombra dura queda quieta y el boton se hunde sobre ella.
+        p.rect_filled(r.translate(Vec2::splat(2.0)), rad, texto());
+        caja = r.translate(Vec2::splat(2.0 * hundido));
     }
-    p.text(caja.center(), Align2::CENTER_CENTER, t, fuente, tinta);
+    match estilo {
+        Principal::Degradado => degradado(p, caja, rad, relleno, mezcla(relleno, c32(crate::tema::t().acento2), 0.75)),
+        Principal::Contorno => {
+            p.rect_filled(caja, rad, acento().gamma_multiply(0.12 + 0.12 * encima + 0.10 * hundido));
+            p.rect_stroke(caja, rad, Stroke::new(1.4, acento()), egui::StrokeKind::Inside);
+            tinta = tinta_acento();
+        }
+        _ => {
+            p.rect_filled(caja, rad, relleno);
+        }
+    }
+    if crate::tema::t().clasico {
+        let (luz, sombra) = if hundido > 0.5 { (Color32::from_gray(90), Color32::WHITE) } else { (Color32::WHITE, Color32::from_gray(90)) };
+        for (a, b, col) in [(caja.left_top(), caja.right_top(), luz), (caja.left_top(), caja.left_bottom(), luz), (caja.left_bottom(), caja.right_bottom(), sombra), (caja.right_top(), caja.right_bottom(), sombra)] {
+            p.line_segment([a, b], Stroke::new(1.0, col));
+        }
+    } else if bruto {
+        p.rect_stroke(caja, rad, Stroke::new(1.6, texto()), egui::StrokeKind::Inside);
+    } else if v == Variante::Secundario || !activo {
+        let b = pelo(tarjeta());
+        p.rect_stroke(caja, rad, Stroke::new(b.width.max(1.0), mezcla(b.color, texto(), 0.08 * encima)), egui::StrokeKind::Inside);
+    }
+    match icono {
+        Some(f) => {
+            let x = caja.center().x - (g.size().x + 24.0) / 2.0;
+            f(p, egui::pos2(x + 8.0, caja.center().y), tinta);
+            p.text(egui::pos2(x + 24.0, caja.center().y), Align2::LEFT_CENTER, t, fuente, tinta);
+        }
+        None => {
+            p.text(caja.center(), Align2::CENTER_CENTER, t, fuente, tinta);
+        }
+    }
     if resp.has_focus() {
-        anillo(p, r, RADIO);
+        anillo(p, r, radio_control());
     }
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, activo, t));
-    if activo {
-        resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
-    }
-    activo && resp.clicked()
+    if activo { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
 
 /// La accion principal de la ventana. Solo una a la vez.
@@ -385,16 +731,16 @@ pub fn boton_icono_de(ui: &mut Ui, clave: &str, ayuda: &str, elegido: bool, lado
     let t = anim(ui, resp.id, resp.hovered() && ui.is_enabled(), movimiento::RAPIDO);
     let h = anim(ui, resp.id.with("hundido"), resp.is_pointer_button_down_on(), movimiento::RAPIDO * 0.5);
     let p = ui.painter();
-    let rad = CornerRadius::same(radio::interno(RADIO, 1));
+    let rad = rc_dentro(1);
     // Lo elegido lleva una placa tenue fija; el mouse suma su capa encima.
     let capa_total = if elegido { capa::ELEGIDO } else { 0.0 } + capa::ENCIMA * 1.6 * t + capa::PRESIONADO * h;
     if capa_total > 0.0 {
         p.rect_filled(r.shrink(h * 0.5), rad, texto().gamma_multiply(capa_total));
     }
-    let col = if !ui.is_enabled() { tenue().gamma_multiply(capa::APAGADO + 0.1) } else if elegido { acento() } else { mezcla(tenue(), texto(), 0.35 + 0.65 * t) };
+    let col = if !ui.is_enabled() { tenue().gamma_multiply(capa::APAGADO + 0.1) } else if elegido { tinta_acento() } else { mezcla(tenue(), texto(), 0.35 + 0.65 * t) };
     centrado(p, r.center(), glifo(clave), fuente_icono(tam), col);
     if resp.has_focus() {
-        anillo(p, r, RADIO);
+        anillo(p, r, radio_control());
     }
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, ayuda));
     if ayuda.is_empty() { resp } else { resp.on_hover_text(ayuda) }
@@ -404,9 +750,23 @@ pub fn boton_icono_de(ui: &mut Ui, clave: &str, ayuda: &str, elegido: bool, lado
 pub fn boton_simbolo(ui: &mut Ui, t: &str, ayuda: &str, elegido: bool) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(ALTO), Sense::click());
     let h = anim(ui, resp.id, resp.hovered(), movimiento::RAPIDO);
-    ui.painter().rect_filled(r, CornerRadius::same(radio::interno(RADIO, 1)), texto().gamma_multiply(capa::ENCIMA * 1.6 * h + if elegido { capa::ELEGIDO } else { 0.0 }));
-    centrado(ui.painter(), r.center(), t, FontId::new(15.0, FontFamily::Name("simbolos".into())), if elegido { acento() } else { mezcla(tenue(), texto(), 0.4 + 0.6 * h) });
+    ui.painter().rect_filled(r, rc_dentro(1), texto().gamma_multiply(capa::ENCIMA * 1.6 * h + if elegido { capa::ELEGIDO } else { 0.0 }));
+    centrado(ui.painter(), r.center(), t, FontId::new(15.0, FontFamily::Name("simbolos".into())), if elegido { tinta_acento() } else { mezcla(tenue(), texto(), 0.4 + 0.6 * h) });
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, elegido, ayuda));
+    resp.on_hover_text(ayuda)
+}
+
+/// «?» en la cabecera de una app.
+pub fn boton_ayuda(ui: &mut Ui, ayuda: &str) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(Vec2::splat(ALTO), Sense::click());
+    let h = anim(ui, resp.id, resp.hovered(), movimiento::RAPIDO);
+    let p = ui.painter();
+    p.rect_filled(r, rc(), texto().gamma_multiply(capa::ENCIMA * 1.6 * h));
+    p.text(r.center(), Align2::CENTER_CENTER, "?", FontId::proportional(15.0), mezcla(tenue(), texto(), 0.35 + 0.65 * h));
+    if resp.has_focus() {
+        anillo(p, r, radio_control());
+    }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, ayuda));
     resp.on_hover_text(ayuda)
 }
 
@@ -440,7 +800,7 @@ pub fn segmentos_de<T: PartialEq + Copy>(ui: &mut Ui, valor: &mut T, opciones: &
     let (r, _) = ui.allocate_exact_size(Vec2::new(ancho, ALTO), Sense::hover());
     let id = ui.id().with(("seg", r.min.x as i32, r.min.y as i32, opciones.len()));
     let p = ui.painter().clone();
-    p.rect_filled(r, CornerRadius::same(RADIO), control());
+    p.rect_filled(r, rc(), control());
     let paso = r.width() / n;
     let actual = opciones.iter().position(|o| o.0 == *valor);
     if let Some(i) = actual {
@@ -448,20 +808,39 @@ pub fn segmentos_de<T: PartialEq + Copy>(ui: &mut Ui, valor: &mut T, opciones: &
         let x = ui.ctx().animate_value_with_time(id, i as f32, movimiento::dur(movimiento::NORMAL));
         let caja = Rect::from_min_size(egui::pos2(r.left() + paso * x, r.top()), Vec2::new(paso, r.height())).shrink(3.0);
         // La pastilla elegida flota apenas sobre la pista: sombra de un pixel en vez de un borde.
-        p.rect_filled(caja.translate(Vec2::new(0.0, 1.0)), CornerRadius::same(radio::interno(RADIO, 3)), Color32::from_black_alpha(if crate::tema::t().claro { 18 } else { 40 }));
-        p.rect_filled(caja, CornerRadius::same(radio::interno(RADIO, 3)), elegido());
+        p.rect_filled(caja.translate(Vec2::new(0.0, 1.0)), rc_dentro(3), Color32::from_black_alpha(if crate::tema::t().claro { 18 } else { 40 }));
+        match caracter().seleccion {
+            Seleccion::Solida => {
+                p.rect_filled(caja, rc_dentro(3), acento());
+            }
+            Seleccion::Pildora | Seleccion::Plana => {
+                p.rect_filled(caja, rc_dentro(3), mezcla(control(), acento(), 0.30));
+            }
+            Seleccion::Contorno => {
+                p.rect_filled(caja, rc_dentro(3), mezcla(control(), acento(), 0.12));
+                p.rect_stroke(caja, rc_dentro(3), Stroke::new(1.0, acento()), egui::StrokeKind::Inside);
+            }
+            Seleccion::Velo => degradado(&p, caja, rc_dentro(3), mezcla(control(), acento(), 0.45), mezcla(control(), acento(), 0.12)),
+            Seleccion::Filo => {
+                p.rect_filled(caja, rc_dentro(3), elegido());
+                p.rect_filled(Rect::from_min_max(egui::pos2(caja.left() + 8.0, caja.bottom() - 2.0), egui::pos2(caja.right() - 8.0, caja.bottom())), CornerRadius::ZERO, acento());
+            }
+            Seleccion::Marca => {
+                p.rect_filled(caja, rc_dentro(3), elegido());
+            }
+        }
     }
     let mut cambio = false;
     for (i, (v, t)) in opciones.iter().enumerate() {
         let caja = Rect::from_min_size(egui::pos2(r.left() + paso * i as f32, r.top()), Vec2::new(paso, r.height()));
         let resp = ui.interact(caja, id.with(i), Sense::click());
         let sel = actual == Some(i);
-        let col = if sel { sobre_elegido() } else if resp.hovered() { texto() } else { mezcla(tenue(), texto(), 0.5) };
+        let col = if sel { if caracter().seleccion == Seleccion::Solida { sobre_acento() } else if caracter().seleccion == Seleccion::Marca { sobre_elegido() } else { texto() } } else if resp.hovered() { texto() } else { mezcla(tenue(), texto(), 0.5) };
         let g = p.layout_no_wrap(t.to_string(), FontId::proportional(tipo::CUERPO - 0.5), col);
         let escala = if g.size().x > paso - espacio::S { tipo::NOTA } else { tipo::CUERPO - 0.5 };
         p.with_clip_rect(caja.shrink(2.0)).text(caja.center(), Align2::CENTER_CENTER, *t, FontId::proportional(escala), col);
         if resp.has_focus() {
-            p.rect_stroke(caja.shrink(2.0), CornerRadius::same(radio::interno(RADIO, 2)), Stroke::new(foco::GROSOR, acento()), egui::StrokeKind::Inside);
+            p.rect_stroke(caja.shrink(2.0), rc_dentro(2), Stroke::new(foco::GROSOR, acento()), egui::StrokeKind::Inside);
         }
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, sel, *t));
         if resp.clicked() && !sel {
@@ -474,32 +853,33 @@ pub fn segmentos_de<T: PartialEq + Copy>(ui: &mut Ui, valor: &mut T, opciones: &
 
 /// Entrada del menu lateral.
 pub fn entrada(ui: &mut Ui, clave: &str, t: &str, cuenta: Option<usize>, elegido: bool) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), alto::FILA - 2.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), alto::FILA - 2.0 + crate::aspecto::holgura()), Sense::click());
     let h = anim(ui, resp.id, resp.hovered(), movimiento::RAPIDO);
     let e = anim(ui, resp.id.with("elegido"), elegido, movimiento::NORMAL);
     let p = ui.painter();
-    let fuerza = capa::ELEGIDO * e + capa::ENCIMA * h * (1.0 - e);
-    if fuerza > 0.0 {
-        p.rect_filled(r, CornerRadius::same(RADIO), texto().gamma_multiply(fuerza));
+    let (ci, ct) = resaltar(p, r, e, h);
+    if r.width() < 80.0 {
+        // Menu angosto: solo el icono; el nombre sale al pasar el mouse.
+        centrado(p, r.center(), glifo(clave), fuente_icono(18.0), ci);
+        if resp.has_focus() {
+            p.rect_stroke(r, rc(), Stroke::new(foco::GROSOR, acento()), egui::StrokeKind::Inside);
+        }
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, elegido, t));
+        return resp.on_hover_text(t);
     }
-    // Marca de lo elegido: una pastilla de acento que crece desde el centro del borde izquierdo.
-    if e > 0.0 {
-        let alto_marca = 16.0 * movimiento::salida(e);
-        p.rect_filled(Rect::from_center_size(egui::pos2(r.left() + 1.5, r.center().y), Vec2::new(3.0, alto_marca)), CornerRadius::same(2), acento());
-    }
-    centrado(p, egui::pos2(r.left() + 20.0, r.center().y), glifo(clave), fuente_icono(17.0), if elegido { acento() } else { mezcla(tenue(), texto(), 0.3 * h) });
+    centrado(p, egui::pos2(r.left() + 20.0, r.center().y), glifo(clave), fuente_icono(17.0), ci);
     let der = if cuenta.is_some() { 38.0 } else { 8.0 };
     let zona = Rect::from_min_max(egui::pos2(r.left() + 38.0, r.top()), egui::pos2(r.right() - der, r.bottom()));
-    p.with_clip_rect(zona).text(egui::pos2(zona.left(), r.center().y), Align2::LEFT_CENTER, t, FontId::proportional(tipo::CUERPO - 0.5), if elegido { texto() } else { mezcla(tenue(), texto(), 0.5 + 0.5 * h) });
+    p.with_clip_rect(zona).text(egui::pos2(zona.left(), r.center().y), Align2::LEFT_CENTER, t, FontId::proportional(tipo::CUERPO - 0.5), ct);
     if resp.has_focus() {
-        p.rect_stroke(r, CornerRadius::same(RADIO), Stroke::new(foco::GROSOR, acento()), egui::StrokeKind::Inside);
+        p.rect_stroke(r, rc(), Stroke::new(foco::GROSOR, acento()), egui::StrokeKind::Inside);
     }
     if let Some(n) = cuenta.filter(|n| *n > 0) {
         // Contador en una capsula discreta, alineada a la derecha.
-        let g = p.layout_no_wrap(n.to_string(), FontId::proportional(tipo::NOTA), if elegido { texto() } else { tenue() });
+        let g = p.layout_no_wrap(n.to_string(), FontId::proportional(tipo::NOTA), ct);
         let caja = Rect::from_center_size(egui::pos2(r.right() - espacio::S - (g.size().x + 12.0) / 2.0, r.center().y), Vec2::new(g.size().x + 12.0, 18.0));
-        p.rect_filled(caja, CornerRadius::same(9), texto().gamma_multiply(if elegido { 0.12 } else { 0.07 }));
-        p.galley(caja.center() - g.size() / 2.0, g, tenue());
+        p.rect_filled(caja, rchico(9), ct.gamma_multiply(if elegido { 0.16 } else { 0.10 }));
+        p.galley(caja.center() - g.size() / 2.0, g, ct);
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, elegido, t));
     resp

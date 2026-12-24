@@ -276,7 +276,7 @@ impl App {
                         a.a_mano |= servidor(ui, tr("Entrada (IMAP)"), &mut a.c.con.imap);
                         a.a_mano |= servidor(ui, tr("Salida (SMTP)"), &mut a.c.con.smtp);
                         if a.c.con.imap.host.ends_with("gmail.com") || a.c.con.imap.host.ends_with("office365.com") || a.c.con.oauth {
-                            a.a_mano |= ui.checkbox(&mut a.c.con.oauth, fmt("Iniciar sesión en la página de {}", &[&if a.c.con.imap.host.ends_with("gmail.com") { "Google" } else { "Microsoft" }])).changed();
+                            a.a_mano |= crate::kit::marca(ui, &mut a.c.con.oauth, fmt("Iniciar sesión en la página de {}", &[&if a.c.con.imap.host.ends_with("gmail.com") { "Google" } else { "Microsoft" }])).changed();
                             a.c.con.emisor = if a.c.con.imap.host.ends_with("gmail.com") { Emisor::Google } else { Emisor::Microsoft };
                         }
                     }

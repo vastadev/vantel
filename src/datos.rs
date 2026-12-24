@@ -31,6 +31,11 @@ pub fn exportar(destino: &std::path::Path, con_datos: bool) -> Result<String, St
             incluidos.push(nombre);
         }
     }
+    // Los temas propios van con la configuracion: sin ellos, el que se esta usando no existiria alla.
+    let temas = crate::temas_propios::lista();
+    if !temas.is_empty() {
+        paquete.insert("temas".into(), serde_json::Value::Array(temas.iter().filter_map(|t| serde_json::to_value((&t.0, &t.1)).ok()).collect()));
+    }
     if incluidos.is_empty() {
         return Err(crate::i18n::tr("Todavía no hay nada que exportar.").into());
     }
@@ -57,8 +62,14 @@ pub fn importar(origen: &std::path::Path) -> Result<String, String> {
         if ruta.exists() {
             let _ = std::fs::copy(&ruta, ruta.with_extension("bak-importar"));
         }
-        if std::fs::write(&ruta, contenido).is_ok() {
+        if crate::config::escribir_entero(&ruta, contenido.as_bytes()).is_ok() {
             restaurados.push(nombre);
+        }
+    }
+    // Cada tema se comprueba igual que uno importado suelto; el que no sirve se salta.
+    for t in obj.get("temas").and_then(|t| t.as_array()).into_iter().flatten().take(200) {
+        if let Ok((id, p)) = serde_json::from_value::<(String, crate::temas_propios::Propio)>(t.clone()) {
+            let _ = crate::temas_propios::guardar(&p, Some(&id));
         }
     }
     if restaurados.is_empty() {

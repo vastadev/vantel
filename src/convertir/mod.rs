@@ -515,7 +515,7 @@ impl eframe::App for App {
                 None => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
             }
         }
-        egui::CentralPanel::default().frame(kit::centro()).show(ui, |ui| self.pintar(ui));
+        egui::CentralPanel::default().frame(kit::dialogo()).show(ui, |ui| self.pintar(ui));
     }
 }
 
@@ -528,7 +528,7 @@ pub(crate) fn foto(tema: &str) {
             "imagenes" => 510,
             _ => 490,
         }, tema, |ui| {
-            egui::CentralPanel::default().frame(kit::centro()).show(ui, |ui| a.pintar(ui));
+            egui::CentralPanel::default().frame(kit::dialogo()).show(ui, |ui| a.pintar(ui));
         });
     }
 }

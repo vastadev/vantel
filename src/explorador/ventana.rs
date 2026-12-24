@@ -302,9 +302,28 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
             LRESULT(0)
         }
         WM_DPICHANGED => {
-            con(|e| e.dpi = (wp.0 & 0xFFFF) as f32 / 96.0);
+            con(|e| e.dpi = (wp.0 & 0xFFFF) as f32 / 96.0 * crate::aspecto::escala());
             let r = &*(lp.0 as *const RECT);
             let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            LRESULT(0)
+        }
+        crate::aspecto::WM_ASPECTO => {
+            let cfg = crate::config::cargar();
+            let claro = crate::tema::por_id(&cfg.barra.estilo).claro;
+            crate::aspecto::marco(hwnd, claro);
+            crate::menus_segun_tema(!claro);
+            con(|e| {
+                // Solo la apariencia: ocultos, densidad y demas se cambian tambien desde esta ventana.
+                e.cfg.barra = cfg.barra;
+                e.cfg.aspecto = cfg.aspecto;
+                e.dpi = crate::aspecto::dpi(hwnd);
+                for lado in 0..2 {
+                    if lado == 0 || e.derecha.is_some() {
+                        limitar_scroll(e, lado);
+                    }
+                }
+            });
+            pintar();
             LRESULT(0)
         }
         WM_GETMINMAXINFO => {

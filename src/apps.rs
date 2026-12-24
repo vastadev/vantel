@@ -143,6 +143,92 @@ fn activar_hwnd(h: HWND) {
     }
 }
 
+/// Por donde se llega al programa que mando un aviso.
+#[derive(Debug, PartialEq)]
+enum Origen {
+    /// Una app de Vantel, por su bandera.
+    Suite(&'static str),
+    /// Ya tiene una ventana abierta.
+    Ventana(isize),
+    /// Se abre como desde el menu Inicio (las que estan en la bandeja se muestran solas).
+    Inicio(String),
+}
+
+/// `abiertas`: (ventana, id de app, nombre), de la que esta mas adelante hacia atras.
+fn origen(id: &str, app: &str, abiertas: &[(isize, Option<String>, String)], en_inicio: impl Fn(&str) -> bool) -> Option<Origen> {
+    if !id.is_empty() {
+        if let Some(x) = crate::asociaciones::APPS.iter().find(|x| x.3.eq_ignore_ascii_case(id)) {
+            return Some(Origen::Suite(x.0));
+        }
+        if let Some(x) = abiertas.iter().find(|x| x.1.as_deref().is_some_and(|i| i.eq_ignore_ascii_case(id))) {
+            return Some(Origen::Ventana(x.0));
+        }
+        if en_inicio(id) {
+            return Some(Origen::Inicio(format!("shell:AppsFolder\\{id}")));
+        }
+    }
+    // Sin un id que sirva queda el nombre, si es exactamente el de algo abierto.
+    let app = app.trim().to_lowercase();
+    abiertas.iter().find(|x| !app.is_empty() && x.2.trim().to_lowercase() == app).map(|x| Origen::Ventana(x.0))
+}
+
+/// Abre (o trae al frente) el programa que mando un aviso. False si no se sabe cual es: los avisos del
+/// mismo Vantel y los de programas que no se identifican.
+pub fn abrir_origen(n: &crate::notificaciones::Noti) -> bool {
+    if n.aumid.is_empty() && n.app == "Vantel" {
+        return false;
+    }
+    let abiertas: Vec<(isize, Option<String>, String)> = ventanas().into_iter().map(|(h, exe, titulo)| (h, crate::dock::aumid_ventana(h).or_else(|| aumid(pid_ventana(h))), titulo.unwrap_or_else(|| nombre_app(&exe)))).collect();
+    let en_inicio = |id: &str| unsafe {
+        use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
+        SHCreateItemFromParsingName::<_, _, IShellItem>(&windows::core::HSTRING::from(format!("shell:AppsFolder\\{id}")), None).is_ok()
+    };
+    match origen(&n.aumid, &n.app, &abiertas, en_inicio) {
+        Some(Origen::Suite(b)) => crate::asociaciones::lanzar(b, &[]),
+        Some(Origen::Ventana(h)) => {
+            activar(h);
+            true
+        }
+        Some(Origen::Inicio(r)) => {
+            crate::abrir(&r, "");
+            true
+        }
+        None => false,
+    }
+}
+
+#[cfg(test)]
+mod pruebas_origen {
+    use super::*;
+
+    #[test]
+    fn el_aviso_lleva_a_su_programa() {
+        let v = vec![(1, None, "Discord".to_string()), (2, Some("Chrome".into()), "Google Chrome".into()), (3, Some("chrome".into()), "Google Chrome".into())];
+        let si = |_: &str| true;
+        let no = |_: &str| false;
+        assert_eq!(origen("Capataz.Vantel.Mail", "Vantel Mail", &v, si), Some(Origen::Suite("--mail")));
+        // Con ventana abierta, la que esta mas adelante; si no, como desde Inicio.
+        assert_eq!(origen("chrome", "Google Chrome", &v, si), Some(Origen::Ventana(2)));
+        assert_eq!(origen("Spotify", "Spotify", &v, si), Some(Origen::Inicio("shell:AppsFolder\\Spotify".into())));
+        // Un id que Windows no conoce, o ninguno: por el nombre exacto, y si no, nada.
+        assert_eq!(origen("raro", "discord", &v, no), Some(Origen::Ventana(1)));
+        assert_eq!(origen("", "Disco", &v, si), None);
+        assert_eq!(origen("", "", &[(9, None, String::new())], si), None);
+    }
+
+    /// La comprobacion de Inicio con Windows de verdad: el Explorador esta siempre; lo inventado, no.
+    #[test]
+    fn inicio_reconoce_las_apps() {
+        use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+            let hay = |id: &str| SHCreateItemFromParsingName::<_, _, IShellItem>(&windows::core::HSTRING::from(format!("shell:AppsFolder\\{id}")), None).is_ok();
+            assert!(hay("Microsoft.Windows.Explorer"));
+            assert!(!hay("Vantel.NoExiste.Nunca"));
+        }
+    }
+}
+
 pub fn cerrar(h: isize) {
     unsafe {
         let _ = PostMessageW(HWND(h as *mut _), WM_CLOSE, WPARAM(0), LPARAM(0));

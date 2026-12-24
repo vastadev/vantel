@@ -63,7 +63,7 @@ pub fn sin_transparencia() -> bool {
     estado() & LISO != 0
 }
 
-/// «Efectos de animacion» apagado en Windows: todo llega a su lugar sin moverse.
+/// «Efectos de animacion» apagado en Windows, o movimiento reducido en Ajustes: todo llega a su lugar sin moverse.
 pub fn sin_animacion() -> bool {
-    estado() & QUIETO != 0
+    crate::aspecto::sin_movimiento() || estado() & QUIETO != 0
 }

@@ -339,7 +339,7 @@ pub(crate) fn asegurar_suite(a: &mut crate::App) {
         if !a.cfg.inicio.suite_actualizador {
             a.cfg.inicio.suite_actualizador = true;
             let l = &mut a.cfg.inicio.ancladas;
-            if !l.iter().any(|x| x.ruta == "vantel:actualizador") {
+            if crate::modulos::activa("vantel:actualizador") && !l.iter().any(|x| x.ruta == "vantel:actualizador") {
                 let i = l.iter().position(|x| x.ruta == "vantel:desinstalador").map(|i| i + 1).unwrap_or(0);
                 l.insert(i, crate::config::Entrada { nombre: crate::i18n::tr("Vantel Actualizador").into(), ruta: "vantel:actualizador".into(), icono: "subida".into() });
             }
@@ -361,7 +361,7 @@ pub(crate) fn asegurar_suite(a: &mut crate::App) {
             a.cfg.inicio.suite_medios = true;
             a.cfg.inicio.suite_mail = true;
             a.cfg.inicio.suite_imagenes = true;
-            for (r, n, ic) in SUITE.iter().filter(|s| nuevas.contains(&s.0)) {
+            for (r, n, ic) in SUITE.iter().filter(|s| nuevas.contains(&s.0) && crate::modulos::activa(s.0)) {
                 let l = &mut a.cfg.inicio.ancladas;
                 if !l.iter().any(|x| x.ruta == *r) {
                     let i = l.iter().rposition(|x| x.ruta.starts_with("vantel:")).map(|i| i + 1).unwrap_or(0);
@@ -374,7 +374,7 @@ pub(crate) fn asegurar_suite(a: &mut crate::App) {
     }
     let l = &mut a.cfg.inicio.ancladas;
     for (i, (r, n, ic)) in SUITE.iter().enumerate() {
-        if !l.iter().any(|x| x.ruta == *r) {
+        if crate::modulos::activa(r) && !l.iter().any(|x| x.ruta == *r) {
             l.insert(i.min(l.len()), crate::config::Entrada { nombre: crate::i18n::tr(n).into(), ruta: r.to_string(), icono: ic.to_string() });
         }
     }
@@ -382,12 +382,13 @@ pub(crate) fn asegurar_suite(a: &mut crate::App) {
     a.cfg.inicio.suite_actualizador = true;
     a.cfg.inicio.suite_medios = true;
     a.cfg.inicio.suite_mail = true;
+    a.cfg.inicio.suite_imagenes = true;
     crate::guardar_cfg(a);
 }
 
 /// Apps de la suite que siguen ancladas, en su orden: (ruta, nombre, icono).
 pub(crate) fn suite_ancladas(cfg: &crate::config::Inicio) -> Vec<(&'static str, &'static str, &'static str)> {
-    SUITE.iter().filter(|s| cfg.ancladas.iter().any(|x| x.ruta == s.0)).map(|s| (s.0, crate::i18n::tr(s.1), s.2)).collect()
+    SUITE.iter().filter(|s| crate::modulos::activa(s.0) && cfg.ancladas.iter().any(|x| x.ruta == s.0)).map(|s| (s.0, crate::i18n::tr(s.1), s.2)).collect()
 }
 
 /// Desancla una app de la suite (desde el desplegable de la barra).
@@ -449,7 +450,7 @@ pub(crate) fn es_suite(ruta: &str) -> bool {
     ruta.starts_with("vantel:")
 }
 
-fn icono_suite(ruta: &str) -> &'static str {
+pub(crate) fn icono_suite(ruta: &str) -> &'static str {
     SUITE.iter().find(|s| s.0 == ruta).map(|s| s.2).unwrap_or("estrella")
 }
 

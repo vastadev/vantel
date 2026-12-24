@@ -361,7 +361,7 @@ impl App {
                 self.reenviar(&a.m);
             }
             for p in rapidas.iter().take(6) {
-                if ui.add(egui::Button::new(RichText::new(&p.nombre).color(kit::acento())).corner_radius(16).min_size(Vec2::new(0.0, 30.0))).on_hover_text(p.cuerpo.a_texto()).clicked() {
+                if ui.add(egui::Button::new(RichText::new(&p.nombre).color(kit::tinta_acento())).corner_radius(16).min_size(Vec2::new(0.0, 30.0))).on_hover_text(p.cuerpo.a_texto()).clicked() {
                     self.responder(&a.m, false);
                     self.poner_plantilla(p);
                 }
@@ -372,7 +372,7 @@ impl App {
 
     fn tarjeta(&mut self, ui: &mut Ui, a: &mut Abierto, ultimo: bool) {
         a.recoger();
-        let marco = egui::Frame::new().fill(kit::mezcla(kit::fondo(), kit::tarjeta(), 0.6)).stroke(Stroke::new(1.0, kit::borde())).corner_radius(CornerRadius::same(kit::RADIO + 2));
+        let marco = kit::marco().inner_margin(Margin::ZERO);
         marco.show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 4.0;
@@ -415,7 +415,7 @@ impl App {
             };
             self.franja(ui, a, &doc);
             let papel = a.papel.unwrap_or(doc.con_colores);
-            let f = egui::Frame::new().fill(if papel { egui::Color32::WHITE } else { egui::Color32::TRANSPARENT }).corner_radius(CornerRadius::same(8)).inner_margin(if papel { Margin::symmetric(12, 12) } else { Margin::symmetric(14, 4) }).outer_margin(if papel { Margin::symmetric(8, 4) } else { Margin::ZERO });
+            let f = egui::Frame::new().fill(if papel { egui::Color32::WHITE } else { egui::Color32::TRANSPARENT }).corner_radius(kit::rc()).inner_margin(if papel { Margin::symmetric(12, 12) } else { Margin::symmetric(14, 4) }).outer_margin(if papel { Margin::symmetric(8, 4) } else { Margin::ZERO });
             let mut tocado = None;
             f.show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -608,7 +608,7 @@ impl App {
                 let malo = mime::peligroso(&a.nombre);
                 let (r, resp) = ui.allocate_exact_size(Vec2::new(236.0, 46.0), Sense::click());
                 let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
-                p.rect(r, CornerRadius::same(kit::RADIO), if resp.hovered() { kit::mezcla(kit::tarjeta(), kit::texto(), 0.08) } else { kit::tarjeta() }, Stroke::new(1.0, if malo { kit::aviso() } else { kit::borde() }), egui::StrokeKind::Inside);
+                p.rect(r, kit::rc(), if resp.hovered() { kit::mezcla(kit::tarjeta(), kit::texto(), 0.08) } else { kit::tarjeta() }, Stroke::new(1.0, if malo { kit::aviso() } else { kit::borde() }), egui::StrokeKind::Inside);
                 let (ext, col) = tipo_visible(&a.nombre);
                 let q = egui::Rect::from_min_size(r.min + Vec2::new(8.0, 8.0), Vec2::splat(30.0));
                 p.rect_filled(q, CornerRadius::same(6), kit::mezcla(kit::tarjeta(), col, 0.28));
