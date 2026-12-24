@@ -1,6 +1,6 @@
 # Cambios
 
-## 2.8.0 - sin publicar
+## 2.8.0 - 2026-12-24
 
 - **Avisos del notch**: aparecen debajo de la hora. La carátula, la hora y las ondas no se mueven de su lugar, tampoco al cambiar de canción. En «Controles», las notificaciones van al final y ya no empujan lo demás.
 - **Centro de control nuevo**: conexiones en botones redondos, la temperatura en grande junto a lo que viene hoy, volumen y brillo en barras anchas que se deslizan, con el ícono y el valor adentro, y las acciones en una sola pieza. Los interruptores son una lista con palancas.
