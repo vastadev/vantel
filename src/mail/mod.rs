@@ -834,6 +834,10 @@ impl App {
 
     /// Otra copia que se abrio, o un aviso que se toco: «vantel-mail:123» o «mailto:ana@x.cl».
     fn atender_pedidos(&mut self) {
+        // Sin cuentas no hay con que escribir: lo pedido espera a que se conecte una.
+        if self.cuentas.is_empty() {
+            return;
+        }
         let v = std::mem::take(&mut *self.entrantes.lock().unwrap_or_else(|e| e.into_inner()));
         for p in v {
             if let Some(id) = p.strip_prefix(avisos::PROTOCOLO).and_then(|r| r.trim_start_matches(':').trim_matches('/').parse::<i64>().ok()) {
@@ -841,9 +845,19 @@ impl App {
                 self.abrir_mensaje(id);
             } else if let Some(b) = redactor::de_mailto(&p) {
                 self.escribir(b);
+            } else if let Some(x) = crate::enviar::de_argumento(&p) {
+                // Lo mando otra app de Vantel: aqui los adjuntos si valen, los eligio la persona.
+                self.escribir(Borrador { asunto: mime::una_linea(&x.titulo), cuerpo: rico::Rico::de_texto(&x.texto), adjuntos: x.archivos.iter().map(|a| a.display().to_string()).collect(), ..Default::default() });
             }
         }
     }
+}
+
+/// Un correo como texto, para «Enviar a…»: el asunto, de quien es y lo que dice.
+fn para_enviar(al: &almacen::Almacen, m: &Resumen) -> crate::enviar::Paquete {
+    let texto = al.mensaje(m.id).and_then(|x| x.texto).unwrap_or_else(|| m.vista.clone());
+    let de = if m.de.is_empty() { m.de_dir.clone() } else { format!("{} <{}>", m.de, m.de_dir) };
+    crate::enviar::Paquete::texto(&m.asunto, &format!("{de}\n\n{}", texto.trim()))
 }
 
 fn titulo(ui: &mut Ui, t: &str) {

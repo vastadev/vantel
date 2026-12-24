@@ -136,9 +136,10 @@ Vantel es un instrumento de precisión. Lo que lo distingue:
 
 1. **Barras lisas y redondas** (`src/medida.rs`): `deslizable` (volumen, brillo) es ancha, con el ícono y el valor adentro y un agarre en la punta; `avance` (música) engorda al pasar el mouse; `barra` solo informa. Los historiales son curvas suaves con su área. Los temas retro conservan su lenguaje.
 2. **La cifra manda**: una medida principal por panel, grande y liviana (`Lienzo::fina`, peso 200); lo demás, en 11 a 13.
-3. **El acento es «ahora»**: la curva de lo que pasa, el día de hoy, el aviso más nuevo, la app en uso. Lo encendido se invierte (tinta con letra del fondo). Rojo y ámbar, solo si algo pasa.
-4. **Pelos antes que tarjetas**: los bloques se separan con una línea y con aire. Tarjeta solo para una pieza que se toca entera (`teclado`).
-5. **Nada empuja a nada**: lo que llega crece hacia abajo. `con_fila` dice qué vistas del notch comparten la fila de arriba, que se dibuja una sola vez y quieta.
+3. **Color de los controles**: `medida::relleno()` da el color elegido en Ajustes (tema, tinta o propio) para barras deslizables, palancas y botones encendidos. Nunca un blanco fijo; encima va `tema::sobre`.
+4. **El acento es «ahora»**: la curva de lo que pasa, el día de hoy, el aviso más nuevo, la app en uso. Rojo y ámbar, solo si algo pasa.
+5. **Pelos antes que tarjetas**: los bloques se separan con una línea y con aire. Tarjeta solo para una pieza que se toca entera (`teclado`).
+6. **Nada empuja a nada**: lo que llega crece hacia abajo. `con_fila` dice qué vistas del notch comparten la fila de arriba, que se dibuja una sola vez y quieta.
 
 `tools/iconos_mapple.py` dibuja la familia «Vantel Mapple» y arma `assets/iconos/mapple.ttf`. Son dibujos propios: no se parte de los íconos de Apple, cuya licencia no permite usarlos en Windows.
 

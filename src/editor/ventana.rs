@@ -375,8 +375,55 @@ fn texto_leido(t: &str, ruta: &std::path::Path) -> String {
     if md && t.contains('|') { super::md::alinear_tablas(t) } else { t.to_string() }
 }
 
+/// Lo que mando otra app de Vantel, en una pestana nueva y sin guardar.
+fn recibir(p: crate::enviar::Paquete) {
+    let vacia = con(|a| a.docs.get(a.activa).is_some_and(|d| d.ruta.is_none() && d.texto.letras() == 0)).unwrap_or(false);
+    if !vacia {
+        nueva();
+    }
+    let t = match (p.titulo.is_empty(), p.texto.is_empty()) {
+        (true, _) => p.texto,
+        (_, true) => p.titulo,
+        _ => format!("{}\n\n{}", p.titulo, p.texto),
+    };
+    con(|a| a.doc().texto.escribir(&t.replace("\r\n", "\n")));
+    tras_cambio();
+    titulo();
+    pintar();
+}
+
+/// Lo elegido, o la nota entera si no hay nada elegido, para «Enviar a…».
+fn para_enviar() -> crate::enviar::Paquete {
+    con(|a| {
+        let d = a.d();
+        let s = d.texto.seleccionado();
+        let nombre = d.ruta.as_ref().and_then(|r| r.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if s.trim().is_empty() { crate::enviar::Paquete::texto(&nombre, &d.texto.lineas.join("\n")) } else { crate::enviar::Paquete::texto("", &s) }
+    })
+    .unwrap_or_default()
+}
+
+/// Atiende un menu: un destino de «Enviar a…» o una accion de siempre.
+fn elegir_menu(id: i32, p: &crate::enviar::Paquete) {
+    match crate::enviar::elegido(id, p) {
+        Some(true) => {}
+        Some(false) => {
+            con(|a| avisar(a, crate::i18n::tr("No se pudo enviar. Revisa que Vantel esté abierto.").into()));
+            pintar();
+        }
+        None => accion_menu(id),
+    }
+}
+
 /// Abre un archivo en una pestana (o va a la suya si ya esta abierto).
 fn abrir(ruta: PathBuf) {
+    if let Some(s) = ruta.to_str().filter(|s| s.starts_with(crate::enviar::PREFIJO)) {
+        return match crate::enviar::de_argumento(s) {
+            Some(p) => recibir(p),
+            None if con(|a| a.docs.is_empty()).unwrap_or(true) => nueva(),
+            None => {}
+        };
+    }
     let ya = con(|a| a.docs.iter().position(|d| d.ruta.as_ref().map(|r| r.as_path() == ruta.as_path()).unwrap_or(false))).flatten();
     if let Some(i) = ya {
         con(|a| a.activa = i);
@@ -396,6 +443,10 @@ fn abrir(ruta: PathBuf) {
                 });
             }
             Err(e) => {
+                // Abierta solo para ese archivo: sin ninguna pestana no hay nada que dibujar.
+                if con(|a| a.docs.is_empty()).unwrap_or(false) {
+                    nueva();
+                }
                 con(|a| avisar(a, crate::i18n::fmt("No se pudo abrir: {}", &[&e])));
             }
         }
@@ -1736,6 +1787,7 @@ fn cambiar_codif(hwnd: HWND, pt: POINT) {
 fn menu(hwnd: HWND, pt: POINT) {
     let tr = crate::i18n::tr;
     let hay_sel = con(|a| a.d().texto.seleccion().is_some()).unwrap_or(false);
+    let paquete = para_enviar();
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
         let item = |id: usize, t: &str, activo: bool| {
@@ -1760,11 +1812,13 @@ fn menu(hwnd: HWND, pt: POINT) {
         item(10, tr("Ir a la línea…\tCtrl+G"), true);
         item(11, tr("Insertar fecha y hora\tF5"), true);
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        crate::enviar::submenu(m, &paquete, "notas");
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         item(24, tr("Acercar\tCtrl++"), true);
         item(25, tr("Alejar\tCtrl+-"), true);
         let r = BOOL(crate::menu::seguir_con(m, pt.x, pt.y, hwnd, &[], false) as i32);
         let _ = DestroyMenu(m);
-        accion_menu(r.0);
+        elegir_menu(r.0, &paquete);
     }
 }
 
@@ -1921,6 +1975,7 @@ fn imprimir() {
 fn menu_barra(hwnd: HWND, k: u8, pt: POINT) {
     let tr = crate::i18n::tr;
     let (hay_sel, lengua, visual) = con(|a| (a.d().texto.seleccion().is_some(), a.d().lengua, a.visual)).unwrap_or((false, None, true));
+    let paquete = para_enviar();
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
         let item = |id: usize, t: &str, activo: bool| {
@@ -1941,6 +1996,7 @@ fn menu_barra(hwnd: HWND, k: u8, pt: POINT) {
                 item(23, tr("Guardar como…\tCtrl+Shift+S"), true);
                 item(51, tr("Guardar como Markdown…"), true);
                 sep();
+                crate::enviar::submenu(m, &paquete, "notas");
                 item(50, tr("Imprimir…\tCtrl+P"), true);
                 sep();
                 item(70, tr("Ajustes de Notas"), true);
@@ -1994,7 +2050,7 @@ fn menu_barra(hwnd: HWND, k: u8, pt: POINT) {
         }
         let r = BOOL(crate::menu::seguir_con(m, pt.x, pt.y, hwnd, &[], false) as i32);
         let _ = DestroyMenu(m);
-        accion_menu(r.0);
+        elegir_menu(r.0, &paquete);
     }
 }
 

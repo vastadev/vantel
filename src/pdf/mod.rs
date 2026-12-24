@@ -2148,6 +2148,25 @@ fn menu_en_cursor() {
     menu(h, pt);
 }
 
+/// El documento abierto, para «Enviar a…».
+fn para_enviar() -> crate::enviar::Paquete {
+    crate::enviar::Paquete::archivos(con(|v| navegar::archivo_real(v)).flatten().into_iter().collect())
+}
+
+/// Si lo elegido en un menu era un destino de «Enviar a…». Lo que no se ha guardado no viaja: se avisa.
+fn enviado(id: i32, p: &crate::enviar::Paquete) -> bool {
+    let Some(ok) = crate::enviar::elegido(id, p) else { return false };
+    con(|v| {
+        if !ok {
+            avisar(v, crate::i18n::tr("No se pudo enviar. Revisa que Vantel esté abierto.").into());
+        } else if v.cambios {
+            avisar(v, crate::i18n::tr("Se envió como está guardado, sin tus últimos cambios.").into());
+        }
+    });
+    pintar();
+    true
+}
+
 /// Menus de la fila de arriba.
 fn menu_barra(hwnd: HWND, k: u8, pt: POINT) {
     let tr = crate::i18n::tr;
@@ -2169,6 +2188,7 @@ fn menu_barra(hwnd: HWND, k: u8, pt: POINT) {
         let sep = || {
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         };
+        let paquete = para_enviar();
         match k {
             0 => {
                 item(1, tr("Abrir…\tCtrl+O"), true, false);
@@ -2181,6 +2201,7 @@ fn menu_barra(hwnd: HWND, k: u8, pt: POINT) {
                 sep();
                 item(33, tr("Imprimir…\tCtrl+P"), hay, false);
                 sep();
+                crate::enviar::submenu(m, &paquete, "pdf");
                 item(11, tr("Mostrar en la carpeta"), hay, false);
                 item(34, tr("Propiedades del archivo"), hay, false);
                 sep();
@@ -2225,7 +2246,9 @@ fn menu_barra(hwnd: HWND, k: u8, pt: POINT) {
         }
         let r = BOOL(crate::menu::seguir_con(m, pt.x, pt.y, hwnd, &[], false) as i32);
         let _ = DestroyMenu(m);
-        accion(r.0);
+        if !enviado(r.0, &paquete) {
+            accion(r.0);
+        }
     }
 }
 
@@ -2400,14 +2423,18 @@ fn menu(hwnd: HWND, pt: POINT) {
         item(8, tr("Índice\tCtrl+B"), lateral);
         item(9, tr("Modo oscuro\tCtrl+D"), oscuro);
         item(10, tr("Pantalla completa\tF11"), false);
+        let paquete = para_enviar();
         if hay {
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+            crate::enviar::submenu(m, &paquete, "pdf");
             item(11, tr("Mostrar en la carpeta"), false);
             item(12, tr("Copiar ruta"), false);
         }
         let r = BOOL(crate::menu::seguir_con(m, pt.x, pt.y, hwnd, &[], false) as i32);
         let _ = DestroyMenu(m);
-        accion(r.0);
+        if !enviado(r.0, &paquete) {
+            accion(r.0);
+        }
     }
 }
 

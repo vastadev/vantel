@@ -678,6 +678,7 @@ impl App {
                     });
                     if c.origen == Origen::Archivo {
                         ui.separator();
+                        crate::enviar::menu(ui, "musica", || crate::enviar::Paquete::archivos(vec![c.ruta.clone().into()]));
                         if ui.button(tr("Mostrar en la carpeta")).clicked() {
                             if let Some(d) = std::path::Path::new(&c.ruta).parent() {
                                 let _ = std::process::Command::new(crate::asociaciones::exe_para("--explorador")).arg("--explorador").arg(d).spawn();

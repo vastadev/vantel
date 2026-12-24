@@ -1606,6 +1606,7 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
                 let _ = AppendMenuW(sub, MF_STRING, 19, &HSTRING::from(tr("ZIP ahora")));
                 let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &HSTRING::from(tr("Comprimir")));
             }
+            crate::enviar::submenu(m, &crate::enviar::Paquete::archivos(con(|e| e.pest_ref().seleccionados()).unwrap_or_default()), "archivos");
             sep();
             item(8, tr("Copiar ruta"), true);
             if es_dir && !varios {
@@ -1660,6 +1661,12 @@ fn menu_contextual(x: i32, y: i32, sobre_item: bool) {
         let r = BOOL(crate::menu::seguir(m, x, y, hwnd, &iconos) as i32);
         let _ = DestroyMenu(m);
         let (_, dir, sel) = seleccion_actual();
+        if let Some(ok) = crate::enviar::elegido(r.0, &crate::enviar::Paquete::archivos(sel.clone())) {
+            if !ok {
+                avisar(tr("No se pudo enviar. Revisa que Vantel esté abierto."), true);
+            }
+            return;
+        }
         match r.0 {
             1 => abrir_seleccion(false),
             2 => abrir_seleccion(true),

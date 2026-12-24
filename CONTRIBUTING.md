@@ -19,6 +19,9 @@ Requiere Rust estable (MSVC) en Windows.
 cargo build --release
 ```
 
+Para que una app pueda mandar o recibir cosas de otra, usa `src/enviar.rs`: arma un `Paquete` y agrega `enviar::submenu`
+(Direct2D) o `enviar::menu` (egui). Ahí mismo está cómo sumar un destino.
+
 El ejecutable queda en `target\release\vantel.exe`. La configuración vive en `%APPDATA%\Vantel\config.toml`.
 
 **Google Calendar (opcional):** crea un ID de cliente OAuth tipo *App de escritorio* en Google Cloud y compila con:

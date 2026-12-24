@@ -1,5 +1,18 @@
 # Cambios
 
+## 2.9.1 - 2026-12-24
+
+- **Notas** ya no se cierra de golpe al abrirla con un archivo que no existe o no se puede leer: abre una nota vacía y dice qué pasó.
+
+## 2.9.0 - 2026-12-24
+
+- **Enviar a…**: pasa archivos y texto de una app de Vantel a otra. Desde Archivos, PDF, Imágenes, Video, Notas, Música, Descargas, Espacio, Mail y el buscador puedes mandar a un correo nuevo, a Notas, a Pendientes, a un evento del calendario, al Estante, o a Convertir y Comprimir. Solo aparecen los destinos que sirven para lo que elegiste.
+- **Mail**: un correo se vuelve un pendiente, una nota o un evento con un clic, y sus adjuntos van a otra app sin guardarlos primero.
+- **Capturas y grabaciones**: un clic en el aviso ofrece abrirlas o enviarlas.
+- **Imágenes**: menú con clic derecho.
+- **Color de los controles**, en Ajustes > Apariencia: volumen, brillo, música, discos y botones encendidos usan el color del tema, blanco o negro, o el que elijas. Ahora parten con el del tema.
+- **Fondos de líneas verticales**: aristas nítidas, un reflejo fino en cada columna y sin franjas en los tonos oscuros.
+
 ## 2.8.0 - 2026-12-24
 
 - **Avisos del notch**: aparecen debajo de la hora. La carátula, la hora y las ondas no se mueven de su lugar, tampoco al cambiar de canción. En «Controles», las notificaciones van al final y ya no empujan lo demás.

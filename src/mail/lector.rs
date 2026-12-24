@@ -634,6 +634,18 @@ impl App {
                             }
                             ui.close();
                         }
+                        // La copia aun no existe: se ofrece lo que sirve para un archivo con ese nombre. A otro
+                        // correo no, para eso esta Reenviar.
+                        if !malo {
+                            ui.menu_button(tr("Enviar a…"), |ui| {
+                                for (d, n) in crate::enviar::para_nombre(&a.nombre) {
+                                    if ui.button(n).clicked() {
+                                        pedir(Como::Enviar(d));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
                         if !a.descarga && ui.button(tr("Guardar en Descargas de Mail")).clicked() {
                             pedir(Como::Descargas);
                             ui.close();

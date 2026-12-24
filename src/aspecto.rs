@@ -27,11 +27,14 @@ pub struct Aspecto {
     pub escala: f32,
     /// "sistema" (lo que diga Windows) o "reducido" (nada se mueve).
     pub movimiento: String,
+    /// Color de las barras deslizables y de lo encendido en la barra, el notch y los widgets: "tema" (el
+    /// acento), "tinta" (blanco en los temas oscuros, negro en los claros) o un #RRGGBB.
+    pub controles: String,
 }
 
 impl Default for Aspecto {
     fn default() -> Self {
-        Self { acento: String::new(), transparencia: 1.0, efectos: "completo".into(), densidad: "normal".into(), escala: 1.0, movimiento: "sistema".into() }
+        Self { acento: String::new(), transparencia: 1.0, efectos: "completo".into(), densidad: "normal".into(), escala: 1.0, movimiento: "sistema".into(), controles: "tema".into() }
     }
 }
 
@@ -46,6 +49,24 @@ static EFECTOS: AtomicU8 = AtomicU8::new(0);
 static DENSIDAD: AtomicU8 = AtomicU8::new(1);
 static ESCALA: AtomicU32 = AtomicU32::new(1000);
 static QUIETO: AtomicBool = AtomicBool::new(false);
+/// 0 = el acento del tema, 1 = la tinta, 0x01RRGGBB = elegido.
+static CONTROLES: AtomicU32 = AtomicU32::new(0);
+
+/// De que color van los controles.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Controles {
+    Tema,
+    Tinta,
+    Color(u32),
+}
+
+pub fn controles() -> Controles {
+    match CONTROLES.load(Ordering::Relaxed) {
+        0 => Controles::Tema,
+        1 => Controles::Tinta,
+        c => Controles::Color(c & 0x00FF_FFFF),
+    }
+}
 
 /// «#RRGGBB» como numero, o None si no es un color.
 pub fn leer_hex(v: &str) -> Option<u32> {
@@ -61,6 +82,7 @@ pub fn fijar(a: &Aspecto) {
     DENSIDAD.store(match a.densidad.as_str() { "compacta" => 0, "comoda" => 2, _ => 1 }, Ordering::Relaxed);
     ESCALA.store(milesimas(a.escala, ESCALA_MIN, ESCALA_MAX), Ordering::Relaxed);
     QUIETO.store(a.movimiento == "reducido", Ordering::Relaxed);
+    CONTROLES.store(if a.controles == "tinta" { 1 } else { leer_hex(&a.controles).map_or(0, |h| 0x0100_0000 | h) }, Ordering::Relaxed);
 }
 
 pub fn acento() -> Option<u32> {

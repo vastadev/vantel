@@ -63,6 +63,7 @@ mod editor;
 mod asociaciones;
 mod tema;
 mod medida;
+mod enviar;
 mod temas_propios;
 mod caracter;
 mod aspecto;
@@ -3755,6 +3756,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         actualizacion::WM_ACTUALIZAR => LRESULT(actualizacion::atender(wp.0)),
+        enviar::WM_ENVIAR => {
+            enviar::recibir(wp.0, lp.0);
+            LRESULT(0)
+        }
         WM_COPIADO => {
             let cambio = con_app(|a| {
                 let c = a.cfg.portapapeles.clone();
@@ -4320,6 +4325,16 @@ pub(crate) fn abrir_menu_barra(monitor: RECT) {
         MENU_EN_CURSOR.store(true, std::sync::atomic::Ordering::Relaxed);
         abrir_panel(h, ID_MENU);
         MENU_EN_CURSOR.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Abre el calendario (con lo que se este editando) bajo la barra.
+pub(crate) fn abrir_calendario() {
+    let barra = con_app(|a| a.bars.iter().filter(|b| b.panel.is_none()).find(|b| b.zonas.iter().any(|(z, _)| z == "reloj")).or(a.bars.iter().find(|b| b.panel.is_none())).map(|b| b.hwnd)).flatten();
+    if let Some(b) = barra {
+        cerrar_panel();
+        abrir_panel(b, "reloj");
+        enfocar_campo();
     }
 }
 

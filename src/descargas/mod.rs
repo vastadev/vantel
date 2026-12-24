@@ -328,6 +328,9 @@ impl App {
                 mostrar(d);
                 ui.close();
             }
+            if d.estado == Estado::Lista {
+                crate::enviar::menu(ui, "descargas", || crate::enviar::Paquete::archivos(vec![d.destino()]));
+            }
             if d.estado == Estado::Pagina && ui.button(tr("Guardar la página igual")).clicked() {
                 llave(&t.d).guardar_pagina = true;
                 self.motor.seguir(t);

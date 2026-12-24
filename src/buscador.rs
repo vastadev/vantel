@@ -231,12 +231,14 @@ fn tiene_ubicacion(e: &Entrada) -> bool {
 fn menu(i: usize) {
     let Some((h, e)) = con(|b| b.lista.get(i).cloned().map(|e| (b.hwnd, e))).flatten() else { return };
     let tr = crate::i18n::tr;
+    let paquete = crate::enviar::Paquete::archivos(vec![e.ruta.clone().into()]);
     let r = unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
         let _ = AppendMenuW(m, MF_STRING, 1, crate::i18n::w("Abrir"));
         if tiene_ubicacion(&e) {
             let _ = AppendMenuW(m, MF_STRING, 2, &windows::core::HSTRING::from(format!("{}\tCtrl+Enter", tr("Abrir la ubicación"))));
             let _ = AppendMenuW(m, MF_STRING, 3, crate::i18n::w("Copiar la ruta"));
+            crate::enviar::submenu(m, &paquete, "");
         }
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
@@ -251,6 +253,7 @@ fn menu(i: usize) {
             crate::portapapeles::copiar_texto(&e.ruta);
             cerrar();
         }
+        r if crate::enviar::elegido(r as i32, &paquete).is_some() => cerrar(),
         _ => {}
     }
 }

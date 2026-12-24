@@ -174,8 +174,22 @@ pub fn ultima_capsula() -> Option<Noti> {
     estado().lock().ok()?.ultima.clone()
 }
 
+/// El archivo del ultimo aviso propio (una captura, una grabacion): el clic ofrece que hacer con el.
+static ARCHIVO: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+/// Aviso propio sobre un archivo recien creado.
+pub fn notificar_archivo(titulo: &str, cuerpo: &str, ruta: &str) {
+    notificar_propio(titulo, cuerpo);
+    if let Ok(mut a) = ARCHIVO.lock() {
+        *a = Some(ruta.into());
+    }
+}
+
 /// Muestra un aviso propio de Vantel (cuenta, actualizaciones) en la capsula de la barra.
 pub fn notificar_propio(titulo: &str, cuerpo: &str) {
+    if let Ok(mut a) = ARCHIVO.lock() {
+        *a = None;
+    }
     if let Ok(mut e) = estado().lock() {
         let n = Noti { id: u32::MAX, app: "Vantel".into(), aumid: String::new(), titulo: titulo.into(), cuerpo: cuerpo.into(), llegada: 0 };
         e.ultima = Some(n.clone());
@@ -223,6 +237,12 @@ pub fn retener_capsula() {
 
 /// Clic en un aviso: abre el programa que lo mando y lo quita de la lista. False si no se sabe cual es.
 pub fn abrir_programa(n: &Noti) -> bool {
+    if n.id == u32::MAX {
+        let ruta = ARCHIVO.lock().ok().and_then(|mut a| a.take()).filter(|r| r.is_file());
+        let Some(r) = ruta else { return false };
+        crate::enviar::menu_de_archivo(crate::notch::ventanas().first().copied().unwrap_or_default(), &r);
+        return true;
+    }
     let ok = crate::apps::abrir_origen(n);
     if ok {
         borrar(n.id);

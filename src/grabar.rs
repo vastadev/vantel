@@ -87,7 +87,7 @@ pub fn empezar(zona: RECT) {
             Ok(sin_mic) => {
                 let ruta = dest.to_string_lossy().to_string();
                 let nota = if sin_mic { format!("{} {ruta}", tr("No se pudo usar el micrófono.")) } else { ruta.clone() };
-                crate::notificaciones::notificar_propio(tr("Grabación guardada"), &nota);
+                crate::notificaciones::notificar_archivo(tr("Grabación guardada"), &nota, &ruta);
                 crate::abrir("explorer.exe", &format!("/select,\"{ruta}\""));
             }
             Err(e) => {

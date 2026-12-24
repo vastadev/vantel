@@ -302,6 +302,7 @@ fn obrero(rx: Receiver<Pedido>, hecho: Arc<Mutex<Vec<Hecho>>>, gen: Arc<AtomicU6
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Zona {
+    Enviar,
     Anterior,
     Siguiente,
     Alejar,
@@ -886,7 +887,7 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
     // ---- Barra de herramientas flotante ----
     if visible && !v.lista.is_empty() {
         let completa = v.completa.is_some();
-        let botones: [(Zona, char, &str); 13] = [
+        let botones: [(Zona, char, &str); 14] = [
             (Zona::Anterior, '\u{E76B}', tr("Anterior (←)")),
             (Zona::Siguiente, '\u{E76C}', tr("Siguiente (→)")),
             (Zona::Alejar, '\u{E71F}', tr("Alejar (−)")),
@@ -897,6 +898,7 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
             (Zona::Tira, '\u{E8A9}', tr("Miniaturas (T)")),
             (Zona::Info, '\u{E946}', tr("Información (I)")),
             (Zona::Copiar, '\u{E8C8}', tr("Copiar (Ctrl+C)")),
+            (Zona::Enviar, '\u{E72D}', tr("Enviar a…")),
             (Zona::Carpeta, '\u{E838}', tr("Mostrar en Vantel Archivos (E)")),
             (Zona::Papelera, '\u{E74D}', tr("A la papelera (Supr)")),
             (Zona::Completa, if completa { '\u{E73F}' } else { '\u{E740}' }, tr("Pantalla completa (F11)")),
@@ -915,7 +917,7 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
         let ey = barra.top + 6.0 * d;
         let ajustado = v.zoom.is_none();
         for (i, (z, ch, _)) in botones.iter().enumerate() {
-            if i == 2 || i == 6 || i == 11 {
+            if i == 2 || i == 6 || i == 12 {
                 caja(dc, rect(x + sep / 2.0 - 0.5, barra.top + 14.0 * d, x + sep / 2.0 + 0.5, barra.bottom - 14.0 * d), 0.0, tinta(0.12));
                 x += sep;
             }
@@ -1205,6 +1207,12 @@ fn hacer(z: Zona) {
                 }
             });
         }
+        Zona::Enviar => {
+            let Some((h, Some(p))) = con(|v| (v.hwnd, v.lista.get(v.idx).cloned())) else { return };
+            if crate::enviar::menu_en_cursor(h, &crate::enviar::Paquete::archivos(vec![p]), "imagenes") == Some(false) {
+                con(|v| avisar(v, tr("No se pudo enviar. Revisa que Vantel esté abierto.")));
+            }
+        }
         Zona::Papelera => papelera(),
         Zona::Mini(k) => ir(k),
     }
@@ -1237,6 +1245,44 @@ fn papelera() {
             ir(i.min(n - 1));
         }
     }
+}
+
+/// Clic derecho sobre la imagen.
+fn menu(h: HWND) {
+    let Some(p) = con(|v| v.lista.get(v.idx).cloned()).flatten() else { return };
+    let paquete = crate::enviar::Paquete::archivos(vec![p]);
+    let r = unsafe {
+        let Ok(m) = CreatePopupMenu() else { return };
+        let item = |id: usize, t: &str| {
+            let _ = AppendMenuW(m, MF_STRING, id, &HSTRING::from(t));
+        };
+        item(1, tr("Copiar\tCtrl+C"));
+        crate::enviar::submenu(m, &paquete, "imagenes");
+        item(2, tr("Mostrar en la carpeta"));
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        item(3, &format!("{}\tR", tr("Girar")));
+        item(4, &format!("{}\tF11", tr("Pantalla completa")));
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        item(5, tr("Mover a la papelera\tSupr"));
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let r = crate::menu::seguir(m, pt.x, pt.y, h, &[]);
+        let _ = DestroyMenu(m);
+        r
+    };
+    match r {
+        1 => hacer(Zona::Copiar),
+        2 => hacer(Zona::Carpeta),
+        3 => hacer(Zona::Girar),
+        4 => hacer(Zona::Completa),
+        5 => hacer(Zona::Papelera),
+        r => {
+            if crate::enviar::elegido(r as i32, &paquete) == Some(false) {
+                con(|v| avisar(v, tr("No se pudo enviar. Revisa que Vantel esté abierto.")));
+            }
+        }
+    }
+    pintar();
 }
 
 fn alternar_completa() {
@@ -1396,6 +1442,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     }
                 });
             }
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            menu(h);
             LRESULT(0)
         }
         WM_LBUTTONUP => {

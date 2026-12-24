@@ -994,6 +994,32 @@ fn muestrear(h: f32, y: impl Fn(f32) -> f32) -> Vec<f32> {
     (0..=TIRAS).map(|j| y(j as f32 / TIRAS as f32) * h).collect()
 }
 
+/// Un grano finisimo encima. En los degradados oscuros la pantalla no tiene tonos intermedios y se ven
+/// franjas; con esto se funden.
+unsafe fn grano(dc: &ID2D1DeviceContext, w: f32, h: f32) {
+    thread_local!(static GRANO: RefCell<Option<(usize, ID2D1BitmapBrush1)>> = const { RefCell::new(None) });
+    let de = dc.as_raw() as usize;
+    let b = GRANO.with(|g| g.borrow().as_ref().filter(|x| x.0 == de).map(|x| x.1.clone())).or_else(|| {
+        const L: u32 = 128;
+        // Blanco o negro con una opacidad de 0 a 4 sobre 255: no se ve como textura, solo rompe la franja.
+        let px: Vec<u8> = (0..L * L)
+            .flat_map(|i| {
+                let a = (azar(i, 61) * 5.0) as u8;
+                let c = if azar(i, 62) > 0.5 { a } else { 0 };
+                [c, c, c, a]
+            })
+            .collect();
+        let bmp = crate::render::bitmap_bgra(dc, L, L, &px)?;
+        let p = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_WRAP, extendModeY: D2D1_EXTEND_MODE_WRAP, interpolationMode: D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR };
+        let b = dc.CreateBitmapBrush(&bmp, Some(&p), None).ok()?;
+        GRANO.with(|g| *g.borrow_mut() = Some((de, b.clone())));
+        Some(b)
+    });
+    if let Some(b) = b {
+        dc.FillRectangle(&D2D_RECT_F { left: 0.0, top: 0.0, right: w, bottom: h }, &b);
+    }
+}
+
 /// Mancha de luz: un circulo con degradado radial que se apaga hacia el borde.
 unsafe fn mancha(dc: &ID2D1DeviceContext, cx: f32, cy: f32, r: f32, c: D2D1_COLOR_F) {
     // Cae como una campana y no en linea recta: sin eso se nota el borde del circulo.
@@ -1070,22 +1096,25 @@ unsafe fn formas(dc: &ID2D1DeviceContext, f: &Fondos, t: f32, w: f32, h: f32) {
             if let Ok(b) = dc.CreateSolidColorBrush(&fondo, None) {
                 dc.FillRectangle(&D2D_RECT_F { left: 0.0, top: 0.0, right: w, bottom: h }, &b);
             }
-            // Cada columna es un canto de vidrio: borde oscuro, luz corrida a un lado y otra vez oscuro.
-            const N: u32 = 128;
-            let canto = perfil(dc, clave_de(5, D2D1_COLOR_F::default(), 0.0), N, false, |x| {
-                let x = x / N as f32;
-                let paradas = [(0.0, 0.08), (0.34, 1.0), (0.72, 0.42), (1.0, 0.04)];
-                let i = paradas.iter().rposition(|p| p.0 <= x).unwrap_or(0).min(2);
-                let ((a, va), (b, vb)) = (paradas[i], paradas[i + 1]);
-                let q = (x - a) / (b - a);
-                [(va + (vb - va) * q * q * (3.0 - 2.0 * q)).powf(0.75); 4]
+            // Cada columna es un canto de vidrio pulido: arista limpia a la izquierda, un reflejo fino, el
+            // cuerpo que se apaga y una junta oscura de un pixel. La textura tiene los mismos pixeles que la
+            // columna: agrandada se veia lavada.
+            let n = (ancho.round() as u32).clamp(4, 512);
+            let canto = perfil(dc, clave_de(5, D2D1_COLOR_F::default(), ancho.round()), n, false, |x| {
+                let (px, u) = (x, x / n as f32);
+                let campana = |c: f32, a: f32| (-((u - c) / a).powi(2)).exp();
+                let cuerpo = 0.20 + 0.66 * campana(0.30, 0.22) + 0.24 * campana(0.74, 0.14);
+                let reflejo = 0.55 * (-((px - 0.17 * n as f32) / (0.012 * n as f32).max(0.9)).powi(2)).exp();
+                let borde = (px / 1.6).min(1.0) * ((n as f32 - px) / 1.6).min(1.0);
+                [((cuerpo + reflejo).min(1.0) * borde).clamp(0.0, 1.0); 4]
             });
             let tiras: Vec<Tira> = (0..k)
                 .map(|i| {
                     let (r, g, b) = color_columna(f, i, k, t);
-                    let a = (luz_columna(i, k, t).powf(0.72) * op).clamp(0.0, 1.0);
-                    let x = i as f32 * ancho;
-                    (D2D_RECT_F { left: x, top: 0.0, right: x + ancho, bottom: h }, D2D_RECT_U { left: 0, top: 1, right: N, bottom: 3 }, D2D1_COLOR_F { r: r * a, g: g * a, b: b * a, a }, IDENTIDAD)
+                    let a = (luz_columna(i, k, t).powf(0.52) * op).clamp(0.0, 1.0);
+                    // En pixeles enteros: una columna a medio pixel sale con las aristas borrosas.
+                    let (x0, x1) = ((i as f32 * ancho).round(), ((i + 1) as f32 * ancho).round());
+                    (D2D_RECT_F { left: x0, top: 0.0, right: x1, bottom: h }, D2D_RECT_U { left: 0, top: 1, right: n, bottom: 3 }, D2D1_COLOR_F { r: r * a, g: g * a, b: b * a, a }, IDENTIDAD)
                 })
                 .collect();
             if let Some(c) = canto {
@@ -1093,9 +1122,10 @@ unsafe fn formas(dc: &ID2D1DeviceContext, f: &Fondos, t: f32, w: f32, h: f32) {
             }
             // La luz cae desde arriba y se pierde abajo.
             let en = |a: f32| D2D1_COLOR_F { a, ..fondo };
-            if let Some(br) = recto(dc, (0.0, 0.0), (0.0, h), &[(0.0, en(0.30)), (0.28, en(0.0)), (0.60, en(0.25)), (1.0, en(0.88))]) {
+            if let Some(br) = recto(dc, (0.0, 0.0), (0.0, h), &[(0.0, en(0.22)), (0.30, en(0.0)), (0.58, en(0.12)), (0.82, en(0.52)), (1.0, en(0.84))]) {
                 dc.FillRectangle(&D2D_RECT_F { left: 0.0, top: 0.0, right: w, bottom: h }, &br);
             }
+            grano(dc, w, h);
         }
         "aurora" => {
             // Un cielo en degradado con los mismos colores y, encima, manchas grandes que se pasean.

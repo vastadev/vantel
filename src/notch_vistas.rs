@@ -371,11 +371,11 @@ fn medida(a: &App, dc: &ID2D1DeviceContext, y: f32, w: f32, v: f32, icono: &str,
     let v = v.clamp(0.0, 1.0);
     let mudo = icono == "volumen_mute";
     let r = rect((LADO - 6.0) * d, y + 1.0 * d, w - (LADO - 6.0) * d, y + 35.0 * d);
-    let relleno = if mudo { blanco(0.30) } else if crate::medida::moderna() { blanco(if viva { 1.0 } else { 0.92 }) } else { crate::tema::acento_a(1.0) };
+    let relleno = if mudo { blanco(0.30) } else { crate::medida::relleno() };
     crate::medida::deslizable(dc, r, v, blanco(if viva { 0.16 } else { 0.12 }), relleno, viva, d);
     let alto = r.bottom - r.top;
     // Lo que queda sobre el relleno va en el color que se lee encima de el.
-    let sobre_relleno = if mudo { blanco(1.0) } else { negro(0.85, relleno) };
+    let sobre_relleno = if mudo { blanco(1.0) } else { D2D1_COLOR_F { a: 0.9, ..crate::tema::sobre(relleno) } };
     ico(a, dc, icono, rect(r.left + 3.0 * d, r.top, r.left + alto + 3.0 * d, r.bottom), 16.0 * d, sobre_relleno);
     let x = r.right - 58.0 * d;
     let tapado = crate::medida::punta(&r, v) > r.right - 22.0 * d;
@@ -442,11 +442,11 @@ fn control(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>
             _ if !hay => blanco(0.05),
             "nt:cc:nomolestar" if *on => crate::tema::estado(crate::tema::Estado::Extra),
             "nt:cc:mic" if *on => crate::tema::estado(crate::tema::Estado::Peligro),
-            _ if *on => blanco(0.94),
+            _ if *on => crate::medida::relleno(),
             _ => blanco(if encima { 0.20 } else { 0.11 }),
         };
         circ(dc, cx, cy, rad + if encima { 1.5 * d } else { 0.0 }, fondo);
-        let tinta = if !hay { blanco(0.3) } else if *on { negro(1.0, fondo) } else { blanco(0.92) };
+        let tinta = if !hay { blanco(0.3) } else if *on { crate::tema::sobre(fondo) } else { blanco(0.92) };
         ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 19.0 * d, tinta);
         txt(a, dc, nombre, rect(x, cy + rad + 5.0 * d, x + cw, cy + rad + 23.0 * d), 12.0 * d, 600, blanco(if *hay { 0.92 } else { 0.4 }), DWRITE_TEXT_ALIGNMENT_CENTER);
         txt(a, dc, estado, rect(x, cy + rad + 21.0 * d, x + cw, cy + rad + 37.0 * d), 11.0 * d, 450, blanco(0.48), DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -689,7 +689,7 @@ fn musica(a: &App, dc: &ID2D1DeviceContext, w: f32, h: f32, d: f32, hover: Optio
     let frac = if arrastra { arr.frac } else if m.duracion > 0.0 { (m.posicion_ahora() / m.duracion) as f32 } else { 0.0 };
     let grueso = if arrastra || sobre(hover, k) { 8.0 * d } else { 6.0 * d };
     let rp = rect(p, py - grueso / 2.0, w - p, py + grueso / 2.0);
-    crate::medida::avance(dc, rp, frac, blanco(0.18), blanco(0.95), arrastra || sobre(hover, k), d);
+    crate::medida::avance(dc, rp, frac, blanco(0.18), crate::medida::relleno(), arrastra || sobre(hover, k), d);
     if m.duracion > 0.0 {
         z.push((k.into(), rect(p, py - 13.0 * d, w - p, py + 13.0 * d)));
         let pos = if arrastra { m.duracion * arr.frac as f64 } else { m.posicion_ahora() };
@@ -702,8 +702,9 @@ fn musica(a: &App, dc: &ID2D1DeviceContext, w: f32, h: f32, d: f32, hover: Optio
     for (k, ic, x, rad, principal) in [("media:prev", "anterior", cx - 76.0 * d, 22.0 * d, false), ("media:play", if m.reproduciendo { "pausa" } else { "play" }, cx, 29.0 * d, true), ("media:next", "siguiente", cx + 76.0 * d, 22.0 * d, false)] {
         let hv = sobre(hover, k);
         if principal {
-            circ(dc, x, by, rad * if hv { 1.06 } else { 1.0 }, blanco(0.95));
-            ico(a, dc, ic, rect(x - rad, by - rad, x + rad, by + rad), 22.0 * d, if con_arte { rgba(0.05, 0.05, 0.05, 1.0) } else { negro(0.9, blanco(0.95)) });
+            let lleno = crate::medida::relleno();
+            circ(dc, x, by, rad * if hv { 1.06 } else { 1.0 }, lleno);
+            ico(a, dc, ic, rect(x - rad, by - rad, x + rad, by + rad), 22.0 * d, crate::tema::sobre(lleno));
         } else {
             if hv {
                 circ(dc, x, by, rad, blanco(0.13));
@@ -1077,9 +1078,9 @@ fn bluetooth(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&st
         let cy = (r.top + r.bottom) / 2.0;
         let rad = 16.0 * d;
         let cx = r.left + 12.0 * d + rad;
-        let lleno = blanco(0.94);
+        let lleno = crate::medida::relleno();
         circ(dc, cx, cy, rad, if dv.conectado { lleno } else { blanco(0.12) });
-        ico(a, dc, "bluetooth", rect(cx - rad, cy - rad, cx + rad, cy + rad), 15.0 * d, if dv.conectado { negro(1.0, lleno) } else { blanco(0.6) });
+        ico(a, dc, "bluetooth", rect(cx - rad, cy - rad, cx + rad, cy + rad), 15.0 * d, if dv.conectado { crate::tema::sobre(lleno) } else { blanco(0.6) });
         // Campana: encendida avisa; apagada, ese dispositivo no muestra avisos.
         let avisa = !a.cfg.notch.disp_silenciados.contains(&dv.nombre);
         let kc = format!("nt:btav:{}", dv.nombre);
@@ -1135,7 +1136,7 @@ fn interruptores(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option
         }
         ico(a, dc, icono, rect(x, y, x + 20.0 * d, y + fh), 16.0 * d, blanco(if on { 0.98 } else { 0.55 }));
         txt(a, dc, crate::i18n::tr(nombre), rect(x + 30.0 * d, y, x + cw - 44.0 * d, y + fh), 12.5 * d, 550, blanco(if on { 0.98 } else { 0.8 }), DWRITE_TEXT_ALIGNMENT_LEADING);
-        let col = if *id == "mic" { crate::tema::estado(crate::tema::Estado::Peligro) } else { crate::tema::acento_a(1.0) };
+        let col = if *id == "mic" { crate::tema::estado(crate::tema::Estado::Peligro) } else { crate::medida::relleno() };
         palanca(dc, x + cw - 34.0 * d, y + fh / 2.0, on, col, d);
         z.push((k, rect(x, y, x + cw, y + fh)));
     }

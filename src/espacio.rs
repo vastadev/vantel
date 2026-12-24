@@ -559,6 +559,7 @@ impl App {
             crate::abrir_ubicacion(&p.to_string_lossy());
             ui.close();
         }
+        crate::enviar::menu(ui, "", || crate::enviar::Paquete::archivos(vec![p.clone()]));
         if ui.button(crate::i18n::tr("Copiar la ruta")).clicked() {
             ui.ctx().copy_text(p.display().to_string());
             self.avisar(crate::i18n::tr("Ruta copiada"));

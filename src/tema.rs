@@ -1096,7 +1096,10 @@ pub fn sobre_acento() -> D2D1_COLOR_F {
 /// Texto que se lee encima de un relleno de color `a`.
 pub fn sobre(a: D2D1_COLOR_F) -> D2D1_COLOR_F {
     let l = 0.2126 * a.r + 0.7152 * a.g + 0.0722 * a.b;
-    if l > 0.5 { c(0.06, 0.05, 0.08, 1.0) } else { c(1.0, 1.0, 1.0, 1.0) }
+    let (oscuro, claro) = (c(0.06, 0.05, 0.08, 1.0), c(1.0, 1.0, 1.0, 1.0));
+    let (uno, otro) = if l > 0.5 { (oscuro, claro) } else { (claro, oscuro) };
+    // Con los tonos medios no basta la luz: si no llega a leerse, se usa la otra cuando contrasta mas.
+    if contraste_de(uno, a) < 4.5 && contraste_de(otro, a) > contraste_de(uno, a) { otro } else { uno }
 }
 
 #[cfg(test)]

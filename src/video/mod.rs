@@ -1324,6 +1324,8 @@ fn menu() {
         item(m, 5, &format!("{}\tT", tr("Siempre encima")), true, encima);
         sep(m);
         item(m, 6, &format!("{}\tS", tr("Guardar esta imagen")), hay, false);
+        let paquete = crate::enviar::Paquete::archivos(ruta.iter().filter(|r| r.is_file()).cloned().collect());
+        crate::enviar::submenu(m, &paquete, "video");
         item(m, 7, tr("Mostrar en la carpeta"), ruta.as_ref().is_some_and(|r| r.exists()), false);
         sep(m);
         item(m, 8, tr("Atajos del teclado"), true, false);
@@ -1331,6 +1333,9 @@ fn menu() {
         let _ = GetCursorPos(&mut pt);
         let id = BOOL(sin_congelar(|| crate::menu::seguir_con(m, pt.x, pt.y, h, &[], false)) as i32).0 as usize;
         let _ = DestroyMenu(m);
+        if crate::enviar::elegido(id as i32, &paquete) == Some(false) {
+            con(|v| avisar(v, tr("No se pudo enviar. Revisa que Vantel esté abierto.")));
+        }
         match id {
             1 => elegir_archivo(),
             2 => pegar(),

@@ -269,6 +269,12 @@ impl App {
         }
         ui.menu_button(tr("Etiquetas"), |ui| hecho |= self.menu_etiquetas(ui, v));
         ui.menu_button(tr("Mover a"), |ui| hecho |= self.menu_mover(ui, v));
+        if let [m] = v {
+            let r = crate::enviar::menu(ui, "mail", || super::para_enviar(&self.motor.al(), m));
+            if r == Some(false) {
+                self.avisar(tr("No se pudo enviar. Revisa que Vantel esté abierto."), true);
+            }
+        }
         ui.separator();
         let tipo = v.first().map_or(Tipo::Otra, |m| self.tipo_de(m.carpeta));
         for (si, t, d) in [(tipo != Tipo::Archivados, tr("Archivar"), Tipo::Archivados), (tipo != Tipo::Entrada, if tipo == Tipo::Papelera { tr("Restaurar a la bandeja") } else { tr("Mover a la bandeja de entrada") }, Tipo::Entrada), (tipo != Tipo::Spam, tr("Marcar como spam"), Tipo::Spam)] {

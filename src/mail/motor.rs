@@ -53,6 +53,8 @@ pub enum Como {
     Descargas,
     /// Copiarlo a donde dijo la persona: desde ahi es suyo y Mail no lo vuelve a tocar.
     Exportar(PathBuf),
+    /// Llevar una copia a otra app de Vantel.
+    Enviar(crate::enviar::Destino),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1248,6 +1250,13 @@ impl Motor {
                 self.al().tocar_adjunto(id);
                 let r = self.al().temporal(c.id, a.mensaje, &a.nombre, &datos)?;
                 crate::abrir(&r.to_string_lossy(), "");
+            }
+            Como::Enviar(d) => {
+                self.al().tocar_adjunto(id);
+                let r = self.al().temporal(c.id, a.mensaje, &a.nombre, &datos)?;
+                if !crate::enviar::enviar(*d, &crate::enviar::Paquete::archivos(vec![r])) {
+                    return Err(tr("No se pudo enviar. Revisa que Vantel esté abierto.").into());
+                }
             }
             Como::Descargas => {
                 self.al().a_descargas(id);

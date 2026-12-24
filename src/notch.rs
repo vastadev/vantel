@@ -1398,7 +1398,7 @@ fn contenido(a: &App, isla: &mut Isla, dc: &ID2D1DeviceContext, vista: &Vista, b
                 render::draw_icono(dc, &a.gpu.dwrite, &fi, &crate::iconos::glifo(&estilo, ic).to_string(), rect(bx + 14.0 * d, ym - 10.0 * d, bx + 36.0 * d, ym + 10.0 * d), if mudo { crate::tema::estado(crate::tema::Estado::Peligro) } else { blanco(0.95) });
             }
             let (x0, x1) = (bx + 46.0 * d, bx + bw - 54.0 * d);
-            let relleno = if mudo { blanco(0.35) } else if crate::medida::moderna() { blanco(0.95) } else { crate::tema::acento_a(1.0) };
+            let relleno = if mudo { blanco(0.35) } else { crate::medida::relleno() };
             crate::medida::barra(dc, rect(x0, ym - 4.0 * d, x1, ym + 4.0 * d), v, blanco(0.18), relleno);
             if let Some(f) = fmt(a, 12.5 * d, 600) {
                 texto(dc, &f, &format!("{} %", (v.clamp(0.0, 1.0) * 100.0).round()), rect(x1 + 2.0 * d, fila.top, bx + bw - 12.0 * d, fila.bottom), blanco(0.8), DWRITE_TEXT_ALIGNMENT_TRAILING);
@@ -1699,6 +1699,20 @@ fn abrir(hwnd: HWND) {
     }
     actualizar_vistas();
     pintar(hwnd);
+}
+
+/// Abre el notch en una pestaña (y le da el teclado si hay algo que escribir). False si no se puede: esta
+/// apagado, no tiene esa pestaña o lo tapa una app en pantalla completa.
+pub fn abrir_pestana(id: &str) -> bool {
+    if !crate::con_app(|a| a.cfg.notch.activo && a.cfg.notch.widgets.iter().any(|w| w == id)).unwrap_or(false) {
+        return false;
+    }
+    let Some(h) = con_islas(|v| v.first_mut().map(|i| (i.hwnd, i.pestana = id.to_string(), i.sucio = true).0)).flatten().filter(|h| unsafe { IsWindowVisible(*h) }.as_bool()) else { return false };
+    abrir(h);
+    actualizar_vistas();
+    pintar(h);
+    tomar_teclado(h);
+    true
 }
 
 fn cerrar(hwnd: HWND) {

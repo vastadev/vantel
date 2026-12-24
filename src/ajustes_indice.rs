@@ -38,6 +38,7 @@ pub const OPCIONES: &[(Seccion, &str, &str)] = &[
     (Seccion::Estilo, "Forma de la barra", "Vale para cualquier tema. \"Según el tema\" usa la forma con que viene cada uno."),
     (Seccion::Estilo, "Modo", "Automático sigue el modo claro u oscuro de Windows."),
     (Seccion::Estilo, "Color de acento", "Marca la acción principal y lo activo. Se ajusta solo para que siempre se lea sobre tu tema."),
+    (Seccion::Estilo, "Color de los controles", "Volumen, brillo, música, discos y botones encendidos en la barra, el notch y los widgets."),
     (Seccion::Apariencia, "Tamaño de la interfaz", "El texto y los controles de las ventanas de Vantel. Se suma a la escala de Windows."),
     (Seccion::Apariencia, "Espaciado", "Compacta muestra más en menos espacio; cómoda es más fácil de tocar."),
     (Seccion::Apariencia, "Transparencia del tema", "100 % es la del tema; 0 % deja todo sólido. Necesita los efectos de transparencia de Windows."),

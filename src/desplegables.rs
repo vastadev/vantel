@@ -224,11 +224,13 @@ impl Lienzo<'_> {
     /// Fondo de un control activo segun la superficie del tema. Devuelve el color del texto que va encima.
     fn relleno_activo(&self, x: f32, y: f32, w: f32, alto: f32, r: f32, h: f32) -> D2D1_COLOR_F {
         if crate::medida::moderna() {
-            // Lo encendido se invierte (tinta y letra del fondo). El acento queda para marcar «ahora»:
-            // un panel lleno de bloques de color no destaca nada.
-            let c = blanco(0.90 + 0.08 * h);
+            // Lo encendido va en el color elegido para los controles, con la letra que se lea encima.
+            let c = crate::medida::relleno();
             self.caja(x, y, w, alto, r, c);
-            return crate::tema::sobre(crate::tema::lleno(crate::tema::tinta(1.0)));
+            if h > 0.01 {
+                self.caja(x, y, w, alto, r, D2D1_COLOR_F { a: 0.10 * h, ..crate::tema::sobre(c) });
+            }
+            return crate::tema::sobre(c);
         }
         use crate::tema::{acento_a, sobre_acento, Superficie};
         match crate::tema::t().superficie {
@@ -563,7 +565,7 @@ impl Lienzo<'_> {
             _ => {
                 // Sin alarma que dar, el relleno va en la tinta; con color solo cuando algo pasa.
                 let propio = verde();
-                let color = if crate::medida::moderna() && (color.r - propio.r).abs() + (color.g - propio.g).abs() + (color.b - propio.b).abs() < 0.01 { blanco(0.88) } else { color };
+                let color = if crate::medida::moderna() && (color.r - propio.r).abs() + (color.g - propio.g).abs() + (color.b - propio.b).abs() < 0.01 { crate::medida::relleno() } else { color };
                 self.caja(x, y, w, h, h / 2.0, blanco(0.09));
                 if lleno > 0.5 {
                     self.caja(x, y, lleno.max(h), h, h / 2.0, color);
@@ -1473,13 +1475,13 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                     // La letra es lo que se busca: grande y liviana. La barra muestra lo ocupado y se pone
                     // roja solo cuando de verdad queda poco.
                     let lleno = usado > 90.0;
-                    let col = if lleno { crate::tema::estado(crate::tema::Estado::Peligro) } else { blanco(1.0) };
+                    let col = if lleno { crate::tema::estado(crate::tema::Estado::Peligro) } else { crate::medida::relleno() };
                     let letra = dk.letra.trim_end_matches(['\\', ':']).to_string();
                     l.fina(&letra, M, y - 4.0, 34.0, blanco(1.0));
                     let solo = if dk.nombre.is_empty() { crate::i18n::tr("Disco").to_string() } else { dk.nombre.clone() };
                     l.texto(&solo, M + 38.0, y - 4.0, ancho - 38.0 - 92.0, 20.0, 13.0, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
                     l.texto(&crate::i18n::fmt("{} libres", &[&format!("{} GB", num(dk.libre_gb, 0))]), M, y - 4.0, ancho, 20.0, 12.0, false, if lleno { col } else { blanco(0.6) }, DWRITE_TEXT_ALIGNMENT_TRAILING);
-                    crate::medida::barra(dc, rect((M + 38.0) * d, (y + 21.0) * d, (M + ancho) * d, (y + 30.0) * d), usado / 100.0, blanco(0.13), D2D1_COLOR_F { a: 0.92, ..col });
+                    crate::medida::barra(dc, rect((M + 38.0) * d, (y + 21.0) * d, (M + ancho) * d, (y + 30.0) * d), usado / 100.0, blanco(0.13), col);
                     l.anotar(M, y + 40.0);
                 } else {
                     l.icono(clave, M, y, 18.0, blanco(0.85));

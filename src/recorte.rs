@@ -479,7 +479,7 @@ unsafe fn hacer(hwnd: HWND, a: Accion) {
                 Accion::Copiar => {
                     copiar_imagen(bmp);
                     if let Some(r) = &ruta {
-                        crate::notificaciones::notificar_propio(tr("Captura copiada"), &format!("{} {}", tr("También se guardó en"), r));
+                        crate::notificaciones::notificar_archivo(tr("Captura copiada"), tr("Clic para abrirla o enviarla a otra app"), r);
                     }
                 }
                 Accion::Guardar => {

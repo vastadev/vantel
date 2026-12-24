@@ -6292,7 +6292,7 @@ dependencies = [
 
 [[package]]
 name = "vantel"
-version = "2.8.0"
+version = "2.9.1"
 dependencies = [
  "aes 0.8.4",
  "anyhow",

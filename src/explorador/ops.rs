@@ -23,7 +23,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Avance de la copia o movimiento en curso: (fraccion, texto). La barra de estado lo dibuja.
 static AVANCE: std::sync::Mutex<Option<(f32, String)>> = std::sync::Mutex::new(None);
 /// Mensaje que avisa que cambio el avance (solo para volver a pintar).
-pub const WM_OP_AVANCE: u32 = WM_APP + 42;
+// Tenia el mismo numero que WM_TAM: cada avance de una copia hacia ademas el trabajo de los tamanos.
+pub const WM_OP_AVANCE: u32 = WM_APP + 62;
 
 pub fn avance() -> Option<(f32, String)> {
     AVANCE.lock().ok()?.clone()

@@ -181,6 +181,33 @@ fn color(ui: &mut egui::Ui, titulo: &str, ayuda: &str, v: &mut String) -> bool {
     })
 }
 
+/// Los colores listos y uno a eleccion. `a` guarda #RRGGBB (u otra palabra si no hay uno elegido).
+fn muestras(ui: &mut egui::Ui, a: &mut String) -> bool {
+    const LISTOS: [(&str, &str); 7] = [("#2FBF71", "Menta"), ("#2F7DE1", "Azul"), ("#7A5AF0", "Violeta"), ("#D6457A", "Rosa"), ("#E0603A", "Coral"), ("#C98A14", "Ámbar"), ("#1E9AA8", "Turquesa")];
+    let mut c = false;
+    for (h, n) in LISTOS {
+        let [r, g, b] = a_rgb(h);
+        let sel = a.eq_ignore_ascii_case(h);
+        let (q, resp) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
+        let col = Color32::from_rgb(r, g, b);
+        ui.painter().circle_filled(q.center(), if resp.hovered() { 11.0 } else { 10.0 }, col);
+        if sel || resp.has_focus() {
+            ui.painter().circle_stroke(q.center(), 13.5, Stroke::new(2.0, if sel { texto() } else { verde() }));
+        }
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, sel, tr(n)));
+        if resp.on_hover_text(tr(n)).clicked() && !sel {
+            *a = h.to_string();
+            c = true;
+        }
+    }
+    let mut rgb = if crate::aspecto::leer_hex(a).is_some() { a_rgb(a) } else { [verde().r(), verde().g(), verde().b()] };
+    if ui.color_edit_button_srgb(&mut rgb).on_hover_text(tr("Otro color")).changed() {
+        *a = a_hex(rgb);
+        c = true;
+    }
+    c
+}
+
 impl Ajustes {
     fn usar_tema(&mut self, id: &str) {
         self.cfg.barra.usar_estilo(id);
@@ -210,6 +237,7 @@ impl Ajustes {
         if actual.refinado {
             c |= self.acento(ui);
         }
+        c |= self.controles(ui);
         ui.add_space(8.0);
         // Los de la persona, primero.
         let mios = propios::lista();
@@ -283,7 +311,6 @@ impl Ajustes {
 
     /// Color de acento, para cualquier tema moderno.
     fn acento(&mut self, ui: &mut egui::Ui) -> bool {
-        const LISTOS: [(&str, &str); 7] = [("#2FBF71", "Menta"), ("#2F7DE1", "Azul"), ("#7A5AF0", "Violeta"), ("#D6457A", "Rosa"), ("#E0603A", "Coral"), ("#C98A14", "Ámbar"), ("#1E9AA8", "Turquesa")];
         let a = &mut self.cfg.aspecto.acento;
         fila_abajo(ui, tr("Color de acento"), tr("Marca la acción principal y lo activo. Se ajusta solo para que siempre se lea sobre tu tema."), |ui| {
             let mut c = false;
@@ -291,27 +318,24 @@ impl Ajustes {
                 a.clear();
                 c = true;
             }
-            for (h, n) in LISTOS {
-                let [r, g, b] = a_rgb(h);
-                let sel = a.eq_ignore_ascii_case(h);
-                let (q, resp) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
-                let col = Color32::from_rgb(r, g, b);
-                ui.painter().circle_filled(q.center(), if resp.hovered() { 11.0 } else { 10.0 }, col);
-                if sel || resp.has_focus() {
-                    ui.painter().circle_stroke(q.center(), 13.5, Stroke::new(2.0, if sel { texto() } else { verde() }));
-                }
-                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, sel, tr(n)));
-                if resp.on_hover_text(tr(n)).clicked() && !sel {
-                    *a = h.to_string();
+            c | muestras(ui, a)
+        })
+    }
+
+    /// De que color van las barras deslizables y lo encendido en la barra, el notch y los widgets.
+    fn controles(&mut self, ui: &mut egui::Ui) -> bool {
+        let a = &mut self.cfg.aspecto.controles;
+        fila_abajo(ui, tr("Color de los controles"), tr("Volumen, brillo, música, discos y botones encendidos en la barra, el notch y los widgets."), |ui| {
+            let mut c = false;
+            let propio = crate::aspecto::leer_hex(a).is_some();
+            for (k, n) in [("tema", tr("El del tema")), ("tinta", tr("Blanco o negro"))] {
+                let sel = a == k || (k == "tema" && !propio && a != "tinta");
+                if ui.selectable_label(sel, n).clicked() && !sel {
+                    *a = k.into();
                     c = true;
                 }
             }
-            let mut rgb = if a.is_empty() { [verde().r(), verde().g(), verde().b()] } else { a_rgb(a) };
-            if ui.color_edit_button_srgb(&mut rgb).on_hover_text(tr("Otro color")).changed() {
-                *a = a_hex(rgb);
-                c = true;
-            }
-            c
+            c | muestras(ui, a)
         })
     }
 

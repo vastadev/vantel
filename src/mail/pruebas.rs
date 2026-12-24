@@ -1310,6 +1310,31 @@ fn ejemplo(dir: &std::path::Path) -> Arc<Motor> {
     m
 }
 
+#[test]
+fn lo_que_manda_otra_app() {
+    use super::App;
+    let dir = carpeta("enviar-a");
+    let adj = dir.join("Informe ñandú.txt");
+    std::fs::write(&adj, "hola").unwrap();
+    let p = crate::enviar::Paquete { archivos: vec![adj.clone()], titulo: "Informe".into(), texto: "Va adjunto.".into() };
+    // Sin cuentas no se pierde: espera a que se conecte una.
+    let vacio = carpeta("enviar-a-vacio");
+    let mut b = App::nueva(motor(&vacio));
+    b.entrantes.lock().unwrap().push(crate::enviar::argumento(&p));
+    b.atender_pedidos();
+    assert!(b.redactor.is_none());
+    let pedidos = std::mem::take(&mut *b.entrantes.lock().unwrap());
+    assert_eq!(pedidos.len(), 1);
+    // Con cuenta, abre un correo nuevo con todo puesto y sin enviarlo a nadie.
+    let mut a = App::nueva(ejemplo(&dir));
+    a.refrescar(&egui::Context::default());
+    a.entrantes.lock().unwrap().extend(pedidos);
+    a.atender_pedidos();
+    let r = &a.redactor.as_ref().unwrap().b;
+    assert_eq!((r.asunto.as_str(), r.adjuntos.as_slice(), r.para.is_empty()), ("Informe", &[adj.display().to_string()][..], true));
+    assert!(r.cuerpo.texto.contains("Va adjunto."));
+}
+
 pub(crate) fn foto(tema: &str) {
     use super::opciones::Pagina;
     use super::{App, Vista};

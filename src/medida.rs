@@ -16,6 +16,20 @@ pub fn moderna() -> bool {
     t.refinado && matches!(t.grafico, Grafico::Fino | Grafico::Degradado)
 }
 
+/// El color de los controles, segun lo elegido en Ajustes > Apariencia: el acento del tema, la tinta (blanco o
+/// negro) o un color propio.
+pub fn relleno() -> D2D1_COLOR_F {
+    use crate::aspecto::Controles;
+    match crate::aspecto::controles() {
+        Controles::Tema => crate::tema::acento(),
+        Controles::Tinta => D2D1_COLOR_F { a: 0.94, ..crate::tema::tinta(1.0) },
+        Controles::Color(c) => {
+            let f = |k: u32| ((c >> k) & 255) as f32 / 255.0;
+            D2D1_COLOR_F { r: f(16), g: f(8), b: f(0), a: 1.0 }
+        }
+    }
+}
+
 fn pastilla(dc: &ID2D1DeviceContext, r: D2D_RECT_F, c: D2D1_COLOR_F) {
     let rad = ((r.bottom - r.top).min(r.right - r.left) / 2.0).max(0.0);
     if let Ok(b) = pincel(dc, &c) {
@@ -64,6 +78,16 @@ pub fn avance(dc: &ID2D1DeviceContext, r: D2D_RECT_F, v: f32, pista: D2D1_COLOR_
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    /// El icono y el valor de adentro se leen con cualquier color elegido.
+    #[test]
+    fn se_lee_sobre_cualquier_color() {
+        for hex in [0xFFFFFF, 0x000000, 0xFFD400, 0x2FBF71, 0x7F7F7F, 0x1E3A8A, 0xD6457A] {
+            let f = |k: u32| ((hex >> k) & 255) as f32 / 255.0;
+            let c = D2D1_COLOR_F { r: f(16), g: f(8), b: f(0), a: 1.0 };
+            assert!(crate::tema::contraste_de(crate::tema::sobre(c), c) >= 4.5, "{hex:06X}");
+        }
+    }
 
     #[test]
     fn la_punta_no_se_sale() {
