@@ -38,8 +38,10 @@ Free and open source.
 | **Vantel Mail** | Email from any provider (IMAP, SMTP and JMAP): unified inbox, conversations, rules, snooze, send later and instant search. |
 | **Vantel Downloads** | Multiple connections, torrents, magnet links and cloud folders. |
 | **Vantel Video and Music** | Subtitles, synced lyrics, playlists and radio. |
+| **Vantel Images** | Photos open instantly: rotate, copy, and send them to another app. |
 | **Vantel PDF and Notes** | Read, edit, sign, merge and compress PDFs. Tabbed notepad. |
 | **Convert and compress** | Images, video, audio, spreadsheets and documents, with nothing uploaded. ZIP, 7z and more. |
+| **Send to…** | Pass files, screenshots and text between Vantel apps: to an email, a note, a to-do, the calendar or the shelf. |
 | **Your PC** | Task manager, program updater, uninstaller and disk usage. |
 | **Productivity** | Alarms, pomodoro, tasks, clipboard history and Google Calendar. |
 

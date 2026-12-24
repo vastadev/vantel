@@ -38,8 +38,10 @@ Gratis y de código abierto.
 | **Vantel Mail** | Correo de cualquier proveedor (IMAP, SMTP y JMAP): bandeja unificada, conversaciones, reglas, posponer, envío programado y búsqueda al instante. |
 | **Vantel Descargas** | Varias conexiones, torrents, magnet y carpetas de la nube. |
 | **Vantel Video y Música** | Subtítulos, letras sincronizadas, listas y radios. |
+| **Vantel Imágenes** | Tus fotos se abren al instante: gira, copia y envía a otra app. |
 | **Vantel PDF y Notas** | Leer, editar, firmar, unir y comprimir PDF. Bloc de notas con pestañas. |
 | **Convertir y comprimir** | Imágenes, video, audio, tablas y documentos, sin subir nada. ZIP, 7z y más. |
+| **Enviar a…** | Pasa archivos, capturas y texto entre las apps de Vantel: a un correo, una nota, un pendiente, el calendario o el estante. |
 | **Tu equipo** | Administrador de tareas, actualizador de programas, desinstalador y uso del disco. |
 | **Productividad** | Alarmas, pomodoro, tareas, portapapeles con historial y Google Calendar. |
 
