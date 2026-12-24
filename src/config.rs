@@ -1029,7 +1029,7 @@ pub struct BarraTareas {
     pub animacion_apertura: String,
     /// Animacion al minimizar una app: "hundir", "achicar" o "ninguna".
     pub animacion_minimizar: String,
-    /// Como se ven los iconos: "original", "placa", "placa_color" o "circulo".
+    /// Como se ven los iconos: "original", "mapple", "placa", "placa_color" o "circulo".
     pub estilo_iconos: String,
     /// Elementos fijos del dock, en orden: apps, accesos, separadores y la papelera.
     pub anclados: Vec<Anclado>,

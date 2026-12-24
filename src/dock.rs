@@ -149,6 +149,8 @@ struct Dock {
     oculta: bool,
     /// Icono de cada elemento y el recuadro donde tiene dibujo (sin borde transparente).
     iconos: HashMap<String, Option<(ID2D1Bitmap1, D2D_RECT_F)>>,
+    /// Iconos que ya traen su placa: el estilo Mapple los recorta en vez de ponerles otra detras.
+    llenos: std::collections::HashSet<String>,
     elems: Vec<Elem>,
     anims: HashMap<String, Anim>,
     /// Tramo horizontal de cada elemento: (x0, x1, indice).
@@ -597,6 +599,45 @@ fn registrar(clase: PCWSTR, proc_: WNDPROC) {
     }
 }
 
+fn nuevo(hwnd: HWND, hmon: isize, dpi: f32, auto: bool) -> Dock {
+    Dock {
+        hwnd,
+        hmon,
+        surface: None,
+        dpi: if dpi > 0.0 { dpi } else { 1.0 },
+        mouse: None,
+        mx: 0.0,
+        k: 0.0,
+        oculta: false,
+        iconos: HashMap::new(),
+        llenos: Default::default(),
+        elems: Vec::new(),
+        anims: HashMap::new(),
+        zonas: Vec::new(),
+        fondo: rect(0.0, 0.0, 0.0, 0.0),
+        sobre: None,
+        ultimo: Instant::now(),
+        animando: false,
+        primera: true,
+        region: (0, 0, 0, 0),
+        fmt: None,
+        fmt_logo: None,
+        faltan_iconos: false,
+        tam_cargado: 0,
+        giro: 0.0,
+        firma_iconos: String::new(),
+        appbar: false,
+        reserva: (0, 0, 0, 0),
+        firma_tam: firma_tamano(),
+        ticks: 0,
+        espera: None,
+        fmt_insignia: None,
+        escondido: if auto { 1.0 } else { 0.0 },
+        esconder: auto,
+        visto: Instant::now(),
+    }
+}
+
 fn crear(hmon: isize) {
     registrar(CLASE, Some(wndproc));
     let hwnd = unsafe {
@@ -617,41 +658,7 @@ fn crear(hmon: isize) {
     let dpi = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     let auto = crate::con_app(|a| a.cfg.barra_tareas.ocultar_auto).unwrap_or(false);
     DOCK.with(|d| {
-        d.borrow_mut().push(Dock {
-            hwnd,
-            hmon,
-            surface: None,
-            dpi: if dpi > 0.0 { dpi } else { 1.0 },
-            mouse: None,
-            mx: 0.0,
-            k: 0.0,
-            oculta: false,
-            iconos: HashMap::new(),
-            elems: Vec::new(),
-            anims: HashMap::new(),
-            zonas: Vec::new(),
-            fondo: rect(0.0, 0.0, 0.0, 0.0),
-            sobre: None,
-            ultimo: Instant::now(),
-            animando: false,
-            primera: true,
-            region: (0, 0, 0, 0),
-            fmt: None,
-            fmt_logo: None,
-            faltan_iconos: false,
-            tam_cargado: 0,
-            giro: 0.0,
-            firma_iconos: String::new(),
-            appbar: false,
-            reserva: (0, 0, 0, 0),
-            firma_tam: firma_tamano(),
-            ticks: 0,
-            espera: None,
-            fmt_insignia: None,
-            escondido: if auto { 1.0 } else { 0.0 },
-            esconder: auto,
-            visto: Instant::now(),
-        })
+        d.borrow_mut().push(nuevo(hwnd, hmon, dpi, auto));
     });
     unsafe {
         // Avisos de ventanas que piden atencion.
@@ -1756,6 +1763,11 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
             }
             let propio = t.iconos_apps.get(&clave_icono(&e.grupo, &e.ruta)).map(|s| s.as_str());
             let bm = cargar_icono(&dc, e, tam, propio);
+            if bm.as_ref().is_some_and(|(b, src)| render::llena_cuadro(&dc, b, *src)) {
+                k.llenos.insert(e.clave.clone());
+            } else {
+                k.llenos.remove(&e.clave);
+            }
             k.iconos.insert(e.clave.clone(), bm);
             cargados += 1;
         }
@@ -1953,6 +1965,21 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
                     rr(ir, lado * 0.24, c);
                     0.16
                 }
+                "mapple" => {
+                    let simbolo = t.iconos_apps.get(&clave_icono(&e.grupo, &e.ruta)).is_some_and(|p| p.starts_with("glifo:"));
+                    if e.tipo == Tipo::Inicio || simbolo {
+                        render::base_mapple(&dc, ir, rgba(0.27, 0.27, 0.29, 1.0), rgba(0.11, 0.11, 0.12, 1.0), alfa);
+                        0.13
+                    } else if e.tipo == Tipo::Papelera {
+                        // La papelera va suelta, como en un escritorio de verdad.
+                        0.04
+                    } else if k.llenos.contains(&e.clave) {
+                        0.0
+                    } else {
+                        render::base_mapple(&dc, ir, rgba(1.0, 1.0, 1.0, 1.0), rgba(0.89, 0.90, 0.92, 1.0), alfa);
+                        0.13
+                    }
+                }
                 "circulo" => {
                     if let Ok(br) = render::pincel(&dc, &rgba(1.0, 1.0, 1.0, 0.14 * alfa)) {
                         dc.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: cx, y: (ir.top + ir.bottom) / 2.0 }, radiusX: lado / 2.0, radiusY: lado / 2.0 }, &br);
@@ -1961,6 +1988,9 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
                 }
                 _ => 0.0,
             };
+            let mapple = t.estilo_iconos == "mapple";
+            // Sobre la base oscura de Mapple la tinta es siempre blanca.
+            let tinta_i = if mapple { rgba(1.0, 1.0, 1.0, 1.0) } else { tinta };
             let ins = lado * interior;
             let ii = rect(ir.left + ins, ir.top + ins, ir.right - ins, ir.bottom - ins);
             if e.tipo == Tipo::Inicio {
@@ -1977,7 +2007,7 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
                     let esc = (ii.bottom - ii.top) / base * (1.0 + 0.12 * k.giro);
                     let (sn, cs) = (-k.giro * std::f32::consts::FRAC_PI_2).sin_cos();
                     dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: esc * cs, M12: esc * sn, M21: -esc * sn, M22: esc * cs, M31: cx - esc * (cs * cx - sn * cy), M32: cy - esc * (sn * cx + cs * cy) });
-                    render::draw_icono(&dc, &app.gpu.dwrite, f, &s, rect(cx - base / 2.0, cy - base / 2.0, cx + base / 2.0, cy + base / 2.0), D2D1_COLOR_F { a: alfa, ..tinta });
+                    render::draw_icono(&dc, &app.gpu.dwrite, f, &s, rect(cx - base / 2.0, cy - base / 2.0, cx + base / 2.0, cy + base / 2.0), D2D1_COLOR_F { a: alfa, ..tinta_i });
                     dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 });
                 }
             } else {
@@ -1989,10 +2019,11 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
                 }
                 if let Ok(f) = render::icon_format(&app.gpu, estilo, (ii.bottom - ii.top) * 0.62) {
                     let s = crate::iconos::glifo(estilo, clave_g).to_string();
-                    render::draw_icono(&dc, &app.gpu.dwrite, &f, &s, ii, D2D1_COLOR_F { a: alfa, ..tinta });
+                    render::draw_icono(&dc, &app.gpu.dwrite, &f, &s, ii, D2D1_COLOR_F { a: alfa, ..tinta_i });
                 }
             } else {
             match k.iconos.get(&e.clave) {
+                Some(Some((bm, src))) if mapple && k.llenos.contains(&e.clave) => render::icono_mapple(&dc, bm, *src, ii, alfa),
                 Some(Some((bm, src))) => {
                     // Solo la parte con dibujo, encajada sin deformar: todos los iconos quedan del mismo tamano.
                     let (sw, sh) = ((src.right - src.left).max(1.0), (src.bottom - src.top).max(1.0));
@@ -3019,5 +3050,45 @@ unsafe extern "system" fn proc_vista(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_NCHITTEST => LRESULT(HTCLIENT as isize),
         _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+#[cfg(test)]
+mod foto {
+    use super::*;
+
+    /// El dock con las apps abiertas de verdad, sin mostrar ninguna ventana.
+    /// VANTEL_FOTOS=<carpeta> cargo test foto_del_dock -- --ignored
+    #[test]
+    #[ignore]
+    fn foto_del_dock() {
+        let Some(sale) = std::env::var_os("VANTEL_FOTOS").map(std::path::PathBuf::from) else { return };
+        unsafe {
+            let _ = windows::Win32::System::Ole::OleInitialize(None);
+        }
+        let cfg = crate::config::cargar();
+        crate::app_de_prueba(cfg);
+        for estilo in ["original", "mapple"] {
+            let h = unsafe { CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW, w!("STATIC"), w!(""), WS_POPUP, -30000, -30000, 1900, 180, None, None, None, None) }.unwrap();
+            crate::con_app(|a| {
+                if let Ok(t) = std::env::var("VANTEL_TEMA") {
+                    a.cfg.barra.estilo = t;
+                }
+                crate::tema::fijar(&a.cfg.barra.estilo);
+                a.cfg.barra_tareas.estilo_iconos = estilo.into();
+                a.apps.forzar();
+                let mut k = nuevo(h, 0, 1.5, false);
+                k.elems = armar(a, 0);
+                for e in &k.elems {
+                    k.anims.insert(e.clave.clone(), Anim { aparecer: 1.0, ..Default::default() });
+                }
+                // Se cargan de a dos iconos por cuadro.
+                for _ in 0..k.elems.len() + 2 {
+                    dibujar(a, &mut k);
+                }
+            });
+            let (w, h, px) = render::FOTO.with(|f| f.borrow_mut().take()).unwrap();
+            crate::imagenes::guardar_png(&sale.join(format!("dock-{estilo}.png")), w, h, &px).unwrap();
+        }
     }
 }

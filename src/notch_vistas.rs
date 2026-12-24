@@ -117,47 +117,59 @@ const MARGEN: f32 = 14.0;
 /// Notificaciones a la vista en la pestaña principal.
 const MAX_NOTIS: usize = 3;
 
+const NOTI_ALTO: f32 = 50.0;
+
 /// Alto (logico) de las notificaciones en la pestaña principal, con su separacion.
 fn alto_notis() -> f32 {
     match crate::notificaciones::lista().len().min(MAX_NOTIS) {
-        0 => 44.0,
-        n => 24.0 + n as f32 * 56.0 + 4.0,
+        0 => 34.0,
+        n => 28.0 + n as f32 * NOTI_ALTO,
     }
 }
 
-/// Las ultimas notificaciones: clic las abre, la «×» las borra.
-fn notis(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, z: &mut Vec<(String, D2D_RECT_F)>) {
+/// Las ultimas notificaciones, al final de la pestaña: cuando llegan o se van, lo de arriba no se mueve.
+/// Clic las abre, la «×» las borra.
+fn notis(a: &App, dc: &ID2D1DeviceContext, w: f32, y0: f32, d: f32, hover: Option<&str>, z: &mut Vec<(String, D2D_RECT_F)>) {
     let tr = crate::i18n::tr;
-    let p = MARGEN * d;
+    let p = LADO * d;
+    pelo(dc, p, w - p, y0);
     let lista = crate::notificaciones::lista();
     if lista.is_empty() {
-        let r = rect(p, 4.0 * d, w - p, 38.0 * d);
-        tarjeta(dc, r, 14.0 * d, false);
-        ico(a, dc, "campana", rect(r.left + 12.0 * d, r.top, r.left + 32.0 * d, r.bottom), 13.0 * d, blanco(0.4));
         let t = if crate::notificaciones::sin_acceso() { tr("Windows no dejó leer las notificaciones.") } else { tr("Sin notificaciones.") };
-        txt(a, dc, t, rect(r.left + 40.0 * d, r.top, r.right - 12.0 * d, r.bottom), 11.5 * d, 500, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+        ico(a, dc, "campana", rect(p, y0 + 8.0 * d, p + 18.0 * d, y0 + 34.0 * d), 13.0 * d, blanco(0.35));
+        txt(a, dc, t, rect(p + 28.0 * d, y0 + 8.0 * d, w - p, y0 + 34.0 * d), 12.0 * d, 450, blanco(0.45), DWRITE_TEXT_ALIGNMENT_LEADING);
         return;
     }
     let (desde, visibles) = crate::notificaciones::pagina(MAX_NOTIS);
     let titulo = if lista.len() > MAX_NOTIS { format!("{}  {}–{} / {}", tr("Notificaciones"), desde + 1, desde + visibles.len(), lista.len()) } else { tr("Notificaciones").to_string() };
-    txt(a, dc, &titulo, rect(p + 4.0 * d, 2.0 * d, w / 2.0, 22.0 * d), 11.5 * d, 650, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
-    let rt = rect(w - p - 110.0 * d, 2.0 * d, w - p, 22.0 * d);
-    txt(a, dc, tr("Borrar todo"), rect(rt.left, rt.top, rt.right - 4.0 * d, rt.bottom), 11.0 * d, 600, blanco(if sobre(hover, "noti:todas") { 1.0 } else { 0.6 }), DWRITE_TEXT_ALIGNMENT_TRAILING);
+    txt(a, dc, &titulo, rect(p, y0 + 6.0 * d, w / 2.0, y0 + 28.0 * d), 12.0 * d, 600, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
+    let rt = rect(w - p - 110.0 * d, y0 + 6.0 * d, w - p, y0 + 28.0 * d);
+    txt(a, dc, tr("Borrar todo"), rt, 11.5 * d, 550, blanco(if sobre(hover, "noti:todas") { 1.0 } else { 0.5 }), DWRITE_TEXT_ALIGNMENT_TRAILING);
     z.push(("noti:todas".into(), rt));
     for (i, n) in visibles.iter().enumerate() {
-        let y = (24.0 + 56.0 * i as f32) * d;
-        let r = rect(p, y, w - p, y + 50.0 * d);
+        let y = y0 + (28.0 + NOTI_ALTO * i as f32) * d;
+        let r = rect(p - 8.0 * d, y, w - p + 8.0 * d, y + (NOTI_ALTO - 2.0) * d);
         let (ka, kb) = (format!("noti:abrir:{}", n.id), format!("noti:borrar:{}", n.id));
-        tarjeta(dc, r, 14.0 * d, sobre(hover, &ka));
-        ico(a, dc, "campana", rect(r.left + 12.0 * d, r.top, r.left + 34.0 * d, r.bottom), 15.0 * d, crate::tema::acento_a(1.0));
-        let rx = rect(r.right - 34.0 * d, r.top, r.right - 6.0 * d, r.bottom);
-        txt(a, dc, "×", rx, 15.0 * d, 600, blanco(if sobre(hover, &kb) { 1.0 } else { 0.5 }), DWRITE_TEXT_ALIGNMENT_CENTER);
-        let (x0, medio) = (r.left + 44.0 * d, r.right - 170.0 * d);
+        let encima = sobre(hover, &ka) || sobre(hover, &kb);
+        if encima {
+            rr(dc, r, 12.0 * d, blanco(0.08));
+        }
+        // La mas nueva lleva el trazo del acento; las demas, uno tenue.
+        rr(dc, rect(p, y + 10.0 * d, p + 2.5 * d, y + 38.0 * d), 1.25 * d, if i == 0 && desde == 0 { crate::tema::acento_a(1.0) } else { blanco(0.22) });
+        let der = w - p;
+        let x0 = p + 14.0 * d;
+        let rx = rect(der - 24.0 * d, r.top, der + 4.0 * d, r.bottom);
+        let fin = if encima { rx.left - 4.0 * d } else { der };
+        if encima {
+            txt(a, dc, "×", rx, 16.0 * d, 500, blanco(if sobre(hover, &kb) { 1.0 } else { 0.55 }), DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+        let quien = format!("{} · {}", n.app, crate::notificaciones::hace(n.llegada));
+        let wq = crate::notch::fmt(a, 11.0 * d, 500).map_or(90.0 * d, |f| render::medir(&a.gpu.dwrite, &f, &quien)).min((fin - x0) * 0.5) + 2.0 * d;
         let cuerpo = n.cuerpo.replace(['\r', '\n'], " ");
         let (t1, t2) = if n.titulo.trim().is_empty() { (n.app.as_str(), cuerpo.as_str()) } else { (n.titulo.as_str(), cuerpo.as_str()) };
-        txt(a, dc, t1, rect(x0, r.top + 6.0 * d, medio - 6.0 * d, r.top + 25.0 * d), 12.5 * d, 650, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
-        txt(a, dc, &format!("{} · {}", n.app, crate::notificaciones::hace(n.llegada)), rect(medio, r.top + 6.0 * d, rx.left - 2.0 * d, r.top + 25.0 * d), 10.5 * d, 500, blanco(0.45), DWRITE_TEXT_ALIGNMENT_TRAILING);
-        txt(a, dc, t2, rect(x0, r.top + 25.0 * d, rx.left - 2.0 * d, r.bottom - 6.0 * d), 11.5 * d, 450, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
+        txt(a, dc, t1, rect(x0, y + 5.0 * d, fin - wq - 8.0 * d, y + 25.0 * d), 13.0 * d, 600, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+        txt(a, dc, &quien, rect(fin - wq, y + 5.0 * d, fin, y + 25.0 * d), 11.0 * d, 500, blanco(0.45), DWRITE_TEXT_ALIGNMENT_TRAILING);
+        txt(a, dc, t2, rect(x0, y + 24.0 * d, fin, y + 43.0 * d), 12.0 * d, 450, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
         // La «×» va antes: gana la primera zona que calza.
         z.push((kb, rx));
         z.push((ka, r));
@@ -177,7 +189,7 @@ fn bandeja_por_fila(w: f32, d: f32) -> usize {
 /// Alto (en pixeles) de una vista propia de `w` pixeles de ancho: su contenido mas el margen.
 pub fn alto(a: &App, id: &str, w: f32, d: f32) -> Option<f32> {
     let contenido = match id {
-        "control" => (if brillo_de(a).is_some() { 344.0 } else { 282.0 }) + alto_notis(),
+        "control" => CONTROL_ALTO + if brillo_de(a).is_some() { 40.0 } else { 0.0 } + alto_notis(),
         "musica" => {
             if a.media.leer().is_some() {
                 215.0
@@ -189,7 +201,7 @@ pub fn alto(a: &App, id: &str, w: f32, d: f32) -> Option<f32> {
             let n = crate::escritorios::estado().nombres.len().max(1) + 1;
             6.0 + n.div_ceil(4) as f32 * 96.0 - 8.0
         }
-        "interruptores" => 6.0 + crate::interruptores::LISTA.len().div_ceil(4) as f32 * 92.0 - 8.0,
+        "interruptores" => 8.0 + crate::interruptores::LISTA.iter().filter(|x| !x.3).count().div_ceil(2) as f32 * 44.0 + 14.0 + 58.0,
         "portapapeles_nt" => alto_copias(a),
         "bluetooth_nt" => 58.0 + a.bt.leer().len().clamp(1, MAX_BT) as f32 * 62.0 - 8.0,
         "selector" => {
@@ -277,9 +289,6 @@ fn circ(dc: &ID2D1DeviceContext, cx: f32, cy: f32, r: f32, c: D2D1_COLOR_F) {
 
 fn txt(a: &App, dc: &ID2D1DeviceContext, s: &str, r: D2D_RECT_F, tam: f32, peso: i32, c: D2D1_COLOR_F, alin: DWRITE_TEXT_ALIGNMENT) {
     if let Some(f) = crate::notch::fmt(a, tam, peso) {
-        unsafe {
-            let _ = f.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 }, None);
-        }
         render::draw_text(dc, &f, s, r, c, alin);
     }
 }
@@ -345,25 +354,35 @@ fn portada(cache: &mut Cache, dc: &ID2D1DeviceContext, m: &crate::media::Media) 
     cache.imgs.get(&k).cloned()
 }
 
-/// Barra grande estilo telefono: pastilla con el relleno blanco y el icono adentro.
+/// Margen lateral de lo que va sin tarjeta.
+const LADO: f32 = 22.0;
+/// Alto (logico) de «Principal» sin el brillo ni las notificaciones.
+const CONTROL_ALTO: f32 = 336.0;
+
+/// Linea de un pelo que separa bloques.
+fn pelo(dc: &ID2D1DeviceContext, x0: f32, x1: f32, y: f32) {
+    rr(dc, rect(x0, y, x1, y + 1.0), 0.0, blanco(0.10));
+}
+
+/// Volumen o brillo: una barra ancha que se desliza, con el icono y el valor adentro. Devuelve la zona que
+/// se arrastra.
 #[allow(clippy::too_many_arguments)]
-fn barra_grande(a: &App, dc: &ID2D1DeviceContext, r: D2D_RECT_F, v: f32, icono: &str, activo: bool, d: f32) {
-    // Como el Centro de Control del Mac: tarjeta con titulo y valor, barra fina con perilla.
+fn medida(a: &App, dc: &ID2D1DeviceContext, y: f32, w: f32, v: f32, icono: &str, viva: bool, d: f32) -> D2D_RECT_F {
     let v = v.clamp(0.0, 1.0);
-    tarjeta(dc, r, 16.0 * d, activo);
     let mudo = icono == "volumen_mute";
-    let titulo = if icono == "brillo" { crate::i18n::tr("Pantalla") } else if mudo { crate::i18n::tr("Silenciado") } else { crate::i18n::tr("Sonido") };
-    txt(a, dc, titulo, rect(r.left + 14.0 * d, r.top + 4.0 * d, r.right - 60.0 * d, r.top + 20.0 * d), 11.5 * d, 600, blanco(0.9), DWRITE_TEXT_ALIGNMENT_LEADING);
-    txt(a, dc, &format!("{} %", (v * 100.0).round()), rect(r.right - 70.0 * d, r.top + 4.0 * d, r.right - 14.0 * d, r.top + 20.0 * d), 11.0 * d, 500, blanco(0.5), DWRITE_TEXT_ALIGNMENT_TRAILING);
-    let th = 18.0 * d;
-    let pista = rect(r.left + 12.0 * d, r.bottom - th - 7.0 * d, r.right - 12.0 * d, r.bottom - 7.0 * d);
-    rr(dc, pista, th / 2.0, blanco(0.14));
-    let w = th + (pista.right - pista.left - th) * v;
-    let refinado = crate::tema::t().refinado;
-    rr(dc, rect(pista.left, pista.top, pista.left + w, pista.bottom), th / 2.0, if mudo { blanco(0.34) } else if refinado { crate::tema::acento() } else { blanco(0.92) });
-    // Perilla
-    circ(dc, pista.left + w - th / 2.0, (pista.top + pista.bottom) / 2.0, th / 2.0 - 1.0 * d, rgba(1.0, 1.0, 1.0, 1.0));
-    ico(a, dc, icono, rect(pista.left, pista.top, pista.left + th + 6.0 * d, pista.bottom), 11.0 * d, if mudo { blanco(1.0) } else if refinado { crate::tema::sobre_acento() } else { rgba(0.25, 0.25, 0.27, 1.0) });
+    let r = rect((LADO - 6.0) * d, y + 1.0 * d, w - (LADO - 6.0) * d, y + 35.0 * d);
+    let relleno = if mudo { blanco(0.30) } else if crate::medida::moderna() { blanco(if viva { 1.0 } else { 0.92 }) } else { crate::tema::acento_a(1.0) };
+    crate::medida::deslizable(dc, r, v, blanco(if viva { 0.16 } else { 0.12 }), relleno, viva, d);
+    let alto = r.bottom - r.top;
+    // Lo que queda sobre el relleno va en el color que se lee encima de el.
+    let sobre_relleno = if mudo { blanco(1.0) } else { negro(0.85, relleno) };
+    ico(a, dc, icono, rect(r.left + 3.0 * d, r.top, r.left + alto + 3.0 * d, r.bottom), 16.0 * d, sobre_relleno);
+    let x = r.right - 58.0 * d;
+    let tapado = crate::medida::punta(&r, v) > r.right - 22.0 * d;
+    // Casi llena, el valor pasa a la izquierda del agarre para no chocar con el.
+    let fin = if tapado { r.right - 22.0 * d } else { r.right - 15.0 * d };
+    txt(a, dc, &format!("{} %", (v * 100.0).round()), rect(x - 20.0 * d, r.top, fin, r.bottom), 12.5 * d, 600, if crate::medida::punta(&r, v) > x + 8.0 * d { sobre_relleno } else { blanco(0.75) }, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    r
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -395,136 +414,134 @@ pub fn dibujar(a: &App, dc: &ID2D1DeviceContext, id: &str, w: f32, h: f32, d: f3
 
 #[allow(clippy::too_many_arguments)]
 fn control(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, arr: &Arrastre, z: &mut Vec<(String, D2D_RECT_F)>) {
-    // Medidas del Centro de Control de macOS: modulos de radio 16, separacion 10, filas de 26.
-    let p = 14.0 * d;
-    let g = 10.0 * d;
-    let mitad = (w - 2.0 * p - g) / 2.0;
+    // Una hoja continua y no una pila de tarjetas: cada bloque tiene su propia composicion y los separa un
+    // pelo. De arriba a abajo: conexiones, hoy, medidas, acciones y, al final, las notificaciones.
+    let p = LADO * d;
     let acento = crate::tema::acento_a(1.0);
-    let alto1 = 140.0 * d;
     let tr = crate::i18n::tr;
 
-    // Arriba, las notificaciones; debajo, los controles.
-    notis(a, dc, w, d, hover, z);
-    let y0 = (4.0 + alto_notis()) * d;
-    // Conexiones: filas con circulo, nombre y estado.
-    let c1 = rect(p, y0, p + mitad, y0 + alto1);
-    tarjeta(dc, c1, 16.0 * d, false);
+    // ---- Conexiones: cuatro botones redondos con su estado escrito.
     let r = a.radios.leer();
     let nm = crate::notificaciones::no_molestar(a.cfg.notificaciones.no_molestar);
     let mic = crate::audio::leer(true);
     let mic_mudo = mic.is_some_and(|m| m.1);
-    let filas = [
-        ("nt:cc:wifi", "wifi", "Wi-Fi", r.wifi, r.hay_wifi, if r.wifi { tr("Activado") } else { tr("Desactivado") }),
-        ("nt:cc:bt", "bluetooth", "Bluetooth", r.bt, r.hay_bt, if r.bt { tr("Activado") } else { tr("Desactivado") }),
+    let si = |b: bool| if b { tr("Activado") } else { tr("Desactivado") };
+    let botones = [
+        ("nt:cc:wifi", "wifi", "Wi-Fi", r.wifi, r.hay_wifi, si(r.wifi)),
+        ("nt:cc:bt", "bluetooth", "Bluetooth", r.bt, r.hay_bt, si(r.bt)),
         ("nt:cc:mic", if mic_mudo { "microfono_mute" } else { "microfono" }, tr("Micrófono"), mic_mudo, mic.is_some(), if mic_mudo { tr("Silenciado") } else { tr("Activado") }),
-        ("nt:cc:nomolestar", "luna", tr("No molestar"), nm, true, if nm { tr("Activado") } else { tr("Desactivado") }),
+        ("nt:cc:nomolestar", "luna", tr("No molestar"), nm, true, si(nm)),
     ];
-    let fh = (alto1 - 12.0 * d) / 4.0;
-    for (i, (k, ic, nombre, on, hay, estado)) in filas.iter().enumerate() {
-        let top = c1.top + 6.0 * d + fh * i as f32;
-        let fila = rect(c1.left + 5.0 * d, top, c1.right - 5.0 * d, top + fh);
-        if *hay && sobre(hover, k) {
-            rr(dc, fila, 9.0 * d, blanco(0.07));
-        }
-        let rad = 13.0 * d;
-        let (cx, cy) = (fila.left + 7.0 * d + rad, top + fh / 2.0);
-        let fondo = if !hay {
-            blanco(0.06)
-        } else if *on {
-            match *k {
-                "nt:cc:nomolestar" => crate::tema::estado(crate::tema::Estado::Extra),
-                "nt:cc:mic" => crate::tema::estado(crate::tema::Estado::Peligro),
-                _ => acento,
-            }
-        } else {
-            blanco(0.16)
+    let cw = (w - 2.0 * p) / 4.0;
+    for (i, (k, ic, nombre, on, hay, estado)) in botones.iter().enumerate() {
+        let x = p + i as f32 * cw;
+        let rad = 23.0 * d;
+        let (cx, cy) = (x + cw / 2.0, 8.0 * d + rad);
+        let encima = *hay && sobre(hover, k);
+        let fondo = match *k {
+            _ if !hay => blanco(0.05),
+            "nt:cc:nomolestar" if *on => crate::tema::estado(crate::tema::Estado::Extra),
+            "nt:cc:mic" if *on => crate::tema::estado(crate::tema::Estado::Peligro),
+            _ if *on => blanco(0.94),
+            _ => blanco(if encima { 0.20 } else { 0.11 }),
         };
-        circ(dc, cx, cy, rad, fondo);
-        ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 13.0 * d, if *hay { sobre_circulo(*on, fondo) } else { blanco(0.3) });
-        let tx = cx + rad + 9.0 * d;
-        txt(a, dc, nombre, rect(tx, cy - 14.0 * d, fila.right - 4.0 * d, cy + 1.0 * d), 12.0 * d, 600, blanco(if *hay { 0.95 } else { 0.4 }), DWRITE_TEXT_ALIGNMENT_LEADING);
-        txt(a, dc, estado, rect(tx, cy, fila.right - 4.0 * d, cy + 14.0 * d), 10.5 * d, 450, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+        circ(dc, cx, cy, rad + if encima { 1.5 * d } else { 0.0 }, fondo);
+        let tinta = if !hay { blanco(0.3) } else if *on { negro(1.0, fondo) } else { blanco(0.92) };
+        ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 19.0 * d, tinta);
+        txt(a, dc, nombre, rect(x, cy + rad + 5.0 * d, x + cw, cy + rad + 23.0 * d), 12.0 * d, 600, blanco(if *hay { 0.92 } else { 0.4 }), DWRITE_TEXT_ALIGNMENT_CENTER);
+        txt(a, dc, estado, rect(x, cy + rad + 21.0 * d, x + cw, cy + rad + 37.0 * d), 11.0 * d, 450, blanco(0.48), DWRITE_TEXT_ALIGNMENT_CENTER);
         if *hay {
-            z.push((k.to_string(), fila));
+            z.push((k.to_string(), rect(x, 0.0, x + cw, cy + rad + 38.0 * d)));
         }
     }
 
-    // Hoy: clima, lo que viene, la alarma y los pendientes. Cada fila abre lo suyo.
-    let c2 = rect(p + mitad + g, y0, w - p, y0 + alto1);
-    tarjeta(dc, c2, 16.0 * d, false);
-    for (i, (k, ic, titulo, detalle)) in hoy(a).iter().enumerate() {
-        let top = c2.top + 6.0 * d + fh * i as f32;
-        let fila = rect(c2.left + 5.0 * d, top, c2.right - 5.0 * d, top + fh);
+    // ---- Hoy: la temperatura manda; al lado, lo que viene.
+    let y1 = 102.0 * d;
+    pelo(dc, p, w - p, y1);
+    let [clima, resto @ ..] = hoy(a);
+    let corte = p + (w - 2.0 * p) * 0.36;
+    let zc = rect(p - 8.0 * d, y1 + 8.0 * d, corte - 10.0 * d, y1 + 108.0 * d);
+    if sobre(hover, clima.0) {
+        rr(dc, zc, 14.0 * d, blanco(0.07));
+    }
+    let (grande, desc) = clima.2.split_once(' ').filter(|x| x.0.ends_with('°')).unwrap_or(("", clima.2.as_str()));
+    let ty = y1 + 12.0 * d;
+    if grande.is_empty() {
+        ico(a, dc, clima.1, rect(p, ty, p + 40.0 * d, ty + 50.0 * d), 32.0 * d, blanco(0.6));
+    } else {
+        let wt = crate::notch::fmt(a, 50.0 * d, 200).map_or(70.0 * d, |f| render::medir(&a.gpu.dwrite, &f, grande));
+        txt(a, dc, grande, rect(p - 2.0 * d, ty - 4.0 * d, p + wt + 8.0 * d, ty + 54.0 * d), 50.0 * d, 200, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+        ico(a, dc, clima.1, rect(p + wt + 6.0 * d, ty + 8.0 * d, p + wt + 32.0 * d, ty + 38.0 * d), 21.0 * d, crate::tema::estado(crate::tema::Estado::Aviso));
+    }
+    txt(a, dc, desc, rect(p, ty + 54.0 * d, zc.right, ty + 73.0 * d), 13.0 * d, 600, blanco(0.92), DWRITE_TEXT_ALIGNMENT_LEADING);
+    txt(a, dc, &clima.3, rect(p, ty + 72.0 * d, zc.right, ty + 90.0 * d), 11.5 * d, 450, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+    z.push((clima.0.to_string(), zc));
+    rr(dc, rect(corte, y1 + 16.0 * d, corte + 1.0, y1 + 100.0 * d), 0.0, blanco(0.10));
+    for (i, (k, ic, titulo, detalle)) in resto.iter().enumerate() {
+        let y = y1 + (9.0 + 33.0 * i as f32) * d;
+        let fila = rect(corte + 10.0 * d, y, w - p + 8.0 * d, y + 32.0 * d);
         if sobre(hover, k) {
-            rr(dc, fila, 9.0 * d, blanco(0.07));
+            rr(dc, fila, 10.0 * d, blanco(0.07));
         }
-        let rad = 13.0 * d;
-        let (cx, cy) = (fila.left + 7.0 * d + rad, top + fh / 2.0);
-        // Cada fila con el color de lo que es: un velo del tono y el icono en ese tono.
-        use crate::tema::{estado, estado_a, Estado};
-        let tono = match *ic {
-            "calendario" => Estado::Info,
-            "alarma" | "campana_alarma" | "reloj" | "cronometro" => Estado::Alerta,
-            "tareas" => Estado::Bien,
-            x if x.starts_with("sol") || x.starts_with("nube") || x.starts_with("luna") || ["lluvia", "tormenta", "nieve", "niebla"].contains(&x) => Estado::Aviso,
-            _ => Estado::Extra,
-        };
-        circ(dc, cx, cy, rad, estado_a(tono, if crate::tema::t().claro { 0.16 } else { 0.22 }));
-        ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 13.0 * d, estado(tono));
-        let tx = cx + rad + 9.0 * d;
-        txt(a, dc, titulo, rect(tx, cy - 14.0 * d, fila.right - 4.0 * d, cy + 1.0 * d), 12.0 * d, 600, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
-        txt(a, dc, detalle, rect(tx, cy, fila.right - 4.0 * d, cy + 14.0 * d), 10.5 * d, 450, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+        ico(a, dc, ic, rect(fila.left + 8.0 * d, y, fila.left + 26.0 * d, y + 32.0 * d), 14.0 * d, blanco(0.6));
+        let (x0, x1) = (fila.left + 36.0 * d, w - p);
+        let wd = crate::notch::fmt(a, 11.5 * d, 450).map_or(80.0 * d, |f| render::medir(&a.gpu.dwrite, &f, detalle)).min((x1 - x0) * 0.55) + 2.0 * d;
+        txt(a, dc, titulo, rect(x0, y, x1 - wd - 8.0 * d, y + 32.0 * d), 13.0 * d, 600, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+        txt(a, dc, detalle, rect(x1 - wd, y, x1, y + 32.0 * d), 11.5 * d, 450, blanco(0.5), DWRITE_TEXT_ALIGNMENT_TRAILING);
         z.push((k.to_string(), fila));
     }
 
-    // Pantalla y Sonido (en ese orden, como en el Mac).
+    // ---- Medidas: brillo (si alguna pantalla deja cambiarlo) y sonido.
     let arrastrando = |k: &str| (arr.zona.as_deref() == Some(k)).then_some(arr.frac);
-    let y2 = c1.bottom + g;
-    // Si ninguna pantalla deja cambiar el brillo, no hay control que mostrar: ese lugar no se ocupa.
-    let mut abajo = c1.bottom;
+    let mut y = y1 + 116.0 * d;
+    pelo(dc, p, w - p, y);
+    y += 6.0 * d;
     if let Some(b) = brillo_de(a) {
-        let rb = rect(p, y2, w - p, y2 + 52.0 * d);
-        let b = arrastrando("slider:nt:bri").unwrap_or(b);
-        barra_grande(a, dc, rb, b, "brillo", arrastrando("slider:nt:bri").is_some(), d);
-        z.push(("slider:nt:bri".into(), rb));
-        abajo = rb.bottom;
+        let k = "slider:nt:bri";
+        let r = medida(a, dc, y, w, arrastrando(k).unwrap_or(b), "brillo", arrastrando(k).is_some() || sobre(hover, k), d);
+        z.push((k.into(), r));
+        y += 40.0 * d;
     }
     let (vol, mudo) = crate::audio::leer(false).map(|(v, m)| (v / 100.0, m)).unwrap_or((0.0, false));
-    let vol = arrastrando("slider:nt:vol").unwrap_or(vol);
-    let rv = rect(p, abajo + g, w - p, abajo + g + 52.0 * d);
-    barra_grande(a, dc, rv, vol, if mudo { "volumen_mute" } else { "volumen" }, arrastrando("slider:nt:vol").is_some(), d);
-    z.push(("slider:nt:vol".into(), rv));
+    let k = "slider:nt:vol";
+    let r = medida(a, dc, y, w, arrastrando(k).unwrap_or(vol), if mudo { "volumen_mute" } else { "volumen" }, arrastrando(k).is_some() || sobre(hover, k), d);
+    z.push((k.into(), r));
+    y += 46.0 * d;
 
-    // Atajos: cuatro modulos pequenos con circulo e etiqueta.
-    let atajos = [("nt:cc:activo", "sol", tr("Activo"), crate::mantener_activo()), ("nt:cc:captura", "camara", tr("Captura"), false), ("nt:cc:lanzador", "cuadricula", "Apps", false), ("nt:cc:ajustes", "ajustes", tr("Ajustes"), false)];
-    let aw = (w - 2.0 * p - 3.0 * g) / 4.0;
-    let y3 = rv.bottom + g;
-    for (i, (k, ic, nombre, on)) in atajos.iter().enumerate() {
-        let x = p + i as f32 * (aw + g);
-        let r = rect(x, y3, x + aw, y3 + 66.0 * d);
-        let rad = 14.0 * d;
-        if *k == "nt:cc:captura" {
-            // Dos botones en uno: foto y video. Grabando, el de video lo detiene.
-            tarjeta(dc, r, 16.0 * d, false);
-            let cy = r.top + 10.0 * d + rad;
-            let medio = (r.left + r.right) / 2.0;
-            let graba = crate::grabar::grabando();
-            for (k, ic, cx, caja) in [("nt:cc:captura", "camara", medio - 18.0 * d, rect(r.left, r.top, medio, r.bottom)), ("nt:cc:grabar", if graba { "detener" } else { "video" }, medio + 18.0 * d, rect(medio, r.top, r.right, r.bottom))] {
-                let rojo = graba && k == "nt:cc:grabar";
-                circ(dc, cx, cy, rad, if rojo { rgba(1.0, 0.27, 0.23, 1.0) } else { blanco(if sobre(hover, k) { 0.30 } else { 0.16 }) });
-                ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 13.0 * d, blanco(1.0));
-                z.push((k.to_string(), caja));
-            }
-            let t = if sobre(hover, "nt:cc:grabar") || graba { if graba { tr("Detener") } else { tr("Grabar") } } else { nombre };
-            txt(a, dc, t, rect(r.left + 4.0 * d, cy + rad + 3.0 * d, r.right - 4.0 * d, r.bottom - 4.0 * d), 10.5 * d, 550, blanco(0.8), DWRITE_TEXT_ALIGNMENT_CENTER);
-            continue;
+    // ---- Acciones: una sola pieza con cinco teclas.
+    let graba = crate::grabar::grabando();
+    let teclas = [
+        ("nt:cc:activo", "bombilla", tr("Activo"), crate::mantener_activo()),
+        ("nt:cc:captura", "camara", tr("Captura"), false),
+        ("nt:cc:grabar", if graba { "detener" } else { "video" }, if graba { tr("Detener") } else { tr("Grabar") }, graba),
+        ("nt:cc:lanzador", "cuadricula", "Apps", false),
+        ("nt:cc:ajustes", "ajustes", tr("Ajustes"), false),
+    ];
+    let caja = rect(p - 6.0 * d, y, w - p + 6.0 * d, y + 58.0 * d);
+    teclado(a, dc, caja, &teclas.map(|(k, i, n, on)| (k.to_string(), i, n, if !on { None } else if k == "nt:cc:grabar" { Some(crate::tema::estado(crate::tema::Estado::Peligro)) } else { Some(acento) })), hover, d, z);
+    y = caja.bottom + 12.0 * d;
+
+    notis(a, dc, w, y, d, hover, z);
+}
+
+/// Varias acciones en una sola pieza, separadas por un pelo. `on`: el color si esta encendida.
+fn teclado(a: &App, dc: &ID2D1DeviceContext, r: D2D_RECT_F, teclas: &[(String, &str, &str, Option<D2D1_COLOR_F>)], hover: Option<&str>, d: f32, z: &mut Vec<(String, D2D_RECT_F)>) {
+    let rad = 16.0 * d;
+    tarjeta(dc, r, rad, false);
+    let tw = (r.right - r.left) / teclas.len() as f32;
+    for (i, (k, ic, nombre, on)) in teclas.iter().enumerate() {
+        let x = r.left + i as f32 * tw;
+        let c = rect(x, r.top, x + tw, r.bottom);
+        let encima = sobre(hover, k);
+        if encima {
+            rr(dc, rect(c.left + 4.0 * d, c.top + 4.0 * d, c.right - 4.0 * d, c.bottom - 4.0 * d), rad - 4.0 * d, blanco(0.09));
         }
-        tarjeta(dc, r, 16.0 * d, sobre(hover, k));
-        let (cx, cy) = ((r.left + r.right) / 2.0, r.top + 10.0 * d + rad);
-        circ(dc, cx, cy, rad, if *on { acento } else { blanco(0.16) });
-        ico(a, dc, ic, rect(cx - rad, cy - rad, cx + rad, cy + rad), 13.0 * d, sobre_circulo(*on, acento));
-        txt(a, dc, nombre, rect(r.left + 4.0 * d, cy + rad + 3.0 * d, r.right - 4.0 * d, r.bottom - 4.0 * d), 10.5 * d, 550, blanco(0.8), DWRITE_TEXT_ALIGNMENT_CENTER);
-        z.push((k.to_string(), r));
+        if i > 0 {
+            rr(dc, rect(x, r.top + 16.0 * d, x + 1.0, r.bottom - 16.0 * d), 0.0, blanco(0.10));
+        }
+        ico(a, dc, ic, rect(c.left, c.top + 8.0 * d, c.right, c.top + 32.0 * d), 17.0 * d, on.unwrap_or(blanco(if encima { 1.0 } else { 0.88 })));
+        txt(a, dc, nombre, rect(c.left + 3.0 * d, c.top + 33.0 * d, c.right - 3.0 * d, c.bottom - 6.0 * d), 11.0 * d, 550, blanco(if encima { 0.95 } else { 0.62 }), DWRITE_TEXT_ALIGNMENT_CENTER);
+        z.push((k.clone(), c));
     }
 }
 
@@ -670,17 +687,14 @@ fn musica(a: &App, dc: &ID2D1DeviceContext, w: f32, h: f32, d: f32, hover: Optio
     let k = "slider:nt:seek";
     let arrastra = arr.zona.as_deref() == Some(k);
     let frac = if arrastra { arr.frac } else if m.duracion > 0.0 { (m.posicion_ahora() / m.duracion) as f32 } else { 0.0 };
-    let grueso = if arrastra || sobre(hover, k) { 8.0 * d } else { 5.0 * d };
+    let grueso = if arrastra || sobre(hover, k) { 8.0 * d } else { 6.0 * d };
     let rp = rect(p, py - grueso / 2.0, w - p, py + grueso / 2.0);
-    rr(dc, rp, grueso / 2.0, blanco(0.18));
-    if frac > 0.0 {
-        rr(dc, rect(p, rp.top, p + (w - 2.0 * p) * frac.clamp(0.0, 1.0), rp.bottom), grueso / 2.0, blanco(0.92));
-    }
+    crate::medida::avance(dc, rp, frac, blanco(0.18), blanco(0.95), arrastra || sobre(hover, k), d);
     if m.duracion > 0.0 {
-        z.push((k.into(), rect(p - 6.0 * d, py - 12.0 * d, w - p + 6.0 * d, py + 12.0 * d)));
+        z.push((k.into(), rect(p, py - 13.0 * d, w - p, py + 13.0 * d)));
         let pos = if arrastra { m.duracion * arr.frac as f64 } else { m.posicion_ahora() };
-        txt(a, dc, &crate::media::tiempo(pos), rect(p, py + 8.0 * d, p + 90.0 * d, py + 26.0 * d), 11.0 * d, 500, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
-        txt(a, dc, &format!("-{}", crate::media::tiempo((m.duracion - pos).max(0.0))), rect(w - p - 90.0 * d, py + 8.0 * d, w - p, py + 26.0 * d), 11.0 * d, 500, blanco(0.5), DWRITE_TEXT_ALIGNMENT_TRAILING);
+        txt(a, dc, &crate::media::tiempo(pos), rect(p, py + 12.0 * d, p + 90.0 * d, py + 30.0 * d), 11.5 * d, 500, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+        txt(a, dc, &format!("-{}", crate::media::tiempo((m.duracion - pos).max(0.0))), rect(w - p - 90.0 * d, py + 12.0 * d, w - p, py + 30.0 * d), 11.5 * d, 500, blanco(0.5), DWRITE_TEXT_ALIGNMENT_TRAILING);
     }
     // Botones.
     let by = py + 52.0 * d;
@@ -958,7 +972,11 @@ fn copias(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>,
         let ks = ["usar", "pegar", "fijar", "borrar"].map(|q| format!("nt:pp:{q}:{i}"));
         let encima = ks.iter().any(|k| sobre(hover, k));
         let recien = copiado.as_ref() == Some(e);
-        tarjeta(dc, r, 13.0 * d, encima && existe);
+        if encima && existe {
+            rr(dc, r, 13.0 * d, blanco(0.08));
+        } else if n > 0 {
+            pelo(dc, r.left + 62.0 * d, r.right - 8.0 * d, r.top - 3.0 * d);
+        }
         // Vista previa a la izquierda.
         let lado = r.bottom - r.top - 10.0 * d;
         let v = rect(r.left + 5.0 * d, r.top + 5.0 * d, r.left + 5.0 * d + lado, r.bottom - 5.0 * d);
@@ -1053,12 +1071,15 @@ fn bluetooth(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&st
     for (i, dv) in lista.iter().take(MAX_BT).enumerate() {
         let y = (58.0 + 62.0 * i as f32) * d;
         let r = rect(p, y, w - p, y + 54.0 * d);
-        tarjeta(dc, r, 16.0 * d, false);
+        if i > 0 {
+            pelo(dc, r.left + 54.0 * d, r.right, r.top - 4.0 * d);
+        }
         let cy = (r.top + r.bottom) / 2.0;
         let rad = 16.0 * d;
         let cx = r.left + 12.0 * d + rad;
-        circ(dc, cx, cy, rad, if dv.conectado { acento } else { blanco(0.16) });
-        ico(a, dc, "bluetooth", rect(cx - rad, cy - rad, cx + rad, cy + rad), 15.0 * d, if dv.conectado { sobre_circulo(true, acento) } else { blanco(0.6) });
+        let lleno = blanco(0.94);
+        circ(dc, cx, cy, rad, if dv.conectado { lleno } else { blanco(0.12) });
+        ico(a, dc, "bluetooth", rect(cx - rad, cy - rad, cx + rad, cy + rad), 15.0 * d, if dv.conectado { negro(1.0, lleno) } else { blanco(0.6) });
         // Campana: encendida avisa; apagada, ese dispositivo no muestra avisos.
         let avisa = !a.cfg.notch.disp_silenciados.contains(&dv.nombre);
         let kc = format!("nt:btav:{}", dv.nombre);
@@ -1091,26 +1112,44 @@ fn bluetooth(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&st
 }
 
 fn interruptores(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, z: &mut Vec<(String, D2D_RECT_F)>) {
-    let p = 14.0 * d;
-    let g = 8.0 * d;
-    let tw = (w - 2.0 * p - 3.0 * g) / 4.0;
-    let th = 84.0 * d;
-    let acento = crate::tema::acento_a(1.0);
-    for (i, (id, nombre, icono, accion)) in crate::interruptores::LISTA.iter().enumerate() {
-        let x = p + (i % 4) as f32 * (tw + g);
-        let y = 6.0 * d + (i / 4) as f32 * (th + g);
+    // Lo que queda encendido o apagado va en una lista a dos columnas con su palanca; lo que se hace una
+    // vez, en una pieza de teclas. Asi no se confunden.
+    let p = LADO * d;
+    let hueco = 26.0 * d;
+    let cw = (w - 2.0 * p - hueco) / 2.0;
+    let fh = 44.0 * d;
+    let estados: Vec<_> = crate::interruptores::LISTA.iter().filter(|x| !x.3).collect();
+    let filas = estados.len().div_ceil(2);
+    for (i, (id, nombre, icono, _)) in estados.iter().enumerate() {
+        let (c, f) = (i / filas, i % filas);
+        let x = p + c as f32 * (cw + hueco);
+        let y = 4.0 * d + f as f32 * fh;
         let k = format!("nt:sw:{id}");
-        let r = rect(x, y, x + tw, y + th);
-        let on = !accion && crate::interruptores::estado(a, id);
-        tarjeta(dc, r, 16.0 * d, sobre(hover, &k));
-        let rad = 16.0 * d;
-        let (cx, cy) = ((r.left + r.right) / 2.0, r.top + 12.0 * d + rad);
-        let fondo = if on { if *id == "mic" { crate::tema::estado(crate::tema::Estado::Peligro) } else { acento } } else { blanco(0.16) };
-        circ(dc, cx, cy, rad, fondo);
-        ico(a, dc, icono, rect(cx - rad, cy - rad, cx + rad, cy + rad), 15.0 * d, if on { sobre_circulo(true, fondo) } else { blanco(0.88) });
-        rotulo(a, dc, crate::i18n::tr(nombre), rect(r.left + 6.0 * d, cy + rad + 4.0 * d, r.right - 6.0 * d, r.bottom - 6.0 * d), 10.5 * d, 550, blanco(0.82));
-        z.push((k, r));
+        let on = crate::interruptores::estado(a, id);
+        let encima = sobre(hover, &k);
+        if f > 0 {
+            pelo(dc, x, x + cw, y);
+        }
+        if encima {
+            rr(dc, rect(x - 8.0 * d, y + 3.0 * d, x + cw + 8.0 * d, y + fh - 2.0 * d), 11.0 * d, blanco(0.07));
+        }
+        ico(a, dc, icono, rect(x, y, x + 20.0 * d, y + fh), 16.0 * d, blanco(if on { 0.98 } else { 0.55 }));
+        txt(a, dc, crate::i18n::tr(nombre), rect(x + 30.0 * d, y, x + cw - 44.0 * d, y + fh), 12.5 * d, 550, blanco(if on { 0.98 } else { 0.8 }), DWRITE_TEXT_ALIGNMENT_LEADING);
+        let col = if *id == "mic" { crate::tema::estado(crate::tema::Estado::Peligro) } else { crate::tema::acento_a(1.0) };
+        palanca(dc, x + cw - 34.0 * d, y + fh / 2.0, on, col, d);
+        z.push((k, rect(x, y, x + cw, y + fh)));
     }
+    let y = 4.0 * d + filas as f32 * fh + 14.0 * d;
+    let acciones: Vec<(String, &str, &str, Option<D2D1_COLOR_F>)> = crate::interruptores::LISTA.iter().filter(|x| x.3).map(|(id, n, i, _)| (format!("nt:sw:{id}"), *i, crate::i18n::tr(n), None)).collect();
+    teclado(a, dc, rect(p - 6.0 * d, y, w - p + 6.0 * d, y + 58.0 * d), &acciones, hover, d, z);
+}
+
+/// Palanca de encendido y apagado.
+fn palanca(dc: &ID2D1DeviceContext, x: f32, cy: f32, on: bool, color: D2D1_COLOR_F, d: f32) {
+    let (w, h) = (34.0 * d, 20.0 * d);
+    rr(dc, rect(x, cy - h / 2.0, x + w, cy + h / 2.0), h / 2.0, if on { color } else { blanco(0.18) });
+    let rad = h / 2.0 - 3.0 * d;
+    circ(dc, if on { x + w - h / 2.0 } else { x + h / 2.0 }, cy, rad, if on { crate::tema::sobre(color) } else { blanco(0.85) });
 }
 
 #[cfg(test)]

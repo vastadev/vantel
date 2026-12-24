@@ -1,5 +1,16 @@
 # Cambios
 
+## 2.8.0 - sin publicar
+
+- **Avisos del notch**: aparecen debajo de la hora. La carátula, la hora y las ondas no se mueven de su lugar, tampoco al cambiar de canción. En «Controles», las notificaciones van al final y ya no empujan lo demás.
+- **Centro de control nuevo**: conexiones en botones redondos, la temperatura en grande junto a lo que viene hoy, volumen y brillo en barras anchas que se deslizan, con el ícono y el valor adentro, y las acciones en una sola pieza. Los interruptores son una lista con palancas.
+- **Widgets con diseño propio**: procesador, gráfica y memoria con su cifra en grande y una curva del último minuto; discos por su letra y su capacidad (en rojo solo si queda poco); red con bajada y subida en el mismo gráfico; calendario encabezado por el día.
+- **Íconos Vantel Mapple**: 88 íconos dibujados para Vantel, redondeados y macizos, para la barra, el notch y los widgets. Y un estilo Mapple para el dock, que les da a tus apps la misma forma.
+- **Fondos**: olas con volumen y luz, neón en haces de hebras y un Algodón más suave. Once estilos nuevos: Grafito, Tinta, Perla, Duna, Ciruela, Columnas, Cortina, Prisma, Noche, Brasa y Seda. Las líneas verticales son una animación nueva que puedes ajustar.
+- **Barra**: el indicador de las apps abiertas se ve (quedaba tapado por el ícono), con un punto por ventana, y en el reloj la hora destaca sobre la fecha.
+- **Notch**: la barra momentánea de volumen y brillo se veía siempre llena; ahora muestra el valor. Los títulos largos terminan en «…».
+- **Color**: el acento marca lo que pasa ahora y lo encendido va en la tinta del tema, en vez de llenar los paneles de bloques verdes.
+
 ## 2.7.1 - sin publicar
 
 - **Interno**: las animaciones de los fondos usan el valor exacto de una vuelta completa en vez de 6,28, y `cargo clippy` ya no da errores.

@@ -62,6 +62,7 @@ mod notas;
 mod editor;
 mod asociaciones;
 mod tema;
+mod medida;
 mod temas_propios;
 mod caracter;
 mod aspecto;
@@ -2020,7 +2021,8 @@ fn pintar(hwnd: HWND) {
         let pad = b.relleno as f32 * d;
         let gap = 5.0 * d;
         let esp = b.espaciado as f32 * d;
-        let img_tam = (b.alto as f32 * 0.62).max(14.0) * d;
+        // Las apps dejan lugar abajo para su indicador.
+        let img_tam = (b.alto as f32 * 0.58).max(14.0) * d;
         let alto_portada = (b.alto as f32 - 6.0).max(14.0) * d;
         let proporcion = app.cfg.multimedia.ancho_portada.clamp(1.0, 4.0);
         let ancho_img = |im: &Imagen| -> f32 {
@@ -2472,12 +2474,19 @@ fn pintar(hwnd: HWND) {
             }
             for (it, rr) in &colocados {
                 if es_app(&it.id) {
-                    // Indicador bajo el icono: verde y ancho en la app activa, punto tenue en las demas.
+                    // Indicador bajo el icono, entre el y el borde de la barra (antes quedaba tapado por el
+                    // icono): una marca del acento en la app en uso y un punto por cada ventana, hasta tres.
                     let cx = (rr.left + rr.right) / 2.0;
                     let activa = (it.color.r - tm.acento.r).abs() < 0.01 && (it.color.g - tm.acento.g).abs() < 0.01 && (it.color.b - tm.acento.b).abs() < 0.01;
-                    let (w_ind, col) = if activa { (12.0 * d, tm.acento) } else { (4.0 * d, tinta_b(0.35)) };
-                    if let Ok(ib) = crate::render::pincel(dc, &col) {
-                        dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(cx - w_ind / 2.0, rr.bottom - 3.5 * d, cx + w_ind / 2.0, rr.bottom - 1.0 * d), radiusX: 1.2 * d, radiusY: 1.2 * d }, &ib);
+                    let cuantas = it.id.strip_prefix("app:").and_then(|n| n.parse::<usize>().ok()).and_then(|n| app.apps.grupos.get(n)).map_or(1, |g| g.ventanas.len()).clamp(1, 3);
+                    let (punto, aire, alto) = (3.0 * d, 2.5 * d, 2.0 * d);
+                    let primero = if activa { 11.0 * d } else { punto };
+                    let mut px = cx - (primero + (cuantas - 1) as f32 * (punto + aire)) / 2.0;
+                    let base = y1 - 2.0 * d;
+                    for n in 0..cuantas {
+                        let wp = if n == 0 { primero } else { punto };
+                        pintar_rr(rect(px, base - alto, px + wp, base), alto / 2.0, if activa { tm.acento } else { tinta_b(0.55) });
+                        px += wp + aire;
                     }
                 }
                 if !panel && tm.modulo == tema::Modulo::Pastillas && !es_app(&it.id) {
@@ -2574,7 +2583,7 @@ fn pintar(hwnd: HWND) {
                         Imagen::Icono(h) => format!("i:{h}"),
                         Imagen::Bandeja(k, ver, _) => format!("b:{k}:{ver}"),
                     };
-                    let cy = (rr.top + rr.bottom) / 2.0;
+                    let cy = (rr.top + rr.bottom) / 2.0 - if es_app(&it.id) { 1.5 * d } else { 0.0 };
                     let (iw, ih) = match im {
                         Imagen::Portada(..) | Imagen::Fondo(..) => (alto_portada * proporcion, alto_portada),
                         Imagen::Icono(_) => (img_tam, img_tam),
@@ -2620,7 +2629,17 @@ fn pintar(hwnd: HWND) {
                 if !it.texto.is_empty() {
                     if let Some(f) = fmt_txt.as_ref() {
                         let col = if it.id == "reloj" { it.color } else { tinta_b(0.92) };
-                        draw_text(dc, f, &mostrar(&it.texto), rect(x, rr.top, rr.right, rr.bottom), col, DWRITE_TEXT_ALIGNMENT_LEADING);
+                        let t = mostrar(&it.texto);
+                        // En el reloj manda la hora: la fecha va antes y mas tenue.
+                        let hora = if it.id == "reloj" { t.find(':').map(|p| t[..p].rfind(|c: char| !c.is_ascii_digit()).map_or(0, |q| q + t[q..].chars().next().map_or(1, char::len_utf8))) } else { None };
+                        match hora.filter(|p| *p > 0) {
+                            Some(p) => {
+                                let xh = x + medir(&app.gpu.dwrite, f, &t) - medir(&app.gpu.dwrite, f, &t[p..]);
+                                draw_text(dc, f, t[..p].trim_end(), rect(x, rr.top, xh, rr.bottom), D2D1_COLOR_F { a: col.a * 0.62, ..col }, DWRITE_TEXT_ALIGNMENT_LEADING);
+                                draw_text(dc, f, &t[p..], rect(xh, rr.top, rr.right, rr.bottom), col, DWRITE_TEXT_ALIGNMENT_LEADING);
+                            }
+                            None => draw_text(dc, f, &t, rect(x, rr.top, rr.right, rr.bottom), col, DWRITE_TEXT_ALIGNMENT_LEADING),
+                        }
                     }
                 }
             }
@@ -4355,4 +4374,35 @@ fn menu_contextual(hwnd: HWND) {
 pub(crate) fn app_de_prueba(cfg: Config) {
     let app = App { muestra: sistema::medir_en_segundo_plano(), cfg_mtime: config::modificado(), gpu: Gpu::new().unwrap(), sis: Sistema::liviano(), bars: Vec::new(), cal_offset: 0, clima: clima::Clima::new(lugar(&cfg)), radios: radios::Radios::default(), anchos: Default::default(), media: media::Multimedia::new(), bt: bt::Bluetooth::new(), brillo: brillo::Brillo::default(), medidor: audio::Medidor::new(), vis: Vec::new(), vis_t: 0.0, ultima_ventana: 0, reloj: alarmas::Reloj { ajuste_tmr: 10, ..Default::default() }, inicio_confirmar: None, inicio_apagado: false, apagado_en: None, portapapeles: portapapeles::Historial::cargar(), notas: notas::Notas::cargar(), tareas: notas::Tareas::cargar(), apps: Default::default(), google: google::Google::iniciar(), cal_dia: None, ev_editor: None, ev_confirmar: None, abrir_calendario: false, anim: Default::default(), ultimo_fg: 0, vis_quieto: false, firma_barra: 0, procesos: Default::default(), campo: None, ajuste_apagado: 45, alto_objetivo: 0, cfg };
     APP.with(|a| *a.borrow_mut() = Some(app));
+}
+
+#[cfg(test)]
+mod foto {
+    use super::*;
+
+    /// La barra con sus widgets, sin mostrarla. VANTEL_FOTOS=<carpeta> cargo test foto_de_la_barra -- --ignored
+    #[test]
+    #[ignore]
+    fn foto_de_la_barra() {
+        let Some(sale) = std::env::var_os("VANTEL_FOTOS").map(std::path::PathBuf::from) else { return };
+        unsafe {
+            let _ = windows::Win32::System::Ole::OleInitialize(None);
+        }
+        let mut cfg = config::cargar();
+        cfg.notch.activo = false;
+        if let Ok(t) = std::env::var("VANTEL_TEMA") {
+            cfg.barra.estilo = t;
+        }
+        app_de_prueba(cfg);
+        let h = unsafe { CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW, w!("STATIC"), w!(""), WS_POPUP, -30000, -30000, 2400, 66, None, None, None, None) }.unwrap();
+        con_app(|a| {
+            a.apps.forzar();
+            a.bars.push(Bar { hwnd: h, monitor: RECT { left: 0, top: 0, right: 2400, bottom: 1350 }, dpi: 1.5, surface: None, appbar: false, panel: None, zonas: Vec::new(), hover: None, imagenes: Default::default(), oculta: false, cerrando: false });
+        });
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        pintar(h);
+        pintar(h);
+        let (w, h, px) = render::FOTO.with(|f| f.borrow_mut().take()).unwrap();
+        crate::imagenes::guardar_png(&sale.join("barra.png"), w, h, &px).unwrap();
+    }
 }

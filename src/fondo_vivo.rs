@@ -49,7 +49,7 @@ pub fn es_video(ruta: &str) -> bool {
 }
 
 /// Animaciones disponibles: (clave, nombre visible).
-pub const ANIMACIONES: [(&str, &str, &str); 9] = [
+pub const ANIMACIONES: [(&str, &str, &str); 10] = [
     ("ninguna", "Sin formas", "Solo la imagen, el video o el color, sin nada encima."),
     ("capas", "Capas de olas", "Olas apiladas que se mecen, de oscuro a claro. Tranquilo y elegante."),
     ("aurora", "Aurora", "Manchas de luz grandes y suaves que se pasean. Queda muy bien con desenfoque."),
@@ -59,16 +59,28 @@ pub const ANIMACIONES: [(&str, &str, &str); 9] = [
     ("particulas", "Partículas", "Puntos que flotan y se unen con líneas cuando se acercan."),
     ("anillos", "Anillos", "Círculos que nacen en el centro y se expanden."),
     ("neon", "Neón", "Líneas de luz que fluyen y resplandecen."),
+    ("lineas", "Líneas verticales", "Columnas de luz, como un vidrio acanalado, por donde pasa una onda lenta."),
 ];
 
 /// Estilos listos: (clave, nombre, descripcion). Al elegir uno se cargan sus valores con `aplicar_estilo`.
-pub const ESTILOS: [(&str, &str, &str); 9] = [
+pub const ESTILOS: [(&str, &str, &str); 20] = [
     ("vantel", "Vantel", "Capas de olas en los verdes de Vantel"),
+    ("grafito", "Grafito", "Olas en negro y grises"),
+    ("tinta", "Tinta", "Olas casi negras con un filo de luz"),
+    ("perla", "Perla", "Olas en blancos y grises claros"),
     ("oceano", "Océano", "Capas de olas en azules"),
     ("atardecer", "Atardecer", "Capas de olas naranja y violeta"),
+    ("duna", "Duna", "Olas en arena y terracota"),
+    ("ciruela", "Ciruela", "Olas profundas en violeta y rosa"),
+    ("lineas", "Columnas", "Líneas verticales de luz en grises"),
+    ("lineas_vantel", "Cortina", "Líneas verticales en los verdes de Vantel"),
+    ("prisma", "Prisma", "Líneas verticales que cambian de color"),
+    ("lineas_noche", "Noche", "Líneas verticales azules, casi negras"),
     ("aurora", "Aurora boreal", "Luces verdes y violeta, difuminadas"),
     ("medianoche", "Medianoche", "Degradado azul y morado que gira"),
     ("neon", "Neón", "Líneas de luz cian y rosa"),
+    ("brasa", "Brasa", "Líneas de luz rojas y ámbar"),
+    ("seda", "Seda", "Líneas de luz blancas sobre negro"),
     ("pastel", "Algodón", "Nubes pastel suaves y difuminadas"),
     ("hipnosis", "Ondas de radio", "Anillos que se expanden"),
     ("lava", "Lava", "Manchas cálidas que se mezclan"),
@@ -82,10 +94,21 @@ pub fn aplicar_estilo(f: &mut Fondos, clave: &str) {
         "oceano" => ("capas", c(&["#021B5E", "#0F4FA8", "#3B8FD9", "#8BD3F5"]), "#021B5E", 5, 0.6, 1.0, 1.0, 0.0, 0.0),
         "atardecer" => ("capas", c(&["#2B1055", "#7A2C8F", "#E0566F", "#FFB86B"]), "#2B1055", 5, 0.6, 1.0, 1.0, 0.0, 0.0),
         "vantel" | "bosque" => ("capas", c(&["#0B2B1E", "#1F5E3A", "#4E9A5B", "#A8D98A"]), "#0B2B1E", 5, 0.5, 1.0, 1.0, 0.0, 0.0),
+        "grafito" => ("capas", c(&["#0B0C0E", "#1D1F23", "#3A3D43", "#6B6F77"]), "#0B0C0E", 6, 0.5, 1.15, 1.0, 0.0, 0.0),
+        "tinta" => ("capas", c(&["#050506", "#0D0E10", "#17181B", "#242629"]), "#050506", 6, 0.4, 1.4, 1.0, 0.0, 0.0),
+        "perla" => ("capas", c(&["#F6F7F8", "#E6E8EB", "#D2D5DA", "#B4B9C1"]), "#F6F7F8", 6, 0.4, 1.2, 1.0, 0.0, 0.0),
+        "duna" => ("capas", c(&["#F3D9B8", "#E3A877", "#B96A4B", "#5E2F2B"]), "#F3D9B8", 6, 0.4, 1.3, 1.0, 0.0, 0.0),
+        "ciruela" => ("capas", c(&["#140A24", "#3B1A57", "#7D2F7F", "#D9629A"]), "#140A24", 6, 0.5, 1.2, 1.0, 0.0, 0.0),
+        "lineas" => ("lineas", c(&["#2A2C31", "#8D929B", "#3C3F46", "#C9CDD4"]), "#08090A", 44, 0.8, 1.0, 1.0, 0.0, 0.0),
+        "lineas_vantel" => ("lineas", c(&["#0E3B2B", "#2FA866", "#0F5A45", "#A8E6B0"]), "#04100B", 44, 0.8, 1.0, 1.0, 0.0, 0.0),
+        "prisma" => ("lineas", c(&["#3A5BFF", "#A04BFF", "#FF4F8B", "#FF9A4B", "#37C8B0"]), "#0A0712", 36, 0.8, 1.0, 1.0, 0.0, 0.0),
+        "lineas_noche" => ("lineas", c(&["#0B1E3F", "#2B62B8", "#10284F", "#6FA8F0"]), "#03060C", 60, 0.6, 1.0, 0.9, 0.0, 0.15),
+        "brasa" => ("neon", c(&["#FF3B2F", "#FF9F1C", "#FF5E62"]), "#0B0403", 5, 0.8, 1.2, 1.0, 0.0, 0.0),
+        "seda" => ("neon", c(&["#FFFFFF", "#8F96A3", "#D5DAE2"]), "#060607", 5, 0.6, 1.4, 0.8, 0.0, 0.0),
         "aurora" => ("aurora", c(&["#22E3A6", "#7C5CFF", "#00B3FF"]), "#050B16", 6, 1.0, 1.2, 0.7, 40.0, 0.1),
         "medianoche" => ("degradado", c(&["#0D1B4C", "#3A1C71", "#1B4F8F"]), "#0D1B4C", 3, 1.0, 1.0, 1.0, 0.0, 0.0),
-        "neon" => ("neon", c(&["#00F0FF", "#FF2E97", "#8A5CFF"]), "#04040A", 5, 1.0, 1.0, 1.0, 0.0, 0.0),
-        "pastel" => ("aurora", c(&["#FFB3CF", "#B3D9FF", "#D4B3FF", "#FFE3B3"]), "#FFF4EC", 7, 0.6, 1.5, 0.9, 50.0, 0.0),
+        "neon" => ("neon", c(&["#22E1FF", "#FF3DA5", "#8A5CFF"]), "#05040C", 5, 0.8, 1.2, 1.0, 0.0, 0.0),
+        "pastel" => ("aurora", c(&["#FFB9D2", "#B9CCFF", "#DDC2FF", "#FFD9B8", "#BFE9E0"]), "#FBEFF0", 9, 0.5, 1.7, 0.85, 60.0, 0.0),
         "hipnosis" => ("anillos", c(&["#7C5CFF", "#00C2A8"]), "#0A0A12", 10, 1.0, 1.0, 0.7, 2.0, 0.0),
         "lava" => ("aurora", c(&["#FF4E00", "#EC9F05", "#B5179E"]), "#1A0505", 7, 0.7, 1.4, 0.8, 30.0, 0.0),
         _ => return,
@@ -730,12 +753,34 @@ pub fn paleta_olas(f: &Fondos, p: f32) -> (f32, f32, f32) {
 /// Suma de dos curvas suaves para que no se vea como una onda perfecta.
 pub fn onda_capa(i: u32, k: u32, u: f32, t: f32, tam: f32) -> f32 {
     let base = 0.16 + 0.80 * i as f32 / k as f32;
-    let amp = 0.035 * tam;
-    let f1 = 0.7 + azar(i, 11) * 0.6;
-    let f2 = 1.6 + azar(i, 12) * 0.9;
+    let amp = 0.046 * tam;
+    let f1 = 0.55 + azar(i, 11) * 0.5;
+    let f2 = 1.3 + azar(i, 12) * 0.8;
     let fase = azar(i, 13) * std::f32::consts::TAU + t * 0.045 * (0.6 + azar(i, 14));
     let fase2 = azar(i, 15) * std::f32::consts::TAU - t * 0.03 * (0.6 + azar(i, 16));
-    base + amp * (0.65 * (u * std::f32::consts::TAU * f1 + fase).sin() + 0.35 * (u * std::f32::consts::TAU * f2 + fase2).sin())
+    let tau = std::f32::consts::TAU;
+    // La tercera curva, larga y lenta, hace que unas olas se junten y otras se abran.
+    base + amp * (0.72 * (u * tau * f1 + fase).sin() + 0.30 * (u * tau * f2 + fase2).sin() + 0.45 * (u * tau * 0.33 + fase * 0.6).cos())
+}
+
+/// Altura (0 a 1) de la onda `i` de `k` del dibujo «Ondas» (mas agitadas que las capas).
+pub fn onda_suelta(i: u32, k: u32, u: f32, t: f32, tam: f32) -> f32 {
+    let tau = std::f32::consts::TAU;
+    let base = 0.42 + 0.5 * (i as f32 + 1.0) / (k as f32 + 1.0);
+    let amp = 0.055 * tam * (0.6 + azar(i, 1));
+    let largo = 0.8 + azar(i, 2) * 1.2;
+    let fase = t * (0.10 + azar(i, 3) * 0.12) * if i % 2 == 0 { 1.0 } else { -1.0 } + azar(i, 4) * tau;
+    base + amp * (0.75 * (u * tau * largo + fase).sin() + 0.35 * (u * tau * largo * 2.1 - fase * 0.7).sin())
+}
+
+/// Altura (0 a 1) de una hebra del haz de neon `i`: la 0 es la principal y las demas se abren de ella.
+pub fn hebra_neon(i: u32, k: u32, hebra: u32, u: f32, t: f32, tam: f32) -> f32 {
+    let y = linea_neon(i, k, u, t, tam);
+    if hebra == 0 {
+        return y;
+    }
+    let abre = (u * std::f32::consts::TAU * (0.6 + 0.3 * azar(i, 51)) + t * 0.04 + azar(i, 52) * 6.0).sin();
+    y + (hebra as f32 - 2.5) * 0.013 * tam * abre
 }
 
 /// Altura (0 a 1) de la linea de neon `i` de `k` en la posicion horizontal `u`.
@@ -748,19 +793,212 @@ pub fn linea_neon(i: u32, k: u32, u: f32, t: f32, tam: f32) -> f32 {
     base + amp * (0.7 * (u * std::f32::consts::TAU * f1 + fase).sin() + 0.3 * (u * std::f32::consts::TAU * 2.3 + fase2).sin())
 }
 
-/// Cuantos tramos tiene cada curva segun la calidad (mas tramos = olas mas suaves, algo mas de trabajo).
-fn pasos_curva(f: &Fondos) -> u32 {
-    match f.calidad.as_str() {
-        "baja" => 32,
-        "media" => 64,
-        "ultra" => 200,
-        _ => 110,
+/// Luz (0 a 1) de la columna `i` de `k`: dos ondas lentas que se cruzan.
+pub fn luz_columna(i: u32, k: u32, t: f32) -> f32 {
+    let u = i as f32 / k.max(1) as f32;
+    let tau = std::f32::consts::TAU;
+    let a = 0.5 + 0.5 * (u * tau * 1.15 - t * 0.055).sin();
+    let b = 0.5 + 0.5 * (u * tau * 0.45 + t * 0.032 + 1.3).cos();
+    // Un poco de variacion fija entre vecinas: el vidrio acanalado nunca es parejo.
+    (0.10 + 0.90 * (0.62 * a * a + 0.38 * b) - 0.10 * azar(i, 41)).clamp(0.04, 1.0)
+}
+
+/// Cuantas columnas caben con el tamano elegido.
+pub fn columnas(f: &Fondos) -> u32 {
+    ((f.cantidad.clamp(4, 120) as f32 / f.tamano.clamp(0.2, 4.0)) as u32).clamp(4, 160)
+}
+
+/// Color de una columna: recorre los colores elegidos y se corre muy despacio.
+pub fn color_columna(f: &Fondos, i: u32, k: u32, t: f32) -> (f32, f32, f32) {
+    let u = (i as f32 / k.max(1) as f32 + t * 0.0015).rem_euclid(1.0);
+    // Ida y vuelta: el ultimo color empalma con el primero sin un corte.
+    paleta(&f.colores, 1.0 - (2.0 * u - 1.0).abs())
+}
+
+/// Degradado recto entre dos puntos.
+unsafe fn recto(dc: &ID2D1DeviceContext, p0: (f32, f32), p1: (f32, f32), paradas: &[(f32, D2D1_COLOR_F)]) -> Option<ID2D1LinearGradientBrush> {
+    let v: Vec<D2D1_GRADIENT_STOP> = paradas.iter().map(|(position, color)| D2D1_GRADIENT_STOP { position: *position, color: *color }).collect();
+    let col = (**dc).CreateGradientStopCollection(&v, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP).ok()?;
+    dc.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: D2D_POINT_2F { x: p0.0, y: p0.1 }, endPoint: D2D_POINT_2F { x: p1.0, y: p1.1 } }, None, &col).ok()
+}
+
+/// Mas claro (k > 0) o mas oscuro (k < 0).
+fn luz(c: D2D1_COLOR_F, k: f32) -> D2D1_COLOR_F {
+    let m = if k > 0.0 { 1.0 } else { 0.0 };
+    let f = |v: f32| v + (m - v) * k.abs();
+    D2D1_COLOR_F { r: f(c.r), g: f(c.g), b: f(c.b), a: c.a }
+}
+
+// Las curvas se dibujan con tiras de textura y no con trazos: Direct2D calcula los trazos en el procesador,
+// y con sombra y resplandor en 4K se llevaban un nucleo entero. Aqui el perfil (sombra, luz, cuerpo) se
+// pinta una vez en una textura angosta y la tarjeta grafica la repite, inclinada, a lo largo de la curva.
+
+/// Cuantos tramos lleva una curva hecha de tiras.
+const TIRAS: usize = 96;
+
+/// Textura de un perfil, guardada mientras no cambien sus datos. `px(i)` da el color premultiplicado (RGBA
+/// de 0 a 1) del punto `i` de `n`. Vertical (`de_pie`) o a lo ancho.
+unsafe fn perfil(dc: &ID2D1DeviceContext, clave: u64, n: u32, de_pie: bool, px: impl Fn(f32) -> [f32; 4]) -> Option<ID2D1Bitmap1> {
+    thread_local!(static PERFILES: RefCell<std::collections::HashMap<(usize, u64, u32), ID2D1Bitmap1>> = RefCell::new(Default::default()));
+    let k = (dc.as_raw() as usize, clave, n);
+    if let Some(b) = PERFILES.with(|p| p.borrow().get(&k).cloned()) {
+        return Some(b);
     }
+    let fila = |i: u32| {
+        let c = px(i as f32 + 0.5);
+        [c[2], c[1], c[0], c[3]].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+    };
+    let datos: Vec<u8> = if de_pie { (0..n).flat_map(|i| fila(i).repeat(4)).collect() } else { (0..n).flat_map(fila).collect::<Vec<u8>>().repeat(4) };
+    let b = if de_pie { crate::render::bitmap_bgra(dc, 4, n, &datos) } else { crate::render::bitmap_bgra(dc, n, 4, &datos) }?;
+    PERFILES.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.len() > 48 {
+            p.clear();
+        }
+        p.insert(k, b.clone());
+    });
+    Some(b)
+}
+
+fn clave_de(tipo: u64, c: D2D1_COLOR_F, extra: f32) -> u64 {
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u64;
+    tipo << 56 | q(c.r) << 48 | q(c.g) << 40 | q(c.b) << 32 | extra.to_bits() as u64
+}
+
+/// Una pieza de textura: donde va (antes de inclinarla), que parte se usa, su tinte y su inclinacion.
+type Tira = (D2D_RECT_F, D2D_RECT_U, D2D1_COLOR_F, windows::Foundation::Numerics::Matrix3x2);
+
+unsafe fn pegar(dc: &ID2D1DeviceContext, tex: &ID2D1Bitmap1, tiras: &[Tira]) -> bool {
+    let Ok(d3) = dc.cast::<ID2D1DeviceContext3>() else { return false };
+    let Ok(lote) = d3.CreateSpriteBatch() else { return false };
+    let Some(t) = tiras.first() else { return true };
+    let paso = std::mem::size_of::<Tira>() as u32;
+    if lote.AddSprites(tiras.len() as u32, &t.0, Some(&t.1), Some(&t.2), Some(&t.3), paso, paso, paso, paso).is_err() {
+        return false;
+    }
+    // Los lotes se dibujan sin suavizado: aqui no hace falta, el borde suave viene en la textura.
+    let antes = dc.GetAntialiasMode();
+    dc.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+    d3.DrawSpriteBatch(&lote, 0, tiras.len() as u32, tex, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_SPRITE_OPTIONS_CLAMP_TO_SOURCE_RECTANGLE);
+    dc.SetAntialiasMode(antes);
+    true
+}
+
+/// Tiras que siguen la curva `alturas` (en pixeles): cada una va de `arriba` a `abajo` respecto de ella y
+/// toma las filas `src` de la textura.
+fn a_lo_largo(alturas: &[f32], w: f32, arriba: f32, abajo: f32, src: (u32, u32), tinte: impl Fn(f32) -> D2D1_COLOR_F) -> Vec<Tira> {
+    let n = alturas.len() - 1;
+    // En pasos de 4 pixeles enteros: dos tiras vecinas comparten el borde exacto.
+    let x = |j: usize| if j == n { w } else { (j as f32 / n as f32 * w / 4.0).round() * 4.0 };
+    (0..n)
+        .map(|j| {
+            let (x0, x1) = (x(j), x(j + 1));
+            let cae = (alturas[j + 1] - alturas[j]) / (x1 - x0).max(1.0);
+            (
+                D2D_RECT_F { left: 0.0, top: arriba, right: x1 - x0, bottom: abajo },
+                D2D_RECT_U { left: 1, top: src.0, right: 3, bottom: src.1 },
+                tinte((j as f32 + 0.5) / n as f32),
+                windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: cae, M21: 0.0, M22: 1.0, M31: x0, M32: alturas[j] },
+            )
+        })
+        .collect()
+}
+
+/// Una ola rellena con volumen: sombra sobre la de atras, un filo de luz en la cresta y un degradado que
+/// se oscurece hacia abajo. `alturas` en pixeles.
+unsafe fn ola(dc: &ID2D1DeviceContext, alturas: &[f32], w: f32, h: f32, c: D2D1_COLOR_F, op: f32) {
+    const SOMBRA: f32 = 0.070;
+    const CUERPO: f32 = 0.42;
+    let n = ((SOMBRA + CUERPO) * h).ceil().max(8.0) as u32;
+    let cresta = SOMBRA * h;
+    let filo_g = (h / 1080.0).max(0.8) * 1.6;
+    // Sobre olas claras la sombra pesa menos, o se veria sucia.
+    let claridad = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    let fuerza = 0.24 - 0.13 * claridad;
+    let tex = perfil(dc, clave_de(1, c, h), n, true, |y| {
+        let dentro = (y - cresta + 0.5).clamp(0.0, 1.0);
+        let baja = ((y - cresta) / h).max(0.0);
+        let cuerpo = if baja < 0.147 { mezclar(luz(c, 0.10), c, baja / 0.147) } else { mezclar(c, luz(c, -0.30), ((baja - 0.147) / (CUERPO - 0.147)).min(1.0)) };
+        let brillo = 0.34 * (-((y - cresta).max(0.0) / filo_g)).exp();
+        let m = luz(cuerpo, brillo);
+        let s = fuerza * (y / cresta).min(1.0).powf(2.4) * (1.0 - dentro);
+        [m.r * dentro, m.g * dentro, m.b * dentro, dentro + s]
+    });
+    let parejo = D2D1_COLOR_F { r: op, g: op, b: op, a: op };
+    let listo = tex.is_some_and(|t| {
+        let mut v = a_lo_largo(alturas, w, -cresta, n as f32 - cresta, (0, n), |_| parejo);
+        // De ahi al borde de abajo, el ultimo color.
+        v.extend(a_lo_largo(alturas, w, n as f32 - cresta, h, (n - 2, n - 1), |_| parejo));
+        pegar(dc, &t, &v)
+    });
+    if listo {
+        return;
+    }
+    // Windows sin lotes de texturas: la ola lisa, con su contorno.
+    let Ok(fab) = dc.GetFactory() else { return };
+    let Ok(area) = fab.CreatePathGeometry() else { return };
+    let Ok(s) = area.Open() else { return };
+    s.BeginFigure(D2D_POINT_2F { x: 0.0, y: h + 2.0 }, D2D1_FIGURE_BEGIN_FILLED);
+    for (j, y) in alturas.iter().enumerate() {
+        s.AddLine(D2D_POINT_2F { x: j as f32 / (alturas.len() - 1) as f32 * w, y: *y });
+    }
+    s.AddLine(D2D_POINT_2F { x: w, y: h + 2.0 });
+    s.EndFigure(D2D1_FIGURE_END_CLOSED);
+    let _ = s.Close();
+    if let Ok(b) = dc.CreateSolidColorBrush(&D2D1_COLOR_F { a: op, ..c }, None) {
+        dc.FillGeometry(&area, &b, None);
+    }
+}
+
+/// Una linea de luz: nucleo fino casi blanco, color alrededor y un resplandor ancho que se apaga.
+/// `color(u)` da el color y la opacidad a lo largo. Una hebra es la misma linea sin resplandor.
+unsafe fn linea_de_luz(dc: &ID2D1DeviceContext, alturas: &[f32], w: f32, grosor: f32, hebra: bool, color: impl Fn(f32) -> D2D1_COLOR_F) {
+    let radio = if hebra { grosor * 1.5 } else { grosor * 26.0 };
+    let n = (radio * 2.0).ceil().max(6.0) as u32;
+    let medio = n as f32 / 2.0;
+    let blanco = D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+    // Todo lo que lleva color sale de un perfil blanco teñido; el nucleo claro va aparte, encima.
+    let halo = perfil(dc, clave_de(if hebra { 3 } else { 2 }, blanco, grosor), n, true, |y| {
+        let r = (y - medio).abs();
+        let a = if hebra {
+            0.36 * (1.0 - r / (grosor * 0.9)).clamp(0.0, 1.0)
+        } else {
+            let g = |s: f32| (-(r / (grosor * s)).powi(2)).exp();
+            let borde = (1.0 - r / radio).clamp(0.0, 1.0);
+            (0.13 * g(13.0) + 0.20 * g(5.0) + 0.85 * g(1.15)) * borde.sqrt()
+        };
+        [a; 4]
+    });
+    let tinte = |u: f32| {
+        let c = color(u);
+        D2D1_COLOR_F { r: c.r * c.a, g: c.g * c.a, b: c.b * c.a, a: c.a }
+    };
+    if let Some(t) = halo {
+        pegar(dc, &t, &a_lo_largo(alturas, w, -medio, medio, (0, n), tinte));
+    }
+    if hebra {
+        return;
+    }
+    let m = (grosor * 3.0).ceil().max(4.0) as u32;
+    let mm = m as f32 / 2.0;
+    if let Some(t) = perfil(dc, clave_de(4, blanco, grosor), m, true, |y| [0.60 * (-((y - mm) / (grosor * 0.55)).powi(2)).exp(); 4]) {
+        pegar(dc, &t, &a_lo_largo(alturas, w, -mm, mm, (0, m), |u| {
+            let a = color(u).a;
+            D2D1_COLOR_F { r: a, g: a, b: a, a }
+        }));
+    }
+}
+
+/// Alturas en pixeles de una curva, para hacerla de tiras.
+fn muestrear(h: f32, y: impl Fn(f32) -> f32) -> Vec<f32> {
+    (0..=TIRAS).map(|j| y(j as f32 / TIRAS as f32) * h).collect()
 }
 
 /// Mancha de luz: un circulo con degradado radial que se apaga hacia el borde.
 unsafe fn mancha(dc: &ID2D1DeviceContext, cx: f32, cy: f32, r: f32, c: D2D1_COLOR_F) {
-    let paradas = [D2D1_GRADIENT_STOP { position: 0.0, color: c }, D2D1_GRADIENT_STOP { position: 1.0, color: D2D1_COLOR_F { a: 0.0, ..c } }];
+    // Cae como una campana y no en linea recta: sin eso se nota el borde del circulo.
+    let en = |position: f32, a: f32| D2D1_GRADIENT_STOP { position, color: D2D1_COLOR_F { a: c.a * a, ..c } };
+    let paradas = [en(0.0, 1.0), en(0.30, 0.78), en(0.60, 0.30), en(0.82, 0.07), en(1.0, 0.0)];
     let Ok(col) = (**dc).CreateGradientStopCollection(&paradas, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return };
     let centro = D2D_POINT_2F { x: cx, y: cy };
     let Ok(b) = dc.CreateRadialGradientBrush(&D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center: centro, gradientOriginOffset: D2D_POINT_2F { x: 0.0, y: 0.0 }, radiusX: r, radiusY: r }, None, &col) else { return };
@@ -777,7 +1015,6 @@ unsafe fn formas(dc: &ID2D1DeviceContext, f: &Fondos, t: f32, w: f32, h: f32) {
     match f.animacion.as_str() {
         "capas" => {
             // Capas de olas apiladas, de la mas lejana (arriba, oscura) a la mas cercana (abajo, clara).
-            let Ok(fab) = dc.GetFactory() else { return };
             let k = n.clamp(2, 10);
             let (r0, g0, b0) = paleta_olas(f, 0.0);
             let (r1, g1, b1) = paleta_olas(f, 0.18);
@@ -792,21 +1029,9 @@ unsafe fn formas(dc: &ID2D1DeviceContext, f: &Fondos, t: f32, w: f32, h: f32) {
                 }
             }
             for i in 0..k {
-                let Ok(geo) = fab.CreatePathGeometry() else { continue };
-                let Ok(s) = geo.Open() else { continue };
-                s.BeginFigure(D2D_POINT_2F { x: 0.0, y: h }, D2D1_FIGURE_BEGIN_FILLED);
-                let pasos = pasos_curva(f);
-                for j in 0..=pasos {
-                    let u = j as f32 / pasos as f32;
-                    s.AddLine(D2D_POINT_2F { x: u * w, y: onda_capa(i, k, u, t, tam) * h });
-                }
-                s.AddLine(D2D_POINT_2F { x: w, y: h });
-                s.EndFigure(D2D1_FIGURE_END_CLOSED);
-                let _ = s.Close();
+                let alturas = muestrear(h, |u| onda_capa(i, k, u, t, tam));
                 let (r, g, b) = paleta_olas(f, (i + 1) as f32 / k as f32);
-                if let Ok(br) = dc.CreateSolidColorBrush(&D2D1_COLOR_F { r, g, b, a: op.max(0.35) }, None) {
-                    dc.FillGeometry(&geo, &br, None);
-                }
+                ola(dc, &alturas, w, h, D2D1_COLOR_F { r, g, b, a: 1.0 }, op.max(0.35));
             }
         }
         "anillos" => {
@@ -822,40 +1047,70 @@ unsafe fn formas(dc: &ID2D1DeviceContext, f: &Fondos, t: f32, w: f32, h: f32) {
             }
         }
         "neon" => {
-            // Lineas de luz que fluyen: cada una se dibuja varias veces, de ancha y tenue a fina y
-            // brillante, para que parezca que resplandece.
-            let Ok(fab) = dc.GetFactory() else { return };
+            // Haces de luz: cada uno es una linea que resplandece y cuatro hebras finas que se abren y
+            // se juntan con ella. El color pasa al siguiente a lo largo y se apaga en las puntas.
             let k = n.clamp(1, 12);
-            let pasos = pasos_curva(f);
+            let grosor = ((h / 1080.0).max(0.6) * tam.sqrt() * 1.7).max(1.2);
             for i in 0..k {
-                let Ok(geo) = fab.CreatePathGeometry() else { continue };
-                let Ok(s) = geo.Open() else { continue };
-                for j in 0..=pasos {
-                    let u = j as f32 / pasos as f32;
-                    let p = D2D_POINT_2F { x: u * w, y: linea_neon(i, k, u, t, tam) * h };
-                    if j == 0 {
-                        s.BeginFigure(p, D2D1_FIGURE_BEGIN_HOLLOW);
-                    } else {
-                        s.AddLine(p);
-                    }
-                }
-                s.EndFigure(D2D1_FIGURE_END_OPEN);
-                let _ = s.Close();
-                let c = color(col(i), 1.0);
-                for (ancho, a) in [(18.0, 0.05), (9.0, 0.12), (4.0, 0.3), (1.6, 1.0)] {
-                    if let Ok(b) = dc.CreateSolidColorBrush(&D2D1_COLOR_F { a: a * op, ..c }, None) {
-                        dc.DrawGeometry(&geo, &b, ancho * tam.sqrt(), None);
-                    }
+                let (a, b) = (color(col(i), 1.0), color(col(i + 1), 1.0));
+                let tono = |u: f32| {
+                    let punta = ((u * 3.2).min((1.0 - u) * 3.2)).clamp(0.0, 1.0);
+                    D2D1_COLOR_F { a: op * punta * punta * (3.0 - 2.0 * punta), ..mezclar(a, b, u) }
+                };
+                for hebra in (0..5u32).rev() {
+                    let alturas = muestrear(h, |u| hebra_neon(i, k, hebra, u, t, tam));
+                    linea_de_luz(dc, &alturas, w, grosor, hebra > 0, tono);
                 }
             }
         }
+        "lineas" => {
+            let k = columnas(f);
+            let ancho = w / k as f32;
+            let fondo = color(&f.color_fondo, 1.0);
+            if let Ok(b) = dc.CreateSolidColorBrush(&fondo, None) {
+                dc.FillRectangle(&D2D_RECT_F { left: 0.0, top: 0.0, right: w, bottom: h }, &b);
+            }
+            // Cada columna es un canto de vidrio: borde oscuro, luz corrida a un lado y otra vez oscuro.
+            const N: u32 = 128;
+            let canto = perfil(dc, clave_de(5, D2D1_COLOR_F::default(), 0.0), N, false, |x| {
+                let x = x / N as f32;
+                let paradas = [(0.0, 0.08), (0.34, 1.0), (0.72, 0.42), (1.0, 0.04)];
+                let i = paradas.iter().rposition(|p| p.0 <= x).unwrap_or(0).min(2);
+                let ((a, va), (b, vb)) = (paradas[i], paradas[i + 1]);
+                let q = (x - a) / (b - a);
+                [(va + (vb - va) * q * q * (3.0 - 2.0 * q)).powf(0.75); 4]
+            });
+            let tiras: Vec<Tira> = (0..k)
+                .map(|i| {
+                    let (r, g, b) = color_columna(f, i, k, t);
+                    let a = (luz_columna(i, k, t).powf(0.72) * op).clamp(0.0, 1.0);
+                    let x = i as f32 * ancho;
+                    (D2D_RECT_F { left: x, top: 0.0, right: x + ancho, bottom: h }, D2D_RECT_U { left: 0, top: 1, right: N, bottom: 3 }, D2D1_COLOR_F { r: r * a, g: g * a, b: b * a, a }, IDENTIDAD)
+                })
+                .collect();
+            if let Some(c) = canto {
+                pegar(dc, &c, &tiras);
+            }
+            // La luz cae desde arriba y se pierde abajo.
+            let en = |a: f32| D2D1_COLOR_F { a, ..fondo };
+            if let Some(br) = recto(dc, (0.0, 0.0), (0.0, h), &[(0.0, en(0.30)), (0.28, en(0.0)), (0.60, en(0.25)), (1.0, en(0.88))]) {
+                dc.FillRectangle(&D2D_RECT_F { left: 0.0, top: 0.0, right: w, bottom: h }, &br);
+            }
+        }
         "aurora" => {
-            // Manchas grandes y suaves que se pasean en curvas lentas.
+            // Un cielo en degradado con los mismos colores y, encima, manchas grandes que se pasean.
+            let base = color(&f.color_fondo, 1.0);
+            let (c0, c1) = (color(col(0), 1.0), color(col(1), 1.0));
+            if f.tipo == "generado" {
+                if let Some(b) = recto(dc, (0.0, 0.0), (w * 0.35, h), &[(0.0, mezclar(base, c1, 0.22 * op)), (0.55, base), (1.0, mezclar(base, c0, 0.26 * op))]) {
+                    dc.FillRectangle(&D2D_RECT_F { left: 0.0, top: 0.0, right: w, bottom: h }, &b);
+                }
+            }
             for i in 0..n {
                 let (fx, fy) = (0.05 + azar(i, 1) * 0.08, 0.04 + azar(i, 2) * 0.07);
                 let cx = w * (0.5 + 0.42 * (t * fx + azar(i, 3) * std::f32::consts::TAU).sin());
                 let cy = h * (0.5 + 0.40 * (t * fy + azar(i, 4) * std::f32::consts::TAU).cos());
-                let r = lado * (0.25 + azar(i, 5) * 0.25) * tam;
+                let r = lado * (0.30 + azar(i, 5) * 0.28) * tam;
                 mancha(dc, cx, cy, r, color(col(i), op * 0.8));
             }
         }
@@ -876,29 +1131,11 @@ unsafe fn formas(dc: &ID2D1DeviceContext, f: &Fondos, t: f32, w: f32, h: f32) {
             }
         }
         "ondas" => {
-            // Varias capas de ondas rellenas, de atras hacia adelante.
-            let Ok(fab) = dc.GetFactory() else { return };
+            // Varias capas de ondas con volumen, translucidas, de atras hacia adelante.
             let capas = n.clamp(1, 8);
             for i in 0..capas {
-                let base = h * (0.45 + 0.5 * (i as f32 + 1.0) / (capas as f32 + 1.0));
-                let amp = h * 0.05 * tam * (0.6 + azar(i, 1));
-                let largo = w / (1.0 + azar(i, 2) * 1.5);
-                let fase = t * (0.3 + azar(i, 3) * 0.4) * if i % 2 == 0 { 1.0 } else { -1.0 };
-                let Ok(geo) = fab.CreatePathGeometry() else { continue };
-                let Ok(s) = geo.Open() else { continue };
-                s.BeginFigure(D2D_POINT_2F { x: 0.0, y: h }, D2D1_FIGURE_BEGIN_FILLED);
-                let pasos = pasos_curva(f);
-                for k in 0..=pasos {
-                    let x = w * k as f32 / pasos as f32;
-                    let y = base + amp * (x / largo * std::f32::consts::TAU + fase).sin();
-                    s.AddLine(D2D_POINT_2F { x, y });
-                }
-                s.AddLine(D2D_POINT_2F { x: w, y: h });
-                s.EndFigure(D2D1_FIGURE_END_CLOSED);
-                let _ = s.Close();
-                if let Ok(b) = dc.CreateSolidColorBrush(&color(col(i), op * 0.55), None) {
-                    dc.FillGeometry(&geo, &b, None);
-                }
+                let alturas = muestrear(h, |u| onda_suelta(i, capas, u, t, tam));
+                ola(dc, &alturas, w, h, color(col(i), 1.0), op * 0.72);
             }
         }
         "particulas" => {
@@ -1118,5 +1355,89 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_ERASEBKGND => LRESULT(1),
         _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    /// Cada estilo, dibujado con lo mismo que usa el escritorio. Ninguno queda liso ni quieto.
+    #[test]
+    fn foto_fondos() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let Ok(gpu) = crate::render::Gpu::con_video() else { return eprintln!("saltada: sin tarjeta gráfica") };
+        let (w, h) = (960u32, 540u32);
+        for (k, _, _) in ESTILOS {
+            let mut f = Fondos::default();
+            aplicar_estilo(&mut f, k);
+            assert_eq!(f.estilo, k, "{k} no carga nada");
+            assert!(ANIMACIONES.iter().any(|a| a.0 == f.animacion), "{k}");
+            let foto = |t: f32| {
+                crate::video::pintar_aparte(&gpu, w, h, |dc| unsafe {
+                    dc.Clear(Some(&color(&f.color_fondo, 1.0)));
+                    let destino = dc.GetTarget().unwrap();
+                    let lista = dc.CreateCommandList().unwrap();
+                    dc.SetTarget(&lista);
+                    let p = dc.CreateSolidColorBrush(&color(&f.color_fondo, 1.0), None).unwrap();
+                    dc.FillRectangle(&D2D_RECT_F { left: 0.0, top: 0.0, right: w as f32, bottom: h as f32 }, &p);
+                    formas(dc, &f, t, w as f32, h as f32);
+                    lista.Close().unwrap();
+                    dc.SetTarget(&destino);
+                    if f.desenfoque > 0.3 {
+                        let e = dc.CreateEffect(&CLSID_D2D1GaussianBlur).unwrap();
+                        e.SetInput(0, &lista, true);
+                        let _ = e.SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &(f.desenfoque / 2.0).to_le_bytes());
+                        dc.DrawImage(&e.GetOutput().unwrap(), None, None, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+                    } else {
+                        dc.DrawImage(&lista, None, None, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+                    }
+                })
+                .unwrap()
+            };
+            let (a, b) = (foto(40.0), foto(90.0));
+            let luces: std::collections::HashSet<u8> = a.chunks_exact(4).step_by(97).map(|p| p[1]).collect();
+            assert!(luces.len() > 6, "{k} quedo liso");
+            assert!(a != b, "{k} no se mueve");
+            if let Some(dir) = std::env::var_os("VANTEL_FOTOS").map(std::path::PathBuf::from) {
+                crate::imagenes::guardar_png(&dir.join(format!("fondo-{k}.png")), w, h, &a).unwrap();
+            }
+        }
+    }
+
+    /// Lo que le cuesta al procesador cada cuadro en 4K, por estilo. Con 30 cuadros por segundo, 1 ms es
+    /// un 3 % de un nucleo. cargo test --release cuesta_poco -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn cuesta_poco() {
+        use windows::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+        let Ok(gpu) = crate::render::Gpu::con_video() else { return };
+        let (w, h) = (3840u32, 2160u32);
+        let cpu = || unsafe {
+            let (mut a, mut b, mut k, mut u) = Default::default();
+            let _ = GetThreadTimes(GetCurrentThread(), &mut a, &mut b, &mut k, &mut u);
+            let f = |t: FILETIME| ((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64) as f64 / 10_000.0;
+            f(k) + f(u)
+        };
+        for (k, _, _) in ESTILOS {
+            let mut f = Fondos::default();
+            aplicar_estilo(&mut f, k);
+            let mut ms = 0.0;
+            crate::video::pintar_aparte(&gpu, w, h, |dc| unsafe {
+                formas(dc, &f, 1.0, w as f32, h as f32);
+                let _ = dc.Flush(None, None);
+                let t0 = cpu();
+                for n in 0..40 {
+                    formas(dc, &f, n as f32 * 0.2, w as f32, h as f32);
+                    let _ = dc.Flush(None, None);
+                }
+                ms = (cpu() - t0) / 40.0;
+            })
+            .unwrap();
+            println!("{k}: {ms:.2} ms");
+            assert!(ms < 12.0, "{k} le cuesta demasiado al procesador");
+        }
     }
 }

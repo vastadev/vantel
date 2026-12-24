@@ -130,6 +130,23 @@ En egui se dibuja con `kit::resaltar`, `kit::rc()` (controles) y `kit::rt()` (ta
 `caracter::marcar`, `caracter::principal` y `caracter::radio`. Nunca un radio o un color fijo. Donde se eligen
 muchos a la vez (correos, programas) va un velo del acento con su casilla, no la marca plena.
 
+## Barra, notch, dock y widgets (2.8)
+
+Vantel es un instrumento de precisión. Lo que lo distingue:
+
+1. **Barras lisas y redondas** (`src/medida.rs`): `deslizable` (volumen, brillo) es ancha, con el ícono y el valor adentro y un agarre en la punta; `avance` (música) engorda al pasar el mouse; `barra` solo informa. Los historiales son curvas suaves con su área. Los temas retro conservan su lenguaje.
+2. **La cifra manda**: una medida principal por panel, grande y liviana (`Lienzo::fina`, peso 200); lo demás, en 11 a 13.
+3. **El acento es «ahora»**: la curva de lo que pasa, el día de hoy, el aviso más nuevo, la app en uso. Lo encendido se invierte (tinta con letra del fondo). Rojo y ámbar, solo si algo pasa.
+4. **Pelos antes que tarjetas**: los bloques se separan con una línea y con aire. Tarjeta solo para una pieza que se toca entera (`teclado`).
+5. **Nada empuja a nada**: lo que llega crece hacia abajo. `con_fila` dice qué vistas del notch comparten la fila de arriba, que se dibuja una sola vez y quieta.
+
+`tools/iconos_mapple.py` dibuja la familia «Vantel Mapple» y arma `assets/iconos/mapple.ttf`. Son dibujos propios: no se parte de los íconos de Apple, cuya licencia no permite usarlos en Windows.
+
+Los fondos animados no usan trazos anchos: Direct2D los calcula en el procesador (44 ms por cuadro en 4K). Las
+curvas se arman con `perfil` + `a_lo_largo` (tiras de textura en la tarjeta gráfica, 0,4 ms). `cuesta_poco` lo mide.
+
+Para revisar sin abrir Vantel: `foto_del_notch`, `foto_del_dock`, `foto_de_la_barra` (con `--ignored`) y `foto_fondos`.
+
 ## Lo que va por encima del tema (`src/aspecto.rs`)
 
 | Ajuste | Dónde actúa |

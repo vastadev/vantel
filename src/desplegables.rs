@@ -154,6 +154,24 @@ impl Lienzo<'_> {
         }
     }
 
+    /// Una cifra grande y liviana (la medida principal de un panel). Devuelve su ancho.
+    fn fina(&self, s: &str, x: f32, y: f32, tam: f32, color: D2D1_COLOR_F) -> f32 {
+        let Some(f) = crate::notch::fmt(self.app, tam * self.d, 200) else { return 0.0 };
+        let w = crate::render::medir(&self.app.gpu.dwrite, &f, s) / self.d;
+        self.anotar(x, y + tam);
+        draw_text(self.dc, &f, s, rect(x * self.d, y * self.d, (x + w + 8.0) * self.d, (y + tam * 1.25) * self.d), color, DWRITE_TEXT_ALIGNMENT_LEADING);
+        w
+    }
+
+    /// Fondo de una lista de datos: con el dibujo moderno no lleva tarjeta, solo un pelo que la separa de arriba.
+    fn grupo(&self, x: f32, y: f32, w: f32, h: f32) {
+        if crate::medida::moderna() {
+            self.caja(M, y, self.w - M * 2.0, 1.0, 0.0, blanco(0.10));
+        } else {
+            self.tarjeta(x, y, w, h);
+        }
+    }
+
     fn icono(&self, clave: &str, x: f32, y: f32, tam: f32, color: D2D1_COLOR_F) {
         let estilo = &self.app.cfg.iconos.estilo;
         if let Ok(f) = icon_format(&self.app.gpu, estilo, tam * self.d) {
@@ -205,6 +223,13 @@ impl Lienzo<'_> {
 
     /// Fondo de un control activo segun la superficie del tema. Devuelve el color del texto que va encima.
     fn relleno_activo(&self, x: f32, y: f32, w: f32, alto: f32, r: f32, h: f32) -> D2D1_COLOR_F {
+        if crate::medida::moderna() {
+            // Lo encendido se invierte (tinta y letra del fondo). El acento queda para marcar «ahora»:
+            // un panel lleno de bloques de color no destaca nada.
+            let c = blanco(0.90 + 0.08 * h);
+            self.caja(x, y, w, alto, r, c);
+            return crate::tema::sobre(crate::tema::lleno(crate::tema::tinta(1.0)));
+        }
         use crate::tema::{acento_a, sobre_acento, Superficie};
         match crate::tema::t().superficie {
             Superficie::Contorno => {
@@ -423,6 +448,21 @@ impl Lienzo<'_> {
     fn grafico_red(&self, y: f32, baj: &std::collections::VecDeque<f64>, sub: &std::collections::VecDeque<f64>) {
         let (x0, w, h) = (M - 10.0, self.w - M * 2.0 + 20.0, 70.0);
         let (gx, gy, gw, gh) = (x0 + 10.0, y + 10.0, w - 20.0, h - 18.0);
+        if crate::medida::moderna() {
+            // Dos curvas sobre la misma base: la bajada con su area y la subida como una linea fina.
+            let max = baj.iter().chain(sub.iter()).cloned().fold(1.0f64, f64::max) as f32;
+            let serie = |s: &std::collections::VecDeque<f64>| {
+                let mut v: Vec<f32> = vec![0.0; 60usize.saturating_sub(s.len())];
+                v.extend(s.iter().map(|x| *x as f32));
+                v
+            };
+            self.curva(M, y + 14.0, self.w - M * 2.0, h - 14.0, &serie(sub), max * 1.05, crate::tema::contraste(), false);
+            self.curva(M, y + 14.0, self.w - M * 2.0, h - 14.0, &serie(baj), max * 1.05, verde(), true);
+            self.caja(M, y + h, self.w - M * 2.0, 1.0, 0.0, blanco(0.10));
+            self.texto(&crate::i18n::fmt("máx. {}", &[&red::velocidad(max as f64)]), M, y - 4.0, self.w - M * 2.0, 16.0, 11.0, false, blanco(0.45), DWRITE_TEXT_ALIGNMENT_TRAILING);
+            self.anotar(M, y + h);
+            return;
+        }
         self.fondo_grafico(x0, y, w, h, gx, gy, gw, gh);
         let max = baj.iter().chain(sub.iter()).cloned().fold(1.0f64, f64::max) as f32;
         // Escala: el pico de la ventana, para saber cuanto representa lo alto del grafico.
@@ -521,6 +561,9 @@ impl Lienzo<'_> {
                 self.trazo(x, yy, w, hh, 0.0, blanco(1.0), tm.grosor);
             }
             _ => {
+                // Sin alarma que dar, el relleno va en la tinta; con color solo cuando algo pasa.
+                let propio = verde();
+                let color = if crate::medida::moderna() && (color.r - propio.r).abs() + (color.g - propio.g).abs() + (color.b - propio.b).abs() < 0.01 { blanco(0.88) } else { color };
                 self.caja(x, y, w, h, h / 2.0, blanco(0.09));
                 if lleno > 0.5 {
                     self.caja(x, y, lleno.max(h), h, h / 2.0, color);
@@ -579,6 +622,13 @@ impl Lienzo<'_> {
 
     /// Ficha pequena con icono y texto (por ejemplo la temperatura).
     fn ficha(&self, icono: &str, texto: &str, xd: f32, y: f32, color: D2D1_COLOR_F) {
+        if crate::medida::moderna() {
+            // Un dato de al lado: icono en su color y el numero en la tinta, sin pastilla.
+            let tw = self.medir(texto, 14.0, true);
+            self.icono_centrado(icono, xd - tw - 26.0, y, 20.0, 28.0, 15.0, color);
+            self.texto(texto, xd - tw - 3.0, y + 2.0, tw + 5.0, 24.0, 14.0, true, blanco(0.92), DWRITE_TEXT_ALIGNMENT_LEADING);
+            return;
+        }
         let tw = self.medir(texto, 13.0, true);
         let w = tw + 40.0;
         let x = xd - w;
@@ -676,7 +726,7 @@ impl Lienzo<'_> {
         let (arriba, abajo) = (y0 * d, base);
         let ultimo = pts[n - 1];
         let mas_claro = |c: D2D1_COLOR_F, k: f32| D2D1_COLOR_F { r: c.r + (1.0 - c.r) * k, g: c.g + (1.0 - c.g) * k, b: c.b + (1.0 - c.b) * k, a: c.a };
-        match tm.grafico {
+        match if crate::medida::moderna() { Grafico::Fino } else { tm.grafico } {
             // Linea fina y area con degradado largo; el valor actual lleva un aro.
             Grafico::Fino => {
                 if principal {
@@ -1032,6 +1082,16 @@ impl Lienzo<'_> {
             }
             return M + 30.0;
         }
+        if crate::medida::moderna() {
+            // El icono suelto y el titulo: sin la plaquita de color repetida en cada panel.
+            self.icono_centrado(clave, M - 3.0, M - 6.0, 24.0, 30.0, 18.0, blanco(0.9));
+            self.texto(&crate::tema::titulo(titulo), M + 30.0, M - 5.0, self.w - M * 2.0 - 30.0, 28.0, 15.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+            if sub.is_empty() {
+                return M + 38.0;
+            }
+            self.texto(sub, M, M + 27.0, self.w - M * 2.0, 20.0, 12.0, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+            return M + 56.0;
+        }
         {
             use crate::tema::{acento_a, sobre_acento, Superficie};
             let (tx, ty, ts) = (M - 5.0, M - 7.0, 34.0);
@@ -1092,6 +1152,16 @@ impl Lienzo<'_> {
     fn grafico(&self, y: f32, hist: &std::collections::VecDeque<f32>, color: D2D1_COLOR_F) {
         let (x0, w, h) = (M - 10.0, self.w - M * 2.0 + 20.0, 78.0);
         let (gx, gy, gw, gh) = (x0 + 10.0, y + 10.0, w - 20.0, h - 18.0);
+        if crate::medida::moderna() {
+            let mut v: Vec<f32> = vec![0.0; sistema::HISTORIAL.saturating_sub(hist.len())];
+            v.extend(hist.iter().copied());
+            // Referencias del 100 % y del 0 %: sin ellas no se sabe si una altura es mucho o poco.
+            self.caja(M, y + 6.0, self.w - M * 2.0, 1.0, 0.0, blanco(0.06));
+            self.curva(M, y + 8.0, self.w - M * 2.0, h - 12.0, &v, 100.0, color, true);
+            self.caja(M, y + h - 4.0, self.w - M * 2.0, 1.0, 0.0, blanco(0.10));
+            self.anotar(M, y + h);
+            return;
+        }
         self.fondo_grafico(x0, y, w, h, gx, gy, gw, gh);
         self.escala_grafico(gx, gy, gw, gh, "100 %", "50 %");
         let color = self.color_serie(color, false);
@@ -1308,7 +1378,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             if sd.cpu_temp.is_none() && sd.cpu_ghz > 0.0 {
                 l.ficha("rayo", &crate::i18n::fmt("{} GHz", &[&num(sd.cpu_ghz, 2)]), M + ancho, y + 6.0, verde());
             }
-            l.tarjeta(M - 10.0, y + 148.0, ancho + 20.0, 154.0);
+            l.grupo(M - 10.0, y + 148.0, ancho + 20.0, 154.0);
             let ghz = if sd.cpu_ghz > 0.0 { crate::i18n::fmt("{} GHz", &[&num(sd.cpu_ghz, 2)]) } else { "--".into() };
             l.dato(y + 156.0, crate::i18n::tr("Velocidad actual"), &ghz);
             l.dato(y + 180.0, crate::i18n::tr("Velocidad base"), &crate::i18n::fmt("{} GHz", &[&num(sd.cpu_base_mhz as f32 / 1000.0, 2)]));
@@ -1332,7 +1402,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             }
             l.resumen_grafico(y + 130.0, &sd.hist_gpu);
             let fab = [sd.gpu_fabricante.clone(), if sd.gpu_driver.is_empty() { String::new() } else { crate::i18n::fmt("driver {}", &[&sd.gpu_driver]) }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
-            l.tarjeta(M - 10.0, y + 148.0, ancho + 20.0, 102.0);
+            l.grupo(M - 10.0, y + 148.0, ancho + 20.0, 102.0);
             l.dato(y + 156.0, crate::i18n::tr("Fabricante"), if fab.is_empty() { "--" } else { &fab });
             let barra = |yy: f32, usado: f32, total: f32| {
                 if total > 0.0 {
@@ -1365,7 +1435,7 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             } else {
                 322.0
             };
-            l.tarjeta(M - 10.0, y + 148.0, ancho + 20.0, fin_ram - 148.0 + 8.0);
+            l.grupo(M - 10.0, y + 148.0, ancho + 20.0, fin_ram - 148.0 + 8.0);
             l.dato(y + 156.0, crate::i18n::tr("Disponible"), &format!("{} GB", num((sd.ram_total_gb - sd.ram_usada_gb).max(0.0), 1)));
             l.dato(y + 180.0, crate::i18n::tr("En caché"), &format!("{} GB", num(sd.ram_cache_gb, 1)));
             l.dato(y + 204.0, crate::i18n::tr("Comprometida"), &crate::i18n::fmt("{} de {} GB", &[&num(sd.comprometida_gb, 1), &num(sd.comprometida_max_gb, 1)]));
@@ -1399,12 +1469,26 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 let usado = 100.0 * (1.0 - dk.libre_gb / dk.total_gb.max(0.01));
                 let nombre = if dk.nombre.is_empty() { crate::i18n::fmt("Disco ({})", &[&dk.letra]) } else { format!("{} ({})", dk.nombre, dk.letra) };
                 let clave = if dk.tipo == 2 { "usb" } else if dk.tipo == 4 { "nube" } else { "disco" };
-                l.icono(clave, M, y, 18.0, blanco(0.85));
-                l.texto(&nombre, M + 30.0, y - 2.0, ancho - 30.0, 22.0, 13.0, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
-                l.texto(&format!("{} %", usado.round()), M + 30.0, y - 2.0, ancho - 30.0, 22.0, 12.0, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_TRAILING);
-                l.caja(M + 30.0, y + 24.0, ancho - 30.0, 6.0, 3.0, blanco(0.1));
-                l.caja(M + 30.0, y + 24.0, (ancho - 30.0) * usado / 100.0, 6.0, 3.0, if consumo { por_consumo(usado) } else { verde() });
-                l.texto(&crate::i18n::fmt("{} GB libres de {} GB", &[&num(dk.libre_gb, 0), &num(dk.total_gb, 0)]), M + 30.0, y + 32.0, ancho - 30.0, 18.0, 11.0, false, blanco(0.45), DWRITE_TEXT_ALIGNMENT_LEADING);
+                if crate::medida::moderna() {
+                    // La letra es lo que se busca: grande y liviana. La barra muestra lo ocupado y se pone
+                    // roja solo cuando de verdad queda poco.
+                    let lleno = usado > 90.0;
+                    let col = if lleno { crate::tema::estado(crate::tema::Estado::Peligro) } else { blanco(1.0) };
+                    let letra = dk.letra.trim_end_matches(['\\', ':']).to_string();
+                    l.fina(&letra, M, y - 4.0, 34.0, blanco(1.0));
+                    let solo = if dk.nombre.is_empty() { crate::i18n::tr("Disco").to_string() } else { dk.nombre.clone() };
+                    l.texto(&solo, M + 38.0, y - 4.0, ancho - 38.0 - 92.0, 20.0, 13.0, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    l.texto(&crate::i18n::fmt("{} libres", &[&format!("{} GB", num(dk.libre_gb, 0))]), M, y - 4.0, ancho, 20.0, 12.0, false, if lleno { col } else { blanco(0.6) }, DWRITE_TEXT_ALIGNMENT_TRAILING);
+                    crate::medida::barra(dc, rect((M + 38.0) * d, (y + 21.0) * d, (M + ancho) * d, (y + 30.0) * d), usado / 100.0, blanco(0.13), D2D1_COLOR_F { a: 0.92, ..col });
+                    l.anotar(M, y + 40.0);
+                } else {
+                    l.icono(clave, M, y, 18.0, blanco(0.85));
+                    l.texto(&nombre, M + 30.0, y - 2.0, ancho - 30.0, 22.0, 13.0, true, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    l.texto(&format!("{} %", usado.round()), M + 30.0, y - 2.0, ancho - 30.0, 22.0, 12.0, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                    l.caja(M + 30.0, y + 24.0, ancho - 30.0, 6.0, 3.0, blanco(0.1));
+                    l.caja(M + 30.0, y + 24.0, (ancho - 30.0) * usado / 100.0, 6.0, 3.0, if consumo { por_consumo(usado) } else { verde() });
+                    l.texto(&crate::i18n::fmt("{} GB libres de {} GB", &[&num(dk.libre_gb, 0), &num(dk.total_gb, 0)]), M + 30.0, y + 32.0, ancho - 30.0, 18.0, 11.0, false, blanco(0.45), DWRITE_TEXT_ALIGNMENT_LEADING);
+                }
                 zonas.push((id, l.zona(M - 8.0, y - 6.0, ancho + 16.0, 56.0)));
                 y += 62.0;
             }
@@ -2947,6 +3031,14 @@ fn cifra(l: &Lienzo, y: f32, numero: &str, unidad: &str, etiqueta: &str) {
         Ok(_) if unidad == "%" => verde(),
         _ => blanco(1.0),
     };
+    if crate::medida::moderna() {
+        // La cifra manda: grande, liviana y en la tinta del texto. Con «color segun consumo», en el suyo.
+        let color = if unidad == "%" && consumo { color } else { blanco(1.0) };
+        let wn = l.fina(numero, M - 2.0, y - 11.0, 46.0, color);
+        l.texto(unidad, M + wn + 4.0, y + 8.0, 40.0, 26.0, 17.0, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
+        l.texto(etiqueta, M + wn + 10.0 + l.medir(unidad, 17.0, false), y + 11.0, 170.0, 20.0, 12.0, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+        return;
+    }
     let wn = l.medir(numero, 42.0, true);
     l.texto(numero, M - 1.0, y - 11.0, wn + 8.0, 54.0, 42.0, true, color, DWRITE_TEXT_ALIGNMENT_LEADING);
     let wu = l.medir(unidad, 18.0, true);
@@ -3274,8 +3366,19 @@ fn calendario(l: &Lienzo, app: &App, hover: Option<&str>, zonas: &mut Vec<(Strin
     let st = app.google.estado.lock().ok();
     let fechas: Vec<String> = st.as_ref().map(|s| s.eventos.iter().map(|e| e.fecha.clone()).collect()).unwrap_or_default();
 
-    l.texto(&crate::i18n::fecha_larga(dia_semana(ha, hm, hd) as usize, hd as u32, (hm - 1) as usize, ha), M, M - 4.0, ancho, 24.0, 13.0, true, verde(), DWRITE_TEXT_ALIGNMENT_LEADING);
-    l.texto(&crate::i18n::mes_anio((m - 1) as usize, a), M, M + 18.0, ancho - 150.0, 34.0, 21.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+    if crate::medida::moderna() {
+        // El numero del dia elegido, grande; al lado, que dia es y de que mes.
+        let (n, sem) = (sel.max(1), dia_semana(a, m, sel.max(1)) as usize);
+        let wn = l.fina(&n.to_string(), M - 3.0, M - 14.0, 56.0, blanco(1.0));
+        let x = M + wn + 10.0;
+        let dia = crate::i18n::dia_largo(sem);
+        let dia = dia.chars().next().map(|c| c.to_uppercase().collect::<String>() + &dia[c.len_utf8()..]).unwrap_or_default();
+        l.texto(&dia, x, M + 1.0, ancho - wn - 160.0, 24.0, 16.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+        l.texto(&crate::i18n::mes_anio((m - 1) as usize, a), x, M + 23.0, ancho - wn - 160.0, 22.0, 13.0, false, blanco(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
+    } else {
+        l.texto(&crate::i18n::fecha_larga(dia_semana(ha, hm, hd) as usize, hd as u32, (hm - 1) as usize, ha), M, M - 4.0, ancho, 24.0, 13.0, true, verde(), DWRITE_TEXT_ALIGNMENT_LEADING);
+        l.texto(&crate::i18n::mes_anio((m - 1) as usize, a), M, M + 18.0, ancho - 150.0, 34.0, 21.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+    }
     if offset != 0 {
         let x = l.w - M - 76.0 - 68.0;
         l.caja(x, M + 20.0, 60.0, 30.0, 9.0, if hover == Some("cal:hoy") { crate::tema::acento_a(0.35) } else { crate::tema::acento_a(0.18) });

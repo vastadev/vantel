@@ -127,9 +127,31 @@ impl Surface {
     }
 
     pub fn present(&self) -> Result<()> {
+        #[cfg(test)]
+        FOTO.with(|f| *f.borrow_mut() = leer(&self.dc));
         // Sin esperar el refresco de pantalla: DirectComposition ya muestra cada cuadro sincronizado.
         // Esperar aqui bloqueaba el hilo (una espera por cada ventana) y hacia todo lento.
         unsafe { self.swap.Present(0, DXGI_PRESENT(0)).ok() }
+    }
+}
+
+// Solo en pruebas: el ultimo cuadro presentado, para fotografiar la barra, el dock y el notch sin verlos.
+#[cfg(test)]
+thread_local!(pub static FOTO: std::cell::RefCell<Option<(u32, u32, Vec<u8>)>> = const { std::cell::RefCell::new(None) });
+
+/// Copia lo que hay dibujado en el destino de `dc` (BGRA).
+#[cfg(test)]
+pub fn leer(dc: &ID2D1DeviceContext) -> Option<(u32, u32, Vec<u8>)> {
+    unsafe {
+        let b: ID2D1Bitmap1 = dc.GetTarget().ok()?.cast().ok()?;
+        let t = b.GetPixelSize();
+        let p = D2D1_BITMAP_PROPERTIES1 { pixelFormat: b.GetPixelFormat(), dpiX: 96.0, dpiY: 96.0, bitmapOptions: D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, colorContext: std::mem::ManuallyDrop::new(None) };
+        let l = dc.CreateBitmap(t, None, 0, &p).ok()?;
+        l.CopyFromBitmap(None, &b, None).ok()?;
+        let m = l.Map(D2D1_MAP_OPTIONS_READ).ok()?;
+        let px = (0..t.height).flat_map(|f| std::slice::from_raw_parts(m.bits.add((f * m.pitch) as usize), t.width as usize * 4).to_vec()).collect();
+        let _ = l.Unmap();
+        Some((t.width, t.height, px))
     }
 }
 
@@ -599,5 +621,116 @@ pub fn bitmap_bgra(dc: &ID2D1DeviceContext, w: u32, h: u32, datos: &[u8]) -> Opt
             colorContext: std::mem::ManuallyDrop::new(None),
         };
         dc.CreateBitmap(D2D_SIZE_U { width: w, height: h }, Some(datos.as_ptr() as *const _), w * 4, &props).ok()
+    }
+}
+
+/// Cuadrado de esquinas continuas (superelipse) de lado 1: la forma de los iconos «Vantel Mapple».
+fn superelipse(dc: &ID2D1DeviceContext) -> Option<ID2D1PathGeometry> {
+    thread_local!(static FORMA: std::cell::RefCell<Option<(usize, ID2D1PathGeometry)>> = const { std::cell::RefCell::new(None) });
+    unsafe {
+        let fab = dc.GetFactory().ok()?;
+        let de = fab.as_raw() as usize;
+        if let Some(g) = FORMA.with(|f| f.borrow().as_ref().filter(|x| x.0 == de).map(|x| x.1.clone())) {
+            return Some(g);
+        }
+        let g = fab.CreatePathGeometry().ok()?;
+        let s = g.Open().ok()?;
+        let punto = |i: u32| {
+            let (sn, cs) = (i as f32 / 96.0 * std::f32::consts::TAU).sin_cos();
+            let e = |v: f32| v.signum() * v.abs().powf(2.0 / 5.0) / 2.0 + 0.5;
+            windows::Win32::Graphics::Direct2D::Common::D2D_POINT_2F { x: e(cs), y: e(sn) }
+        };
+        s.BeginFigure(punto(0), D2D1_FIGURE_BEGIN_FILLED);
+        for i in 1..96 {
+            s.AddLine(punto(i));
+        }
+        s.EndFigure(D2D1_FIGURE_END_CLOSED);
+        s.Close().ok()?;
+        FORMA.with(|f| *f.borrow_mut() = Some((de, g.clone())));
+        Some(g)
+    }
+}
+
+fn a_unidad(r: D2D_RECT_F) -> windows::Foundation::Numerics::Matrix3x2 {
+    windows::Foundation::Numerics::Matrix3x2 { M11: r.right - r.left, M12: 0.0, M21: 0.0, M22: r.bottom - r.top, M31: r.left, M32: r.top }
+}
+
+const QUIETO: windows::Foundation::Numerics::Matrix3x2 = windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 };
+
+/// Base de un icono Mapple: sombra corta, degradado de arriba a abajo y un filo de luz.
+pub fn base_mapple(dc: &ID2D1DeviceContext, r: D2D_RECT_F, arriba: D2D1_COLOR_F, abajo: D2D1_COLOR_F, alfa: f32) {
+    use windows::Win32::Graphics::Direct2D::Common::{D2D1_GRADIENT_STOP, D2D_POINT_2F};
+    let Some(g) = superelipse(dc) else { return };
+    let lado = (r.right - r.left).max(1.0);
+    unsafe {
+        for (baja, a) in [(0.030, 0.10), (0.016, 0.14)] {
+            if let Ok(b) = pincel(dc, &D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: a * alfa }) {
+                let y = lado * baja;
+                dc.SetTransform(&a_unidad(D2D_RECT_F { top: r.top + y, bottom: r.bottom + y, ..r }));
+                dc.FillGeometry(&g, &b, None);
+            }
+        }
+        dc.SetTransform(&a_unidad(r));
+        let paradas = [D2D1_GRADIENT_STOP { position: 0.0, color: D2D1_COLOR_F { a: alfa, ..arriba } }, D2D1_GRADIENT_STOP { position: 1.0, color: D2D1_COLOR_F { a: alfa, ..abajo } }];
+        if let Ok(rt) = dc.cast::<ID2D1RenderTarget>() {
+            if let Ok(b) = rt.CreateGradientStopCollection(&paradas, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP).and_then(|c| rt.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: D2D_POINT_2F { x: 0.0, y: 0.0 }, endPoint: D2D_POINT_2F { x: 0.0, y: 1.0 } }, None, &c)) {
+                dc.FillGeometry(&g, &b, None);
+            }
+        }
+        if let Ok(b) = pincel(dc, &D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.22 * alfa }) {
+            dc.DrawGeometry(&g, &b, 1.0 / lado, None);
+        }
+        dc.SetTransform(&QUIETO);
+    }
+}
+
+/// Un icono que ya llena su cuadro, recortado con la forma Mapple (sin poner una base detras).
+pub fn icono_mapple(dc: &ID2D1DeviceContext, bmp: &ID2D1Bitmap1, src: D2D_RECT_F, r: D2D_RECT_F, alfa: f32) {
+    let Some(g) = superelipse(dc) else { return };
+    unsafe {
+        let Ok(b) = dc.CreateBitmapBrush(bmp, None, None) else { return };
+        // Un poco mas grande que la forma: asi no asoman sus propias esquinas redondeadas.
+        let k = 1.07;
+        let (sw, sh) = ((src.right - src.left).max(1.0), (src.bottom - src.top).max(1.0));
+        b.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: k / sw, M12: 0.0, M21: 0.0, M22: k / sh, M31: 0.5 - k / 2.0 - src.left * k / sw, M32: 0.5 - k / 2.0 - src.top * k / sh });
+        b.SetOpacity(alfa);
+        let _ = b.cast::<ID2D1BitmapBrush1>().map(|b| b.SetInterpolationMode1(D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC));
+        dc.SetTransform(&a_unidad(r));
+        dc.FillGeometry(&g, &b, None);
+        // Un pelo de luz: un icono negro no se pierde sobre un dock negro.
+        if let Ok(b) = pincel(dc, &D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.16 * alfa }) {
+            dc.DrawGeometry(&g, &b, 1.0 / (r.right - r.left).max(1.0), None);
+        }
+        dc.SetTransform(&QUIETO);
+    }
+}
+
+/// El dibujo llena su cuadro (una placa con esquinas redondeadas) en vez de ser una figura suelta.
+pub fn llena_cuadro(dc: &ID2D1DeviceContext, bmp: &ID2D1Bitmap1, src: D2D_RECT_F) -> bool {
+    let (sw, sh) = (src.right - src.left, src.bottom - src.top);
+    if sw < 8.0 || sh < 8.0 || (sw / sh - 1.0).abs() > 0.08 {
+        return false;
+    }
+    unsafe {
+        let t = bmp.GetPixelSize();
+        let p = D2D1_BITMAP_PROPERTIES1 { pixelFormat: bmp.GetPixelFormat(), dpiX: 96.0, dpiY: 96.0, bitmapOptions: D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, colorContext: std::mem::ManuallyDrop::new(None) };
+        let Ok(lee) = dc.CreateBitmap(t, None, 0, &p) else { return false };
+        if lee.CopyFromBitmap(None, bmp, None).is_err() {
+            return false;
+        }
+        let Ok(m) = lee.Map(D2D1_MAP_OPTIONS_READ) else { return false };
+        let (mut si, mut todos) = (0u32, 0u32);
+        const N: u32 = 40;
+        for j in 0..N {
+            for i in 0..N {
+                let x = ((src.left + sw * (i as f32 + 0.5) / N as f32) as u32).min(t.width - 1);
+                let y = ((src.top + sh * (j as f32 + 0.5) / N as f32) as u32).min(t.height - 1);
+                si += (*m.bits.add((y * m.pitch + x * 4 + 3) as usize) > 230) as u32;
+                todos += 1;
+            }
+        }
+        let _ = lee.Unmap();
+        // Un circulo cubre 79 %; una placa redondeada, mas de 90 %.
+        si as f32 / todos as f32 > 0.88
     }
 }

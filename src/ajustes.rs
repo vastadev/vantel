@@ -1012,7 +1012,7 @@ impl Ajustes {
         }
         c |= fila(ui, crate::i18n::tr("Estilo de los íconos"), crate::i18n::tr("Solo para el dock: cómo se ven sus apps (la barra superior tiene sus propios íconos)."), |ui| {
             let mut ch = false;
-            for (k, n) in [("circulo", crate::i18n::tr("En círculo")), ("placa_color", crate::i18n::tr("Placa de color")), ("placa", crate::i18n::tr("Sobre placa")), ("original", crate::i18n::tr("Originales"))] {
+            for (k, n) in [("mapple", "Vantel Mapple"), ("circulo", crate::i18n::tr("En círculo")), ("placa_color", crate::i18n::tr("Placa de color")), ("placa", crate::i18n::tr("Sobre placa")), ("original", crate::i18n::tr("Originales"))] {
                 ch |= ui.selectable_value(&mut t.estilo_iconos, k.to_string(), n).changed();
             }
             ch
@@ -3641,19 +3641,25 @@ fn c32_rgb((r, g, b): (f32, f32, f32), a: f32) -> Color32 {
     Color32::from_rgba_unmultiplied((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8, (a.clamp(0.0, 1.0) * 255.0) as u8)
 }
 
-/// Relleno bajo una linea (de la linea hasta el borde de abajo del recuadro), como una franja de triangulos.
-fn relleno_bajo(p: &egui::Painter, r: egui::Rect, puntos: &[egui::Pos2], color: Color32) {
+/// Una ola de la vista previa: degradado de la cresta hacia abajo y su filo de luz.
+fn ola_previa(p: &egui::Painter, r: egui::Rect, puntos: &[egui::Pos2], color: Color32, op: f32) {
+    let alta = puntos.iter().map(|q| q.y).fold(f32::MAX, f32::min);
+    let medio = alta + r.height() * 0.42;
     let mut m = egui::Mesh::default();
+    let (claro, hondo) = (mezcla(color, Color32::WHITE, 0.10).gamma_multiply(op), mezcla(color, Color32::BLACK, 0.30).gamma_multiply(op));
     for q in puntos {
-        m.colored_vertex(*q, color);
-        m.colored_vertex(egui::pos2(q.x, r.bottom()), color);
+        m.colored_vertex(*q, claro);
+        m.colored_vertex(egui::pos2(q.x, medio.max(q.y)), hondo);
+        m.colored_vertex(egui::pos2(q.x, r.bottom().max(q.y)), hondo);
     }
     for i in 0..puntos.len().saturating_sub(1) as u32 {
-        let a = i * 2;
-        m.add_triangle(a, a + 1, a + 2);
-        m.add_triangle(a + 1, a + 3, a + 2);
+        for a in [i * 3, i * 3 + 1] {
+            m.add_triangle(a, a + 1, a + 3);
+            m.add_triangle(a + 1, a + 4, a + 3);
+        }
     }
     p.add(egui::Shape::mesh(m));
+    p.add(egui::Shape::line(puntos.to_vec(), Stroke::new(0.8, mezcla(color, Color32::WHITE, 0.55).gamma_multiply(0.35 * op))));
 }
 
 /// Vista previa del fondo, dibujada con lo mismo que usa el escritorio (aproximado: sin desenfoque real).
@@ -3699,7 +3705,7 @@ fn vista_fondo(p0: &egui::Painter, r: egui::Rect, f: &crate::config::Fondos, t: 
                     let u = j as f32 / 48.0;
                     en(u * w, onda_capa(i, k, u, tt, tam) * h)
                 }).collect();
-                relleno_bajo(&p, r, &pts, c32_rgb(crate::fondo_vivo::paleta_olas(f, (i + 1) as f32 / k as f32), op.max(0.35)));
+                ola_previa(&p, r, &pts, c32_rgb(crate::fondo_vivo::paleta_olas(f, (i + 1) as f32 / k as f32), 1.0), op.max(0.35));
             }
         }
         "aurora" => {
@@ -3739,15 +3745,36 @@ fn vista_fondo(p0: &egui::Painter, r: egui::Rect, f: &crate::config::Fondos, t: 
         "ondas" => {
             let capas = n.clamp(1, 8);
             for i in 0..capas {
-                let base = h * (0.45 + 0.5 * (i as f32 + 1.0) / (capas as f32 + 1.0));
-                let amp = h * 0.05 * tam * (0.6 + azar(i, 1));
-                let largo = w / (1.0 + azar(i, 2) * 1.5);
-                let fase = tt * (0.3 + azar(i, 3) * 0.4) * if i % 2 == 0 { 1.0 } else { -1.0 };
                 let pts: Vec<egui::Pos2> = (0..=48).map(|j| {
-                    let x = w * j as f32 / 48.0;
-                    en(x, base + amp * (x / largo * std::f32::consts::TAU + fase).sin())
+                    let u = j as f32 / 48.0;
+                    en(u * w, crate::fondo_vivo::onda_suelta(i, capas, u, tt, tam) * h)
                 }).collect();
-                relleno_bajo(&p, r, &pts, c32_hex(&col(i), op * 0.55));
+                ola_previa(&p, r, &pts, c32_hex(&col(i), 1.0), op * 0.72);
+            }
+        }
+        "lineas" => {
+            let k = crate::fondo_vivo::columnas(f);
+            let ancho = w / k as f32;
+            let base = c32_hex(&f.color_fondo, 1.0);
+            for i in 0..k {
+                let c = c32_rgb(crate::fondo_vivo::color_columna(f, i, k, tt), 1.0);
+                let l = crate::fondo_vivo::luz_columna(i, k, tt);
+                let x = r.left() + i as f32 * ancho;
+                let paradas = [(0.0, 0.10), (0.34, 1.0), (0.72, 0.42), (1.0, 0.05)];
+                let mut m = egui::Mesh::default();
+                for (n, (pos, v)) in paradas.iter().enumerate() {
+                    for (y, luz) in [(r.top(), 0.75), (r.top() + h * 0.35, 1.0), (r.bottom(), 0.14)] {
+                        m.colored_vertex(egui::pos2(x + ancho * pos, y), mezcla(base, c, (l * v * op * luz).clamp(0.0, 1.0)));
+                    }
+                    if n > 0 {
+                        let b = (n as u32 - 1) * 3;
+                        for q in 0..2 {
+                            m.add_triangle(b + q, b + q + 1, b + q + 3);
+                            m.add_triangle(b + q + 1, b + q + 4, b + q + 3);
+                        }
+                    }
+                }
+                p.add(egui::Shape::mesh(m));
             }
         }
         "burbujas" => {
@@ -3789,14 +3816,22 @@ fn vista_fondo(p0: &egui::Painter, r: egui::Rect, f: &crate::config::Fondos, t: 
         }
         "neon" => {
             let k = n.clamp(1, 12);
+            let escala = if grande { 1.0 } else { 0.5 };
             for i in 0..k {
-                let pts: Vec<egui::Pos2> = (0..=60).map(|j| {
-                    let u = j as f32 / 60.0;
-                    en(u * w, crate::fondo_vivo::linea_neon(i, k, u, tt, tam) * h)
-                }).collect();
-                let escala = if grande { 1.0 } else { 0.5 };
-                for (ancho, a) in [(10.0, 0.07), (5.0, 0.16), (2.4, 0.35), (1.0, 1.0)] {
-                    p.add(egui::Shape::line(pts.clone(), Stroke::new(ancho * escala, c32_hex(&col(i), a * op))));
+                let (a, b) = (c32_hex(&col(i), 1.0), c32_hex(&col(i + 1), 1.0));
+                for hebra in 0..5u32 {
+                    let trazos: &[(f32, f32)] = if hebra == 0 { &[(12.0, 0.05), (6.0, 0.13), (2.6, 0.32), (1.1, 1.0)] } else { &[(0.7, 0.34)] };
+                    let pts: Vec<(f32, egui::Pos2)> = (0..=40).map(|j| {
+                        let u = j as f32 / 40.0;
+                        (u, en(u * w, crate::fondo_vivo::hebra_neon(i, k, hebra, u, tt, tam) * h))
+                    }).collect();
+                    for (ancho, al) in trazos {
+                        for q in pts.windows(2) {
+                            let u = q[0].0;
+                            let punta = (u * 4.0).min((1.0 - u) * 4.0).clamp(0.0, 1.0);
+                            p.line_segment([q[0].1, q[1].1], Stroke::new(ancho * escala, mezcla(a, b, u).gamma_multiply(al * op * punta)));
+                        }
+                    }
                 }
             }
         }
