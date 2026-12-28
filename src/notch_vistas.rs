@@ -121,7 +121,10 @@ const MAX_NOTIS: usize = 3;
 const NOTI_ALTO: f32 = 50.0;
 
 /// Alto (logico) de las notificaciones en la pestaña principal, con su separacion.
-fn alto_notis() -> f32 {
+fn alto_notis(a: &App) -> f32 {
+    if !a.cfg.notch.lista_avisos {
+        return 0.0;
+    }
     match crate::notificaciones::lista().len().min(MAX_NOTIS) {
         0 => 34.0,
         n => 28.0 + n as f32 * NOTI_ALTO,
@@ -131,6 +134,9 @@ fn alto_notis() -> f32 {
 /// Las ultimas notificaciones, al final de la pestaña: cuando llegan o se van, lo de arriba no se mueve.
 /// Clic las abre, la «×» las borra.
 fn notis(a: &App, dc: &ID2D1DeviceContext, w: f32, y0: f32, d: f32, hover: Option<&str>, z: &mut Vec<(String, D2D_RECT_F)>) {
+    if !a.cfg.notch.lista_avisos {
+        return;
+    }
     let tr = crate::i18n::tr;
     let p = LADO * d;
     pelo(dc, p, w - p, y0);
@@ -190,7 +196,7 @@ fn bandeja_por_fila(w: f32, d: f32) -> usize {
 /// Alto (en pixeles) de una vista propia de `w` pixeles de ancho: su contenido mas el margen.
 pub fn alto(a: &App, id: &str, w: f32, d: f32) -> Option<f32> {
     let contenido = match id {
-        "control" => CONTROL_ALTO + if brillo_de(a).is_some() { 40.0 } else { 0.0 } + alto_vivo() + alto_notis(),
+        "control" => CONTROL_ALTO + if brillo_de(a).is_some() { 40.0 } else { 0.0 } + alto_vivo() + alto_notis(a),
         "espejo" => 300.0,
         "musica" => {
             if a.media.leer().is_some() {

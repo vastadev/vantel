@@ -273,6 +273,8 @@ pub struct Visor {
     doble_clic: Option<(Instant, f32, f32)>,
     panel: u8,
     minis: HashMap<i32, ID2D1Bitmap1>,
+    /// La hoja que se esta cambiando de lugar (de, a), hasta que el motor responde.
+    movida: Option<(i32, i32)>,
     minis_pedidas: HashSet<i32>,
     mini_scroll: f32,
     /// Miniatura apretada (cual, y del mouse) y, si se arrastra, a que hueco va.
@@ -360,6 +362,7 @@ impl Visor {
             doble_clic: None,
             panel: 0,
             minis: HashMap::new(),
+            movida: None,
             minis_pedidas: HashSet::new(),
             mini_scroll: 0.0,
             mini_apretada: None,
@@ -837,8 +840,14 @@ fn recibir() {
                         }
                         None => {
                             // Deshacer y rehacer cambian una marca: lo de antes sirve mientras tanto. En lo
-                            // demas (mover hojas, tapar datos) no debe volver a verse.
-                            if ir.is_some() && mismas {
+                            // demas (tapar datos, por ejemplo) no debe volver a verse.
+                            let movida = v.movida.take();
+                            if let (Some((de, a)), true) = (movida, mismas) {
+                                // La hoja movida lleva su dibujo a su lugar nuevo.
+                                let nueva = |p: i32| if p == de { a } else if de < p && p <= a { p - 1 } else if a <= p && p < de { p + 1 } else { p };
+                                v.cache = std::mem::take(&mut v.cache).into_iter().map(|(p, (_, b))| (nueva(p), (0, b))).collect();
+                                v.minis = std::mem::take(&mut v.minis).into_iter().map(|(p, b)| (nueva(p), b)).collect();
+                            } else if ir.is_some() && mismas {
                                 v.cache.values_mut().for_each(|c| c.0 = 0);
                             } else {
                                 v.cache.clear();
@@ -2747,6 +2756,7 @@ fn elegir_destino(sufijo: &str, ext: &str) -> Option<PathBuf> {
 
 fn operar(op: motor::Op) {
     con(|v| {
+        v.movida = if let motor::Op::MoverPagina { de, a } = op { Some((de, a)) } else { None };
         avisar(v, crate::i18n::tr("Trabajando…").into());
         let _ = v.tx.send(Pedido::Operar(op));
     });
@@ -3086,7 +3096,10 @@ mod foto {
         // Mover la primera al final, arrastrando su miniatura.
         con(|v| (v.mini_apretada, v.mini_arrastre) = (Some((0, 0.0)), Some((0, 4))));
         leer::soltar_mini();
-        hasta("mover", &|v| v.letras.get(&0).is_some_and(|l| marcas::texto(l).starts_with("Segunda")));
+        hasta("mover", &|v| {
+            assert!(v.cache.contains_key(&0) && v.minis.len() == 4, "la hoja o su miniatura quedaron en blanco");
+            v.letras.get(&0).is_some_and(|l| marcas::texto(l).starts_with("Segunda"))
+        });
         // Otro documento en otra pestana; el primero sigue con sus cambios.
         pestanas::abrir_archivo(r2);
         hasta("formulario", &|v| v.campos.get(&0).is_some_and(|c| c.len() == 3));

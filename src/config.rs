@@ -759,6 +759,8 @@ pub struct Notch {
     /// Cuando suena musica: caratula a la izquierda y ondas a la derecha.
     pub caratula: bool,
     pub ondas: bool,
+    /// La lista de notificaciones al final de la pestaña principal.
+    pub lista_avisos: bool,
     /// Lo que aparece un momento y vuelve a reposo.
     pub avisos: bool,
     pub volumen: bool,
@@ -814,6 +816,7 @@ impl Default for Notch {
             fecha: false,
             caratula: true,
             ondas: true,
+            lista_avisos: true,
             avisos: true,
             en_vivo: true,
             uso: true,

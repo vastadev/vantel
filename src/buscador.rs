@@ -42,6 +42,8 @@ struct Buscador {
     surface: Option<Surface>,
     dpi: f32,
     texto: String,
+    /// Todo lo escrito esta elegido (Ctrl+A): la proxima letra lo reemplaza.
+    todo: bool,
     cursor: bool,
     lista: Vec<Entrada>,
     /// Version del indice con que se armo `lista`.
@@ -112,6 +114,7 @@ pub fn alternar() {
                 surface: None,
                 dpi: d,
                 texto: String::new(),
+                todo: false,
                 cursor: true,
                 lista: Vec::new(),
                 version: 0,
@@ -367,7 +370,13 @@ fn dibujar(app: &mut crate::App, b: &mut Buscador) {
             if b.texto.is_empty() {
                 render::draw_text(&dc, f, crate::i18n::tr("Buscar apps, archivos y ajustes"), caja, t(0.42 * p), DWRITE_TEXT_ALIGNMENT_LEADING);
             } else {
-                let txt = format!("{}{}", b.texto, if b.cursor { "|" } else { "" });
+                if b.todo {
+                    let ancho = render::medir(&app.gpu.dwrite, f, &b.texto).min(caja.right - caja.left);
+                    if let Ok(br) = render::pincel(&dc, &D2D1_COLOR_F { a: 0.35 * p, ..tm.acento }) {
+                        dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(caja.left - px(3.0), px(CAJA / 2.0 - 15.0), caja.left + ancho + px(3.0), px(CAJA / 2.0 + 15.0)), radiusX: px(5.0), radiusY: px(5.0) }, &br);
+                    }
+                }
+                let txt = format!("{}{}", b.texto, if b.cursor && !b.todo { "|" } else { "" });
                 render::draw_text(&dc, f, &txt, caja, t(0.96 * p), DWRITE_TEXT_ALIGNMENT_LEADING);
             }
         }
@@ -532,6 +541,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let c = wp.0 as u32;
             let cambio = con(|b| {
                 b.cursor = true;
+                // Con todo elegido, borrar o escribir parte de cero.
+                if (c == 8 || c == 127 || c >= 32) && std::mem::take(&mut b.todo) {
+                    b.texto.clear();
+                    if c < 32 || c == 127 {
+                        return true;
+                    }
+                }
                 match c {
                     8 => b.texto.pop().is_some(),
                     127 => {
@@ -556,7 +572,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 VK_ESCAPE => {
                     let habia = con(|b| !b.texto.is_empty()).unwrap_or(false);
                     if habia {
-                        con(|b| b.texto.clear());
+                        con(|b| {
+                            b.texto.clear();
+                            b.todo = false;
+                        });
                         actualizar_lista();
                         pintar();
                     } else {
@@ -567,6 +586,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     if let Some(i) = con(|b| b.sel) {
                         abrir(i, ctrl);
                     }
+                }
+                VK_A if ctrl => {
+                    con(|b| b.todo = !b.texto.is_empty());
+                    pintar();
+                }
+                VK_LEFT | VK_RIGHT | VK_HOME | VK_END => {
+                    con(|b| b.todo = false);
+                    pintar();
                 }
                 VK_DOWN => mover(1),
                 VK_UP => mover(-1),
@@ -646,7 +673,7 @@ mod foto {
         std::thread::sleep(std::time::Duration::from_millis(2500));
         for (n, t) in [("ordenes", "ventanas"), ("emoji", ":fuego"), ("texto", "dir"), ("notas", "cuenta")] {
             let h = unsafe { CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW, w!("STATIC"), w!(""), WS_POPUP, -30000, -30000, 10, 10, None, None, None, None) }.unwrap();
-            let mut b = Buscador { hwnd: h, surface: None, dpi: 1.5, texto: t.into(), cursor: true, lista: indice::buscar(t, 40), version: 0, sel: 0, desde: 0, hover: None, zonas: Vec::new(), carpetas: Vec::new(), sobre_carpeta: false, abierto_en: Instant::now() - std::time::Duration::from_secs(5), arriba: 0, izq: 0 };
+            let mut b = Buscador { hwnd: h, surface: None, dpi: 1.5, texto: t.into(), todo: false, cursor: true, lista: indice::buscar(t, 40), version: 0, sel: 0, desde: 0, hover: None, zonas: Vec::new(), carpetas: Vec::new(), sobre_carpeta: false, abierto_en: Instant::now() - std::time::Duration::from_secs(5), arriba: 0, izq: 0 };
             let alto = (CAJA + 16.0 + b.lista.len().min(MAX_FILAS) as f32 * FILA) * 1.5;
             let _ = unsafe { SetWindowPos(h, None, 0, 0, (ANCHO * 1.5) as i32, alto as i32, SWP_NOMOVE | SWP_NOACTIVATE) };
             crate::con_app(|a| {

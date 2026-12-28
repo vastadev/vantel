@@ -366,12 +366,8 @@ fn muestrear(c: Arc<Compartido>) {
                                 p.disco = io_t.saturating_sub(*pio) as f64 / dt;
                             }
                             nuevo_prev.insert(pid, (cpu_t, io_t));
-                            let mut mc = PROCESS_MEMORY_COUNTERS_EX { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
-                            if GetProcessMemoryInfo(h, &mut mc as *mut _ as *mut PROCESS_MEMORY_COUNTERS, mc.cb).is_ok() {
-                                p.ram = mc.PrivateUsage as u64;
-                            }
+                            (p.ram, p.trabajo) = crate::procesos::memoria_de(h);
                             p.prioridad = GetPriorityClass(h);
-                            p.trabajo = mc.WorkingSetSize as u64;
                             let mut nh = 0u32;
                             if GetProcessHandleCount(h, &mut nh).is_ok() {
                                 p.handles = nh;

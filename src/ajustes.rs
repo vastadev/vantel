@@ -1228,7 +1228,7 @@ impl Ajustes {
             c = true;
         }
         ui.add_space(8.0);
-        ui.label(RichText::new(crate::i18n::tr("Próximamente: dock a la izquierda o a la derecha, ocultarse solo e íconos de la bandeja del sistema. El tema, la letra y la velocidad de las animaciones se eligen en General. Los íconos del dock son aparte de los de la barra superior.")).small().color(tenue()));
+        ui.label(RichText::new(crate::i18n::tr("El tema, la letra y la velocidad de las animaciones se eligen en General. Los íconos del dock son aparte de los de la barra superior.")).small().color(tenue()));
         c
     }
 
@@ -3164,6 +3164,7 @@ impl Ajustes {
         c |= fila(ui, crate::i18n::tr("Día y fecha"), "", |ui| interruptor(ui, &mut n.fecha));
         c |= fila(ui, crate::i18n::tr("Lo que está en curso"), crate::i18n::tr("Junto a la hora, cuánto lleva una descarga, una copia, una conversión o una grabación de Vantel. El detalle está en la pestaña principal."), |ui| interruptor(ui, &mut n.en_vivo));
         c |= fila(ui, crate::i18n::tr("Cámara y micrófono en uso"), crate::i18n::tr("Un punto verde si alguna app usa la cámara y uno naranjo si usa el micrófono. En la pestaña principal dice cuál es."), |ui| interruptor(ui, &mut n.uso));
+        c |= fila(ui, crate::i18n::tr("Lista de notificaciones"), crate::i18n::tr("Al final de la pestaña principal. Si la apagas, los avisos no quedan a la vista ahí."), |ui| interruptor(ui, &mut n.lista_avisos));
         c |= fila(ui, crate::i18n::tr("Carátula de la música"), crate::i18n::tr("Si suena algo, la carátula aparece a la izquierda."), |ui| interruptor(ui, &mut n.caratula));
         c |= fila(ui, crate::i18n::tr("Ondas de música"), crate::i18n::tr("Barras que se mueven a la derecha mientras suena algo."), |ui| interruptor(ui, &mut n.ondas));
         c |= fila(ui, crate::i18n::tr("Solo música"), crate::i18n::tr("No se activa con videos de Instagram, TikTok, Facebook, X y otras redes, ni con clips cortos del navegador."), |ui| interruptor(ui, &mut n.solo_musica));

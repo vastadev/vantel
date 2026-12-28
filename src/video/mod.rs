@@ -8,7 +8,7 @@
 //! - Clic: pausa. Doble clic o F: pantalla completa. Arrastrar: mover la ventana. Rueda: volumen.
 
 pub mod capitulos;
-mod subtitulos;
+pub mod subtitulos;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -109,6 +109,8 @@ struct Visor {
     textura: Option<(ID3D11Texture2D, ID2D1Bitmap1, u32, u32)>,
     /// Ya hay un cuadro de este video en la textura.
     hay_cuadro: bool,
+    /// Este video ya se volvio a abrir sin sus pistas Dolby o DTS.
+    sin_dolby: bool,
     dpi: f32,
     lista: Vec<PathBuf>,
     idx: usize,
@@ -269,6 +271,7 @@ fn nuevo(gpu: Gpu, hwnd: HWND, dpi: f32, g: Guardado) -> Option<Visor> {
         sistema: None,
         textura: None,
         hay_cuadro: false,
+        sin_dolby: false,
         dpi,
         lista: Vec::new(),
         idx: 0,
@@ -359,7 +362,7 @@ fn avanzar(v: &mut Visor) -> bool {
         }
     }
     let mut vencio = false;
-    if v.aviso.as_ref().is_some_and(|a| a.1.elapsed() > Duration::from_millis(1400)) {
+    if v.aviso.as_ref().is_some_and(|a| a.1.elapsed() > Duration::from_millis((a.0.chars().count() as u64 * 60).max(1400))) {
         v.aviso = None;
         vencio = true;
     }
@@ -494,6 +497,7 @@ fn cargar(v: &mut Visor, i: usize) {
     v.vez += 1;
     v.error = None;
     v.hay_cuadro = false;
+    v.sin_dolby = false;
     v.subs.clear();
     v.sub = None;
     v.sub_dif = 0.0;
@@ -673,6 +677,8 @@ fn atender() {
                     saltar(1);
                 }
             }
+            // Un video con sonido Dolby o DTS no abre: se prueba una vez sin esas pistas.
+            Aviso::Error if con(sin_dolby) == Some(true) => {}
             Aviso::Error => {
                 con(|v| v.error = v.rep.as_ref().and_then(|r| r.error()).or(Some(tr("No se pudo abrir el video.").into())));
             }
@@ -799,6 +805,19 @@ fn soltar(v: Vec<PathBuf>) {
 // ---------------------------------------------------------------------------------------------
 // Ordenes
 // ---------------------------------------------------------------------------------------------
+
+/// Vuelve a abrir el video sin sus pistas Dolby o DTS. False si no trae, o si ya se intento.
+fn sin_dolby(v: &mut Visor) -> bool {
+    if std::mem::replace(&mut v.sin_dolby, true) {
+        return false;
+    }
+    let Some(ruta) = v.lista.get(v.idx).cloned() else { return false };
+    if !matches!(v.rep.as_ref().and_then(|r| r.abrir_sin_dolby(&ruta)), Some(Ok(()))) {
+        return false;
+    }
+    avisar(v, tr("El sonido de este video es Dolby o DTS y Windows no trae cómo leerlo. Se ve sin sonido."));
+    true
+}
 
 fn avisar(v: &mut Visor, t: &str) {
     v.aviso = Some((t.to_string(), Instant::now()));

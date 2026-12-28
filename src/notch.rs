@@ -1777,6 +1777,8 @@ fn abrir(hwnd: HWND) {
             i.tab_x.fijar(0.0);
         }
     });
+    // El clic que lo abrio ya paso: no cuenta como uno de afuera.
+    let _ = hubo_clic();
     unsafe {
         SetTimer(hwnd, T_FUERA, 60, None);
     }
@@ -2002,6 +2004,12 @@ pub fn pegar_atras() {
         let v = VIRTUAL_KEY(b'V' as u16);
         SendInput(&[t(VK_CONTROL, false), t(v, false), t(v, true), t(VK_CONTROL, true)], std::mem::size_of::<INPUT>() as i32);
     });
+}
+
+/// El boton esta apretado, o se apreto desde la ultima vez que se pregunto: un clic corto cabe entero entre
+/// dos vueltas del reloj y el notch se quedaba abierto.
+fn hubo_clic() -> bool {
+    unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8001 != 0 }
 }
 
 fn cursor_dentro(hwnd: HWND) -> bool {
@@ -2463,7 +2471,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 T_FUERA => {
                     // Abierto: un clic fuera de la forma lo recoge (el boton apretado de un arrastre no cuenta).
-                    if RECIBE.with(|r| r.get()) != hwnd.0 as isize && (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 && !cursor_dentro(hwnd) {
+                    if RECIBE.with(|r| r.get()) != hwnd.0 as isize && hubo_clic() && !cursor_dentro(hwnd) {
                         cerrar(hwnd);
                     }
                 }

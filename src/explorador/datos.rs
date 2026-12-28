@@ -165,7 +165,15 @@ pub fn fecha(t: Option<SystemTime>) -> String {
     format!("{:02}-{:02}-{} {:02}:{:02}", loc.wDay, loc.wMonth, loc.wYear, loc.wHour, loc.wMinute)
 }
 
+/// Los nombres de los tipos los da Windows en su idioma. Con Vantel en otro se arman aqui («JPG file»).
+pub fn tipos_propios() -> bool {
+    crate::i18n::codigo() != crate::i18n::detectar_windows()
+}
+
 pub fn tipo_de(ext: &str) -> String {
+    if tipos_propios() {
+        return if ext.is_empty() { crate::i18n::tr("Archivo").into() } else { crate::i18n::fmt("Archivo {}", &[&ext.to_uppercase()]) };
+    }
     thread_local! {
         static T: std::cell::RefCell<HashMap<String, String>> = std::cell::RefCell::new(HashMap::new());
     }

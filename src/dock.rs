@@ -725,10 +725,16 @@ fn ubicar() {
     let (mon, work) = monitor();
     let alto_dock = (m.margen + m.alto).round() as i32;
     let alto_v = (m.margen + m.alto + m.extra).round() as i32;
+    // El borde de la pantalla donde se apoya, segun el lado.
+    let del_lado = |r: &RECT| match lado {
+        Lado::Abajo => r.bottom,
+        Lado::Izquierda => r.left,
+        Lado::Derecha => r.right,
+    };
     // Oculto solo: no reserva espacio y aparece encima de las ventanas, sin empujarlas.
-    let abajo = if t.ocultar_auto {
+    let borde = if t.ocultar_auto {
         quitar_appbar(hwnd);
-        work.bottom
+        del_lado(&work)
     } else if t.reservar_espacio {
         unsafe {
             let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: hwnd, uCallbackMessage: WM_DOCK_APPBAR, uEdge: borde_appbar(lado), ..Default::default() };
@@ -744,7 +750,7 @@ fn ubicar() {
             if registrado {
                 abd.rc = lado.franja(mon, alto_dock);
                 SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-                abd.rc.top = abd.rc.bottom - alto_dock;
+                abd.rc = lado.franja(abd.rc, alto_dock);
                 let r = (abd.rc.left, abd.rc.top, abd.rc.right, abd.rc.bottom);
                 // La reserva se pide a Windows solo cuando cambia. Si despues Windows no la aplica
                 // (pasa en un monitor donde tiene su propia barra, aunque este oculta), se fija el
@@ -765,26 +771,25 @@ fn ubicar() {
                     let toca = ULTIMA.with(|u| u.get().map(|t| t.elapsed().as_secs_f32() > 5.0).unwrap_or(true));
                     if toca {
                         ULTIMA.with(|u| u.set(Some(Instant::now())));
-                        let area = RECT { left: ahora.left, top: ahora.top, right: ahora.right, bottom: abd.rc.top };
                         let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&area as *const RECT as *mut _), SPIF_SENDCHANGE);
                         crate::pedir_revision_iconos();
                     }
                 }
-                abd.rc.bottom
+                del_lado(&abd.rc)
             } else {
-                work.bottom
+                del_lado(&work)
             }
         }
     } else {
         quitar_appbar(hwnd);
-        work.bottom
+        del_lado(&work)
     };
     // Escondido se corre hasta dejar solo la franja del borde.
     let corre = if t.ocultar_auto { ((alto_v - FRANJA) as f32 * escondido).round() as i32 } else { 0 };
     let (x, y, w, h) = match lado {
-        Lado::Abajo => (mon.left, abajo - alto_v + corre, mon.right - mon.left, alto_v),
-        Lado::Izquierda => (abajo - corre, mon.top, alto_v, mon.bottom - mon.top),
-        Lado::Derecha => (abajo - alto_v + corre, mon.top, alto_v, mon.bottom - mon.top),
+        Lado::Abajo => (mon.left, borde - alto_v + corre, mon.right - mon.left, alto_v),
+        Lado::Izquierda => (borde - corre, mon.top, alto_v, mon.bottom - mon.top),
+        Lado::Derecha => (borde - alto_v + corre, mon.top, alto_v, mon.bottom - mon.top),
     };
     unsafe {
         let mut r = RECT::default();

@@ -261,7 +261,7 @@ fn plantilla(ext: &str) -> Option<Plantilla> {
         contenido = if tipo == 1 { texto_reg(&b).into_bytes() } else { b };
     }
     // Nombre amigable del tipo ("Documento de Microsoft Word").
-    let nombre = unsafe {
+    let nombre = if datos::tipos_propios() { datos::tipo_de(ext.trim_start_matches('.')) } else { unsafe {
         let mut buf = vec![0u16; 260];
         let mut n = buf.len() as u32;
         if AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_FRIENDLYDOCNAME, &HSTRING::from(ext), None, PWSTR(buf.as_mut_ptr()), &mut n).is_ok() {
@@ -269,7 +269,7 @@ fn plantilla(ext: &str) -> Option<Plantilla> {
         } else {
             ext.trim_start_matches('.').to_uppercase()
         }
-    };
+    } };
     Some(Plantilla { ext: ext.trim_start_matches('.').to_string(), nombre, contenido })
 }
 

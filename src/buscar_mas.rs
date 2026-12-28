@@ -28,6 +28,49 @@ fn corto(t: &str, max: usize) -> String {
 
 // --------------------------------------------------------------------------------- lo primero
 
+/// Ciudades que se preguntan mas, con su zona de Windows. Windows da los nombres en su propio idioma, y
+/// de muchas zonas no nombra ninguna ciudad («Hora del este»).
+const CIUDADES: [(&str, &str); 38] = [
+    ("Tokyo Standard Time", "Tokyo|Tokio|Osaka"),
+    ("Korea Standard Time", "Seoul|Seúl"),
+    ("China Standard Time", "Beijing|Pekín|Shanghai|Shanghái|Hong Kong"),
+    ("Taipei Standard Time", "Taipei|Taipéi"),
+    ("Singapore Standard Time", "Singapore|Singapur|Kuala Lumpur"),
+    ("SE Asia Standard Time", "Bangkok|Jakarta|Yakarta|Hanoi"),
+    ("India Standard Time", "Mumbai|Delhi|New Delhi|Nueva Delhi|Bangalore"),
+    ("Arabian Standard Time", "Dubai|Dubái|Abu Dhabi"),
+    ("Israel Standard Time", "Jerusalem|Jerusalén|Tel Aviv"),
+    ("Turkey Standard Time", "Istanbul|Estambul"),
+    ("Russian Standard Time", "Moscow|Moscú"),
+    ("Egypt Standard Time", "Cairo|El Cairo"),
+    ("South Africa Standard Time", "Johannesburg|Johannesburgo|Cape Town|Ciudad del Cabo"),
+    ("W. Central Africa Standard Time", "Lagos"),
+    ("GTB Standard Time", "Athens|Atenas|Bucharest|Bucarest"),
+    ("FLE Standard Time", "Helsinki|Kyiv|Kiev"),
+    ("GMT Standard Time", "London|Londres|Lisbon|Lisboa|Dublin|Dublín"),
+    ("Romance Standard Time", "Madrid|Paris|París|Barcelona|Brussels|Bruselas"),
+    ("W. Europe Standard Time", "Berlin|Berlín|Rome|Roma|Amsterdam|Ámsterdam|Vienna|Viena|Zurich|Zúrich|Stockholm|Estocolmo|Milan|Milán"),
+    ("Central European Standard Time", "Warsaw|Varsovia"),
+    ("Central Europe Standard Time", "Prague|Praga|Budapest"),
+    ("Argentina Standard Time", "Buenos Aires"),
+    ("E. South America Standard Time", "São Paulo|Sao Paulo|Rio de Janeiro|Río de Janeiro|Brasilia"),
+    ("Montevideo Standard Time", "Montevideo"),
+    ("Pacific SA Standard Time", "Santiago"),
+    ("SA Western Standard Time", "La Paz"),
+    ("Paraguay Standard Time", "Asunción"),
+    ("Venezuela Standard Time", "Caracas"),
+    ("SA Pacific Standard Time", "Bogotá|Lima|Quito|Panamá|Panama"),
+    ("Central Standard Time (Mexico)", "Ciudad de México|Mexico City|México|Guadalajara|Monterrey"),
+    ("Eastern Standard Time", "New York|Nueva York|Miami|Washington|Boston|Toronto|Atlanta"),
+    ("Central Standard Time", "Chicago|Houston|Dallas"),
+    ("Mountain Standard Time", "Denver"),
+    ("Pacific Standard Time", "Los Angeles|Los Ángeles|San Francisco|Seattle|Las Vegas|Vancouver"),
+    ("Hawaiian Standard Time", "Honolulu|Hawaii|Hawái"),
+    ("AUS Eastern Standard Time", "Sydney|Sídney|Melbourne"),
+    ("W. Australia Standard Time", "Perth"),
+    ("New Zealand Standard Time", "Auckland|Wellington"),
+];
+
 /// Respuestas directas: un texto guardado, un emoji, un cambio de moneda, la hora en otra parte.
 pub fn antes(texto: &str) -> Vec<Entrada> {
     let t = plegar(texto.trim());
@@ -46,6 +89,15 @@ pub fn antes(texto: &str) -> Vec<Entrada> {
     for p in ["hora en ", "que hora es en ", "time in ", "hora de "] {
         if let Some(q) = t.strip_prefix(p).map(str::trim).filter(|q| q.chars().count() > 2) {
             let de_24 = crate::con_app(|a| a.cfg.reloj.formato_24h).unwrap_or(false);
+            // Primero las ciudades por su nombre en español o en ingles; despues, como las llama Windows.
+            let ciudad = CIUDADES.iter().find_map(|(k, n)| n.split('|').find(|c| plegar(c).starts_with(q)).map(|c| (*k, c)));
+            if let Some((k, c)) = ciudad {
+                if let Some((h, m, d, min)) = crate::barra_extras::hora_en(k) {
+                    let h = crate::barra_extras::texto_hora(h, m, de_24);
+                    v.push(mas(format!("copiar:{h}"), h, format!("{c} · {}", crate::barra_extras::diferencia(d, min))));
+                    break;
+                }
+            }
             for (k, n) in crate::barra_extras::zonas().iter().filter(|z| plegar(&z.1).split([' ', ',', ')', '(']).any(|w| w.starts_with(q)) || plegar(&z.1).contains(q)).take(3) {
                 if let Some((h, m, d, min)) = crate::barra_extras::hora_en(k) {
                     let h = crate::barra_extras::texto_hora(h, m, de_24);
@@ -484,6 +536,14 @@ mod pruebas {
         let t = std::time::Instant::now();
         let r = por_dentro("factura", 8);
         println!("{:?} en {:?}", r.map(|v| v.len()), t.elapsed());
+    }
+
+    /// Todas las ciudades de la lista tienen una zona que Windows conoce.
+    #[test]
+    fn ciudades_con_hora() {
+        for (k, n) in CIUDADES {
+            assert!(crate::barra_extras::hora_en(k).is_some(), "{k}: {n}");
+        }
     }
 
     #[test]

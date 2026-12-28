@@ -90,6 +90,12 @@ impl Reproductor {
             self.m.Play()
         }
     }
+    /// Lo abre dejando fuera las pistas Dolby y DTS, que Windows ya no sabe leer y hacen fallar el archivo
+    /// entero. None si no trae ninguna.
+    pub fn abrir_sin_dolby(&self, ruta: &std::path::Path) -> Option<Result<()>> {
+        let s = crate::medios_mkv::sin_dolby(ruta)?;
+        Some(unsafe { self.m.SetSourceFromByteStream(&s, &BSTR::from(&*ruta.to_string_lossy())).and_then(|_| self.m.Play()) })
+    }
     /// Abre sin empezar: suena al pedir `seguir`.
     pub fn preparar(&self, que: &str) -> Result<()> {
         unsafe {

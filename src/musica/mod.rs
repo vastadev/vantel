@@ -883,36 +883,43 @@ impl App {
             }
         };
         let v = self.vista.clone();
-        item(ui, Vista::Sonando, "play", tr("Sonando"), None, v == Vista::Sonando);
-        item(ui, Vista::Cola, "menu", tr("Cola"), None, v == Vista::Cola);
-        ui.add_space(12.0);
-        item(ui, Vista::Canciones, "musica", tr("Canciones"), Some(self.bib.canciones.len()), v == Vista::Canciones);
-        item(ui, Vista::Albumes, "cuadricula", tr("Álbumes"), Some(self.bib.albumes.len()), matches!(v, Vista::Albumes | Vista::Album(_)));
-        item(ui, Vista::Artistas, "microfono", tr("Artistas"), Some(self.bib.artistas.len()), matches!(v, Vista::Artistas | Vista::Artista(_)));
-        item(ui, Vista::Favoritas, "corazon", tr("Favoritas"), Some(self.g.favoritas.len()), v == Vista::Favoritas);
-        ui.add_space(12.0);
-        item(ui, Vista::Internet, "nube", tr("Música libre"), None, v == Vista::Internet);
-        item(ui, Vista::Radio, "ondas", tr("Radios"), None, v == Vista::Radio);
-        item(ui, Vista::Podcasts, "microfono", tr("Podcasts"), (!self.g.podcasts.is_empty()).then_some(self.g.podcasts.len()), matches!(v, Vista::Podcasts | Vista::Podcast));
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            if ui.available_width() > 80.0 {
-                ui.add_space(10.0);
-                kit::rotulo(ui, tr("Listas"));
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if kit::boton_icono_de(ui, "mas", tr("Lista nueva"), false, 26.0, 14.0).clicked() {
-                    self.g.listas.push(Lista { nombre: fmt("Lista {}", &[&(self.g.listas.len() + 1)]), canciones: Vec::new() });
-                    self.cambios = true;
-                }
+        // «Opciones» queda fija abajo; lo demas se desplaza si la ventana es baja (antes se montaban).
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            item(ui, Vista::Opciones, "ajustes", tr("Opciones"), None, v == Vista::Opciones);
+            ui.add_space(4.0);
+            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    item(ui, Vista::Sonando, "play", tr("Sonando"), None, v == Vista::Sonando);
+                    item(ui, Vista::Cola, "menu", tr("Cola"), None, v == Vista::Cola);
+                    ui.add_space(12.0);
+                    item(ui, Vista::Canciones, "musica", tr("Canciones"), Some(self.bib.canciones.len()), v == Vista::Canciones);
+                    item(ui, Vista::Albumes, "cuadricula", tr("Álbumes"), Some(self.bib.albumes.len()), matches!(v, Vista::Albumes | Vista::Album(_)));
+                    item(ui, Vista::Artistas, "microfono", tr("Artistas"), Some(self.bib.artistas.len()), matches!(v, Vista::Artistas | Vista::Artista(_)));
+                    item(ui, Vista::Favoritas, "corazon", tr("Favoritas"), Some(self.g.favoritas.len()), v == Vista::Favoritas);
+                    ui.add_space(12.0);
+                    item(ui, Vista::Internet, "nube", tr("Música libre"), None, v == Vista::Internet);
+                    item(ui, Vista::Radio, "ondas", tr("Radios"), None, v == Vista::Radio);
+                    item(ui, Vista::Podcasts, "microfono", tr("Podcasts"), (!self.g.podcasts.is_empty()).then_some(self.g.podcasts.len()), matches!(v, Vista::Podcasts | Vista::Podcast));
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        if ui.available_width() > 80.0 {
+                            ui.add_space(10.0);
+                            kit::rotulo(ui, tr("Listas"));
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if kit::boton_icono_de(ui, "mas", tr("Lista nueva"), false, 26.0, 14.0).clicked() {
+                                self.g.listas.push(Lista { nombre: fmt("Lista {}", &[&(self.g.listas.len() + 1)]), canciones: Vec::new() });
+                                self.cambios = true;
+                            }
+                        });
+                    });
+                    for (i, l) in self.g.listas.iter().enumerate() {
+                        item(ui, Vista::Lista(i), "nota", &l.nombre, Some(l.canciones.len()), v == Vista::Lista(i));
+                    }
+                });
             });
         });
-        egui::ScrollArea::vertical().max_height((ui.available_height() - 44.0).max(40.0)).auto_shrink([false, true]).show(ui, |ui| {
-            for (i, l) in self.g.listas.iter().enumerate() {
-                item(ui, Vista::Lista(i), "nota", &l.nombre, Some(l.canciones.len()), v == Vista::Lista(i));
-            }
-        });
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| item(ui, Vista::Opciones, "ajustes", tr("Opciones"), None, v == Vista::Opciones));
         if let Some(x) = ir {
             self.ir(x);
         }
@@ -1377,7 +1384,9 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(crate::tema::titulo(t)).size(crate::diseno::tipo::TITULO + 1.0).strong().color(kit::texto()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        kit::buscar(ui, &mut self.buscar, tr("Buscar…"), 230.0);
+                        // Con la ventana angosta cede el buscador: antes tapaban el titulo.
+                        let orden = if self.vista == Vista::Canciones { 150.0 } else { 0.0 };
+                        kit::buscar(ui, &mut self.buscar, tr("Buscar…"), (ui.available_width() - orden - 16.0).clamp(90.0, 230.0));
                         if self.vista == Vista::Canciones {
                             let op = [(Orden::Titulo, tr("Título")), (Orden::Artista, tr("Artista")), (Orden::Album, tr("Álbum")), (Orden::Nuevas, tr("Más nuevas")), (Orden::Mio, tr("A mi gusto"))];
                             let antes = self.g.orden;

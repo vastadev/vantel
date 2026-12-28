@@ -1,6 +1,10 @@
 //! Tablas de traduccion de Vantel 1.0.0 (generadas desde i18n-app\tr\*.tsv). Cada par es
 //! (frase en espanol del codigo, traduccion). Lo que falta cae al espanol.
 pub static EN: &[(&str, &str)] = &[
+    ("El sonido de este video es Dolby o DTS y Windows no trae cómo leerlo. Se ve sin sonido.", "This video's sound is Dolby or DTS and Windows can't read it. It plays without sound."),
+    ("Archivo {}", "{} file"),
+    ("Al final de la pestaña principal. Si la apagas, los avisos no quedan a la vista ahí.", "At the bottom of the main tab. If you turn it off, notifications don't stay visible there."),
+    ("Lista de notificaciones", "Notification list"),
     ("Actualizaciones", "Updates"),
     ("Ocultar sola", "Auto-hide"),
     ("Se esconde en el borde de arriba y vuelve al llevar el mouse ahí. Escondida, las ventanas usan todo el alto.", "It hides at the top edge and comes back when you move the mouse there. While hidden, windows use the full height."),
@@ -2330,7 +2334,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Buscar apps abiertas", "Search open apps"),
     ("AGREGAR UN ACCESO DIRECTO", "ADD A SHORTCUT"),
     ("Ruta o dirección", "Path or address"),
-    ("Próximamente: dock a la izquierda o a la derecha, ocultarse solo e íconos de la bandeja del sistema. El tema, la letra y la velocidad de las animaciones se eligen en General. Los íconos del dock son aparte de los de la barra superior.", "Coming soon: dock on the left or right, auto-hide and system tray icons. The theme, font and animation speed are chosen in General. The dock icons are separate from the top bar's."),
+    ("El tema, la letra y la velocidad de las animaciones se eligen en General. Los íconos del dock son aparte de los de la barra superior.", "The theme, font and animation speed are chosen in General. The dock icons are separate from the top bar's."),
     ("ÍCONOS DE LAS APPS", "APP ICONS"),
     ("Cambia el ícono de cualquier app del dock. También puedes hacerlo con clic derecho sobre la app > Cambiar ícono.", "Change the icon of any app in the dock. You can also right-click the app > Change icon."),
     ("Imagen: {}", "Image: {}"),
@@ -4279,6 +4283,10 @@ pub static EN: &[(&str, &str)] = &[
     ("El correo espera este tiempo antes de salir. Mientras tanto lo puedes deshacer.", "The email waits this long before leaving. You can undo it in the meantime."),
 ];
 pub static PT: &[(&str, &str)] = &[
+    ("El sonido de este video es Dolby o DTS y Windows no trae cómo leerlo. Se ve sin sonido.", "O som deste vídeo é Dolby ou DTS e o Windows não consegue ler. Ele toca sem som."),
+    ("Archivo {}", "Arquivo {}"),
+    ("Al final de la pestaña principal. Si la apagas, los avisos no quedan a la vista ahí.", "No final da aba principal. Se você desligar, os avisos não ficam visíveis ali."),
+    ("Lista de notificaciones", "Lista de notificações"),
     ("Actualizaciones", "Atualizações"),
     ("Ocultar sola", "Ocultar sozinha"),
     ("Se esconde en el borde de arriba y vuelve al llevar el mouse ahí. Escondida, las ventanas usan todo el alto.", "Ela se esconde na borda de cima e volta quando você leva o mouse até lá. Escondida, as janelas usam toda a altura."),
@@ -6060,7 +6068,7 @@ pub static PT: &[(&str, &str)] = &[
     ("Buscar apps abiertas", "Buscar apps abertos"),
     ("AGREGAR UN ACCESO DIRECTO", "ADICIONAR UM ATALHO"),
     ("Ruta o dirección", "Caminho ou endereço"),
-    ("Próximamente: dock a la izquierda o a la derecha, ocultarse solo e íconos de la bandeja del sistema. El tema, la letra y la velocidad de las animaciones se eligen en General. Los íconos del dock son aparte de los de la barra superior.", "Em breve: dock à esquerda ou à direita, ocultar sozinho e ícones da bandeja do sistema. O tema, a fonte e a velocidade das animações são escolhidos em Geral. Os ícones do dock são independentes dos da barra superior."),
+    ("El tema, la letra y la velocidad de las animaciones se eligen en General. Los íconos del dock son aparte de los de la barra superior.", "O tema, a fonte e a velocidade das animações são escolhidos em Geral. Os ícones do dock são independentes dos da barra superior."),
     ("ÍCONOS DE LAS APPS", "ÍCONES DOS APPS"),
     ("Cambia el ícono de cualquier app del dock. También puedes hacerlo con clic derecho sobre la app > Cambiar ícono.", "Mude o ícone de qualquer app do dock. Também é possível com o botão direito no app > Mudar ícone."),
     ("Imagen: {}", "Imagem: {}"),
@@ -8557,6 +8565,10 @@ pub static PT: &[(&str, &str)] = &[
     ("El correo espera este tiempo antes de salir. Mientras tanto lo puedes deshacer.", "O e-mail espera esse tempo antes de sair. Enquanto isso, você pode desfazer."),
 ];
 pub static ZH: &[(&str, &str)] = &[
+    ("El sonido de este video es Dolby o DTS y Windows no trae cómo leerlo. Se ve sin sonido.", "此视频的声音是杜比或 DTS 格式，Windows 无法读取。将以无声播放。"),
+    ("Archivo {}", "{} 文件"),
+    ("Al final de la pestaña principal. Si la apagas, los avisos no quedan a la vista ahí.", "位于主标签页底部。关闭后，通知不会显示在那里。"),
+    ("Lista de notificaciones", "通知列表"),
     ("Actualizaciones", "更新"),
     ("Ocultar sola", "自动隐藏"),
     ("Se esconde en el borde de arriba y vuelve al llevar el mouse ahí. Escondida, las ventanas usan todo el alto.", "隐藏到屏幕顶部边缘，鼠标移到那里时重新出现。隐藏时，窗口可使用全部高度。"),
@@ -10338,7 +10350,7 @@ pub static ZH: &[(&str, &str)] = &[
     ("Buscar apps abiertas", "搜索已打开的应用"),
     ("AGREGAR UN ACCESO DIRECTO", "添加快捷方式"),
     ("Ruta o dirección", "路径或地址"),
-    ("Próximamente: dock a la izquierda o a la derecha, ocultarse solo e íconos de la bandeja del sistema. El tema, la letra y la velocidad de las animaciones se eligen en General. Los íconos del dock son aparte de los de la barra superior.", "即将推出：程序坞靠左或靠右、自动隐藏和系统托盘图标。主题、字体和动画速度在“常规”中设置。程序坞图标与顶栏图标相互独立。"),
+    ("El tema, la letra y la velocidad de las animaciones se eligen en General. Los íconos del dock son aparte de los de la barra superior.", "主题、字体和动画速度在“常规”中设置。程序坞图标与顶栏图标相互独立。"),
     ("ÍCONOS DE LAS APPS", "应用图标"),
     ("Cambia el ícono de cualquier app del dock. También puedes hacerlo con clic derecho sobre la app > Cambiar ícono.", "更改程序坞中任意应用的图标。也可以右键点击应用 > 更改图标。"),
     ("Imagen: {}", "图片：{}"),
@@ -12835,6 +12847,10 @@ pub static ZH: &[(&str, &str)] = &[
     ("El correo espera este tiempo antes de salir. Mientras tanto lo puedes deshacer.", "邮件会在发出前等待这段时间，期间可以撤销。"),
 ];
 pub static RU: &[(&str, &str)] = &[
+    ("El sonido de este video es Dolby o DTS y Windows no trae cómo leerlo. Se ve sin sonido.", "Звук этого видео в формате Dolby или DTS, и Windows не может его прочитать. Видео идёт без звука."),
+    ("Archivo {}", "Файл {}"),
+    ("Al final de la pestaña principal. Si la apagas, los avisos no quedan a la vista ahí.", "Внизу главной вкладки. Если выключить, уведомления не будут там видны."),
+    ("Lista de notificaciones", "Список уведомлений"),
     ("Actualizaciones", "Обновления"),
     ("Ocultar sola", "Скрывать автоматически"),
     ("Se esconde en el borde de arriba y vuelve al llevar el mouse ahí. Escondida, las ventanas usan todo el alto.", "Прячется у верхнего края и появляется, когда вы подводите туда мышь. Пока она скрыта, окна занимают всю высоту."),
@@ -14616,7 +14632,7 @@ pub static RU: &[(&str, &str)] = &[
     ("Buscar apps abiertas", "Поиск среди открытых приложений"),
     ("AGREGAR UN ACCESO DIRECTO", "ДОБАВИТЬ ЯРЛЫК"),
     ("Ruta o dirección", "Путь или адрес"),
-    ("Próximamente: dock a la izquierda o a la derecha, ocultarse solo e íconos de la bandeja del sistema. El tema, la letra y la velocidad de las animaciones se eligen en General. Los íconos del dock son aparte de los de la barra superior.", "Скоро: док слева или справа, автоскрытие и значки системного трея. Тема, шрифт и скорость анимаций выбираются в разделе «Общие». Значки дока не зависят от значков верхней панели."),
+    ("El tema, la letra y la velocidad de las animaciones se eligen en General. Los íconos del dock son aparte de los de la barra superior.", "Тема, шрифт и скорость анимаций выбираются в разделе «Общие». Значки дока не зависят от значков верхней панели."),
     ("ÍCONOS DE LAS APPS", "ЗНАЧКИ ПРИЛОЖЕНИЙ"),
     ("Cambia el ícono de cualquier app del dock. También puedes hacerlo con clic derecho sobre la app > Cambiar ícono.", "Измените значок любого приложения в доке. Это также можно сделать правым щелчком по приложению > «Сменить значок»."),
     ("Imagen: {}", "Изображение: {}"),
@@ -17113,6 +17129,10 @@ pub static RU: &[(&str, &str)] = &[
     ("El correo espera este tiempo antes de salir. Mientras tanto lo puedes deshacer.", "Письмо ждёт это время перед отправкой. Пока можно отменить."),
 ];
 pub static DE: &[(&str, &str)] = &[
+    ("El sonido de este video es Dolby o DTS y Windows no trae cómo leerlo. Se ve sin sonido.", "Der Ton dieses Videos ist Dolby oder DTS und Windows kann ihn nicht lesen. Es läuft ohne Ton."),
+    ("Archivo {}", "{}-Datei"),
+    ("Al final de la pestaña principal. Si la apagas, los avisos no quedan a la vista ahí.", "Unten im Haupt-Tab. Wenn du sie ausschaltest, bleiben Benachrichtigungen dort nicht sichtbar."),
+    ("Lista de notificaciones", "Benachrichtigungsliste"),
     ("Actualizaciones", "Updates"),
     ("Ocultar sola", "Automatisch ausblenden"),
     ("Se esconde en el borde de arriba y vuelve al llevar el mouse ahí. Escondida, las ventanas usan todo el alto.", "Sie verschwindet am oberen Rand und kommt zurück, wenn du die Maus dorthin bewegst. Solange sie weg ist, nutzen Fenster die volle Höhe."),
@@ -18894,7 +18914,7 @@ pub static DE: &[(&str, &str)] = &[
     ("Buscar apps abiertas", "Geöffnete Apps suchen"),
     ("AGREGAR UN ACCESO DIRECTO", "VERKNÜPFUNG HINZUFÜGEN"),
     ("Ruta o dirección", "Pfad oder Adresse"),
-    ("Próximamente: dock a la izquierda o a la derecha, ocultarse solo e íconos de la bandeja del sistema. El tema, la letra y la velocidad de las animaciones se eligen en General. Los íconos del dock son aparte de los de la barra superior.", "Demnächst: Dock links oder rechts, automatisches Ausblenden und Symbole des Infobereichs. Design, Schrift und Animationsgeschwindigkeit stellst du unter Allgemein ein. Die Dock-Symbole sind unabhängig von denen der oberen Leiste."),
+    ("El tema, la letra y la velocidad de las animaciones se eligen en General. Los íconos del dock son aparte de los de la barra superior.", "Design, Schrift und Animationsgeschwindigkeit stellst du unter Allgemein ein. Die Dock-Symbole sind unabhängig von denen der oberen Leiste."),
     ("ÍCONOS DE LAS APPS", "APP-SYMBOLE"),
     ("Cambia el ícono de cualquier app del dock. También puedes hacerlo con clic derecho sobre la app > Cambiar ícono.", "Ändere das Symbol jeder App im Dock. Das geht auch per Rechtsklick auf die App > Symbol ändern."),
     ("Imagen: {}", "Bild: {}"),
@@ -21391,6 +21411,10 @@ pub static DE: &[(&str, &str)] = &[
     ("El correo espera este tiempo antes de salir. Mientras tanto lo puedes deshacer.", "Die E-Mail wartet so lange vor dem Versand. Solange kannst du es rückgängig machen."),
 ];
 pub static FR: &[(&str, &str)] = &[
+    ("El sonido de este video es Dolby o DTS y Windows no trae cómo leerlo. Se ve sin sonido.", "Le son de cette vidéo est en Dolby ou DTS et Windows ne sait pas le lire. Elle est lue sans son."),
+    ("Archivo {}", "Fichier {}"),
+    ("Al final de la pestaña principal. Si la apagas, los avisos no quedan a la vista ahí.", "En bas de l'onglet principal. Si tu la désactives, les notifications n'y restent pas visibles."),
+    ("Lista de notificaciones", "Liste des notifications"),
     ("Actualizaciones", "Mises à jour"),
     ("Ocultar sola", "Masquer automatiquement"),
     ("Se esconde en el borde de arriba y vuelve al llevar el mouse ahí. Escondida, las ventanas usan todo el alto.", "Elle se cache en haut de l'écran et revient quand vous y amenez la souris. Cachée, les fenêtres utilisent toute la hauteur."),
@@ -23172,7 +23196,7 @@ pub static FR: &[(&str, &str)] = &[
     ("Buscar apps abiertas", "Rechercher dans les applications ouvertes"),
     ("AGREGAR UN ACCESO DIRECTO", "AJOUTER UN RACCOURCI"),
     ("Ruta o dirección", "Chemin ou adresse"),
-    ("Próximamente: dock a la izquierda o a la derecha, ocultarse solo e íconos de la bandeja del sistema. El tema, la letra y la velocidad de las animaciones se eligen en General. Los íconos del dock son aparte de los de la barra superior.", "Bientôt : dock à gauche ou à droite, masquage automatique et icônes de la zone de notification. Le thème, la police et la vitesse des animations se choisissent dans Général. Les icônes du dock sont indépendantes de celles de la barre supérieure."),
+    ("El tema, la letra y la velocidad de las animaciones se eligen en General. Los íconos del dock son aparte de los de la barra superior.", "Le thème, la police et la vitesse des animations se choisissent dans Général. Les icônes du dock sont indépendantes de celles de la barre supérieure."),
     ("ÍCONOS DE LAS APPS", "ICÔNES DES APPLICATIONS"),
     ("Cambia el ícono de cualquier app del dock. También puedes hacerlo con clic derecho sobre la app > Cambiar ícono.", "Changez l'icône de n'importe quelle application du dock. Vous pouvez aussi faire un clic droit sur l'application > Changer l'icône."),
     ("Imagen: {}", "Image : {}"),
@@ -25669,6 +25693,10 @@ pub static FR: &[(&str, &str)] = &[
     ("El correo espera este tiempo antes de salir. Mientras tanto lo puedes deshacer.", "L'e-mail attend ce temps avant de partir. Vous pouvez l'annuler entre-temps."),
 ];
 pub static JA: &[(&str, &str)] = &[
+    ("El sonido de este video es Dolby o DTS y Windows no trae cómo leerlo. Se ve sin sonido.", "この動画の音声は Dolby または DTS で、Windows では読み取れません。音声なしで再生します。"),
+    ("Archivo {}", "{} ファイル"),
+    ("Al final de la pestaña principal. Si la apagas, los avisos no quedan a la vista ahí.", "メインタブの下部に表示されます。オフにすると、通知はそこに表示されません。"),
+    ("Lista de notificaciones", "通知の一覧"),
     ("Actualizaciones", "更新"),
     ("Ocultar sola", "自動的に隠す"),
     ("Se esconde en el borde de arriba y vuelve al llevar el mouse ahí. Escondida, las ventanas usan todo el alto.", "画面の上端に隠れ、マウスを近づけると戻ります。隠れている間、ウィンドウは高さをすべて使えます。"),
@@ -27450,7 +27478,7 @@ pub static JA: &[(&str, &str)] = &[
     ("Buscar apps abiertas", "開いているアプリを検索"),
     ("AGREGAR UN ACCESO DIRECTO", "ショートカットを追加"),
     ("Ruta o dirección", "パスまたはアドレス"),
-    ("Próximamente: dock a la izquierda o a la derecha, ocultarse solo e íconos de la bandeja del sistema. El tema, la letra y la velocidad de las animaciones se eligen en General. Los íconos del dock son aparte de los de la barra superior.", "近日対応予定：ドックを左右に配置、自動で隠す、システムトレイのアイコン。テーマ、フォント、アニメーションの速さは「全般」で選びます。ドックのアイコンは上部バーのものとは別です。"),
+    ("El tema, la letra y la velocidad de las animaciones se eligen en General. Los íconos del dock son aparte de los de la barra superior.", "テーマ、フォント、アニメーションの速さは「全般」で選びます。ドックのアイコンは上部バーのものとは別です。"),
     ("ÍCONOS DE LAS APPS", "アプリのアイコン"),
     ("Cambia el ícono de cualquier app del dock. También puedes hacerlo con clic derecho sobre la app > Cambiar ícono.", "ドック内のどのアプリのアイコンも変更できます。アプリを右クリック > アイコンを変更 でも可能です。"),
     ("Imagen: {}", "画像：{}"),

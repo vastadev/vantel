@@ -849,7 +849,12 @@ fn saltar(nombre: &str) -> bool {
         || matches!(
             n.as_str(),
             "windows" | "windows.old" | "program files" | "program files (x86)" | "programdata" | "appdata" | "system volume information" | "node_modules" | "target" | "__pycache__" | "recovery" | "perflogs" | "msocache" | "config.msi"
+                // Cachés de programas y juegos, y paquetes de Python: miles de nombres que nadie busca.
+                | "cache" | "caches" | "cache2" | "code cache" | "gpucache" | "shadercache" | "dxcache" | "cachestorage" | "librarycache" | "appcache" | "httpcache" | "htmlcache" | "depotcache"
+                | "site-packages" | "dist-packages" | "venv"
         )
+        || n.ends_with(".dist-info")
+        || n.ends_with(".egg-info")
 }
 
 /// Recorre los discos. Con `directo`, cada carpeta se agrega al indice compartido apenas se lee

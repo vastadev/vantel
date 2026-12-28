@@ -1,5 +1,17 @@
 # Cambios
 
+## 2.10.2 - sin publicar
+
+- **Notas**: las tablas quedan cuadradas con cualquier letra, no solo con las de ancho fijo. El encabezado va centrado en su fila y las tareas empiezan todas en el mismo lugar.
+- **Dock** a la izquierda o a la derecha: queda pegado a su borde. Aparecía casi al medio de la pantalla y reservaba espacio abajo.
+- **Buscador**: Ctrl + A elige todo lo escrito. Ya no trae carpetas de cachés de programas y juegos, y «hora en…» entiende las ciudades en español y en inglés, también Nueva York, Londres o Chicago.
+- **Notch**: se cierra con cualquier clic afuera, por corto que sea, y la lista de notificaciones se puede apagar en Ajustes > Notch.
+- **PDF**: cambiar una página de lugar ya no la deja en blanco un instante.
+- **Video**: los MKV y MP4 con sonido Dolby o DTS se ven, sin sonido y con un aviso. Antes no abrían, porque Windows 11 ya no trae ese decodificador.
+- **Monitor**: la memoria de cada programa es la misma que muestra el Administrador de tareas.
+- **Archivos**: con Vantel en un idioma distinto al de Windows, los tipos de archivo salen en el idioma de Vantel.
+- **Música**: con la ventana angosta, el buscador ya no tapa el título. Con la ventana baja, «Listas» ya no se monta sobre «Opciones».
+
 ## 2.10.1 - sin publicar
 
 - **Avisos de Vantel**: «Captura copiada» y los demás avisos propios salen siempre. Antes salía solo el primero desde que se abría Vantel, y las capturas siguientes no tenían desde dónde enviarse.

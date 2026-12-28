@@ -222,6 +222,7 @@ pub const OPCIONES: &[(Seccion, &str, &str)] = &[
     (Seccion::Notificaciones, "Antes de un evento", "Avisa de lo que viene en tu Google Calendar. Si trae una videollamada, el clic en el aviso entra a la reunión."),
     (Seccion::Notch, "Lo que está en curso", "Junto a la hora, cuánto lleva una descarga, una copia, una conversión o una grabación de Vantel. El detalle está en la pestaña principal."),
     (Seccion::Notch, "Cámara y micrófono en uso", "Un punto verde si alguna app usa la cámara y uno naranjo si usa el micrófono. En la pestaña principal dice cuál es."),
+    (Seccion::Notch, "Lista de notificaciones", "Al final de la pestaña principal. Si la apagas, los avisos no quedan a la vista ahí."),
     (Seccion::Notch, "Letra de la canción", "En la pestaña Música, la línea que toca y la que sigue. Para buscarla se envía el título, el artista y la duración a LRCLIB."),
     (Seccion::Tareas, "En qué borde", "Abajo o a un costado de la pantalla."),
     (Seccion::Atajos, "Buscar en la web con", ""),

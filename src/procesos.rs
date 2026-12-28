@@ -13,6 +13,23 @@ use windows::Win32::System::Threading::*;
 
 pub const FILAS: usize = 12;
 
+/// Memoria de un proceso en bytes: (la que ocupa ahora solo el, toda la que ocupa ahora).
+///
+/// La primera es la columna «Memoria» del Administrador de tareas. La reservada (`PrivateUsage`) incluye
+/// lo que Windows ya saco de la memoria: para Vantel marcaba el doble y no calzaba con nada.
+pub unsafe fn memoria_de(h: windows::Win32::Foundation::HANDLE) -> (u64, u64) {
+    let mut m = PROCESS_MEMORY_COUNTERS_EX2 { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32, ..Default::default() };
+    if GetProcessMemoryInfo(h, &mut m as *mut _ as *mut PROCESS_MEMORY_COUNTERS, m.cb).is_ok() {
+        return (m.PrivateWorkingSetSize as u64, m.WorkingSetSize as u64);
+    }
+    // Windows anteriores a la 22H2 no la dan.
+    let mut m = PROCESS_MEMORY_COUNTERS_EX { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
+    if GetProcessMemoryInfo(h, &mut m as *mut _ as *mut PROCESS_MEMORY_COUNTERS, m.cb).is_ok() {
+        return (m.PrivateUsage as u64, m.WorkingSetSize as u64);
+    }
+    (0, 0)
+}
+
 pub struct Proc {
     pub nombre: String,
     /// Ruta del ejecutable (para el icono); vacia si no se pudo leer.
@@ -20,7 +37,7 @@ pub struct Proc {
     pub pids: Vec<u32>,
     /// Porcentaje del total de la CPU.
     pub cpu: f32,
-    /// Memoria privada en bytes.
+    /// Memoria que usa solo este programa ahora (`memoria_de`).
     pub ram: u64,
 }
 
@@ -71,10 +88,7 @@ impl Procesos {
                             }
                             nuevo_previo.insert(pid, t);
                         }
-                        let mut m = PROCESS_MEMORY_COUNTERS_EX { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
-                        if GetProcessMemoryInfo(h, &mut m as *mut _ as *mut PROCESS_MEMORY_COUNTERS, m.cb).is_ok() {
-                            ram = m.PrivateUsage as u64;
-                        }
+                        ram = memoria_de(h).0;
                         if !self.rutas.contains_key(&pid) {
                             let mut buf = [0u16; 520];
                             let mut n = buf.len() as u32;

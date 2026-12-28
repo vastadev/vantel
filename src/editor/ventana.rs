@@ -808,7 +808,85 @@ fn con_formato(a: &App, l: usize) -> bool {
     a.visual && matches!(lengua(d), super::color::Lenguaje::Plano | super::color::Lenguaje::Markdown) && codigo_en(a, l).is_none()
 }
 
+/// La linea `l` lista para dibujar. En una tabla, cada celda se estira hasta el ancho de su columna: los
+/// espacios del texto solo calzan con letra de ancho fijo, y la letra la elige la persona.
 fn layout(a: &App, f: &IDWriteTextFormat, s: &str, l: usize) -> Option<IDWriteTextLayout> {
+    let lay = layout_natural(a, f, s, l)?;
+    if super::md::es_tabla(s) && !super::md::es_separador(s) && con_formato(a, l) && a.d().texto.lineas.get(l).is_some_and(|x| x == s) {
+        use windows::core::Interface;
+        if let Ok(l1) = lay.cast::<IDWriteTextLayout1>() {
+            let anchos = columnas(a, f, l);
+            let b = barras(s);
+            let xs: Vec<f32> = b.iter().map(|k| x_en(&lay, utf16_hasta(s, *k))).collect();
+            for k in 0..b.len().saturating_sub(1) {
+                let falta = anchos.get(k).copied().unwrap_or(0.0) - (xs[k + 1] - xs[k]);
+                if falta > 0.05 {
+                    let u = utf16_hasta(s, b[k + 1] - 1);
+                    let _ = unsafe { l1.SetCharacterSpacing(0.0, falta, 0.0, DWRITE_TEXT_RANGE { startPosition: u, length: utf16_hasta(s, b[k + 1]) - u }) };
+                }
+            }
+        }
+    }
+    Some(lay)
+}
+
+/// Donde estan las barras de una fila de tabla (en letras).
+fn barras(s: &str) -> Vec<usize> {
+    s.chars().enumerate().filter(|c| c.1 == '|').map(|c| c.0).collect()
+}
+
+fn x_en(lay: &IDWriteTextLayout, u: u32) -> f32 {
+    let (mut x, mut y) = (0.0f32, 0.0f32);
+    let mut m = DWRITE_HIT_TEST_METRICS::default();
+    unsafe {
+        let _ = lay.HitTestTextPosition(u, BOOL(0), &mut x, &mut y, &mut m);
+    }
+    x
+}
+
+/// Ancho de cada columna de la tabla donde esta la linea `l`: el de su celda mas ancha.
+fn columnas(a: &App, f: &IDWriteTextFormat, l: usize) -> std::rc::Rc<Vec<f32>> {
+    use std::hash::{Hash, Hasher};
+    thread_local!(static HECHAS: RefCell<std::collections::HashMap<u64, std::rc::Rc<Vec<f32>>>> = RefCell::new(Default::default()));
+    let lineas = &a.d().texto.lineas;
+    let (mut l0, mut l1) = (l, l);
+    while l0 > 0 && super::md::es_tabla(&lineas[l0 - 1]) {
+        l0 -= 1;
+    }
+    while l1 + 1 < lineas.len() && super::md::es_tabla(&lineas[l1 + 1]) {
+        l1 += 1;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    lineas[l0..=l1].hash(&mut h);
+    (a.tam_letra().to_bits(), a.fuente()).hash(&mut h);
+    let clave = h.finish();
+    if let Some(v) = HECHAS.with(|m| m.borrow().get(&clave).cloned()) {
+        return v;
+    }
+    let mut v: Vec<f32> = Vec::new();
+    for (i, s) in lineas[l0..=l1].iter().enumerate().filter(|x| !super::md::es_separador(x.1)) {
+        let Some(lay) = layout_natural(a, f, s, l0 + i) else { continue };
+        let xs: Vec<f32> = barras(s).iter().map(|k| x_en(&lay, utf16_hasta(s, *k))).collect();
+        for (k, p) in xs.windows(2).enumerate() {
+            if v.len() <= k {
+                v.push(0.0);
+            }
+            v[k] = v[k].max(p[1] - p[0]);
+        }
+    }
+    let v = std::rc::Rc::new(v);
+    HECHAS.with(|m| {
+        let mut m = m.borrow_mut();
+        // Al escribir en una tabla queda una medida por letra: no se acumulan.
+        if m.len() > 64 {
+            m.clear();
+        }
+        m.insert(clave, v.clone());
+    });
+    v
+}
+
+fn layout_natural(a: &App, f: &IDWriteTextFormat, s: &str, l: usize) -> Option<IDWriteTextLayout> {
     let w: Vec<u16> = s.encode_utf16().collect();
     unsafe {
         let lay = a.gpu.dwrite.CreateTextLayout(&w, f, 100_000.0, a.alto_linea()).ok()?;
@@ -819,7 +897,7 @@ fn layout(a: &App, f: &IDWriteTextFormat, s: &str, l: usize) -> Option<IDWriteTe
         if con_formato(a, l) {
             use super::md::Md;
             let todo = DWRITE_TEXT_RANGE { startPosition: 0, length: w.len() as u32 };
-            // Las tablas siguen en letra de ancho fijo: asi sus columnas quedan alineadas.
+            // Las tablas van en la letra elegida en los ajustes; `layout` alinea sus columnas.
             let tabla = super::md::es_tabla(s);
             if !tabla {
                 let _ = lay.SetFontFamilyName(w!("Segoe UI Variable Text"), todo);
@@ -854,8 +932,13 @@ fn layout(a: &App, f: &IDWriteTextFormat, s: &str, l: usize) -> Option<IDWriteTe
                         let _ = lay.SetFontSize(a.tam_letra() * [1.45, 1.25, 1.1, 1.0, 1.0, 1.0][(n as usize - 1).min(5)], r);
                     }
                     Md::Casilla(_) => {
-                        // La marca "- [ ] " se reemplaza por una casilla dibujada del mismo ancho.
-                        let _ = lay.SetFontFamilyName(&HSTRING::from(a.fuente()), r);
+                        // La marca "- [ ] " se reemplaza por una casilla dibujada. Ocupa siempre lo mismo:
+                        // «[x]» es mas ancha que «[ ]» y las tareas quedaban corridas.
+                        use windows::core::Interface;
+                        if let Ok(l1) = lay.cast::<IDWriteTextLayout1>() {
+                            let natural = x_en(&lay, u0 + r.length) - x_en(&lay, u0);
+                            let _ = l1.SetCharacterSpacing(0.0, (a.tam_letra() * 1.45 - natural) / r.length.max(1) as f32, 0.0, r);
+                        }
                     }
                     Md::Destacado | Md::Vineta | Md::Numero => {}
                 }
@@ -885,6 +968,8 @@ fn pos_en(a: &App, x: f32, y: f32) -> Pos {
     let d = a.d();
     let alto = a.alto_linea();
     let l = (((y - ar.top + d.scroll) / alto).floor().max(0.0) as usize).min(d.texto.lineas.len() - 1);
+    // La linea «| --- |» no se ve: es la mitad de abajo del encabezado.
+    let l = if l > 0 && con_formato(a, l) && super::md::es_separador(&d.texto.lineas[l]) && super::md::es_tabla(&d.texto.lineas[l - 1]) { l - 1 } else { l };
     let linea = &d.texto.lineas[l];
     let Some(f) = a.formato() else { return Pos::new(l, 0) };
     let Some(lay) = layout(a, &f, linea, l) else { return Pos::new(l, 0) };
@@ -1318,6 +1403,8 @@ fn dibujar(a: &mut App) {
                 }
                 let lay = layout(a, f, linea, l);
                 let formato = con_formato(a, l);
+                // El encabezado de una tabla ocupa tambien la linea «| --- |»: su texto va al centro de las dos.
+                let dy = if formato && super::md::es_tabla(linea) && d.texto.lineas.get(l + 1).is_some_and(|x| super::md::es_separador(x)) { (alto / 2.0).round() } else { 0.0 };
                 if let (true, Some(lay)) = (formato, lay.as_ref()) {
                     for (c0, c1, m) in super::md::tramos(linea) {
                         let u0 = utf16_hasta(linea, c0);
@@ -1422,7 +1509,7 @@ fn dibujar(a: &mut App) {
                                     }
                                 }
                             };
-                            x_txt + (px_de(k) + px_de(k + 1)) / 2.0
+                            x_txt + px_de(k) + (px_de(k + 1) - px_de(k)).min(a.tam_letra() * 0.6) / 2.0
                         })
                         .collect();
                     if let (Some(&x0), Some(&x1)) = (xs.first(), xs.last()) {
@@ -1430,9 +1517,10 @@ fn dibujar(a: &mut App) {
                         let sig_sep = lineas_t.get(l + 1).is_some_and(|x| super::md::es_separador(x));
                         let es_sep = super::md::es_separador(linea);
                         let borde = t(0.28);
-                        if sig_sep || es_sep {
-                            // Encabezado: fondo suave (abarca tambien la linea separadora).
-                            caja(&dc, rect(x0, y, x1, y + alto), 0.0, t(0.06));
+                        // Encabezado: fondo suave que abarca tambien la linea separadora. Se pinta de una vez para no
+                        // pasar por encima del texto; si el encabezado quedo arriba, lo pinta la separadora.
+                        if sig_sep || (es_sep && l == primera) {
+                            caja(&dc, rect(x0, y, x1, y + alto + if sig_sep { alto } else { 0.0 }), 0.0, t(0.06));
                         }
                         if !prev_t {
                             caja(&dc, rect(x0, y, x1, y + px(1.0)), 0.0, borde);
@@ -1474,7 +1562,7 @@ fn dibujar(a: &mut App) {
                 }
                 for (cl, c0, c1) in &coincidencias {
                     if *cl == l {
-                        caja(&dc, rect(x_txt + xpos(*c0), y + px(2.0), x_txt + xpos(*c1), y + alto - px(2.0)), px(2.0), rgba(1.0, 0.8, 0.0, 0.30));
+                        caja(&dc, rect(x_txt + xpos(*c0), y + dy + px(2.0), x_txt + xpos(*c1), y + dy + alto - px(2.0)), px(2.0), rgba(1.0, 0.8, 0.0, 0.30));
                     }
                 }
                 if let Some((s0, s1)) = sel {
@@ -1483,18 +1571,18 @@ fn dibujar(a: &mut App) {
                         let largo = linea.chars().count();
                         let c1 = if l == s1.l { s1.c } else { largo };
                         let extra = if l < s1.l { a.tam_letra() * 0.5 } else { 0.0 };
-                        caja(&dc, rect(x_txt + xpos(c0), y, x_txt + xpos(c1) + extra, y + alto), 0.0, con_a(acento, if a.foco == Foco::Texto { 0.35 } else { 0.2 }));
+                        caja(&dc, rect(x_txt + xpos(c0), y + dy, x_txt + xpos(c1) + extra, y + dy + alto), 0.0, con_a(acento, if a.foco == Foco::Texto { 0.35 } else { 0.2 }));
                     }
                 }
                 if let (Some(lay), Some(br)) = (lay.as_ref(), br_txt.as_ref()) {
-                    dc.PushAxisAlignedClip(&rect(ar.left, y, ar.right, y + alto), D2D1_ANTIALIAS_MODE_ALIASED);
-                    dc.DrawTextLayout(D2D_POINT_2F { x: x_txt, y }, lay, br, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    dc.PushAxisAlignedClip(&rect(ar.left, y + dy, ar.right, y + dy + alto), D2D1_ANTIALIAS_MODE_ALIASED);
+                    dc.DrawTextLayout(D2D_POINT_2F { x: x_txt, y: y + dy }, lay, br, D2D1_DRAW_TEXT_OPTIONS_NONE);
                     dc.PopAxisAlignedClip();
                 }
                 if l == cursor.l && a.foco == Foco::Texto && a.cursor_vis {
                     let x = (x_txt + xpos(cursor.c)).round();
                     if x >= ar.left {
-                        caja(&dc, rect(x, y + px(3.0), x + px(1.5), y + alto - px(3.0)), 0.0, acento);
+                        caja(&dc, rect(x, y + dy + px(3.0), x + px(1.5), y + dy + alto - px(3.0)), 0.0, acento);
                     }
                 }
             }
