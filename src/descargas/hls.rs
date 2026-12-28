@@ -19,8 +19,8 @@ pub(super) struct Trozo {
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Lista {
-    /// Calidades: (ancho de banda, url, lleva el audio aparte).
-    Maestra(Vec<(u64, String, bool)>),
+    /// Calidades: (ancho de banda, url, donde esta el sonido si va aparte).
+    Maestra(Vec<(u64, String, Option<String>)>),
     Trozos(Vec<Trozo>),
 }
 
@@ -75,11 +75,13 @@ pub(super) fn leer(base: &str, txt: &str) -> Result<Lista, String> {
     }
     let lineas: Vec<&str> = txt.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     if lineas.iter().any(|l| l.starts_with("#EXT-X-STREAM-INF")) {
-        let aparte: Vec<&str> = lineas.iter().filter(|l| l.starts_with("#EXT-X-MEDIA:") && atributo(l, "TYPE") == Some("AUDIO") && atributo(l, "URI").is_some()).filter_map(|l| atributo(l, "GROUP-ID")).collect();
+        // Los sonidos aparte: (grupo, url). El que viene marcado por defecto va primero.
+        let mut aparte: Vec<(&str, String, bool)> = lineas.iter().filter(|l| l.starts_with("#EXT-X-MEDIA:") && atributo(l, "TYPE") == Some("AUDIO")).filter_map(|l| Some((atributo(l, "GROUP-ID")?, unir(base, atributo(l, "URI")?), atributo(l, "DEFAULT") == Some("YES")))).collect();
+        aparte.sort_by_key(|a| !a.2);
         let v = lineas
             .windows(2)
             .filter(|w| w[0].starts_with("#EXT-X-STREAM-INF") && !w[1].starts_with('#'))
-            .map(|w| (atributo(w[0], "BANDWIDTH").and_then(|b| b.parse().ok()).unwrap_or(0), unir(base, w[1]), atributo(w[0], "AUDIO").is_some_and(|a| aparte.contains(&a))))
+            .map(|w| (atributo(w[0], "BANDWIDTH").and_then(|b| b.parse().ok()).unwrap_or(0), unir(base, w[1]), atributo(w[0], "AUDIO").and_then(|a| aparte.iter().find(|x| x.0 == a)).map(|x| x.1.clone())))
             .collect();
         return Ok(Lista::Maestra(v));
     }
@@ -151,28 +153,36 @@ pub(super) fn bajar(m: &Arc<Motor>, t: &Arc<Tarea>, url: &str) -> Result<(), Fal
     let cred = llave(&t.d).credencial();
     let texto = |u: &str| con_reintentos(t, u, &cred, None)?.into_string().map_err(Fallo::from);
     let mut lista = leer(url, &texto(url)?).map_err(Fallo::Error)?;
+    let mut sonido = Vec::new();
     if let Lista::Maestra(mut v) = lista {
         v.sort_by_key(|x| x.0);
-        let Some(mejor) = v.iter().rev().find(|x| !x.2) else {
-            return Err(Fallo::Error(crate::i18n::tr("Este video trae el sonido aparte y Vantel todavía no sabe juntarlos.").into()));
-        };
+        let mejor = v.pop().ok_or_else(|| Fallo::Error(crate::i18n::tr("La lista de video no es válida.").into()))?;
         lista = leer(&mejor.1, &texto(&mejor.1)?).map_err(Fallo::Error)?;
+        if let Some(a) = mejor.2 {
+            let Lista::Trozos(s) = leer(&a, &texto(&a)?).map_err(Fallo::Error)? else { return Err(Fallo::Error(crate::i18n::tr("La lista de video no es válida.").into())) };
+            sonido = s;
+        }
     }
     let Lista::Trozos(trozos) = lista else { return Err(Fallo::Error(crate::i18n::tr("La lista de video no es válida.").into())) };
     let mp4 = trozos.iter().take(2).any(|x| [".mp4", ".m4s", ".m4v"].iter().any(|e| x.url.split('?').next().unwrap_or("").ends_with(e)));
     let (parcial, hechos, largo, conexiones) = {
         let mut d = llave(&t.d);
-        let h = d.hls.filter(|h| h.1 == trozos.len()).map(|h| h.0).unwrap_or(0);
+        let todos = trozos.len() + sonido.len();
+        let h = d.hls.filter(|h| h.1 == todos).map(|h| h.0).unwrap_or(0);
         if h == 0 {
             let (b, e) = partir(&d.nombre);
             let b = if matches!(e.to_lowercase().as_str(), "m3u8" | "m3u" | "ts" | "mp4") { b } else { d.nombre.clone() };
-            d.nombre = format!("{b}.{}", if mp4 { "mp4" } else { "ts" });
+            d.nombre = format!("{b}.{}", if mp4 || !sonido.is_empty() { "mp4" } else { "ts" });
             d.bajado = 0;
         }
-        d.hls = Some((h, trozos.len()));
+        // Si se habia cortado bajando el sonido, ese parte de nuevo: es la parte chica.
+        let h = h.min(trozos.len());
+        d.hls = Some((h, todos));
         d.reanudable = true;
         (d.parcial(), h, d.bajado, d.conexiones.clamp(1, 8) as usize)
     };
+    let largo = if hechos == trozos.len() { std::fs::metadata(&parcial).map_or(0, |m| m.len()) } else { largo };
+    let todos = trozos.len() + sonido.len();
     let f = OpenOptions::new().create(true).write(true).truncate(false).open(&parcial)?;
     f.set_len(largo)?;
     let claves: Mutex<std::collections::HashMap<String, [u8; 16]>> = Default::default();
@@ -223,9 +233,9 @@ pub(super) fn bajar(m: &Arc<Motor>, t: &Arc<Tarea>, url: &str) -> Result<(), Fal
         }
         Ok(b)
     };
-    let mut pos = largo;
     let mut listos = hechos;
-    for grupo in trozos[hechos..].chunks(conexiones) {
+    let mut juntar = |f: &std::fs::File, mut pos: u64, base: u64, trozos: &[Trozo]| -> Result<u64, Fallo> {
+        for grupo in trozos.chunks(conexiones) {
         t.conexiones.store(grupo.len() as u64, Relaxed);
         let r: Vec<_> = std::thread::scope(|s| grupo.iter().map(|x| s.spawn(|| uno(x))).collect::<Vec<_>>().into_iter().map(|h| h.join().unwrap_or(Err(Fallo::Parada))).collect());
         for b in r {
@@ -237,10 +247,34 @@ pub(super) fn bajar(m: &Arc<Motor>, t: &Arc<Tarea>, url: &str) -> Result<(), Fal
             pos += b.len() as u64;
             listos += 1;
             let mut d = llave(&t.d);
-            d.bajado = pos;
-            d.hls = Some((listos, trozos.len()));
+            d.bajado = base + pos;
+            d.hls = Some((listos, todos));
         }
         m.sucio.store(true, Relaxed);
+        }
+        Ok(pos)
+    };
+    let pos = juntar(&f, largo, 0, &trozos[hechos..])?;
+    if sonido.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    // El sonido va en su propio archivo y al final Windows junta los dos.
+    let al_lado = |s: &str| {
+        let mut p = parcial.clone().into_os_string();
+        p.push(s);
+        std::path::PathBuf::from(p)
+    };
+    let (aparte, junto) = (al_lado(".sonido"), al_lado(".junto.mp4"));
+    let r = (|| {
+        juntar(&std::fs::File::create(&aparte)?, 0, pos, &sonido)?;
+        drop(f);
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        crate::convertir::medios::unir(&parcial, &aparte, &junto).map_err(Fallo::Error)?;
+        std::fs::rename(&junto, &parcial).map_err(Fallo::from)
+    })();
+    let _ = std::fs::remove_file(&aparte);
+    let _ = std::fs::remove_file(&junto);
+    r
 }

@@ -76,7 +76,7 @@ const fn funcion(id: &'static str, nombre: &'static str, desc: &'static str, ico
 }
 
 /// El catalogo. El instalador (`installer/vantel.iss`) usa los mismos ids; una prueba los compara.
-pub const LISTA: [Modulo; 18] = [
+pub const LISTA: [Modulo; 17] = [
     funcion("dock", "Dock", "Tus apps abajo de la pantalla, en lugar de la barra de tareas.", "ventana", Grupo::Escritorio, true),
     funcion("notch", "Notch", "Controles, agenda, música y avisos arriba al centro.", "deslizadores", Grupo::Escritorio, false),
     funcion("inicio", "Menú Inicio", "La tecla Windows abre el menú de Vantel.", "cuadricula", Grupo::Escritorio, true),
@@ -93,12 +93,30 @@ pub const LISTA: [Modulo; 18] = [
     app("video", "Vantel Video", "Reproductor con subtítulos que recuerda dónde quedaste.", Grupo::Multimedia, "--video", "vantel:video", false),
     app("descargas", "Vantel Descargas", "Archivos, torrents y carpetas de la nube con varias conexiones.", Grupo::Multimedia, "--descargas", "vantel:descargas", false),
     app("monitor", "Vantel Monitor", "Procesos, rendimiento y qué está gastando tu equipo.", Grupo::Sistema, "--tareas", "vantel:tareas", true),
-    app("actualizador", "Vantel Actualizador", "Actualiza tus programas con winget, Scoop, Chocolatey y pip.", Grupo::Sistema, "--actualizador", "vantel:actualizador", false),
-    app("desinstalador", "Vantel Desinstalador", "Quita programas y los restos que dejan.", Grupo::Sistema, "--desinstalador", "vantel:desinstalador", false),
+    app("cleaner", "Vantel Cleaner", "Limpia tu equipo, quita y actualiza programas, y apaga lo que sobra de Windows.", Grupo::Sistema, "--cleaner", "vantel:cleaner", true),
 ];
 
 pub fn buscar(id: &str) -> Option<&'static Modulo> {
     LISTA.iter().find(|m| m.id == id)
+}
+
+/// El Desinstalador y el Actualizador se unieron en Cleaner: lo que se habia elegido para ellos pasa a
+/// el. Solo falta si faltaban los dos.
+pub fn unir_en_cleaner(m: &mut Modulos) {
+    const VIEJOS: [&str; 2] = ["desinstalador", "actualizador"];
+    let esta = |l: &[String], id: &str| l.iter().any(|q| q == id);
+    if !VIEJOS.iter().any(|v| esta(&m.quitados, v) || esta(&m.apagados, v)) {
+        return;
+    }
+    let quitado = VIEJOS.iter().all(|v| esta(&m.quitados, v));
+    let oculto = VIEJOS.iter().all(|v| esta(&m.quitados, v) || esta(&m.apagados, v));
+    m.quitados.retain(|q| !VIEJOS.contains(&q.as_str()) && q != "cleaner");
+    m.apagados.retain(|q| !VIEJOS.contains(&q.as_str()) && q != "cleaner");
+    if quitado {
+        m.quitados.push("cleaner".into());
+    } else if oculto {
+        m.apagados.push("cleaner".into());
+    }
 }
 
 fn por_app(clave: &str) -> Option<usize> {
@@ -386,7 +404,7 @@ mod pruebas {
         del_instalador("\u{feff}notas, dock,inventado,pdf\r\n", &mut c);
         let activos: Vec<&str> = LISTA.iter().filter(|m| estado(&c, m) == Estado::Activo).map(|m| m.id).collect();
         assert_eq!(activos, ["dock", "notas", "pdf"]);
-        assert_eq!(c.modulos.quitados.len(), 9);
+        assert_eq!(c.modulos.quitados.len(), 8);
         // Desde la 2.5, con todo marcado menos el dock: lo demas queda como estaba (el notch, apagado).
         let mut c = crate::config::fabrica().clone();
         c.notch.activo = false;
@@ -396,6 +414,23 @@ mod pruebas {
         // Una configuracion de antes, sin la seccion, sigue con todas las apps.
         let v: Config = toml::from_str("version = 10").unwrap();
         assert!(LISTA.iter().filter(|m| m.clase != Clase::Funcion).all(|m| estado(&v, m) == Estado::Activo));
+    }
+
+    #[test]
+    fn de_dos_apps_a_cleaner() {
+        let m = |q: &[&str], a: &[&str]| {
+            let v = |l: &[&str]| l.iter().map(|x| x.to_string()).collect();
+            let mut m = Modulos { quitados: v(q), apagados: v(a) };
+            unir_en_cleaner(&mut m);
+            (m.quitados.join(","), m.apagados.join(","))
+        };
+        assert_eq!(m(&["pdf"], &[]), ("pdf".into(), "".into()));
+        // Con tener una de las dos, Cleaner esta.
+        assert_eq!(m(&["pdf", "actualizador"], &[]), ("pdf".into(), "".into()));
+        assert_eq!(m(&["actualizador", "desinstalador"], &["notas"]), ("cleaner".into(), "notas".into()));
+        assert_eq!(m(&["actualizador"], &["desinstalador"]), ("".into(), "cleaner".into()));
+        // Las listas de antes y las de ahora dan lo mismo al pasar dos veces.
+        assert_eq!(m(&["cleaner"], &[]), ("cleaner".into(), "".into()));
     }
 
     #[test]

@@ -4,7 +4,8 @@
 //! YouTube ni de Spotify: usa los archivos propios y servicios abiertos (`internet`).
 
 pub mod biblioteca;
-mod internet;
+mod extras;
+pub(crate) mod internet;
 pub mod motor;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -45,11 +46,16 @@ struct Guardado {
     orden: Orden,
     /// Rutas en el orden de la persona (para `Orden::Mio`).
     mio: Vec<String>,
+    /// Podcasts que se siguen.
+    podcasts: Vec<internet::Podcast>,
+    parejo: bool,
+    ecualizar: bool,
+    bandas: [f32; 10],
 }
 
 impl Default for Guardado {
     fn default() -> Self {
-        Guardado { carpetas: vec![biblioteca::carpeta_musica()], volumen: 0.8, aleatorio: false, repetir: Repetir::No, mezcla: 0, letras: false, favoritas: Vec::new(), listas: Vec::new(), cola: Vec::new(), idx: 0, pos: 0.0, orden: Orden::Titulo, mio: Vec::new() }
+        Guardado { carpetas: vec![biblioteca::carpeta_musica()], volumen: 0.8, aleatorio: false, repetir: Repetir::No, mezcla: 0, letras: false, favoritas: Vec::new(), listas: Vec::new(), cola: Vec::new(), idx: 0, pos: 0.0, orden: Orden::Titulo, mio: Vec::new(), podcasts: Vec::new(), parejo: false, ecualizar: false, bandas: [0.0; 10] }
     }
 }
 
@@ -71,6 +77,9 @@ enum Vista {
     Lista(usize),
     Internet,
     Radio,
+    Podcasts,
+    /// Los episodios de `App::programa`.
+    Podcast,
     Cola,
     Sonando,
     Opciones,
@@ -81,6 +90,11 @@ enum Noticia {
     Avance(usize, usize),
     Resultado(Vista, Result<Vec<Cancion>, String>),
     Letra(String, Result<Letra, String>),
+    Podcasts(Result<Vec<internet::Podcast>, String>),
+    /// De que programa son.
+    Episodios(String, Result<Vec<Cancion>, String>),
+    /// Datos cambiados: las canciones como quedaron, y el problema si lo hubo.
+    Editadas(Vec<Cancion>, Option<String>),
     /// Portada pedida (clave y nivel) y lo que se pudo leer.
     Portada(String, u32, Option<crate::imagenes::Mini>),
 }
@@ -88,12 +102,14 @@ enum Noticia {
 /// Que hacer con una cancion desde su menu.
 enum Accion {
     Tocar(usize),
-    Despues(Cancion),
-    Agregar(Cancion),
-    Favorita(Cancion),
-    ALista(usize, Cancion),
-    ListaNueva(Cancion),
-    Quitar(usize),
+    Despues(Vec<Cancion>),
+    Agregar(Vec<Cancion>),
+    /// Si alguna no era favorita, todas pasan a serlo.
+    Favorita(Vec<Cancion>),
+    ALista(usize, Vec<Cancion>),
+    ListaNueva(Vec<Cancion>),
+    Quitar(Vec<usize>),
+    Editar(Vec<Cancion>),
     /// De donde estaba a donde queda.
     Mover(usize, usize),
 }
@@ -171,6 +187,20 @@ struct App {
     cuadro: u64,
     vez: u64,
     renombrando: Option<(usize, String)>,
+    /// Canciones elegidas en la lista que se ve (y cuantas tenia, para soltarlas si cambia).
+    elegidas: HashSet<usize>,
+    ancla: usize,
+    elegidas_en: (Option<Vista>, usize),
+    editor: Option<extras::Editor>,
+    /// Lo buscado en podcasts y lo que llego.
+    hallados: Option<(String, Option<Result<Vec<internet::Podcast>, String>>)>,
+    programa: Option<(internet::Podcast, Option<Result<Vec<Cancion>, String>>)>,
+    /// Minutos del apagado automatico (-1: al terminar la cancion).
+    dormir: i32,
+    /// En el reproductor chico: de que tamano era la ventana.
+    mini: Option<Vec2>,
+    /// Aviso corto y cuando se puso.
+    nota: Option<(String, std::time::Instant)>,
     ctx: egui::Context,
     sistema: bool,
     cambios: bool,
@@ -213,6 +243,8 @@ impl App {
         motor.mandar(Pedido::Aleatorio(g.aleatorio));
         motor.mandar(Pedido::Repetir(g.repetir));
         motor.mandar(Pedido::Mezcla(g.mezcla as f32));
+        crate::ecualizador::poner(g.ecualizar, &g.bandas);
+        motor.mandar(Pedido::Parejo(g.parejo));
         App {
             motor,
             bib: Biblioteca::armar(canciones, g.orden, &g.mio),
@@ -237,6 +269,15 @@ impl App {
             cuadro: 0,
             vez: 0,
             renombrando: None,
+            elegidas: HashSet::new(),
+            ancla: 0,
+            elegidas_en: (None, 0),
+            editor: None,
+            hallados: None,
+            programa: None,
+            dormir: 0,
+            mini: None,
+            nota: None,
             ctx: ctx.clone(),
             sistema: false,
             cambios: false,
@@ -319,6 +360,9 @@ impl App {
 
     /// Abre archivos: uno solo trae consigo los de su carpeta.
     fn abrir(&mut self, rutas: Vec<String>) {
+        for l in rutas.iter().map(PathBuf::from).filter(|p| extras::es_m3u(p)) {
+            self.importar_m3u(&l);
+        }
         let mut v: Vec<PathBuf> = Vec::new();
         for r in rutas.iter().map(PathBuf::from) {
             if r.is_dir() {
@@ -389,6 +433,17 @@ impl App {
                         x.1 = Some(r);
                     }
                 }
+                Noticia::Podcasts(r) => {
+                    if let Some(h) = self.hallados.as_mut() {
+                        h.1 = Some(r);
+                    }
+                }
+                Noticia::Episodios(f, r) => {
+                    if let Some(p) = self.programa.as_mut().filter(|p| p.0.feed == f) {
+                        p.1 = Some(r);
+                    }
+                }
+                Noticia::Editadas(l, e) => self.editadas(l, e),
                 Noticia::Letra(clave, r) => {
                     if let Some(l) = self.letra.as_mut().filter(|l| l.0 == clave) {
                         l.1 = Some(r);
@@ -503,24 +558,29 @@ impl App {
                     self.motor.mandar(Pedido::Tocar(lista.to_vec(), i));
                 }
             }
-            Accion::Despues(c) => self.motor.mandar(Pedido::Despues(vec![c])),
-            Accion::Agregar(c) => self.motor.mandar(Pedido::Agregar(vec![c])),
-            Accion::Favorita(c) => {
-                if self.es_favorita(&c) {
-                    self.g.favoritas.retain(|f| f.ruta != c.ruta);
+            Accion::Despues(c) => self.motor.mandar(Pedido::Despues(c)),
+            Accion::Agregar(c) => self.motor.mandar(Pedido::Agregar(c)),
+            Accion::Editar(c) => self.editor = Some(extras::Editor::nuevo(c)),
+            Accion::Favorita(l) => {
+                if l.iter().all(|c| self.es_favorita(c)) {
+                    self.g.favoritas.retain(|f| l.iter().all(|c| f.ruta != c.ruta));
                 } else {
-                    self.g.favoritas.insert(0, c);
+                    for c in l.into_iter().rev() {
+                        if !self.es_favorita(&c) {
+                            self.g.favoritas.insert(0, c);
+                        }
+                    }
                 }
                 self.cambios = true;
             }
             Accion::ALista(i, c) => {
                 if let Some(l) = self.g.listas.get_mut(i) {
-                    l.canciones.push(c);
+                    l.canciones.extend(c);
                     self.cambios = true;
                 }
             }
             Accion::ListaNueva(c) => {
-                self.g.listas.push(Lista { nombre: fmt("Lista {}", &[&(self.g.listas.len() + 1)]), canciones: vec![c] });
+                self.g.listas.push(Lista { nombre: fmt("Lista {}", &[&(self.g.listas.len() + 1)]), canciones: c });
                 self.cambios = true;
             }
             Accion::Mover(de, a) => {
@@ -537,16 +597,21 @@ impl App {
                 }
                 self.cambios = true;
             }
-            Accion::Quitar(i) => {
-                match self.vista {
-                    Vista::Cola => self.motor.mandar(Pedido::Quitar(i)),
-                    Vista::Lista(l) => {
-                        if let Some(l) = self.g.listas.get_mut(l).filter(|l| i < l.canciones.len()) {
-                            l.canciones.remove(i);
+            Accion::Quitar(mut v) => {
+                // De atras hacia adelante: asi las que faltan no cambian de numero.
+                v.sort();
+                for i in v.into_iter().rev() {
+                    match self.vista {
+                        Vista::Cola => self.motor.mandar(Pedido::Quitar(i)),
+                        Vista::Lista(l) => {
+                            if let Some(l) = self.g.listas.get_mut(l).filter(|l| i < l.canciones.len()) {
+                                l.canciones.remove(i);
+                            }
                         }
+                        _ => {}
                     }
-                    _ => {}
                 }
+                self.elegidas.clear();
                 self.cambios = true;
             }
         }
@@ -563,6 +628,22 @@ impl App {
         let puntero = ui.input(|i| i.pointer.interact_pos());
         let mut destino = None;
         let mut hacer = None;
+        // Lo elegido vale mientras se mire la misma lista.
+        let aqui = (Some(self.vista.clone()), lista.len());
+        if self.elegidas_en != aqui {
+            self.elegidas.clear();
+            self.elegidas_en = aqui;
+        }
+        if !ui.ctx().egui_wants_keyboard_input() && self.editor.is_none() {
+            let (todo, suelta, quita) = ui.input_mut(|i| (i.consume_key(egui::Modifiers::CTRL, egui::Key::A), !self.elegidas.is_empty() && i.consume_key(egui::Modifiers::NONE, egui::Key::Escape), i.key_pressed(egui::Key::Delete)));
+            if todo {
+                self.elegidas = (0..lista.len()).collect();
+            } else if suelta && self.arrastra.is_none() {
+                self.elegidas.clear();
+            } else if quita && se_quita && !self.elegidas.is_empty() {
+                hacer = Some(Accion::Quitar(self.elegidas.iter().copied().collect()));
+            }
+        }
         ui.spacing_mut().item_spacing.y = 2.0;
         egui::ScrollArea::vertical().id_salt(lista.len()).auto_shrink([false, false]).show_rows(ui, FILA, lista.len(), |ui, rango| {
             let cero = ui.cursor().top() - rango.start as f32 * paso;
@@ -578,6 +659,10 @@ impl App {
                 }
                 let sonando = if self.vista == Vista::Cola { e.idx == Some(i) } else { actual.as_deref() == Some(&c.ruta) };
                 let encima = resp.contains_pointer();
+                let elegida = self.elegidas.contains(&i);
+                if elegida && !sonando {
+                    ui.painter().rect_filled(r, kit::rc(), kit::acento().gamma_multiply(0.14));
+                }
                 let mut colores = (kit::tenue(), kit::texto());
                 if encima || sonando {
                     colores = kit::resaltar(ui.painter(), r, sonando as u8 as f32, encima as u8 as f32);
@@ -629,56 +714,83 @@ impl App {
                 }
                 if resp.clicked() {
                     let donde = resp.interact_pointer_pos().unwrap_or_default();
+                    let m = ui.input(|i| i.modifiers);
                     if en_fav {
-                        hacer = Some(Accion::Favorita(c.clone()));
+                        hacer = Some(Accion::Favorita(vec![c.clone()]));
+                    } else if m.shift {
+                        self.elegidas = (self.ancla.min(i)..=self.ancla.max(i)).collect();
+                    } else if m.ctrl {
+                        if !self.elegidas.remove(&i) {
+                            self.elegidas.insert(i);
+                        }
+                        self.ancla = i;
                     } else if rp.contains(donde) {
                         if sonando {
                             self.motor.mandar(Pedido::Alternar);
                         } else {
                             hacer = Some(Accion::Tocar(i));
                         }
+                    } else {
+                        self.elegidas = HashSet::from([i]);
+                        self.ancla = i;
                     }
                 }
                 if resp.double_clicked() && !en_fav && !resp.interact_pointer_pos().is_some_and(|p| rp.contains(p)) {
                     hacer = Some(Accion::Tocar(i));
                 }
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{} {}", c.titulo, c.artista)));
+                if resp.secondary_clicked() && !elegida {
+                    self.elegidas = HashSet::from([i]);
+                    self.ancla = i;
+                }
                 resp.context_menu(|ui| {
                     ui.set_min_width(210.0);
+                    // El menu vale para todas las elegidas.
+                    let mut cuales: Vec<usize> = if self.elegidas.contains(&i) { self.elegidas.iter().copied().filter(|k| *k < lista.len()).collect() } else { vec![i] };
+                    cuales.sort();
+                    let todas = || cuales.iter().map(|k| lista[*k].clone()).collect::<Vec<_>>();
+                    let varias = cuales.len() > 1;
+                    if varias {
+                        ui.label(RichText::new(fmt("{} canciones elegidas", &[&cuales.len()])).size(12.0).color(kit::tenue()));
+                    }
                     if ui.button(tr("Reproducir")).clicked() {
                         hacer = Some(Accion::Tocar(i));
                         ui.close();
                     }
                     if c.origen != Origen::Radio {
                         if ui.button(tr("Reproducir a continuación")).clicked() {
-                            hacer = Some(Accion::Despues(c.clone()));
+                            hacer = Some(Accion::Despues(todas()));
                             ui.close();
                         }
                         if ui.button(tr("Agregar a la cola")).clicked() {
-                            hacer = Some(Accion::Agregar(c.clone()));
+                            hacer = Some(Accion::Agregar(todas()));
                             ui.close();
                         }
                     }
                     ui.separator();
                     if ui.button(if fav { tr("Quitar de favoritas") } else { tr("Agregar a favoritas") }).clicked() {
-                        hacer = Some(Accion::Favorita(c.clone()));
+                        hacer = Some(Accion::Favorita(todas()));
                         ui.close();
                     }
                     ui.menu_button(tr("Agregar a una lista"), |ui| {
                         for (k, l) in self.g.listas.iter().enumerate() {
                             if ui.button(&l.nombre).clicked() {
-                                hacer = Some(Accion::ALista(k, c.clone()));
+                                hacer = Some(Accion::ALista(k, todas()));
                                 ui.close();
                             }
                         }
                         if ui.button(tr("Lista nueva")).clicked() {
-                            hacer = Some(Accion::ListaNueva(c.clone()));
+                            hacer = Some(Accion::ListaNueva(todas()));
                             ui.close();
                         }
                     });
                     if c.origen == Origen::Archivo {
                         ui.separator();
-                        crate::enviar::menu(ui, "musica", || crate::enviar::Paquete::archivos(vec![c.ruta.clone().into()]));
+                        crate::enviar::menu(ui, "musica", || crate::enviar::Paquete::archivos(todas().into_iter().filter(|c| c.origen == Origen::Archivo).map(|c| c.ruta.into()).collect()));
+                        if ui.button(tr("Editar datos…")).clicked() {
+                            hacer = Some(Accion::Editar(todas().into_iter().filter(|c| c.origen == Origen::Archivo).collect()));
+                            ui.close();
+                        }
                         if ui.button(tr("Mostrar en la carpeta")).clicked() {
                             if let Some(d) = std::path::Path::new(&c.ruta).parent() {
                                 let _ = std::process::Command::new(crate::asociaciones::exe_para("--explorador")).arg("--explorador").arg(d).spawn();
@@ -686,7 +798,7 @@ impl App {
                             ui.close();
                         }
                     }
-                    if se_ordena {
+                    if se_ordena && !varias {
                         ui.separator();
                         for (t, a, puede) in [(tr("Subir"), i.saturating_sub(1), i > 0), (tr("Bajar"), i + 1, i + 1 < lista.len()), (tr("Al principio"), 0, i > 0), (tr("Al final"), lista.len() - 1, i + 1 < lista.len())] {
                             if ui.add_enabled(puede, egui::Button::new(t)).clicked() {
@@ -698,7 +810,7 @@ impl App {
                     if se_quita && !(self.vista == Vista::Cola && sonando) {
                         ui.separator();
                         if ui.button(tr("Quitar de aquí")).clicked() {
-                            hacer = Some(Accion::Quitar(i));
+                            hacer = Some(Accion::Quitar(cuales.clone()));
                             ui.close();
                         }
                     }
@@ -781,6 +893,7 @@ impl App {
         ui.add_space(12.0);
         item(ui, Vista::Internet, "nube", tr("Música libre"), None, v == Vista::Internet);
         item(ui, Vista::Radio, "ondas", tr("Radios"), None, v == Vista::Radio);
+        item(ui, Vista::Podcasts, "microfono", tr("Podcasts"), (!self.g.podcasts.is_empty()).then_some(self.g.podcasts.len()), matches!(v, Vista::Podcasts | Vista::Podcast));
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             if ui.available_width() > 80.0 {
@@ -1083,6 +1196,16 @@ impl App {
                     self.cambios |= kit::interruptor(ui, &mut self.g.letras);
                 });
             });
+            self.opciones_sonido(ui);
+            kit::caja(ui, |ui| {
+                kit::opcion(ui, tr("Listas de otros programas"), tr("Abre una lista .m3u o .m3u8. También puedes arrastrarla a esta ventana."), |ui| {
+                    if kit::secundario(ui, tr("Importar lista…"), true) {
+                        if let Some(p) = crate::ajustes::elegir_un_archivo("Listas de música", "*.m3u;*.m3u8") {
+                            self.importar_m3u(std::path::Path::new(&p));
+                        }
+                    }
+                });
+            });
             kit::chico(ui, tr("Vantel Música reproduce tus archivos, radios y canciones publicadas gratis por sus autores. No se conecta a Spotify ni a YouTube."));
         });
         if escanear {
@@ -1118,7 +1241,7 @@ impl App {
             let mut f = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(egui::pos2(cen.left() - 22.0, r.center().y), Vec2::splat(32.0))));
             let fav = self.es_favorita(c);
             if kit::boton_icono(&mut f, "corazon", if fav { tr("Quitar de favoritas") } else { tr("Agregar a favoritas") }, fav).clicked() {
-                self.hacer(Accion::Favorita(c.clone()), &[]);
+                self.hacer(Accion::Favorita(vec![c.clone()]), &[]);
             }
         }
         // Botones, centrados a mano para que el de reproducir quede justo al medio.
@@ -1184,7 +1307,20 @@ impl App {
                 self.motor.mandar(Pedido::Buscar(e.dura * v as f64));
             }
         }
+        let mut u = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(egui::pos2(r.right() - 14.0, r.center().y), Vec2::splat(32.0))).id_salt("mini"));
+        if kit::boton_simbolo(&mut u, "\u{EE49}", tr("Reproductor chico"), false).clicked() {
+            let ctx = ui.ctx().clone();
+            self.alternar_mini(&ctx);
+        }
+        // Lo que falta para que se apague sola.
+        if let motor::Dormir::En(t) = e.duerme {
+            let m = t.saturating_duration_since(std::time::Instant::now()).as_secs().div_ceil(60);
+            ui.painter().text(egui::pos2(r.right() - 36.0, r.bottom() - 12.0), Align2::RIGHT_CENTER, fmt("Se apaga en {} min", &[&m]), FontId::proportional(11.0), kit::tenue());
+        } else if e.duerme == motor::Dormir::AlTerminar {
+            ui.painter().text(egui::pos2(r.right() - 36.0, r.bottom() - 12.0), Align2::RIGHT_CENTER, tr("Se apaga al terminar esta"), FontId::proportional(11.0), kit::tenue());
+        }
         // Volumen.
+        let r = Rect::from_min_max(r.min, egui::pos2(r.right() - 34.0, r.bottom()));
         let z = Rect::from_min_max(egui::pos2((r.right() - 170.0).max(cen.right() + 8.0), r.center().y - 16.0), egui::pos2(r.right(), r.center().y + 16.0));
         let mut u = ui.new_child(egui::UiBuilder::new().max_rect(z).id_salt("volumen").layout(Layout::right_to_left(Align::Center)));
         u.spacing_mut().item_spacing.x = 8.0;
@@ -1211,6 +1347,8 @@ impl App {
             Vista::Opciones => self.opciones(ui),
             Vista::Radio => self.en_internet(ui, true, e),
             Vista::Internet => self.en_internet(ui, false, e),
+            Vista::Podcasts => self.podcasts(ui),
+            Vista::Podcast => self.podcast(ui, e),
             Vista::Cola => {
                 let l = e.cola.clone();
                 ui.horizontal(|ui| {
@@ -1362,6 +1500,9 @@ impl App {
                     if kit::secundario(ui, tr("Cambiar nombre"), true) {
                         self.renombrando = Some((i, l.nombre.clone()));
                     }
+                    if kit::secundario(ui, tr("Exportar…"), !l.canciones.is_empty()) {
+                        self.exportar_m3u(i);
+                    }
                     if kit::secundario(ui, tr("Eliminar la lista"), true) {
                         self.g.listas.remove(i);
                         self.cambios = true;
@@ -1378,6 +1519,14 @@ impl App {
     }
 
     fn pintar(&mut self, ui: &mut egui::Ui, e: &Estado) {
+        if self.mini.is_some() {
+            return self.pintar_mini(ui, e);
+        }
+        // Se durmio sola: el ajuste vuelve a «No».
+        if e.duerme == motor::Dormir::No && self.dormir != 0 && e.vez > 0 && !e.suena {
+            self.dormir = 0;
+        }
+        self.dibujar_editor(&ui.ctx().clone());
         self.cuadro += 1;
         kit::lienzo(ui);
         // El reproductor es una tarjeta que cruza toda la ventana: lo mas a mano de la app.
@@ -1385,10 +1534,13 @@ impl App {
         egui::Panel::bottom("pie").exact_size(PIE + 8.0).resizable(false).show_separator_line(false).frame(marco).show(ui, |ui| self.pie(ui, e));
         kit::panel_lateral(ui, "--musica", |ui| self.lateral(ui));
         egui::CentralPanel::default().frame(kit::centro()).show(ui, |ui| self.centro(ui, e));
+        if let Some((t, _)) = self.nota.clone().filter(|n| n.1.elapsed() < Duration::from_secs(5)) {
+            egui::Area::new(egui::Id::new("nota")).anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -PIE - 24.0)).show(ui.ctx(), |ui| kit::dialogo().show(ui, |ui| ui.label(t)));
+        }
     }
 
     fn teclas(&mut self, ctx: &egui::Context, e: &Estado) {
-        if ctx.egui_wants_keyboard_input() {
+        if ctx.egui_wants_keyboard_input() || self.editor.is_some() {
             return;
         }
         let k = |x| ctx.input(|i| i.key_pressed(x));
@@ -1417,11 +1569,8 @@ impl App {
         self.g.idx = e.idx.unwrap_or(0);
         self.g.pos = e.pos;
         if let Ok(b) = serde_json::to_vec(&self.g) {
-            let tmp = archivo().with_extension("tmp");
             let _ = std::fs::create_dir_all(crate::config::carpeta());
-            if std::fs::write(&tmp, b).is_ok() {
-                let _ = std::fs::rename(tmp, archivo());
-            }
+            let _ = crate::config::escribir_entero(&archivo(), &b);
         }
         self.cambios = false;
         self.guardado = std::time::Instant::now();
@@ -1492,16 +1641,25 @@ pub(crate) fn foto(tema: &str) {
     let c = |n: u32, t: &str, a: &str, al: &str, d: f64| Cancion { ruta: format!("C:\\Música\\{al}\\{t}.flac"), titulo: t.into(), artista: a.into(), album: al.into(), de: a.into(), pista: n, dura: d, ..Default::default() };
     let l = vec![c(1, "Amanecer en la costa", "Las Olas", "Marea alta", 214.0), c(2, "Faro", "Las Olas", "Marea alta", 187.0), c(3, "Carta sin destino", "Las Olas", "Marea alta", 263.0), c(1, "Neón", "Ciudad Norte", "Autopista", 201.0), c(2, "Kilómetro cero", "Ciudad Norte", "Autopista", 305.0), c(1, "Invierno", "Elena Ríos", "Doce lunas", 178.0), c(2, "Doce lunas", "Elena Ríos", "Doce lunas", 242.0)];
     let mut app: Option<App> = None;
-    for (n, v) in [("canciones", Vista::Canciones), ("albumes", Vista::Albumes), ("sonando", Vista::Sonando)] {
-        crate::kit_foto::foto(&format!("musica-{n}-{tema}"), 1100, 640, tema, |ui| {
+    for (n, v) in [("canciones", Vista::Canciones), ("albumes", Vista::Albumes), ("sonando", Vista::Sonando), ("opciones", Vista::Opciones), ("podcasts", Vista::Podcasts), ("mini", Vista::Canciones), ("editar", Vista::Canciones)] {
+        crate::kit_foto::foto(&format!("musica-{n}-{tema}"), if n == "mini" { 380 } else { 1100 }, if n == "mini" { 104 } else { 640 }, tema, |ui| {
             // Cada foto usa su propio contexto de dibujo.
             if app.as_ref().is_none_or(|a| a.ctx != *ui.ctx()) {
                 let mut a = App::nueva(ui.ctx(), Guardado { volumen: 0.6, listas: vec![Lista { nombre: "Para el viaje".into(), canciones: l[..3].to_vec() }], favoritas: vec![l[1].clone()], ..Default::default() }, l.clone());
                 a.vista = v.clone();
                 a.letra = Some((l[1].ruta.clone(), Some(Ok(vec![(0.0, "Gira la luz sobre el agua".into()), (40.0, "y nadie duerme en el muelle".into()), (70.0, "un barco vuelve despacio".into()), (95.0, "buscando dónde quedarse".into())]))));
+                a.g.ecualizar = true;
+                a.g.bandas = crate::ecualizador::AJUSTES[4].1;
+                a.g.podcasts = vec![internet::Podcast { nombre: "Ciencia en voz alta".into(), autor: "Ana Soto".into(), feed: "https://ejemplo.cl/feed".into(), imagen: String::new() }];
+                a.mini = (n == "mini").then_some(Vec2::ZERO);
+                if n == "editar" {
+                    a.elegidas = HashSet::from([1, 2, 3]);
+                    a.elegidas_en = (Some(Vista::Canciones), l.len());
+                    a.editor = Some(extras::Editor::nuevo(l[..3].to_vec()));
+                }
                 app = Some(a);
             }
-            let e = Estado { cola: Arc::new(l.clone()), idx: Some(1), suena: n != "albumes", pos: 72.0, dura: 187.0, error: None, vez: 1 };
+            let e = Estado { cola: Arc::new(l.clone()), idx: Some(1), suena: n != "albumes", pos: 72.0, dura: 187.0, error: None, vez: 1, duerme: Default::default() };
             app.as_mut().unwrap().pintar(ui, &e);
         });
     }

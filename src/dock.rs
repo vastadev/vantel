@@ -31,6 +31,7 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::config::{Anclado, BarraTareas};
+use crate::dock_lado::{por, Lado};
 use crate::render::{self, rect, rgba, Surface};
 
 const CLASE: PCWSTR = w!("Vantel_Dock");
@@ -65,6 +66,15 @@ const M_CONFIGURAR: usize = 9;
 const M_ACTIVO: usize = 10;
 const M_INICIO: usize = 11;
 const M_ICONO: usize = 12;
+const M_GRUPO_NOMBRE: usize = 13;
+const M_GRUPO_DESHACER: usize = 14;
+const M_VOLVER: usize = 15;
+const M_ACOMODAR: usize = 20;
+/// Desde aqui: mover la app a un grupo (el primero es «Grupo nuevo»).
+const M_A_GRUPO: usize = 200;
+/// Desde aqui: sacar una app del grupo.
+const M_DE_GRUPO: usize = 300;
+const M_TAREA: usize = 400;
 /// Archivos recientes de la app (lista de salto): M_RECIENTE + indice.
 const M_RECIENTE: usize = 100;
 
@@ -91,6 +101,8 @@ enum Tipo {
     App,
     Separador,
     Papelera,
+    /// Varias apps en un solo lugar: el clic las muestra.
+    Grupo,
 }
 
 /// Un elemento del dock tal como se dibuja.
@@ -110,6 +122,8 @@ struct Elem {
     anclado: Option<usize>,
     /// Ya no esta: se esta achicando hasta desaparecer.
     saliendo: bool,
+    /// Lo que tiene un grupo: (nombre, ruta).
+    dentro: Vec<(String, String)>,
 }
 
 #[derive(Default, Clone)]
@@ -138,6 +152,8 @@ struct Dock {
     hwnd: HWND,
     /// Monitor donde esta este dock.
     hmon: isize,
+    /// En que borde de la pantalla.
+    lado: Lado,
     surface: Option<Surface>,
     dpi: f32,
     /// Mouse dentro de la ventana, si esta sobre el dock.
@@ -416,7 +432,7 @@ fn salto(t: f32, dur: f32, alto: f32) -> f32 {
 fn firma_tamano() -> String {
     crate::con_app(|a| {
         let t = &a.cfg.barra_tareas;
-        format!("{}|{}|{}|{}", t.alto, t.distancia_borde, t.reservar_espacio, t.ocultar_auto)
+        format!("{}|{}|{}|{}|{}", t.alto, t.distancia_borde, t.reservar_espacio, t.ocultar_auto, t.posicion)
     })
     .unwrap_or_default()
 }
@@ -603,6 +619,7 @@ fn nuevo(hwnd: HWND, hmon: isize, dpi: f32, auto: bool) -> Dock {
     Dock {
         hwnd,
         hmon,
+        lado: Lado::Abajo,
         surface: None,
         dpi: if dpi > 0.0 { dpi } else { 1.0 },
         mouse: None,
@@ -656,9 +673,11 @@ fn crear(hmon: isize) {
         }
     };
     let dpi = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-    let auto = crate::con_app(|a| a.cfg.barra_tareas.ocultar_auto).unwrap_or(false);
+    let (auto, lado) = crate::con_app(|a| (a.cfg.barra_tareas.ocultar_auto, Lado::de(&a.cfg.barra_tareas.posicion))).unwrap_or_default();
     DOCK.with(|d| {
-        d.borrow_mut().push(nuevo(hwnd, hmon, dpi, auto));
+        let mut k = nuevo(hwnd, hmon, dpi, auto);
+        k.lado = lado;
+        d.borrow_mut().push(k);
     });
     unsafe {
         // Avisos de ventanas que piden atencion.
@@ -701,7 +720,7 @@ fn monitor() -> (RECT, RECT) {
 /// Ubica la ventana: todo el ancho del monitor y alto fijo. Si se reserva espacio, se registra
 /// como barra de Windows (appbar) abajo para que las ventanas maximizadas no queden debajo.
 fn ubicar() {
-    let Some((hwnd, dpi, t, ya_appbar, escondido)) = crate::con_app(|a| con_dock(|k| (k.hwnd, k.dpi, a.cfg.barra_tareas.clone(), k.appbar, k.escondido))).flatten() else { return };
+    let Some((hwnd, dpi, t, ya_appbar, escondido, lado)) = crate::con_app(|a| con_dock(|k| (k.hwnd, k.dpi, a.cfg.barra_tareas.clone(), k.appbar, k.escondido, k.lado))).flatten() else { return };
     let m = medidas(&t, dpi);
     let (mon, work) = monitor();
     let alto_dock = (m.margen + m.alto).round() as i32;
@@ -712,7 +731,7 @@ fn ubicar() {
         work.bottom
     } else if t.reservar_espacio {
         unsafe {
-            let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: hwnd, uCallbackMessage: WM_DOCK_APPBAR, uEdge: ABE_BOTTOM, ..Default::default() };
+            let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: hwnd, uCallbackMessage: WM_DOCK_APPBAR, uEdge: borde_appbar(lado), ..Default::default() };
             let mut registrado = ya_appbar;
             if !ya_appbar {
                 if SHAppBarMessage(ABM_NEW, &mut abd) != 0 {
@@ -723,7 +742,7 @@ fn ubicar() {
                 }
             }
             if registrado {
-                abd.rc = RECT { left: mon.left, top: mon.bottom - alto_dock, right: mon.right, bottom: mon.bottom };
+                abd.rc = lado.franja(mon, alto_dock);
                 SHAppBarMessage(ABM_QUERYPOS, &mut abd);
                 abd.rc.top = abd.rc.bottom - alto_dock;
                 let r = (abd.rc.left, abd.rc.top, abd.rc.right, abd.rc.bottom);
@@ -736,7 +755,12 @@ fn ubicar() {
                     crate::pedir_revision_iconos();
                 }
                 let (_, ahora) = monitor();
-                if ahora.bottom > abd.rc.top + 1 {
+                let area = match lado {
+                    Lado::Abajo => RECT { bottom: ahora.bottom.min(abd.rc.top), ..ahora },
+                    Lado::Izquierda => RECT { left: ahora.left.max(abd.rc.right), ..ahora },
+                    Lado::Derecha => RECT { right: ahora.right.min(abd.rc.left), ..ahora },
+                };
+                if (area.left - ahora.left).abs() > 1 || (area.right - ahora.right).abs() > 1 || (area.bottom - ahora.bottom).abs() > 1 {
                     thread_local!(static ULTIMA: Cell<Option<Instant>> = const { Cell::new(None) });
                     let toca = ULTIMA.with(|u| u.get().map(|t| t.elapsed().as_secs_f32() > 5.0).unwrap_or(true));
                     if toca {
@@ -755,24 +779,34 @@ fn ubicar() {
         quitar_appbar(hwnd);
         work.bottom
     };
-    let (x, w, mut y) = (mon.left, mon.right - mon.left, abajo - alto_v);
-    if t.ocultar_auto {
-        // Escondido baja hasta dejar solo la franja del borde.
-        y += ((alto_v - FRANJA) as f32 * escondido).round() as i32;
-    }
+    // Escondido se corre hasta dejar solo la franja del borde.
+    let corre = if t.ocultar_auto { ((alto_v - FRANJA) as f32 * escondido).round() as i32 } else { 0 };
+    let (x, y, w, h) = match lado {
+        Lado::Abajo => (mon.left, abajo - alto_v + corre, mon.right - mon.left, alto_v),
+        Lado::Izquierda => (abajo - corre, mon.top, alto_v, mon.bottom - mon.top),
+        Lado::Derecha => (abajo - alto_v + corre, mon.top, alto_v, mon.bottom - mon.top),
+    };
     unsafe {
         let mut r = RECT::default();
         let _ = GetWindowRect(hwnd, &mut r);
-        if r.left != x || r.top != y || r.right - r.left != w || r.bottom - r.top != alto_v {
-            let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, alto_v, SWP_NOACTIVATE);
+        if r.left != x || r.top != y || r.right - r.left != w || r.bottom - r.top != h {
+            let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
         }
+    }
+}
+
+fn borde_appbar(l: Lado) -> u32 {
+    match l {
+        Lado::Abajo => ABE_BOTTOM,
+        Lado::Izquierda => ABE_LEFT,
+        Lado::Derecha => ABE_RIGHT,
     }
 }
 
 /// Verifica que la reserva del dock exista y tenga la medida pedida; si no, reubica
 /// (ubicar ya re-registra cuando toca achicar). Corre cada ~5 s desde main.rs.
 pub(crate) fn verificar_reserva() {
-    let Some((hwnd, dpi, t, ya)) = crate::con_app(|a| con_dock(|k| (k.hwnd, k.dpi, a.cfg.barra_tareas.clone(), k.appbar))).flatten() else { return };
+    let Some((hwnd, dpi, t, ya, lado)) = crate::con_app(|a| con_dock(|k| (k.hwnd, k.dpi, a.cfg.barra_tareas.clone(), k.appbar, k.lado))).flatten() else { return };
     if !t.reservar_espacio || t.ocultar_auto || !ya {
         return;
     }
@@ -781,15 +815,19 @@ pub(crate) fn verificar_reserva() {
     let alto_dock = (m.margen + m.alto).round() as i32;
     // El registro sigue existiendo y con la medida pedida:
     let sano = unsafe {
-        let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: hwnd, uCallbackMessage: WM_DOCK_APPBAR, uEdge: ABE_BOTTOM, rc: RECT { left: mon.left, top: mon.bottom - alto_dock, right: mon.right, bottom: mon.bottom }, ..Default::default() };
+        let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: hwnd, uCallbackMessage: WM_DOCK_APPBAR, uEdge: borde_appbar(lado), rc: lado.franja(mon, alto_dock), ..Default::default() };
         SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-        abd.rc.bottom - abd.rc.top > 0
+        abd.rc.bottom - abd.rc.top > 0 && abd.rc.right - abd.rc.left > 0
     };
     // En el monitor principal, la workarea debe calzar con el tope del dock.
     let wa_mal = mon.left == 0 && mon.top == 0 && unsafe {
         let mut wa = RECT::default();
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut wa as *mut RECT as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
-        wa.bottom != mon.bottom - alto_dock
+        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut wa as *mut RECT as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        match lado {
+            Lado::Abajo => wa.bottom != mon.bottom - alto_dock,
+            Lado::Izquierda => wa.left != mon.left + alto_dock,
+            Lado::Derecha => wa.right != mon.right - alto_dock,
+        }
     };
     thread_local!(static REPAROS: Cell<u32> = const { Cell::new(0) });
     if sano && !wa_mal {
@@ -1005,11 +1043,11 @@ fn minimizadas(v: &[isize]) -> usize {
 
 fn elem_app(clave: String, nombre: String, ruta: String, grupo: String, ventanas: Vec<isize>, anclado: Option<usize>) -> Elem {
     let minimizadas = minimizadas(&ventanas);
-    Elem { clave, tipo: Tipo::App, nombre, ruta, grupo, ventanas, minimizadas, anclado, saliendo: false }
+    Elem { clave, tipo: Tipo::App, nombre, ruta, grupo, ventanas, minimizadas, anclado, saliendo: false, dentro: Vec::new() }
 }
 
 fn separador(clave: String, anclado: Option<usize>) -> Elem {
-    Elem { clave, tipo: Tipo::Separador, nombre: String::new(), ruta: String::new(), grupo: String::new(), ventanas: Vec::new(), minimizadas: 0, anclado, saliendo: false }
+    Elem { clave, tipo: Tipo::Separador, nombre: String::new(), ruta: String::new(), grupo: String::new(), ventanas: Vec::new(), minimizadas: 0, anclado, saliendo: false, dentro: Vec::new() }
 }
 
 /// Arma la lista del dock: anclados en su orden y despues las apps abiertas sin anclar
@@ -1029,8 +1067,9 @@ fn armar(app: &crate::App, hmon: isize) -> Vec<Elem> {
     for (i, a) in t.anclados.iter().enumerate() {
         match a.tipo.as_str() {
             "separador" => v.push(separador(format!("sep:{i}"), Some(i))),
-            "inicio" => v.push(Elem { clave: "inicio".into(), tipo: Tipo::Inicio, nombre: crate::i18n::tr("Inicio").into(), ruta: String::new(), grupo: if a.icono.is_empty() { "logo_vantel".into() } else { a.icono.clone() }, ventanas: Vec::new(), minimizadas: 0, anclado: Some(i), saliendo: false }),
-            "papelera" => v.push(Elem { clave: "papelera".into(), tipo: Tipo::Papelera, nombre: crate::i18n::tr("Papelera de reciclaje").into(), ruta: "shell:RecycleBinFolder".into(), grupo: String::new(), ventanas: Vec::new(), minimizadas: 0, anclado: Some(i), saliendo: false }),
+            "inicio" => v.push(Elem { clave: "inicio".into(), tipo: Tipo::Inicio, nombre: crate::i18n::tr("Inicio").into(), ruta: String::new(), grupo: if a.icono.is_empty() { "logo_vantel".into() } else { a.icono.clone() }, ventanas: Vec::new(), minimizadas: 0, anclado: Some(i), saliendo: false, dentro: Vec::new() }),
+            "papelera" => v.push(Elem { clave: "papelera".into(), tipo: Tipo::Papelera, nombre: crate::i18n::tr("Papelera de reciclaje").into(), ruta: "shell:RecycleBinFolder".into(), grupo: String::new(), ventanas: Vec::new(), minimizadas: 0, anclado: Some(i), saliendo: false, dentro: Vec::new() }),
+            "grupo" => v.push(Elem { tipo: Tipo::Grupo, dentro: a.dentro.iter().map(|x| (x.nombre.clone(), if x.ruta.is_empty() { x.clave.clone() } else { x.ruta.clone() })).collect(), ..elem_app(format!("grupo:{i}:{}", a.dentro.len()), a.nombre.clone(), String::new(), String::new(), Vec::new(), Some(i)) }),
             _ => {
                 let g = app.apps.grupos.iter().find(|g| !a.clave.is_empty() && g.exe == a.clave);
                 if let Some(g) = g {
@@ -1216,7 +1255,7 @@ fn cargar_icono(dc: &ID2D1DeviceContext, e: &Elem, tam: i32, propio: Option<&str
         return Some(b);
     }
     match e.tipo {
-        Tipo::Separador | Tipo::Inicio => None,
+        Tipo::Separador | Tipo::Inicio | Tipo::Grupo => None,
         Tipo::Papelera => icono_ajustado(dc, PAPELERA, tam),
         Tipo::App => {
             let primera = e.ventanas.first().copied();
@@ -1645,7 +1684,7 @@ fn actualizar_region() {
         let m_t = a.cfg.barra_tareas.clone();
         con_dock(|k| {
             let _ = medidas(&m_t, k.dpi);
-            let f = k.fondo;
+            let f = k.fondo_real();
             let alta = k.mouse.is_some() || k.k > 0.01 || k.animando;
             let mut rc = RECT::default();
             let mut wr = RECT::default();
@@ -1655,7 +1694,11 @@ fn actualizar_region() {
             }
             // Oculto del todo: solo la franja del borde recibe el mouse.
             if m_t.ocultar_auto && k.escondido >= 1.0 {
-                let r = (0, 0, rc.right, FRANJA);
+                let r = match k.lado {
+                    Lado::Abajo => (0, 0, rc.right, FRANJA),
+                    Lado::Izquierda => (rc.right - FRANJA, 0, rc.right, rc.bottom),
+                    Lado::Derecha => (0, 0, FRANJA, rc.bottom),
+                };
                 return if r == k.region { None } else { k.region = r; Some((k.hwnd, r)) };
             }
             // Con el mouse encima, toda la ventana: asi la region no cambia en cada cuadro
@@ -1665,7 +1708,12 @@ fn actualizar_region() {
             } else {
                 (f.left as i32 - 1, f.top as i32 - 1, f.right as i32 + 1, f.bottom as i32 + 1)
             };
-            let r = (r.0, r.1, r.2, r.3.min(mon.bottom - wr.top).max(r.1));
+            // Lo que baja de la pantalla (dock escondiendose) no asoma en el monitor de al lado.
+            let r = match k.lado {
+                Lado::Abajo => (r.0, r.1, r.2, r.3.min(mon.bottom - wr.top).max(r.1)),
+                Lado::Izquierda => (r.0.max(mon.left - wr.left), r.1, r.2, r.3),
+                Lado::Derecha => (r.0, r.1, r.2.min(mon.right - wr.left).max(r.0), r.3),
+            };
             if r == k.region {
                 None
             } else {
@@ -1709,6 +1757,7 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
         let _ = GetClientRect(hwnd, &mut rc);
     }
     let (w, h) = ((rc.right - rc.left).max(1) as u32, (rc.bottom - rc.top).max(1) as u32);
+    let (real_w, real_h) = (w as f32, h as f32);
     if k.surface.is_none() {
         match Surface::new(&app.gpu, hwnd, w, h) {
             Ok(s) => k.surface = Some(s),
@@ -1725,6 +1774,10 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
         }
         surf.dc.clone()
     };
+    // De costado, las cuentas se hacen acostadas y el dibujo se gira.
+    let lado_p = k.lado;
+    let (w, h) = if lado_p.costado() { (h, w) } else { (w, h) };
+    let base = lado_p.matriz(h as f32);
     let d = k.dpi;
     let t = &app.cfg.barra_tareas;
     let m = medidas(t, d);
@@ -1760,6 +1813,11 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
             if cargados >= 2 {
                 faltan = true;
                 break;
+            }
+            // De un grupo se cargan los cuatro primeros, cada uno con su clave.
+            for (j, (_, ruta)) in e.dentro.iter().take(4).enumerate() {
+                let el = elem_app(String::new(), String::new(), ruta.clone(), ruta.to_lowercase(), Vec::new(), None);
+                k.iconos.insert(format!("{}#{j}", e.clave), cargar_icono(&dc, &el, (tam / 2).max(24), None));
             }
             let propio = t.iconos_apps.get(&clave_icono(&e.grupo, &e.ruta)).map(|s| s.as_str());
             let bm = cargar_icono(&dc, e, tam, propio);
@@ -1826,6 +1884,7 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
     unsafe {
         dc.BeginDraw();
         dc.Clear(Some(&rgba(0.0, 0.0, 0.0, 0.0)));
+        dc.SetTransform(&base);
         let notch_abajo = t.forma == "notch";
         let contorno = if ola.is_empty() {
             None
@@ -1835,7 +1894,7 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
             let rad = if notch_abajo { 18.0 * d } else { (radio * tm.radio.min(1.6)).min(m.alto / 2.0) };
             fondo_ola(&dc, fondo.left, fondo.right, fondo.bottom, rad, oreja, &alto)
         };
-        let correr = |o: f32| windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: o, M32: o };
+        let correr = |o: f32| por(&base, &windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: o, M32: o });
         if let (true, Some(g), Ok(br)) = (tm.sombra_dura, &contorno, render::pincel(&dc, &D2D1_COLOR_F { a: 1.0, ..tm.texto })) {
             dc.SetTransform(&correr((4.0 * d).round()));
             dc.FillGeometry(g, &br, None);
@@ -1861,14 +1920,14 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
             let rad_n = (18.0 * d).min(alto_n / 2.0);
             let x0 = fondo.left + pellizco / 2.0;
             let wn = ancho - pellizco;
-            dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: -1.0, M31: 0.0, M32: fondo.bottom });
+            dc.SetTransform(&por(&windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: -1.0, M31: 0.0, M32: fondo.bottom }, &base));
             if let Some(g) = crate::notch::forma(&dc, x0, wn, alto_n, oreja, rad_n, 0.0) {
                 let c = color_dock(app, true);
                 if let Ok(br) = render::pincel(&dc, &c) {
                     dc.FillGeometry(&g, &br, None);
                 }
             }
-            dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 });
+            dc.SetTransform(&base);
         } else {
         let c = if t.color.is_empty() && !app.cfg.notch.auto_dock && !tm.refinado { rgba(r * op, g * op, bl * op, op) } else { color_dock(app, false) };
         rr(fondo, radio, c);
@@ -1947,8 +2006,10 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
                 }
             }
             let cx = x + wi / 2.0;
-            let lado = lado * if e.tipo == Tipo::App || e.tipo == Tipo::Papelera { 1.0 } else { ap };
+            let lado = lado * if matches!(e.tipo, Tipo::App | Tipo::Papelera | Tipo::Grupo) { 1.0 } else { ap };
             let ir = rect(cx - lado / 2.0, pie - lado - sube, cx + lado / 2.0, pie - sube);
+            let derecho = lado_p.derecho(cx, (ir.top + ir.bottom) / 2.0, h as f32);
+            dc.SetTransform(&derecho);
             if t.animacion_hover == "brillo" && an.hover > 0.01 {
                 let e2 = 6.0 * d;
                 rr(rect(ir.left - e2, ir.top - e2, ir.right + e2, ir.bottom + e2), lado * 0.3, D2D1_COLOR_F { a: 0.30 * an.hover, ..tm.acento });
@@ -2006,9 +2067,9 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
                     // Con el menu abierto el logo gira un cuarto de vuelta y crece, igual que arriba.
                     let esc = (ii.bottom - ii.top) / base * (1.0 + 0.12 * k.giro);
                     let (sn, cs) = (-k.giro * std::f32::consts::FRAC_PI_2).sin_cos();
-                    dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: esc * cs, M12: esc * sn, M21: -esc * sn, M22: esc * cs, M31: cx - esc * (cs * cx - sn * cy), M32: cy - esc * (sn * cx + cs * cy) });
+                    dc.SetTransform(&por(&windows::Foundation::Numerics::Matrix3x2 { M11: esc * cs, M12: esc * sn, M21: -esc * sn, M22: esc * cs, M31: cx - esc * (cs * cx - sn * cy), M32: cy - esc * (sn * cx + cs * cy) }, &derecho));
                     render::draw_icono(&dc, &app.gpu.dwrite, f, &s, rect(cx - base / 2.0, cy - base / 2.0, cx + base / 2.0, cy + base / 2.0), D2D1_COLOR_F { a: alfa, ..tinta_i });
-                    dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 });
+                    dc.SetTransform(&derecho);
                 }
             } else {
             let simbolo = t.iconos_apps.get(&clave_icono(&e.grupo, &e.ruta)).and_then(|p| p.strip_prefix("glifo:")).and_then(|p| p.split_once(':'));
@@ -2023,6 +2084,18 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
                 }
             } else {
             match k.iconos.get(&e.clave) {
+                _ if e.tipo == Tipo::Grupo => {
+                    // Una placa con las primeras cuatro adentro.
+                    rr(ii, lado * 0.24, D2D1_COLOR_F { a: 0.16 * alfa, ..tinta_i });
+                    let (w4, aire) = (ii.right - ii.left, (ii.right - ii.left) * 0.10);
+                    let c = (w4 - aire * 3.0) / 2.0;
+                    for j in 0..e.dentro.len().min(4) {
+                        let (x, y) = (ii.left + aire + (j % 2) as f32 * (c + aire), ii.top + aire + (j / 2) as f32 * (c + aire));
+                        if let Some(Some((bm, src))) = k.iconos.get(&format!("{}#{j}", e.clave)) {
+                            dc.DrawBitmap(bm, Some(&rect(x, y, x + c, y + c)), alfa, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, Some(src), None);
+                        }
+                    }
+                }
                 Some(Some((bm, src))) if mapple && k.llenos.contains(&e.clave) => render::icono_mapple(&dc, bm, *src, ii, alfa),
                 Some(Some((bm, src))) => {
                     // Solo la parte con dibujo, encajada sin deformar: todos los iconos quedan del mismo tamano.
@@ -2044,6 +2117,14 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
             }
             }
             }
+            // Lo que lleva una bajada o una copia de esa app: un aro alrededor de su icono.
+            if let Some(f) = crate::avances::de_exe(if e.grupo.is_empty() { &e.ruta } else { &e.grupo }) {
+                let q = rect(ir.left + 2.0 * d, ir.bottom - 7.0 * d, ir.right - 2.0 * d, ir.bottom - 2.0 * d);
+                rr(rect(q.left - 1.0 * d, q.top - 1.0 * d, q.right + 1.0 * d, q.bottom + 1.0 * d), 3.5 * d, rgba(0.0, 0.0, 0.0, 0.55 * alfa));
+                rr(q, 2.5 * d, rgba(1.0, 1.0, 1.0, 0.25 * alfa));
+                rr(rect(q.left, q.top, q.left + (q.right - q.left) * f.clamp(0.04, 1.0), q.bottom), 2.5 * d, D2D1_COLOR_F { a: alfa, ..tm.acento });
+            }
+            dc.SetTransform(&base);
             // Punto bajo las apps abiertas; pastilla del color del tema en la app activa; marca de
             // aviso (mas ancha y del color de alerta) en la que pide atencion.
             if !e.ventanas.is_empty() {
@@ -2068,6 +2149,7 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
             // Insignia con el numero de notificaciones de la app.
             let cuantas = insignia(e, &conteo);
             if cuantas > 0 && !e.saliendo {
+                dc.SetTransform(&derecho);
                 let r_i = 8.5 * d;
                 let txt = if cuantas > 9 { "9+".to_string() } else { cuantas.to_string() };
                 let ancho_i = if cuantas > 9 { r_i * 2.6 } else { r_i * 2.0 };
@@ -2078,6 +2160,7 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
                 if let Some((_, f)) = &k.fmt_insignia {
                     render::draw_text(&dc, f, &txt, rect(q.left, q.top + 1.5 * d, q.right, q.bottom), rgba(1.0, 1.0, 1.0, alfa), DWRITE_TEXT_ALIGNMENT_CENTER);
                 }
+                dc.SetTransform(&base);
             }
             if k.sobre == Some(i) && (an.hover > 0.5 || k.k > 0.5) && !e.saliendo {
                 globo = Some((e.nombre.clone(), ir));
@@ -2095,10 +2178,12 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
                 let lado = m.s * 1.05;
                 let q = rect(a.x - lado / 2.0, pie - lado - 14.0 * d - (a.y0 - a.y).max(0.0).min(60.0 * d), a.x + lado / 2.0, pie - 14.0 * d - (a.y0 - a.y).max(0.0).min(60.0 * d));
                 let alfa_a = if fuera { 0.45 } else { 1.0 };
+                dc.SetTransform(&lado_p.derecho((q.left + q.right) / 2.0, (q.top + q.bottom) / 2.0, h as f32));
                 match k.iconos.get(&e.clave) {
                     Some(Some((bm, src))) => dc.DrawBitmap(bm, Some(&q), alfa_a, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, Some(src), None),
                     _ => rr(q, lado * 0.22, D2D1_COLOR_F { a: 0.6 * alfa_a, ..tm.acento }),
                 }
+                dc.SetTransform(&base);
                 if fuera && e.anclado.is_some() {
                     globo = Some((crate::i18n::tr("Soltar para quitar del dock").into(), q));
                 }
@@ -2113,7 +2198,15 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
             let left = (cx - tw / 2.0).clamp(0.0, (wf - tw).max(0.0));
             // Por encima del icono y del fondo (que en forma de notch sube 5 px mas).
             let base_n = (ir.top - 10.0 * d).min(fondo.top - 0.25 * m.s * extra - 6.0 * d);
-            let q = rect(left, base_n - th, left + tw, base_n);
+            let q = if lado_p.costado() {
+                // Al lado del icono, hacia adentro de la pantalla.
+                let (rx, ry) = lado_p.a_real(cx, base_n, h as f32);
+                let x = if lado_p == Lado::Izquierda { rx } else { rx - tw };
+                rect(x.clamp(0.0, (real_w - tw).max(0.0)), (ry - th / 2.0).clamp(0.0, real_h - th), x.clamp(0.0, (real_w - tw).max(0.0)) + tw, (ry - th / 2.0).clamp(0.0, real_h - th) + th)
+            } else {
+                rect(left, base_n - th, left + tw, base_n)
+            };
+            dc.SetTransform(&Lado::Abajo.matriz(0.0));
             // El mismo material que los demas globos: tarjeta del tema y borde de un pelo.
             let rad_g = (crate::diseno::radio::CONTROL as f32 * tm.radio.min(1.4)).min(th / 2.0 / d) * d;
             rr(q, rad_g, tm.tarjeta.filter(|_| tm.refinado).unwrap_or(rgba(r * 0.95, g * 0.95, bl * 0.95, 0.96)));
@@ -2122,9 +2215,25 @@ fn dibujar(app: &mut crate::App, k: &mut Dock) {
             }
             render::draw_text(&dc, f, &nombre, rect(q.left, q.top + 4.0 * d, q.right, q.bottom), tinta, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
+        dc.SetTransform(&Lado::Abajo.matriz(0.0));
         let _ = dc.EndDraw(None, None);
     }
     k.zonas = zonas;
+    crate::lector::cuadro(k.hwnd, || {
+        use crate::lector::{Pieza, Tipo as T};
+        k.zonas.iter().filter_map(|(x0, x1, i)| {
+            let e = k.elems.get(*i).filter(|e| e.tipo != Tipo::Separador && !e.saliendo)?;
+            let mut n = e.nombre.clone();
+            if !e.ventanas.is_empty() {
+                n = format!("{n}, {}", if e.ventanas.len() == 1 { crate::i18n::tr("abierta").to_string() } else { crate::i18n::fmt("{} ventanas", &[&e.ventanas.len()]) });
+            }
+            let c = insignia(e, &conteo);
+            if c > 0 {
+                n = format!("{n}, {}", crate::i18n::fmt("{} avisos", &[&c]));
+            }
+            Some(Pieza { nombre: n, ..Pieza::nueva(k.lado.rect_real(rect(*x0, fondo.top, *x1, fondo.bottom), h as f32), T::Boton) })
+        }).collect()
+    });
     if let Some(s) = k.surface.as_ref() {
         let _ = s.present();
     }
@@ -2144,6 +2253,27 @@ fn dentro_dock(k: &Dock, x: f32, y: f32) -> bool {
     } else {
         x >= f.left && x <= f.right && y >= f.top - 2.0 * k.dpi
     }
+}
+
+impl Dock {
+    /// El grueso de la ventana: de aqui salen las medidas giradas.
+    fn grueso(&self) -> f32 {
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetClientRect(self.hwnd, &mut rc);
+        }
+        if self.lado.costado() { rc.right as f32 } else { rc.bottom as f32 }
+    }
+    /// El fondo del dock, en la ventana.
+    fn fondo_real(&self) -> D2D_RECT_F {
+        self.lado.rect_real(self.fondo, self.grueso())
+    }
+}
+
+/// El mouse en las medidas de adentro del dock.
+fn adentro(lp: LPARAM) -> (f32, f32) {
+    let (x, y) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+    con_dock(|k| k.lado.a_dentro(x, y, k.grueso())).unwrap_or((x, y))
 }
 
 fn indice_en(k: &Dock, x: f32) -> Option<usize> {
@@ -2166,11 +2296,28 @@ fn clic(x: f32) {
                 unsafe {
                     let _ = GetWindowRect(k.hwnd, &mut r);
                 }
+                if k.lado.costado() {
+                    return ancla_de_costado(k);
+                }
                 crate::menu_inicio::Ancla::Abajo((r.left + r.right) / 2, r.top + k.fondo.top as i32 - (6.0 * k.dpi) as i32)
             });
             crate::menu_inicio::alternar(ancla);
         }
         Tipo::Papelera => crate::abrir("shell:RecycleBinFolder", ""),
+        Tipo::Grupo => {
+            if let Some(i) = desplegar(&e.dentro, None) {
+                crate::abrir(&e.dentro[i].1, "");
+            }
+        }
+        // Una carpeta anclada se despliega ahi mismo; la ultima opcion la abre.
+        Tipo::App if e.ventanas.is_empty() && std::path::Path::new(&e.ruta).is_dir() => {
+            let l = crate::dock_extras::contenido(std::path::Path::new(&e.ruta), 30);
+            match desplegar(&l, Some(&crate::i18n::fmt("Abrir «{}»", &[&e.nombre]))) {
+                Some(i) if i < l.len() => crate::abrir(&l[i].1, ""),
+                Some(_) => crate::abrir(&e.ruta, ""),
+                None => {}
+            }
+        }
         Tipo::App => match e.ventanas.as_slice() {
             [] => {
                 if !e.ruta.is_empty() {
@@ -2191,6 +2338,20 @@ fn clic(x: f32) {
         },
     }
     pedir_cuadro();
+}
+
+/// El menu con iconos de una carpeta o de un grupo, sobre el dock.
+fn desplegar(l: &[(String, String)], extra: Option<&str>) -> Option<usize> {
+    let (h, lado) = con_dock(|k| (k.hwnd, k.lado))?;
+    MENU.with(|x| x.set(true));
+    let r = crate::dock_extras::elegir(h, l, extra, match lado {
+        Lado::Abajo => TPM_BOTTOMALIGN | TPM_CENTERALIGN,
+        Lado::Izquierda => TPM_VCENTERALIGN | TPM_LEFTALIGN,
+        Lado::Derecha => TPM_VCENTERALIGN | TPM_RIGHTALIGN,
+    });
+    MENU.with(|x| x.set(false));
+    con_dock(|k| k.visto = Instant::now());
+    r
 }
 
 /// Posicion en la lista de anclados donde cae algo soltado en la x dada (antes del elemento anclado
@@ -2287,6 +2448,9 @@ pub(crate) fn ancla_inicio() -> Option<crate::menu_inicio::Ancla> {
     DOCK.with(|d| {
         let v = d.try_borrow().ok()?;
         let k = v.iter().find(|k| k.hmon == primario).or_else(|| v.first())?;
+        if k.lado.costado() {
+            return Some(ancla_de_costado(k));
+        }
         let mut r = RECT::default();
         unsafe {
             let _ = GetWindowRect(k.hwnd, &mut r);
@@ -2297,6 +2461,15 @@ pub(crate) fn ancla_inicio() -> Option<crate::menu_inicio::Ancla> {
         let top = r.top - ((alto - FRANJA) as f32 * k.escondido).round() as i32;
         Some(crate::menu_inicio::Ancla::Abajo((r.left + r.right) / 2, top + k.fondo.top as i32 - (6.0 * k.dpi) as i32))
     })
+}
+
+/// Con el dock en un costado, el menu Inicio sale abajo al centro del monitor.
+fn ancla_de_costado(k: &Dock) -> crate::menu_inicio::Ancla {
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe {
+        let _ = GetMonitorInfoW(HMONITOR(k.hmon as *mut _), &mut mi);
+    }
+    crate::menu_inicio::Ancla::Abajo((mi.rcWork.left + mi.rcWork.right) / 2, mi.rcWork.bottom - (12.0 * k.dpi) as i32)
 }
 
 /// Posicion en la lista de anclados donde va algo nuevo: antes de la papelera si esta al final.
@@ -2313,6 +2486,8 @@ fn menu(hwnd: HWND, x: f32) {
     cerrar_vista();
     // Archivos recientes de la app (los mismos de su lista de salto en Windows).
     let recientes_app: Vec<(String, String)> = if e.tipo == Tipo::App { aumid_de(&e).map(|a| recientes(&a)).unwrap_or_default() } else { Vec::new() };
+    let tareas_app = if e.tipo == Tipo::App { aumid_de(&e).map(|a| crate::dock_extras::tareas(&a)).unwrap_or_default() } else { Vec::new() };
+    let grupos: Vec<(usize, String)> = crate::con_app(|a| a.cfg.barra_tareas.anclados.iter().enumerate().filter(|x| x.1.tipo == "grupo").map(|(i, g)| (i, g.nombre.clone())).collect()).unwrap_or_default();
     let cmd = unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
         let item = |id: usize, t: &str| {
@@ -2322,7 +2497,11 @@ fn menu(hwnd: HWND, x: f32) {
             Tipo::App => {
                 // Lo primero: abrir otra ventana de la app.
                 if !e.ruta.is_empty() || !e.ventanas.is_empty() {
-                    item(M_NUEVA, if e.ventanas.is_empty() { "Abrir" } else { crate::i18n::tr("Abrir otra ventana") });
+                    item(M_NUEVA, if e.ventanas.is_empty() { crate::i18n::tr("Abrir") } else { crate::i18n::tr("Abrir otra ventana") });
+                    // Las tareas propias de la app: «Ventana de incógnito», «Mensaje nuevo»…
+                    for (i, t) in tareas_app.iter().enumerate() {
+                        item(M_TAREA + i, &t.nombre);
+                    }
                     let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
                 }
                 if e.anclado.is_some() {
@@ -2334,12 +2513,19 @@ fn menu(hwnd: HWND, x: f32) {
                     item(M_INICIO, crate::i18n::tr("Anclar al menú Inicio"));
                 }
                 item(M_ICONO, crate::i18n::tr("Cambiar ícono…"));
+                if let (true, Ok(sub)) = (e.anclado.is_some(), CreatePopupMenu()) {
+                    let _ = AppendMenuW(sub, MF_STRING, M_A_GRUPO, &HSTRING::from(crate::i18n::tr("Grupo nuevo…")));
+                    for (j, (_, n)) in grupos.iter().enumerate().take(90) {
+                        let _ = AppendMenuW(sub, MF_STRING, M_A_GRUPO + 1 + j, &HSTRING::from(n.as_str()));
+                    }
+                    let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &HSTRING::from(crate::i18n::tr("Mover a un grupo")));
+                }
                 if !recientes_app.is_empty() {
                     if let Ok(sub) = CreatePopupMenu() {
                         for (i, (nombre, _)) in recientes_app.iter().enumerate() {
                             let _ = AppendMenuW(sub, MF_STRING, M_RECIENTE + i, &HSTRING::from(nombre.as_str()));
                         }
-                        let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, w!("Recientes"));
+                        let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &HSTRING::from(crate::i18n::tr("Recientes")));
                     }
                 }
                 if !e.ventanas.is_empty() {
@@ -2356,6 +2542,16 @@ fn menu(hwnd: HWND, x: f32) {
             Tipo::Inicio => {
                 item(M_DESANCLAR, crate::i18n::tr("Quitar del dock"));
             }
+            Tipo::Grupo => {
+                item(M_GRUPO_NOMBRE, crate::i18n::tr("Cambiar el nombre…"));
+                if let Ok(sub) = CreatePopupMenu() {
+                    for (j, (n, _)) in e.dentro.iter().enumerate().take(90) {
+                        let _ = AppendMenuW(sub, MF_STRING, M_DE_GRUPO + j, &HSTRING::from(n.as_str()));
+                    }
+                    let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &HSTRING::from(crate::i18n::tr("Sacar del grupo")));
+                }
+                item(M_GRUPO_DESHACER, crate::i18n::tr("Deshacer el grupo"));
+            }
             Tipo::Papelera => {
                 item(M_ABRIR_PAPELERA, crate::i18n::tr("Abrir la papelera"));
                 item(M_VACIAR, crate::i18n::tr("Vaciar la papelera"));
@@ -2364,6 +2560,16 @@ fn menu(hwnd: HWND, x: f32) {
             }
         }
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
+        if let Ok(sub) = CreatePopupMenu() {
+            for (i, (_, n)) in crate::acomodar::FORMAS.iter().enumerate() {
+                let _ = AppendMenuW(sub, MF_STRING, M_ACOMODAR + i, &HSTRING::from(crate::i18n::tr(n)));
+            }
+            if crate::acomodar::se_puede_volver() {
+                let _ = AppendMenuW(sub, MF_SEPARATOR, 0, None);
+                let _ = AppendMenuW(sub, MF_STRING, M_VOLVER, &HSTRING::from(crate::i18n::tr("Volver a como estaban")));
+            }
+            let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &HSTRING::from(crate::i18n::tr("Acomodar ventanas")));
+        }
         let marca = if crate::mantener_activo() { MF_CHECKED } else { MF_UNCHECKED };
         let _ = AppendMenuW(m, MF_STRING | marca, M_ACTIVO, crate::i18n::w("Mantener el equipo activo"));
         item(M_CONFIGURAR, crate::i18n::tr("Configurar el dock…"));
@@ -2394,6 +2600,45 @@ fn menu(hwnd: HWND, x: f32) {
                 crate::con_app(|a| {
                     if i < a.cfg.barra_tareas.anclados.len() {
                         a.cfg.barra_tareas.anclados.remove(i);
+                    }
+                });
+                guardar = true;
+            }
+        }
+        c if (M_ACOMODAR..M_ACOMODAR + crate::acomodar::FORMAS.len()).contains(&c) => crate::acomodar::de_la_pantalla(crate::acomodar::FORMAS[c - M_ACOMODAR].0),
+        M_VOLVER => crate::acomodar::volver(),
+        c if (M_TAREA..M_TAREA + tareas_app.len()).contains(&c) => crate::dock_extras::correr(&tareas_app[c - M_TAREA]),
+        c if (M_A_GRUPO..=M_A_GRUPO + grupos.len()).contains(&c) => {
+            let Some(i) = e.anclado else { return };
+            let nombre = if c == M_A_GRUPO { crate::preguntar::texto(hwnd, crate::i18n::tr("Grupo nuevo"), crate::i18n::tr("¿Cómo se llama el grupo?"), crate::i18n::tr("Grupo"), None) } else { Some(String::new()) };
+            let Some(nombre) = nombre else { return };
+            let destino = (c > M_A_GRUPO).then(|| grupos[c - M_A_GRUPO - 1].0);
+            crate::con_app(|a| a_grupo(&mut a.cfg.barra_tareas.anclados, i, destino, nombre));
+            guardar = true;
+        }
+        c if (M_DE_GRUPO..M_DE_GRUPO + e.dentro.len()).contains(&c) => {
+            if let Some(i) = e.anclado {
+                crate::con_app(|a| sacar_de_grupo(&mut a.cfg.barra_tareas.anclados, i, c - M_DE_GRUPO));
+                guardar = true;
+            }
+        }
+        M_GRUPO_DESHACER => {
+            if let Some(i) = e.anclado {
+                crate::con_app(|a| {
+                    let l = &mut a.cfg.barra_tareas.anclados;
+                    if i < l.len() {
+                        let g = l.remove(i);
+                        l.splice(i..i, g.dentro);
+                    }
+                });
+                guardar = true;
+            }
+        }
+        M_GRUPO_NOMBRE => {
+            if let (Some(i), Some(n)) = (e.anclado, crate::preguntar::texto(hwnd, crate::i18n::tr("Cambiar el nombre"), crate::i18n::tr("¿Cómo se llama el grupo?"), &e.nombre, None)) {
+                crate::con_app(|a| {
+                    if let Some(g) = a.cfg.barra_tareas.anclados.get_mut(i) {
+                        g.nombre = n;
                     }
                 });
                 guardar = true;
@@ -2462,6 +2707,35 @@ fn menu(hwnd: HWND, x: f32) {
     pedir_cuadro();
 }
 
+/// Mueve la app `i` al grupo `destino`, o a uno nuevo que queda en su lugar.
+fn a_grupo(l: &mut Vec<Anclado>, i: usize, destino: Option<usize>, nombre: String) {
+    if i >= l.len() || l[i].tipo == "grupo" {
+        return;
+    }
+    match destino {
+        Some(d) if d < l.len() && d != i => {
+            let x = l.remove(i);
+            l[if d > i { d - 1 } else { d }].dentro.push(x);
+        }
+        None => {
+            let x = std::mem::take(&mut l[i]);
+            l[i] = Anclado { tipo: "grupo".into(), nombre, dentro: vec![x], ..Default::default() };
+        }
+        _ => {}
+    }
+}
+
+/// La app `j` del grupo `i` vuelve al dock, justo despues. Un grupo vacio se quita.
+fn sacar_de_grupo(l: &mut Vec<Anclado>, i: usize, j: usize) {
+    if l.get(i).is_some_and(|g| j < g.dentro.len()) {
+        let x = l[i].dentro.remove(j);
+        l.insert(i + 1, x);
+        if l[i].dentro.is_empty() {
+            l.remove(i);
+        }
+    }
+}
+
 /// Revision periodica: apps abiertas, papelera, pantalla completa y barra de Windows.
 fn tick() {
     // Con el mouse encima no se revisan las ventanas: recorrerlas toma tiempo y el dock se trababa.
@@ -2500,7 +2774,7 @@ fn tick() {
         });
         con_dock(|k| {
             for e in &k.elems {
-                (&e.clave, &e.ventanas, e.minimizadas, e.saliendo).hash(&mut s);
+                (&e.clave, &e.ventanas, e.minimizadas, e.saliendo, crate::avances::de_exe(if e.grupo.is_empty() { &e.ruta } else { &e.grupo }).map(|f| (f * 200.0) as u32)).hash(&mut s);
             }
         });
         s.finish()
@@ -2521,7 +2795,7 @@ fn tick() {
 /// Dock que se oculta solo: aparece al tocar el borde de abajo y se esconde poco despues de que
 /// el mouse se va. No se esconde con el menu, la vista previa, el menu Inicio o un arrastre abiertos.
 fn revisar_oculto() {
-    let Some((hwnd, fondo, esconder, auto)) = crate::con_app(|a| con_dock(|k| (k.hwnd, k.fondo, k.esconder, a.cfg.barra_tareas.ocultar_auto))).flatten() else { return };
+    let Some((hwnd, fondo, esconder, auto, lado)) = crate::con_app(|a| con_dock(|k| (k.hwnd, k.fondo_real(), k.esconder, a.cfg.barra_tareas.ocultar_auto, k.lado))).flatten() else { return };
     if !auto {
         return;
     }
@@ -2532,11 +2806,17 @@ fn revisar_oculto() {
             return;
         }
     }
-    let en_monitor = p.x >= mon.left && p.x < mon.right;
+    let en_monitor = p.x >= mon.left && p.x < mon.right && (!lado.costado() || p.y >= mon.top && p.y < mon.bottom);
+    // Cerca del borde del dock: `desde` es donde empieza lo que cuenta como encima.
+    let en_borde = |desde: i32| match lado {
+        Lado::Abajo => p.y >= desde && p.y < mon.bottom,
+        Lado::Izquierda => p.x <= desde,
+        Lado::Derecha => p.x >= desde,
+    };
     if esconder {
         // Escondido: aparece al llegar a la franja del borde, o al abrir el buscador (tecla Windows),
         // para poder cerrar desde el dock las apps abiertas.
-        if (en_monitor && p.y >= wr.top && p.y < mon.bottom) || crate::menu_inicio::abierto() {
+        if (en_monitor && en_borde(match lado { Lado::Abajo => wr.top, Lado::Izquierda => mon.left + FRANJA, Lado::Derecha => mon.right - FRANJA })) || crate::menu_inicio::abierto() {
             con_dock(|k| {
                 k.esconder = false;
                 k.visto = Instant::now();
@@ -2546,8 +2826,7 @@ fn revisar_oculto() {
         return;
     }
     // Visible: cuenta como encima todo el ancho del monitor desde un poco arriba del fondo.
-    let tope = wr.top + fondo.top as i32 - 12;
-    let encima = en_monitor && p.y >= tope && p.y < mon.bottom;
+    let encima = en_monitor && en_borde(match lado { Lado::Abajo => wr.top + fondo.top as i32 - 12, Lado::Izquierda => wr.left + fondo.right as i32 + 12, Lado::Derecha => wr.left + fondo.left as i32 - 12 });
     let ocupado = MENU.with(|m| m.get()) || vista_abierta().is_some() || ARRASTRE.with(|a| a.get()).is_some() || crate::menu_inicio::abierto();
     if encima || ocupado || con_dock(|k| k.mouse.is_some()).unwrap_or(false) {
         con_dock(|k| k.visto = Instant::now());
@@ -2595,6 +2874,9 @@ pub(crate) fn pantalla_completa() {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(r) = crate::lector::responder(hwnd, msg, wp, lp) {
+        return r;
+    }
     fijar(hwnd);
     match msg {
         // Solo despierta al bucle principal, que es el que dibuja.
@@ -2617,8 +2899,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let x = (lp.0 & 0xFFFF) as i16 as f32;
-            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as f32;
+            let (x, y) = adentro(lp);
             if let Some(mut a) = ARRASTRE.with(|a| a.get()) {
                 a.x = x;
                 a.y = y;
@@ -2676,7 +2957,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
-            let (x, y) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            let (x, y) = adentro(lp);
             if let Some(i) = con_dock(|k| indice_en(k, x)).flatten() {
                 ARRASTRE.with(|a| a.set(Some(Arrastre { indice: i, x0: x, y0: y, x, y, activo: false })));
                 let _ = SetCapture(hwnd);
@@ -2684,7 +2965,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let x = (lp.0 & 0xFFFF) as i16 as f32;
+            let x = adentro(lp).0;
             let a = ARRASTRE.with(|a| a.take());
             let _ = ReleaseCapture();
             match a {
@@ -2716,7 +2997,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
             }
             DragFinish(hdrop);
-            soltar_archivos(rutas, pt.x as f32);
+            soltar_archivos(rutas, con_dock(|k| k.lado.a_dentro(pt.x as f32, pt.y as f32, k.grueso()).0).unwrap_or(pt.x as f32));
             LRESULT(0)
         }
         m if m != 0 && m == SHELLHOOK.load(std::sync::atomic::Ordering::Relaxed) => {
@@ -2724,7 +3005,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            menu(hwnd, (lp.0 & 0xFFFF) as i16 as f32);
+            menu(hwnd, adentro(lp).0);
             LRESULT(0)
         }
         WM_DOCK_APPBAR => {
@@ -2812,12 +3093,13 @@ const TARJETA_H: f32 = 160.0;
 
 /// Abre la vista previa del elemento que esta bajo el mouse.
 fn abrir_vista_pendiente() {
-    let Some((dock, clave, ventanas, icono, d, fondo_top)) = con_dock(|k| {
+    let Some((dock, clave, ventanas, (ix, iy), d, lado)) = con_dock(|k| {
         let clave = k.espera.clone()?;
         let i = k.sobre?;
         let e = k.elems.get(i).filter(|e| e.clave == clave)?;
         let z = k.zonas.iter().find(|z| z.2 == i)?;
-        Some((k.hwnd, clave, e.ventanas.clone(), (z.0 + z.1) / 2.0, k.dpi, k.fondo.top))
+        let centro = k.lado.a_real((z.0 + z.1) / 2.0, k.fondo.top, k.grueso());
+        Some((k.hwnd, clave, e.ventanas.clone(), centro, k.dpi, k.lado))
     })
     .flatten() else {
         return;
@@ -2833,8 +3115,14 @@ fn abrir_vista_pendiente() {
         let _ = GetWindowRect(dock, &mut wr);
     }
     let (mon, _) = monitor();
-    let x = (wr.left as f32 + icono - w / 2.0).clamp(mon.left as f32 + 6.0 * d, mon.right as f32 - w - 6.0 * d);
-    let y = wr.top as f32 + fondo_top - h - 14.0 * d;
+    let (ix, iy, aire) = (wr.left as f32 + ix, wr.top as f32 + iy, 14.0 * d);
+    let (x, y) = match lado {
+        Lado::Abajo => (ix - w / 2.0, iy - h - aire),
+        Lado::Izquierda => (ix + aire, iy - h / 2.0),
+        Lado::Derecha => (ix - w - aire, iy - h / 2.0),
+    };
+    let x = x.clamp(mon.left as f32 + 6.0 * d, mon.right as f32 - w - 6.0 * d);
+    let y = y.clamp(mon.top as f32 + 6.0 * d, mon.bottom as f32 - h - 6.0 * d);
     registrar(CLASE_VISTA, Some(proc_vista));
     let hwnd = unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
@@ -2868,7 +3156,7 @@ fn revisar_vista(dock: HWND) {
         let _ = GetWindowRect(vh, &mut rv);
         let _ = GetWindowRect(dock, &mut rd);
     }
-    let en_vista = pt.x >= rv.left && pt.x < rv.right && pt.y >= rv.top - 20 && pt.y < rv.bottom + 30;
+    let en_vista = pt.x >= rv.left - 24 && pt.x < rv.right + 24 && pt.y >= rv.top - 20 && pt.y < rv.bottom + 30;
     let en_icono = con_dock(|k| k.sobre.and_then(|i| k.elems.get(i)).is_some_and(|e| e.clave == clave) && k.mouse.is_some()).unwrap_or(false);
     let fuera = VISTA
         .with(|v| {
@@ -3054,6 +3342,32 @@ unsafe extern "system" fn proc_vista(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
 }
 
 #[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn grupos_del_dock() {
+        let a = |n: &str| Anclado { tipo: "app".into(), nombre: n.into(), ..Default::default() };
+        let mut l = vec![a("a"), a("b"), a("c")];
+        let ver = |l: &Vec<Anclado>| l.iter().map(|x| if x.tipo == "grupo" { format!("{}[{}]", x.nombre, x.dentro.iter().map(|y| y.nombre.as_str()).collect::<Vec<_>>().join(",")) } else { x.nombre.clone() }).collect::<Vec<_>>().join(" ");
+        a_grupo(&mut l, 1, None, "G".into());
+        assert_eq!(ver(&l), "a G[b] c");
+        a_grupo(&mut l, 0, Some(1), String::new());
+        assert_eq!(ver(&l), "G[b,a] c");
+        a_grupo(&mut l, 1, Some(0), String::new());
+        assert_eq!(ver(&l), "G[b,a,c]");
+        // Se guarda y se lee igual.
+        let t = toml::to_string(&BarraTareas { anclados: l.clone(), ..Default::default() }).unwrap();
+        assert_eq!(toml::from_str::<BarraTareas>(&t).unwrap().anclados, l);
+        sacar_de_grupo(&mut l, 0, 1);
+        assert_eq!(ver(&l), "G[b,c] a");
+        sacar_de_grupo(&mut l, 0, 0);
+        sacar_de_grupo(&mut l, 0, 0);
+        assert_eq!(ver(&l), "c b a");
+    }
+}
+
+#[cfg(test)]
 mod foto {
     use super::*;
 
@@ -3068,8 +3382,16 @@ mod foto {
         }
         let cfg = crate::config::cargar();
         crate::app_de_prueba(cfg);
-        for estilo in ["original", "mapple"] {
-            let h = unsafe { CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW, w!("STATIC"), w!(""), WS_POPUP, -30000, -30000, 1900, 180, None, None, None, None) }.unwrap();
+        crate::con_app(|a| {
+            // Un grupo y una app de Vantel a medio bajar algo.
+            let app = |r: &str| crate::config::Anclado { tipo: "app".into(), nombre: r.into(), ruta: format!("C:\\Windows\\{r}.exe"), clave: format!("c:\\windows\\{r}.exe"), ..Default::default() };
+            a.cfg.barra_tareas.anclados.insert(1, crate::config::Anclado { tipo: "grupo".into(), nombre: "Trabajo".into(), dentro: ["notepad", "explorer", "regedit"].map(app).to_vec(), ..Default::default() });
+            a.cfg.barra_tareas.anclados.insert(2, crate::config::Anclado { ruta: "C:\\x\\VantelDescargas.exe".into(), clave: "c:\\x\\vanteldescargas.exe".into(), ..app("notepad") });
+            crate::avances::poner(crate::avances::Avance { clave: "x".into(), app: "--descargas".into(), titulo: "x".into(), fraccion: Some(0.6), ..Default::default() });
+        });
+        for (estilo, lado) in [("original", Lado::Abajo), ("mapple", Lado::Abajo), ("original", Lado::Izquierda), ("mapple", Lado::Derecha)] {
+            let (vw, vh) = if lado.costado() { (180, 1900) } else { (1900, 180) };
+            let h = unsafe { CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW, w!("STATIC"), w!(""), WS_POPUP, -30000, -30000, vw, vh, None, None, None, None) }.unwrap();
             crate::con_app(|a| {
                 if let Ok(t) = std::env::var("VANTEL_TEMA") {
                     a.cfg.barra.estilo = t;
@@ -3078,9 +3400,15 @@ mod foto {
                 a.cfg.barra_tareas.estilo_iconos = estilo.into();
                 a.apps.forzar();
                 let mut k = nuevo(h, 0, 1.5, false);
+                k.lado = lado;
                 k.elems = armar(a, 0);
                 for e in &k.elems {
                     k.anims.insert(e.clave.clone(), Anim { aparecer: 1.0, ..Default::default() });
+                }
+                if lado == Lado::Izquierda {
+                    // Con el mouse encima: crecen hacia adentro y el nombre va al lado.
+                    (k.sobre, k.k, k.mouse) = (Some(3), 1.0, Some((900.0, 120.0)));
+                    k.mx = 900.0;
                 }
                 // Se cargan de a dos iconos por cuadro.
                 for _ in 0..k.elems.len() + 2 {
@@ -3088,7 +3416,7 @@ mod foto {
                 }
             });
             let (w, h, px) = render::FOTO.with(|f| f.borrow_mut().take()).unwrap();
-            crate::imagenes::guardar_png(&sale.join(format!("dock-{estilo}.png")), w, h, &px).unwrap();
+            crate::imagenes::guardar_png(&sale.join(format!("dock-{estilo}-{lado:?}.png")), w, h, &px).unwrap();
         }
     }
 }

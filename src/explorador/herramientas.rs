@@ -59,6 +59,8 @@ pub(super) fn accion(id: u8) {
     if dentro::mirando(&dir) {
         match id {
             1 | 41 => return copiar(false),
+            // Un ZIP si se puede cambiar.
+            3 | 6 | 46 if dentro::se_edita(&dir) => {}
             0 | 3 | 4 | 6 | 42 | 43 | 44 | 46 => return avisar(ops::solo_mirar(), true),
             // Compartir, propiedades y hash trabajan con una copia.
             5 | 7 | 45 if !sel.is_empty() => match ops::listos(hwnd, &sel) {
@@ -116,6 +118,10 @@ pub(super) fn accion(id: u8) {
         45 => accion(5),
         46 => borrar(false),
         47 => ninguno(),
+        50 => {
+            ops::PAUSA.fetch_xor(true, Ordering::Relaxed);
+            pintar();
+        }
         31..=33 => {
             let v = con(|e| e.hashes.as_ref().and_then(|h| h.1.as_ref()).and_then(|v| v.get((id - 31) as usize).cloned())).flatten();
             if let Some((alg, val)) = v {
@@ -342,6 +348,13 @@ fn menu_ordenar() {
         item(m, 6, tr("Descendente"), true, !asc);
         sep(m);
         item(m, 7, tr("Carpetas primero"), true, primero);
+        if let Ok(sub) = CreatePopupMenu() {
+            let ahora = GRUPO.with(|g| g.get());
+            for (k, (por, _, n)) in grupos::TODOS.iter().enumerate() {
+                item(sub, 20 + k, tr(n), true, *por == ahora);
+            }
+            let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &HSTRING::from(tr("Agrupar por")));
+        }
         mostrar(m, x, y)
     };
     con(|e| match id {
@@ -352,6 +365,12 @@ fn menu_ordenar() {
         5 => e.asc = true,
         6 => e.asc = false,
         7 => e.cfg.explorador.carpetas_primero = !e.cfg.explorador.carpetas_primero,
+        20.. => {
+            if let Some(g) = grupos::TODOS.get(id - 20) {
+                GRUPO.with(|x| x.set(g.0));
+                e.cfg.explorador.agrupar = g.1.into();
+            }
+        }
         _ => {}
     });
     if id != 0 {
@@ -366,11 +385,13 @@ const TAMANOS: [f32; 4] = [48.0, 80.0, 128.0, 200.0];
 fn menu_vista() {
     let (x, y) = bajo(&Zona::Herr(11));
     let tr = crate::i18n::tr;
+    let (cols, col_det, git_, comprobar) = con(|e| (e.cfg.explorador.columnas, e.cfg.explorador.col_detalles, e.cfg.explorador.git, e.cfg.explorador.comprobar)).unwrap_or_default();
     let Some((iconos_, tam, dens, ocultos, ext, det, doble)) = con(|e| (e.iconos_grandes(), tam_icono(e), e.cfg.explorador.densidad.clone(), e.cfg.explorador.ocultos, e.cfg.explorador.extensiones, e.cfg.explorador.detalles, e.derecha.is_some())) else { return };
     let cerca = |t: f32| iconos_ && TAMANOS.iter().map(|x| (x - tam).abs()).fold(f32::MAX, f32::min) == (t - tam).abs();
     let id = unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
-        item(m, 1, tr("Detalles\tCtrl+Shift+2"), true, !iconos_);
+        item(m, 1, tr("Detalles\tCtrl+Shift+2"), true, !iconos_ && !cols);
+        item(m, 14, tr("Columnas\tCtrl+Shift+3"), !doble, !iconos_ && cols);
         for (k, n) in [tr("Íconos pequeños"), tr("Íconos medianos\tCtrl+Shift+6"), tr("Íconos grandes"), tr("Íconos muy grandes")].iter().enumerate() {
             item(m, 2 + k, n, true, cerca(TAMANOS[k]));
         }
@@ -381,6 +402,9 @@ fn menu_vista() {
         sep(m);
         item(m, 9, tr("Archivos ocultos"), true, ocultos);
         item(m, 10, tr("Extensiones de archivo"), true, ext);
+        item(m, 15, tr("Columna con medidas y duración"), !iconos_, col_det);
+        item(m, 16, tr("Estado de Git (necesita Git instalado)"), true, git_);
+        item(m, 17, tr("Comprobar cada copia contra su original"), true, comprobar);
         sep(m);
         item(m, 11, tr("Panel de detalles\tAlt+P"), true, det);
         item(m, 12, tr("Doble panel\tCtrl+Shift+U"), true, doble);
@@ -389,7 +413,20 @@ fn menu_vista() {
         mostrar(m, x, y)
     };
     match id {
-        1 => poner_vista(false, None),
+        1 => {
+            con(|e| e.cfg.explorador.columnas = false);
+            poner_vista(false, None)
+        }
+        14 => ver_columnas(),
+        15..=17 => {
+            con(|e| {
+                let x = &mut e.cfg.explorador;
+                let b = [&mut x.col_detalles, &mut x.git, &mut x.comprobar];
+                *b.into_iter().nth(id - 15).unwrap() ^= true;
+            });
+            guardar_preferencias();
+            cargar_visibles(true);
+        }
         2..=5 => poner_vista(true, Some(TAMANOS[id - 2])),
         6..=8 => {
             con(|e| e.cfg.explorador.densidad = ["compacta", "normal", "comoda"][id - 6].to_string());
@@ -408,6 +445,66 @@ fn menu_vista() {
         }
         11 => alternar_detalles(),
         12 => alternar_doble(),
+        _ => {}
+    }
+}
+
+pub(super) fn ver_columnas() {
+    con(|e| e.cfg.explorador.columnas = true);
+    poner_vista(false, None);
+}
+
+/// Clic derecho en la barra: que botones se ven.
+pub(super) fn menu_barra(x: i32, y: i32) {
+    const BOTONES: [(u8, &str); 9] = [(1, "Cortar"), (2, "Copiar"), (3, "Pegar"), (4, "Cambiar nombre"), (5, "Compartir"), (6, "Eliminar"), (7, "Propiedades"), (12, "Doble panel"), (13, "Panel de detalles")];
+    let sin = con(|e| e.cfg.explorador.barra_sin.clone()).unwrap_or_default();
+    let id = unsafe {
+        let Ok(m) = CreatePopupMenu() else { return };
+        for (id, n) in BOTONES {
+            item(m, id as usize, crate::i18n::tr(n), true, !sin.contains(&id));
+        }
+        mostrar(m, x, y) as u8
+    };
+    if id != 0 {
+        con(|e| {
+            let s = &mut e.cfg.explorador.barra_sin;
+            match s.iter().position(|x| *x == id) {
+                Some(i) => {
+                    s.remove(i);
+                }
+                None => s.push(id),
+            }
+        });
+        guardar_preferencias();
+        pintar();
+    }
+}
+
+/// Clic derecho en una pestana.
+pub(super) fn menu_pestana(x: i32, y: i32, i: usize) {
+    let tr = crate::i18n::tr;
+    let Some((fija, varias, ruta)) = con(|e| e.pestanas.get(i).map(|p| (p.fija, e.pestanas.len() > 1, p.ruta().to_path_buf()))).flatten() else { return };
+    let id = unsafe {
+        let Ok(m) = CreatePopupMenu() else { return };
+        item(m, 1, if fija { tr("Soltar la pestaña") } else { tr("Fijar la pestaña") }, true, false);
+        item(m, 2, tr("Duplicar la pestaña"), true, false);
+        item(m, 3, tr("Pasar a otra ventana"), varias, false);
+        sep(m);
+        item(m, 4, tr("Cerrar pestaña\tCtrl+W"), !fija, false);
+        item(m, 5, tr("Cerrar las demás pestañas"), varias, false);
+        item(m, 6, tr("Reabrir la pestaña cerrada\tCtrl+Shift+T"), true, false);
+        mostrar(m, x, y)
+    };
+    match id {
+        1 => extras::fijar(i),
+        2 => nueva_pestana(ruta, true),
+        3 => sacar_pestana(i),
+        4 => cerrar_pestana(i),
+        5 => {
+            con(|e| e.activa = i.min(e.pestanas.len() - 1));
+            cerrar_otras();
+        }
+        6 => reabrir_pestana(),
         _ => {}
     }
 }
@@ -490,6 +587,12 @@ fn menu_mas() {
         item(m, 6, tr("Comprimir en ZIP"), hay_sel, false);
         item(m, 15, tr("Comprimir…"), hay_sel && !virtual_, false);
         item(m, 7, tr("Renombrar varios…"), hay_sel, false);
+        if let Ok(sub) = CreatePopupMenu() {
+            item(sub, 16, tr("Por tipo (Imágenes, Documentos, Música…)"), true, false);
+            item(sub, 17, tr("Por mes (2026-12, 2026-11…)"), true, false);
+            let _ = AppendMenuW(m, if virtual_ { MF_POPUP | MF_GRAYED } else { MF_POPUP }, sub.0 as usize, &HSTRING::from(tr("Ordenar esta carpeta en subcarpetas")));
+        }
+        item(m, 18, tr("Comparar los dos paneles"), true, false);
         sep(m);
         item(m, 8, tr("Copiar ruta"), true, false);
         item(m, 9, tr("Abrir una terminal aquí"), !virtual_, false);
@@ -517,6 +620,8 @@ fn menu_mas() {
             ops::dialogo_comprimir(&dir, &sel);
         }
         7 => empezar_renombrar(),
+        16 | 17 => extras::ordenar(id == 17),
+        18 => extras::comparar(),
         8 => accion(20),
         9 => terminal(&dir),
         10 => {

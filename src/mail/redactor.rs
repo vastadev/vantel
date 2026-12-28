@@ -82,6 +82,12 @@ fn re(asunto: &str, prefijo: &str, ya: &[&str]) -> String {
 impl App {
     pub(super) fn escribir(&mut self, mut b: Borrador) {
         self.cerrar_redactor();
+        // Leyendo un .eml sin ninguna cuenta no hay desde donde responder: se ofrece conectar una.
+        if self.cuentas.is_empty() {
+            self.cerrar_lectura();
+            self.ir(Vista::Opciones(super::opciones::Pagina::Cuentas));
+            return self.alta.abrir();
+        }
         if !matches!(self.vista, Vista::Correo(_) | Vista::Borradores | Vista::Programados) {
             self.ir(Vista::Correo(super::Filtro::Tipo(Tipo::Entrada)));
         }

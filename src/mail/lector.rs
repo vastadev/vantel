@@ -36,13 +36,17 @@ pub struct Abierto {
     cids: Vec<String>,
     pedidas: bool,
     memoria: Memoria,
-    fotos: Fotos,
+    pub(super) fotos: Fotos,
     papel: Option<bool>,
+    /// La invitacion que trae, ya leida (None adentro: el .ics no se entiende).
+    pub(super) invitacion: Option<Option<super::invitacion::Invitacion>>,
+    /// Los archivos de un .eml suelto.
+    pub(super) sueltos: Vec<(String, Vec<u8>)>,
 }
 
 impl Abierto {
     pub fn nuevo(m: Mensaje, ctx: &egui::Context, desplegado: bool, imagenes: bool) -> Abierto {
-        Abierto { m, desplegado, detalles: false, doc: None, espera: None, fuente: 0, cids: Vec::new(), pedidas: false, memoria: Memoria::default(), fotos: Fotos::nuevas(ctx, imagenes), papel: None }
+        Abierto { m, desplegado, detalles: false, doc: None, espera: None, fuente: 0, cids: Vec::new(), pedidas: false, memoria: Memoria::default(), fotos: Fotos::nuevas(ctx, imagenes), papel: None, invitacion: None, sueltos: Vec::new() }
     }
     /// Lee el contenido en un hilo aparte: hay boletines que tardan, y la ventana no se traba.
     fn preparar(&mut self, ctx: &egui::Context, suelto: Option<(String, Option<String>)>) {
@@ -198,7 +202,7 @@ impl App {
 
     /// Trae de la base los mensajes abiertos, conservando lo ya dibujado.
     pub(super) fn releer_hilo(&mut self, ctx: &egui::Context) {
-        let Some(r) = self.abierta.clone() else { return };
+        let Some(r) = self.abierta.clone().filter(|r| r.id > 0) else { return };
         let al = self.motor.al();
         let ids = if self.ajustes.hilos { al.hilo(r.id) } else { vec![r.id] };
         let v: Vec<Mensaje> = ids.iter().filter_map(|i| al.mensaje(*i)).collect();
@@ -414,6 +418,7 @@ impl App {
                 return;
             };
             self.franja(ui, a, &doc);
+            self.invitacion(ui, a);
             let papel = a.papel.unwrap_or(doc.con_colores);
             let f = egui::Frame::new().fill(if papel { egui::Color32::WHITE } else { egui::Color32::TRANSPARENT }).corner_radius(kit::rc()).inner_margin(if papel { Margin::symmetric(12, 12) } else { Margin::symmetric(14, 4) }).outer_margin(if papel { Margin::symmetric(8, 4) } else { Margin::ZERO });
             let mut tocado = None;
@@ -429,6 +434,7 @@ impl App {
             if let Some(u) = tocado {
                 self.abrir_enlace(&doc, u);
             }
+            self.sueltos(ui, a);
             let v = a.archivos();
             if !v.is_empty() {
                 egui::Frame::new().inner_margin(Margin { left: 14, right: 14, top: 6, bottom: 12 }).show(ui, |ui| self.adjuntos(ui, &a.m, &v));
@@ -478,6 +484,16 @@ impl App {
                     if !a.m.de_dir.is_empty() && iconos::liga(ui, tr("Siempre de este remitente")) {
                         self.motor.al().confiar(&a.m.de_dir, true);
                         a.fotos.permitir = true;
+                    }
+                }
+                if !doc.espias.is_empty() {
+                    ui.label(RichText::new(if doc.espias.len() == 1 { tr("1 rastreador bloqueado").into() } else { fmt("{} rastreadores bloqueados", &[&doc.espias.len()]) }).size(12.0).color(kit::tenue())).on_hover_text(format!("{}\n{}", tr("Imágenes invisibles que avisan cuando abres el correo. Vantel no las carga nunca, ni al mostrar las demás."), doc.espias.join("\n")));
+                }
+                if !a.m.mio {
+                    if let Some(b) = super::recibido::de_cabecera(&a.m.cuerpo.baja).or_else(|| super::recibido::en_el_texto(doc)) {
+                        if iconos::liga(ui, tr("Cancelar suscripción")) {
+                            self.pregunta = Some(super::recibido::pregunta(&a.m, b));
+                        }
                     }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

@@ -91,6 +91,10 @@ pub struct Datos {
     pub elegidos: Option<Vec<usize>>,
     /// MEGA: clave para descifrar lo que llega.
     pub clave: String,
+    /// SHA-256 que tiene que dar el archivo, si la persona lo escribio.
+    pub sha: String,
+    /// Ya se comprobo, y si calza.
+    pub calza: Option<bool>,
     /// Direccion temporal del archivo, cuando `url` es la de su pagina. Se busca en cada bajada.
     #[serde(skip)]
     pub real: String,
@@ -153,12 +157,29 @@ pub struct Opciones {
     pub portapapeles: bool,
     /// Si hay varios archivos, mostrar la lista para elegir. Si no, se bajan todos.
     pub preguntar: bool,
+    /// Bajar solo entre estas horas (de 23 a 7 pasa por la medianoche).
+    pub horario: bool,
+    pub desde: u32,
+    pub hasta: u32,
+    /// Terminar lo que falta aunque se cierre la ventana.
+    pub seguir_cerrada: bool,
+    /// «http://servidor:puerto», o vacio.
+    pub proxy: String,
+    /// Seguir compartiendo los torrents terminados mientras la ventana este abierta.
+    pub compartir: bool,
+}
+
+impl Opciones {
+    /// Si a esta hora se puede bajar.
+    pub fn es_hora(&self, h: u32) -> bool {
+        !self.horario || self.desde == self.hasta || if self.desde < self.hasta { h >= self.desde && h < self.hasta } else { h >= self.desde || h < self.hasta }
+    }
 }
 
 impl Default for Opciones {
     fn default() -> Self {
         let carpeta = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default().join("Downloads");
-        Opciones { carpeta, por_tipo: false, conexiones: 8, simultaneas: 3, limite_kb: 0, portapapeles: true, preguntar: true }
+        Opciones { carpeta, por_tipo: false, conexiones: 8, simultaneas: 3, limite_kb: 0, portapapeles: true, preguntar: true, horario: false, desde: 23, hasta: 7, seguir_cerrada: true, proxy: String::new(), compartir: false }
     }
 }
 
@@ -186,7 +207,10 @@ impl Motor {
         let ultimo = g.tareas.iter().map(|t| t.id).max().unwrap_or(0);
         let m = Arc::new(Motor {
             tareas: Mutex::new(g.tareas.into_iter().map(Tarea::nueva).collect()),
-            op: Mutex::new(g.opciones),
+            op: Mutex::new({
+                poner_proxy(&g.opciones.proxy);
+                g.opciones
+            }),
             archivo,
             gasto: Mutex::new(None),
             sucio: AtomicBool::new(false),
@@ -195,6 +219,7 @@ impl Motor {
         });
         let debil = Arc::downgrade(&m);
         std::thread::spawn(move || {
+            let mut contado = false;
             let mut antes: std::collections::HashMap<u64, u64> = Default::default();
             let mut vuelta = 0u32;
             while let Some(m) = debil.upgrade() {
@@ -213,6 +238,10 @@ impl Motor {
                 }
                 if m.activas() > 0 {
                     m.aviso();
+                }
+                // La barra muestra como va todo junto.
+                if !cfg!(test) && (m.activas() > 0 || contado) {
+                    contado = m.contar();
                 }
                 drop(m);
                 std::thread::sleep(Duration::from_millis(500));
@@ -236,7 +265,30 @@ impl Motor {
     pub fn opciones(&self) -> Opciones {
         llave(&self.op).clone()
     }
+    /// Le cuenta a la barra como van las descargas. False si ya no queda ninguna.
+    fn contar(&self) -> bool {
+        let l: Vec<(Datos, u64)> = self.lista().iter().filter(|t| t.viva.load(Relaxed)).map(|t| (t.datos(), t.velocidad.load(Relaxed))).collect();
+        let base = crate::avances::Avance { clave: "descargas".into(), app: "--descargas".into(), ..Default::default() };
+        if l.is_empty() {
+            crate::avances::contar(&crate::avances::Avance { fin: true, ..base });
+            return false;
+        }
+        let (van, total) = l.iter().fold((0, 0), |a, d| (a.0 + d.0.bajado, a.1 + d.0.total.max(d.0.bajado)));
+        let v: u64 = l.iter().map(|d| d.1).sum();
+        crate::avances::contar(&crate::avances::Avance {
+            titulo: if let [d] = &l[..] { d.0.nombre.clone() } else { crate::i18n::fmt("{} descargas", &[&l.len()]) },
+            detalle: format!("{}/s", crate::explorador::datos::tamano(v)),
+            fraccion: if let [d] = &l[..] { d.0.fraccion() } else { (total > 0).then(|| van as f32 / total as f32) },
+            ..base
+        });
+        true
+    }
+    /// Queda algo bajando o esperando su turno.
+    pub fn pendientes(&self) -> bool {
+        self.lista().iter().any(|t| t.viva.load(Relaxed) || llave(&t.d).estado == Estado::EnCola)
+    }
     pub fn poner_opciones(&self, o: Opciones) {
+        poner_proxy(&o.proxy);
         *llave(&self.op) = o;
         self.guardar();
     }
@@ -249,10 +301,7 @@ impl Motor {
         if let Some(d) = self.archivo.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let tmp = self.archivo.with_extension("tmp");
-        if std::fs::write(&tmp, b).is_ok() {
-            let _ = std::fs::rename(&tmp, &self.archivo);
-        }
+        let _ = crate::config::escribir_entero(&self.archivo, &b);
     }
 
     pub fn agregar(&self, url: &str, nombre: Option<&str>, carpeta: Option<PathBuf>, referer: &str) -> Option<u64> {
@@ -360,6 +409,7 @@ impl Motor {
     /// La quita de la lista. Lo bajado a medias se borra; el archivo terminado queda.
     pub fn quitar(&self, t: &Arc<Tarea>) {
         t.parar.store(true, Relaxed);
+        torrent::dejar_de_compartir(llave(&t.d).id);
         llave(&self.tareas).retain(|x| !Arc::ptr_eq(x, t));
         let t = t.clone();
         std::thread::spawn(move || {
@@ -392,6 +442,14 @@ impl Motor {
     }
 
     fn repartir(self: &Arc<Self>) {
+        let o = self.opciones();
+        if o.horario && !o.es_hora(unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour as u32) {
+            // Fuera de hora: lo que baja vuelve a la cola y sigue donde quedo.
+            for t in self.lista().iter().filter(|t| t.viva.load(Relaxed)) {
+                t.parar.store(true, Relaxed);
+            }
+            return;
+        }
         let max = self.opciones().simultaneas.max(1) as usize;
         let lista = self.lista();
         let mut libres = max.saturating_sub(lista.iter().filter(|t| t.viva.load(Relaxed)).count());
@@ -408,10 +466,16 @@ impl Motor {
             llave(&t.d).estado = Estado::Bajando;
             let (m, t) = (self.clone(), t.clone());
             std::thread::spawn(move || {
-                let r = bajar(&m, &t);
+                let mut r = bajar(&m, &t);
+                if r.is_ok() && !llave(&t.d).sha.is_empty() {
+                    r = comprobar(&t);
+                }
                 let mut d = llave(&t.d);
                 match r {
                     Ok(()) => {
+                        if !cfg!(test) {
+                            crate::avances::contar(&crate::avances::Avance { clave: format!("descarga-{}", d.id), app: "--descargas".into(), titulo: crate::i18n::tr("Descarga lista").into(), detalle: d.nombre.clone(), archivo: d.destino().display().to_string(), fin: true, ..Default::default() });
+                        }
                         d.estado = Estado::Lista;
                         d.terminada = ahora();
                         d.tramos.clear();
@@ -481,9 +545,61 @@ impl From<std::io::Error> for Fallo {
     }
 }
 
-fn cliente() -> &'static ureq::Agent {
-    static A: OnceLock<ureq::Agent> = OnceLock::new();
-    A.get_or_init(|| ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(15)).timeout_read(Duration::from_secs(30)).redirects(10).max_idle_connections_per_host(16).user_agent(AGENTE).build())
+static CLIENTE: Mutex<Option<(String, ureq::Agent)>> = Mutex::new(None);
+
+fn armar(proxy: &str) -> ureq::Agent {
+    let a = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(15)).timeout_read(Duration::from_secs(30)).redirects(10).max_idle_connections_per_host(16).user_agent(AGENTE);
+    match ureq::Proxy::new(proxy) {
+        Ok(p) if !proxy.is_empty() => a.proxy(p).build(),
+        _ => a.build(),
+    }
+}
+fn cliente() -> ureq::Agent {
+    llave(&CLIENTE).get_or_insert_with(|| (String::new(), armar(""))).1.clone()
+}
+fn poner_proxy(p: &str) {
+    let p = p.trim();
+    let mut c = llave(&CLIENTE);
+    if c.as_ref().map_or("", |c| c.0.as_str()) != p {
+        *c = Some((p.into(), armar(p)));
+    }
+}
+
+/// Saca «usuario:clave@» del enlace y lo devuelve como cabecera.
+fn con_usuario(url: &str) -> (String, Option<String>) {
+    use base64::Engine;
+    let Some((esquema, resto)) = url.split_once("://") else { return (url.into(), None) };
+    let fin = resto.find(['/', '?', '#']).unwrap_or(resto.len());
+    match resto[..fin].rsplit_once('@') {
+        Some((q, host)) => (format!("{esquema}://{host}{}", &resto[fin..]), Some(format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(super::nombres::decodificar(q))))),
+        None => (url.into(), None),
+    }
+}
+
+/// El SHA-256 de un archivo.
+pub fn sha256(p: &Path) -> std::io::Result<String> {
+    use sha2::Digest;
+    let (mut f, mut h, mut b) = (File::open(p)?, sha2::Sha256::new(), vec![0u8; 1 << 20]);
+    loop {
+        let n = f.read(&mut b)?;
+        if n == 0 {
+            return Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect());
+        }
+        h.update(&b[..n]);
+    }
+}
+
+/// Lo copiado de una pagina puede traer espacios, mayusculas o el nombre del archivo al lado.
+pub fn sha_limpio(t: &str) -> Option<String> {
+    t.split(|c: char| !c.is_ascii_hexdigit()).find(|x| x.len() == 64).map(|x| x.to_lowercase())
+}
+
+/// Compara lo bajado con el SHA-256 que se esperaba.
+pub fn comprobar(t: &Tarea) -> Result<(), Fallo> {
+    let d = t.datos();
+    let si = sha256(&d.destino())? == d.sha;
+    llave(&t.d).calza = Some(si);
+    if si { Ok(()) } else { Err(Fallo::Error(crate::i18n::tr("El archivo no coincide con el SHA-256: puede estar dañado o no ser el original. No lo abras.").into())) }
 }
 
 /// Error de red: el texto y si vale la pena reintentar.
@@ -526,7 +642,7 @@ impl Datos {
 
 /// Lo que se puede agregar: enlaces, magnets y archivos .torrent del equipo.
 pub fn se_baja(s: &str) -> bool {
-    es_enlace(s) || torrent::es_magnet(s) || (s.to_lowercase().ends_with(".torrent") && Path::new(s).is_file())
+    es_enlace(s) || super::ftp::es_ftp(s) || torrent::es_magnet(s) || (s.to_lowercase().ends_with(".torrent") && Path::new(s).is_file())
 }
 
 fn pedir(url: &str, c: &Credencial, rango: Rango) -> Result<ureq::Response, ureq::Error> {
@@ -553,7 +669,11 @@ fn pedir(url: &str, c: &Credencial, rango: Rango) -> Result<ureq::Response, ureq
 
 fn pedir_como(url: &str, c: &Credencial, rango: Rango, agente: &str) -> Result<ureq::Response, ureq::Error> {
     let referer = &c.referer;
-    let mut p = cliente().get(url).set("Accept-Encoding", "identity").set("User-Agent", agente);
+    let (url, quien) = con_usuario(url);
+    let mut p = cliente().get(&url).set("Accept-Encoding", "identity").set("User-Agent", agente);
+    if let Some(q) = quien {
+        p = p.set("Authorization", &q);
+    }
     // Las cookies son solo para ese sitio: al redirigir a otro, no se mandan.
     if !c.cookies.is_empty() {
         p = p.set("Cookie", &c.cookies);
@@ -604,6 +724,10 @@ fn bajar(m: &Arc<Motor>, t: &Arc<Tarea>) -> Result<(), Fallo> {
     std::fs::create_dir_all(&d.carpeta)?;
     if torrent::es_magnet(&d.url) {
         return torrent::bajar(m, t, torrent::Fuente::Magnet(d.url.clone()));
+    }
+    if super::ftp::es_ftp(&d.url) {
+        super::ftp::bajar(m, t)?;
+        return terminar(t);
     }
     if !es_enlace(&d.url) {
         return torrent::bajar(m, t, torrent::Fuente::Archivo(std::fs::read(&d.url)?));
@@ -947,7 +1071,7 @@ fn terminar(t: &Tarea) -> Result<(), Fallo> {
     mudar(&d.parcial(), &destino)?;
     let mut zona = destino.as_os_str().to_owned();
     zona.push(":Zone.Identifier");
-    let _ = std::fs::write(PathBuf::from(zona), format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={}\r\n", d.url.split(['?', '#']).next().unwrap_or("")));
+    let _ = std::fs::write(PathBuf::from(zona), format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={}\r\n", con_usuario(&d.url).0.split(['?', '#']).next().unwrap_or("")));
     let tam = std::fs::metadata(&destino).map(|m| m.len()).unwrap_or(d.bajado);
     let mut g = llave(&t.d);
     g.nombre = destino.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();

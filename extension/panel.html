@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; }
+  body { width: 300px; margin: 0; padding: 14px; font: 13px "Segoe UI", system-ui, sans-serif; }
+  h1 { font-size: 15px; margin: 0 0 10px; }
+  label { display: flex; gap: 10px; padding: 8px 0; cursor: pointer; }
+  input { margin: 2px 0 0; accent-color: #0f7b45; }
+  small { display: block; opacity: .7; margin-top: 2px; }
+  #error { color: #d93025; margin-top: 8px; }
+</style>
+<h1>Vantel Descargas</h1>
+<label><input type="checkbox" id="todas"><span>Pasar todas las descargas a Vantel<small>Si Vantel no está abierto o no responde, baja el navegador.</small></span></label>
+<label><input type="checkbox" id="sesion"><span>Usar mi sesión de cada sitio<small>Para bajar archivos que piden iniciar sesión. Las cookies van solo a Vantel, en este equipo.</small></span></label>
+<div id="error" role="alert"></div>
+<script src="panel.js"></script>
+</html>

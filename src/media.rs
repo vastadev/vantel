@@ -60,6 +60,12 @@ fn es_musica(app: &str, titulo: &str, artista: &str, dura: f64, ventana: &str) -
     if REDES.iter().any(|r| t.contains(r) || a.contains(r) || v.contains(r)) {
         return false;
     }
+    // En YouTube, lo largo es casi siempre un programa, una clase o un partido: solo cuenta si dice que es
+    // musica. (Si la ventana no se alcanzo a ver, se juzga igual.)
+    const MUSICAL: [&str; 21] = ["music", "músic", "musica", "mix", "playlist", "album", "álbum", "concert", "concierto", "live at", "en vivo", "set ", "dj ", "lofi", "lo-fi", "session", "sesión", "beats", "ost", "karaoke", "instrumental"];
+    if dura > 720.0 && (v.is_empty() || v.contains("youtube")) && !v.contains("youtube music") && !a.ends_with("- topic") && !MUSICAL.iter().any(|m| t.contains(m) || a.contains(m)) {
+        return false;
+    }
     // Sin artista, el navegador pone el sitio («www.sitio.com»).
     let es_sitio = !a.contains(' ') && a.contains('.') && a.rsplit('.').next().is_some_and(|f| (2..=6).contains(&f.len()));
     !a.trim().is_empty() && !es_sitio && !(dura > 0.0 && dura < 60.0)
@@ -284,7 +290,12 @@ mod pruebas {
         assert!(es_musica("Spotify.exe", "Tema", "Banda", 200.0, ""));
         assert!(es_musica("Capataz.Vantel.Musica", "Radio", "", 0.0, "Instagram"));
         assert!(es_musica("Chrome", "Zun Da Da", "Zion", 304.0, "Zun Da Da - YouTube - Google Chrome"));
+        // Largo, pero de musica.
+        assert!(es_musica("Chrome", "Lofi hip hop mix", "Chill", 7200.0, "Lofi hip hop mix - YouTube - Google Chrome"));
+        assert!(es_musica("Chrome", "Zun Da Da", "Zion", 304.0, ""));
         for (t, a, d, v) in [
+            ("Cómo funciona un motor", "Canal de ciencia", 1860.0, "Cómo funciona un motor - YouTube - Google Chrome"),
+            ("Entrevista completa", "Noticias", 3600.0, ""),
             ("Reel de alguien", "www.instagram.com", 30.0, ""),
             ("Instagram", "", 0.0, ""),
             ("Un video", "usuario", 25.0, ""),

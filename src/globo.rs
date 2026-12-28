@@ -85,5 +85,7 @@ pub fn dibujar(dc: &ID2D1DeviceContext, dw: &IDWriteFactory, f: &IDWriteTextForm
             dc.DrawRoundedRectangle(&rr(b), &br, px(1.0), None);
         }
     }
+    crate::lector::callar(true);
     render::draw_text(dc, f, texto, b, tinta, DWRITE_TEXT_ALIGNMENT_CENTER);
+    crate::lector::callar(false);
 }

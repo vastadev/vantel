@@ -139,6 +139,15 @@ fn clic(z: Zona, ctrl: bool, shift: bool, doble: bool) {
         }
         Zona::Lugar(r) if r.as_os_str() == "vantel:nueva-etiqueta" => nueva_etiqueta(),
         Zona::Lugar(r) => ir(r),
+        Zona::Vecina(r) => {
+            if r.is_dir() {
+                ir(r);
+            } else if let Some(d) = r.parent() {
+                // Un archivo de al lado: se va a su carpeta y queda marcado.
+                ir(d.to_path_buf());
+                con(|e| e.pest().reseleccionar = vec![datos::nombre_de(&r)]);
+            }
+        }
         Zona::Herr(id) => herramientas::accion(id),
         Zona::Chevron(r) => herramientas::menu_subcarpetas(r),
         Zona::Seccion(n) => {
@@ -209,6 +218,19 @@ fn clic(z: Zona, ctrl: bool, shift: bool, doble: bool) {
     }
 }
 
+/// Los iconos que terminaron de leer los hilos.
+pub(super) fn poner_iconos(e: &mut Ex) {
+    let dc = e.surface.as_ref().map(|s| s.dc.clone());
+    for (k, w, h, px, util) in iconos::recoger() {
+        e.pedidos.remove(&k);
+        let bm = if w > 0 { dc.as_ref().and_then(|dc| crate::render::bitmap_bgra(dc, w, h, &px)) } else { None };
+        if bm.is_some() {
+            e.recortes.insert(k.clone(), util);
+        }
+        e.iconos.insert(k, bm);
+    }
+}
+
 fn punto(lp: LPARAM) -> (f32, f32) {
     ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32)
 }
@@ -223,6 +245,9 @@ fn al_presionar(z: &Zona) -> bool {
 }
 
 pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(r) = crate::lector::responder(hwnd, msg, wp, lp) {
+        return r;
+    }
     match msg {
         // Sin barra de titulo del sistema: todo el rectangulo es nuestro (dejando el borde al maximizar).
         WM_NCCALCSIZE if wp.0 != 0 => {
@@ -368,17 +393,8 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
         }
         iconos::WM_ICONOS => {
             // Pixeles que dejaron los hilos: se crean los bitmaps y se pinta una vez (no por cada uno).
-            let listos = iconos::recoger();
             con(|e| {
-                let dc = e.surface.as_ref().map(|s| s.dc.clone());
-                for (k, w, h, px, util) in listos {
-                    e.pedidos.remove(&k);
-                    let bm = if w > 0 { dc.as_ref().and_then(|dc| crate::render::bitmap_bgra(dc, w, h, &px)) } else { None };
-                    if bm.is_some() {
-                        e.recortes.insert(k.clone(), util);
-                    }
-                    e.iconos.insert(k, bm);
-                }
+                poner_iconos(e);
                 animar_con(e.hwnd);
             });
             LRESULT(0)
@@ -668,6 +684,18 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                 });
             }
             let sobre = match z {
+                Some(Zona::Tab(i) | Zona::TabCerrar(i)) => {
+                    let mut pt = POINT { x: x as i32, y: y as i32 };
+                    let _ = ClientToScreen(hwnd, &mut pt);
+                    herramientas::menu_pestana(pt.x, pt.y, i);
+                    return LRESULT(0);
+                }
+                Some(Zona::Herr(0..=13)) => {
+                    let mut pt = POINT { x: x as i32, y: y as i32 };
+                    let _ = ClientToScreen(hwnd, &mut pt);
+                    herramientas::menu_barra(pt.x, pt.y);
+                    return LRESULT(0);
+                }
                 Some(Zona::Fila(_, k)) => {
                     // Clic derecho sobre algo no marcado lo marca solo a el.
                     con(|e| {
@@ -896,8 +924,14 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
                     return LRESULT(0);
                 }
                 // Ctrl+Shift+2 detalles, Ctrl+Shift+6 iconos (como en el Explorador de Windows).
+                VK_3 if ctrl && shift => {
+                    herramientas::ver_columnas();
+                    return LRESULT(0);
+                }
                 VK_2 | VK_6 if ctrl && shift => {
+                    con(|e| e.cfg.explorador.columnas = false);
                     let quiere = vk == VK_6;
+                    pintar();
                     if con(|e| e.iconos_grandes() != quiere).unwrap_or(false) {
                         alternar_vista();
                     }
@@ -1065,6 +1099,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
             DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_DESTROY => {
+            extras::guardar_sesion();
             PostQuitMessage(0);
             LRESULT(0)
         }

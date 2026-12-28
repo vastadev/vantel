@@ -6,9 +6,11 @@ These features connect to the internet, so the service receives your IP address:
 
 •  Updates: GitHub, when Vantel starts and from time to time.
 
-•  Weather: ip-api.com estimates your city from your IP address (unencrypted connection) and Open-Meteo gives the forecast. You can turn off your approximate location in the next steps and choose a city later in Settings.
+•  Weather: geojs.io estimates your city from your IP address and Open-Meteo gives the forecast. You can turn off your approximate location in the next steps and choose a city later in Settings.
 
-•  Music: LRCLIB for lyrics, YouTube for the name of a downloaded song, and Radio Browser and Audius when you search.
+•  Music: LRCLIB for lyrics, YouTube for the name of a downloaded song, and Radio Browser, Audius and Apple's podcast directory when you search.
+
+•  Search: ExchangeRate-API, when you type a currency.
 
 •  Google Calendar: only if you connect your account.
 

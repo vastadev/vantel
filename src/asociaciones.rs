@@ -22,7 +22,9 @@ const APP: &str = "Software\\Vantel\\Capabilities";
 
 /// Extensiones de texto que ofrece Vantel Notas.
 pub const TEXTO: &[&str] = &["txt", "log", "md", "markdown", "ini", "cfg", "conf", "json", "jsonc", "xml", "csv", "tsv", "yaml", "yml", "toml", "srt", "vtt", "nfo", "diz"];
-pub const PDF: &[&str] = &["pdf"];
+pub const PDF: &[&str] = &["pdf", "cbz"];
+pub const PROGID_CORREO: &str = "Vantel.Correo";
+pub const CORREO: &[&str] = &["eml"];
 pub const PROGID_VIDEO: &str = "Vantel.Video";
 pub const PROGID_IMAGENES: &str = "Vantel.Imagenes";
 pub const PROGID_MUSICA: &str = "Vantel.Musica";
@@ -33,12 +35,13 @@ pub const TORRENT: &[&str] = &["torrent"];
 pub const VIDEO: &[&str] = &["mp4", "mkv", "webm", "mov", "avi", "m4v", "wmv", "mpg", "mpeg", "ts", "m2ts", "3gp"];
 pub const MUSICA: &[&str] = &["mp3", "flac", "m4a", "aac", "wav", "wma", "ogg", "opus"];
 /// (progid, descripcion, nombre de la app, exe, extensiones).
-pub const TIPOS: [(&str, &str, &str, &str, &[&str]); 6] = [
+pub const TIPOS: [(&str, &str, &str, &str, &[&str]); 7] = [
     (PROGID_TEXTO, "Documento de texto (Vantel Notas)", "Vantel Notas", EXE_NOTAS, TEXTO),
     (PROGID_PDF, "Documento PDF (Vantel PDF)", "Vantel PDF", EXE_PDF, PDF),
     (PROGID_VIDEO, "Video (Vantel Video)", "Vantel Video", EXE_VIDEO, VIDEO),
     (PROGID_IMAGENES, "Imagen (Vantel Imágenes)", "Vantel Imágenes", EXE_IMAGENES, crate::visor::EXTENSIONES),
     (PROGID_MUSICA, "Música (Vantel Música)", "Vantel Música", EXE_MUSICA, MUSICA),
+    (PROGID_CORREO, "Correo guardado (Vantel Mail)", "Vantel Mail", EXE_MAIL, CORREO),
     (PROGID_DESCARGAS, "Torrent (Vantel Descargas)", "Vantel Descargas", EXE_DESCARGAS, TORRENT),
 ];
 
@@ -53,8 +56,9 @@ pub const EXE_NOTAS: &str = "VantelNotas.exe";
 pub const EXE_PDF: &str = "VantelPDF.exe";
 pub const EXE_ARCHIVOS: &str = "VantelArchivos.exe";
 pub const EXE_TAREAS: &str = "VantelTareas.exe";
-pub const EXE_DESINSTALADOR: &str = "VantelDesinstalador.exe";
-pub const EXE_ACTUALIZADOR: &str = "VantelActualizador.exe";
+pub const EXE_CLEANER: &str = "VantelCleaner.exe";
+/// Hasta la 2.9 eran apps aparte; ahora son paginas de Cleaner y sus lanzadores se borran.
+pub const EXES_VIEJOS: [&str; 2] = ["VantelDesinstalador.exe", "VantelActualizador.exe"];
 pub const EXE_DESCARGAS: &str = "VantelDescargas.exe";
 pub const EXE_VIDEO: &str = "VantelVideo.exe";
 pub const EXE_MUSICA: &str = "VantelMusica.exe";
@@ -64,13 +68,12 @@ pub const EXE_IMAGENES: &str = "VantelImagenes.exe";
 /// Cada app de la suite corre con su propio nombre de exe (enlace duro a vantel.exe): asi la
 /// barra, el dock y el administrador de tareas la muestran aparte y con su icono.
 /// (bandera, exe, recurso de icono, id de app para Windows, icono RGBA 96x96)
-pub const APPS: [(&str, &str, u16, &str, &[u8]); 11] = [
+pub const APPS: [(&str, &str, u16, &str, &[u8]); 10] = [
     ("--explorador", EXE_ARCHIVOS, 2, "Capataz.Vantel.Archivos", include_bytes!("../assets/logo/apps/rgba/vantel-explorador-96.rgba")),
     ("--notas", EXE_NOTAS, 3, "Capataz.Vantel.Notas", include_bytes!("../assets/logo/apps/rgba/vantel-notas-96.rgba")),
     ("--pdf", EXE_PDF, 4, "Capataz.Vantel.PDF", include_bytes!("../assets/logo/apps/rgba/vantel-pdf-96.rgba")),
     ("--tareas", EXE_TAREAS, 5, "Capataz.Vantel.Tareas", include_bytes!("../assets/logo/apps/rgba/vantel-tareas-96.rgba")),
-    ("--desinstalador", EXE_DESINSTALADOR, 6, "Capataz.Vantel.Desinstalador", include_bytes!("../assets/logo/apps/rgba/vantel-desinstalador-96.rgba")),
-    ("--actualizador", EXE_ACTUALIZADOR, 7, "Capataz.Vantel.Actualizador", include_bytes!("../assets/logo/apps/rgba/vantel-actualizador-96.rgba")),
+    ("--cleaner", EXE_CLEANER, 6, "Capataz.Vantel.Cleaner", include_bytes!("../assets/logo/apps/rgba/vantel-cleaner-96.rgba")),
     ("--descargas", EXE_DESCARGAS, 8, "Capataz.Vantel.Descargas", include_bytes!("../assets/logo/apps/rgba/vantel-descargas-96.rgba")),
     ("--video", EXE_VIDEO, 9, "Capataz.Vantel.Video", include_bytes!("../assets/logo/apps/rgba/vantel-video-96.rgba")),
     ("--musica", EXE_MUSICA, 10, "Capataz.Vantel.Musica", include_bytes!("../assets/logo/apps/rgba/vantel-musica-96.rgba")),
@@ -81,7 +84,7 @@ pub const APPS: [(&str, &str, u16, &str, &[u8]); 11] = [
 /// Nombre de cada app de la suite, como debe verse en Windows.
 pub fn nombre_app(exe: &str) -> Option<&'static str> {
     let n = std::path::Path::new(exe).file_name()?.to_string_lossy().to_lowercase();
-    [(EXE_PDF, "Vantel PDF"), (EXE_NOTAS, "Vantel Notas"), (EXE_ARCHIVOS, "Vantel Archivos"), (EXE_TAREAS, "Vantel Monitor"), (EXE_DESINSTALADOR, "Vantel Desinstalador"), (EXE_ACTUALIZADOR, "Vantel Actualizador"), (EXE_DESCARGAS, "Vantel Descargas"), (EXE_VIDEO, "Vantel Video"), (EXE_MUSICA, "Vantel Música"), (EXE_MAIL, "Vantel Mail"), (EXE_IMAGENES, "Vantel Imágenes")].into_iter().find(|a| n == a.0.to_lowercase() || n == a.0.to_lowercase().trim_end_matches(".exe")).map(|a| crate::i18n::tr(a.1))
+    [(EXE_PDF, "Vantel PDF"), (EXE_NOTAS, "Vantel Notas"), (EXE_ARCHIVOS, "Vantel Archivos"), (EXE_TAREAS, "Vantel Monitor"), (EXE_CLEANER, "Vantel Cleaner"), (EXE_DESCARGAS, "Vantel Descargas"), (EXE_VIDEO, "Vantel Video"), (EXE_MUSICA, "Vantel Música"), (EXE_MAIL, "Vantel Mail"), (EXE_IMAGENES, "Vantel Imágenes")].into_iter().find(|a| n == a.0.to_lowercase() || n == a.0.to_lowercase().trim_end_matches(".exe")).map(|a| crate::i18n::tr(a.1))
 }
 
 /// Donde esta el icono de un lanzador, como lo pide el registro. Todos son el mismo archivo con los
@@ -194,6 +197,14 @@ pub fn asegurar_lanzadores() -> bool {
     let Ok(origen) = std::env::current_exe() else { return false };
     let Ok(m0) = std::fs::metadata(&origen) else { return false };
     let mut ok = true;
+    for n in EXES_VIEJOS {
+        if let Some(l) = lanzador(n).filter(|l| l.exists() && *l != origen) {
+            if std::fs::remove_file(&l).is_err() {
+                let _ = std::fs::rename(&l, l.with_extension(format!("{}.viejo", std::process::id())));
+            }
+            borrar_arbol(&format!("Software\\Classes\\Applications\\{n}"));
+        }
+    }
     for n in APPS.iter().filter(|a| crate::modulos::instalada(a.0)).map(|a| a.1) {
         let Some(dest) = lanzador(n) else { return false };
         if dest == origen {

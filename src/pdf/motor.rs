@@ -14,6 +14,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 use super::extra::{Destino, Entrada, Origen, Propio, TextoEn};
+use super::marcas::{CampoForm, Letra, Marca, TipoMarca, Valor};
 use super::pdfium::{Documento, ErrorAbrir, Tam};
 
 pub const WM_PDF: u32 = WM_APP + 60;
@@ -22,6 +23,8 @@ pub enum Pedido {
     Abrir { ruta: PathBuf, clave: String },
     Dibujar { pag: i32, w: i32, h: i32, giro: i32, oscuro: bool, gen: u64 },
     Buscar { texto: String, gen: u64 },
+    /// Miniatura de una pagina para el panel lateral.
+    Mini { pag: i32, w: i32, h: i32 },
     Operar(Op),
     /// Guarda en el mismo archivo. `padres`: los documentos que lo contienen, del mas cercano al de
     /// mas afuera (archivo, contrasena y donde esta adentro); tambien se actualizan.
@@ -49,6 +52,20 @@ pub enum Op {
     Transformar { pag: i32, objeto: i32, rect: [f32; 4], dx: f32, dy: f32, escala: f32 },
     Quitar { pag: i32, objeto: i32 },
     PonerTexto { pag: i32, objeto: Option<i32>, texto: String, x: f32, y: f32 },
+    /// Una marca por pagina: de una eleccion que pasa de una a otra salen varias, en un solo paso.
+    Marcar { tipo: TipoMarca, paginas: Vec<(i32, Vec<[f32; 4]>)>, color: u32, nota: String },
+    Anotar { pag: i32, indice: i32, nota: String },
+    Desmarcar { pag: i32, indice: i32 },
+    Llenar { pag: i32, indice: i32, valor: Valor },
+    MoverPagina { de: i32, a: i32 },
+    /// Lee con el reconocedor de Windows una pagina que es una foto.
+    Reconocer(i32),
+    /// Deja zonas en negro y borra lo que habia debajo.
+    Tapar { paginas: Vec<(i32, Vec<[f32; 4]>)> },
+    Agua(String),
+    /// Una copia que pide contrasena para abrirse.
+    Proteger { destino: PathBuf, clave: String },
+    Firmas(PathBuf),
     /// El documento con sus cambios, en otro archivo.
     Copia(PathBuf),
     /// Una copia con las fotos a menor resolucion.
@@ -62,7 +79,10 @@ pub enum Op {
 
 pub enum Respuesta {
     Abierto { tams: Vec<Tam>, indice: Vec<Entrada>, titulo: String, adjuntos: Vec<String>, firmado: bool },
-    Enlaces { pag: i32, lista: Vec<([f32; 4], Destino)>, propios: Vec<Propio> },
+    Enlaces { pag: i32, lista: Vec<([f32; 4], Destino)>, propios: Vec<Propio>, letras: Vec<Letra>, marcas: Vec<Marca>, campos: Vec<CampoForm> },
+    Mini { pag: i32, w: i32, h: i32, datos: Vec<u8> },
+    Reconocido { pag: i32, letras: Vec<Letra> },
+    Firmas(Vec<super::obrar::FirmaDigital>),
     /// Cambio el documento: tamanos nuevos y la pagina tocada (None = todas).
     /// `ir`: pagina donde mirar el cambio. `sucio`: difiere de lo guardado. Y cuantos pasos se
     /// pueden deshacer y rehacer. `nuevo`: objeto recien puesto o movido, para dejarlo elegido.
@@ -133,32 +153,37 @@ impl Historia {
     }
 }
 
-fn salida() -> &'static Mutex<Vec<Respuesta>> {
-    static S: Mutex<Vec<Respuesta>> = Mutex::new(Vec::new());
+/// Respuestas sin leer, con el motor (la pestana) que las dio.
+fn salida() -> &'static Mutex<Vec<(u32, Respuesta)>> {
+    static S: Mutex<Vec<(u32, Respuesta)>> = Mutex::new(Vec::new());
     &S
 }
 
-pub fn recibir() -> Vec<Respuesta> {
-    salida().lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default()
+/// Lo que respondio el motor `id`. Lo de las otras pestanas espera a que se miren.
+pub fn recibir(id: u32) -> Vec<Respuesta> {
+    let Ok(mut v) = salida().lock() else { return Vec::new() };
+    let (mias, otras): (Vec<_>, Vec<_>) = std::mem::take(&mut *v).into_iter().partition(|x| x.0 == id);
+    *v = otras;
+    mias.into_iter().map(|x| x.1).collect()
 }
 
-pub fn iniciar(hwnd: HWND) -> Sender<Pedido> {
+pub fn iniciar(hwnd: HWND, id: u32) -> Sender<Pedido> {
     let (tx, rx) = channel();
-    let h = hwnd.0 as isize;
+    let h = (hwnd.0 as isize, id);
     std::thread::spawn(move || bucle(rx, h));
     tx
 }
 
-fn responder(h: isize, r: Respuesta) {
+fn responder(h: (isize, u32), r: Respuesta) {
     if let Ok(mut v) = salida().lock() {
-        v.push(r);
+        v.push((h.1, r));
     }
     unsafe {
-        let _ = PostMessageW(HWND(h as *mut _), WM_PDF, WPARAM(0), LPARAM(0));
+        let _ = PostMessageW(HWND(h.0 as *mut _), WM_PDF, WPARAM(0), LPARAM(0));
     }
 }
 
-fn bucle(rx: Receiver<Pedido>, h: isize) {
+fn bucle(rx: Receiver<Pedido>, h: (isize, u32)) {
     let mut doc: Option<Documento> = None;
     let mut tams: Vec<Tam> = Vec::new();
     let mut historia = Historia::default();
@@ -236,7 +261,11 @@ fn bucle(rx: Receiver<Pedido>, h: isize) {
                     let pag = match &op {
                         Op::Girar(p) => Some(*p),
                         Op::Eliminar(p) => Some(Some(*p)),
-                        Op::PonerTexto { pag, .. } | Op::Firmar { pag, .. } | Op::Transformar { pag, .. } | Op::Quitar { pag, .. } => Some(Some(*pag)),
+                        Op::PonerTexto { pag, .. } | Op::Firmar { pag, .. } | Op::Transformar { pag, .. } | Op::Quitar { pag, .. } | Op::Anotar { pag, .. } | Op::Desmarcar { pag, .. } | Op::Llenar { pag, .. } => Some(Some(*pag)),
+                        Op::Tapar { paginas } => Some(paginas.first().map(|p| p.0)),
+                        Op::Agua(_) => Some(None),
+                        Op::Marcar { paginas, .. } => Some(paginas.first().map(|p| p.0)),
+                        Op::MoverPagina { a, .. } => Some(Some(*a)),
                         _ => None,
                     };
                     let antes = pag.and_then(|p| d.bytes().ok().map(|b| (b, p)));
@@ -278,13 +307,22 @@ fn bucle(rx: Receiver<Pedido>, h: isize) {
             cola.clear();
             continue;
         };
+        // Las miniaturas van despues de las paginas que se estan mirando.
+        if !cola.iter().any(|p| matches!(p, Pedido::Dibujar { .. })) {
+            if let Some(Pedido::Mini { pag, w, h: alto }) = cola.iter().rposition(|p| matches!(p, Pedido::Mini { .. })).and_then(|i| cola.remove(i)) {
+                if let Some(datos) = d.dibujar(pag, w, alto, 0, false) {
+                    responder(h, Respuesta::Mini { pag, w, h: alto, datos });
+                }
+                continue;
+            }
+        }
         // La pagina pedida mas recientemente primero (es la que se esta mirando).
-        if let Some(Pedido::Dibujar { pag, w, h: alto, giro, oscuro, gen }) = cola.pop_back() {
+        if let Some(Pedido::Dibujar { pag, w, h: alto, giro, oscuro, gen }) = cola.iter().rposition(|p| matches!(p, Pedido::Dibujar { .. })).and_then(|i| cola.remove(i)) {
             if let Some(datos) = d.dibujar(pag, w, alto, giro, oscuro) {
                 responder(h, Respuesta::Pagina { pag, w, h: alto, gen, datos });
             }
             if con_enlaces.insert(pag) {
-                responder(h, Respuesta::Enlaces { pag, lista: d.enlaces(pag), propios: d.propios(pag) });
+                responder(h, Respuesta::Enlaces { pag, lista: d.enlaces(pag), propios: d.propios(pag), letras: d.letras(pag), marcas: d.marcas(pag), campos: d.campos(pag) });
             }
             continue;
         }
@@ -355,6 +393,40 @@ fn operar(d: &Documento, tams: &[Tam], op: Op) -> Respuesta {
         },
         Op::Transformar { pag, objeto, rect, dx, dy, escala } => editado(d, d.transformar(pag, objeto, rect, dx, dy, escala), Some(pag)),
         Op::Quitar { pag, objeto } => editado(d, d.quitar(pag, objeto), Some(pag)),
+        Op::Marcar { tipo, paginas, color, nota } => {
+            // El comentario va una sola vez, en la primera.
+            let r = paginas.iter().enumerate().try_for_each(|(i, (p, rects))| d.marcar(*p, tipo, rects, color, if i == 0 { &nota } else { "" }));
+            editado(d, r, if let [p] = paginas.as_slice() { Some(p.0) } else { None })
+        }
+        Op::Anotar { pag, indice, nota } => editado(d, d.anotar(pag, indice, &nota), Some(pag)),
+        Op::Desmarcar { pag, indice } => editado(d, d.desmarcar(pag, indice), Some(pag)),
+        Op::Llenar { pag, indice, valor } => editado(d, d.llenar(pag, indice, &valor), Some(pag)),
+        Op::Tapar { paginas } => {
+            let r = paginas.iter().try_for_each(|(p, rects)| d.tapar(*p, *tams.get(*p as usize).ok_or("")?, rects));
+            editado(d, r, if let [p] = paginas.as_slice() { Some(p.0) } else { None })
+        }
+        Op::Agua(t) => editado(d, d.marca_agua(&t), None),
+        Op::Proteger { destino, clave } => hecho((|| {
+            let b = super::cifrar::proteger(&d.bytes()?, &clave)?;
+            // Se comprueba antes de escribirlo: que abra con la contrasena y no sin ella.
+            if Documento::de_bytes(b.clone(), &clave).is_err() || Documento::de_bytes(b.clone(), "").is_ok() {
+                return Err(crate::i18n::tr("No se pudo cifrar este PDF").into());
+            }
+            escribir(&destino, &b)?;
+            Ok(crate::i18n::tr("Copia con contraseña guardada. Si la olvidas, no hay forma de abrirla.").into())
+        })()),
+        Op::Firmas(ruta) => Respuesta::Firmas(std::fs::read(ruta).map(|b| d.firmas_digitales(&b)).unwrap_or_default()),
+        Op::MoverPagina { de, a } => editado(d, d.mover_pagina(de, a), None),
+        Op::Reconocer(pag) => {
+            let Some(t) = tams.get(pag as usize) else { return hecho(Err(crate::i18n::tr("Página inválida").into())) };
+            // Unos 200 puntos por pulgada, sin pasar el tope del reconocedor de Windows.
+            let k = (200.0 / 72.0f32).min(2500.0 / t.w.max(t.h));
+            let (w, h) = ((t.w * k) as i32, (t.h * k) as i32);
+            match d.dibujar(pag, w, h, 0, false).and_then(|px| crate::recorte::palabras(&px, w, h)) {
+                Some(l) if !l.is_empty() => Respuesta::Reconocido { pag, letras: super::marcas::de_palabras(&l, w as f32, h as f32) },
+                _ => hecho(Err(crate::i18n::tr("No se encontró texto en esta página.").into())),
+            }
+        }
         Op::TextoEn { pag, x, y } => match d.texto_en(pag, x, y) {
             Ok(hay) => Respuesta::TextoEn { pag, x, y, hay },
             Err(e) => hecho(Err(e)),

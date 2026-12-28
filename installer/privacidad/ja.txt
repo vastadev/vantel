@@ -6,9 +6,11 @@ Vantel にはアカウントもテレメトリもありません。ファイル�
 
 •  更新：GitHub。Vantel の起動時とその後定期的に確認します。
 
-•  天気：ip-api.com が IP アドレスから都市を推定し（暗号化されない接続）、Open-Meteo が予報を提供します。次の手順でおおよその位置情報をオフにし、後から設定で都市を選べます。
+•  天気：geojs.io が IP アドレスから都市を推定し、Open-Meteo が予報を提供します。次の手順でおおよその位置情報をオフにし、後から設定で都市を選べます。
 
-•  音楽：歌詞は LRCLIB、ダウンロードした曲の名前は YouTube、検索時は Radio Browser と Audius。
+•  音楽：歌詞は LRCLIB、ダウンロードした曲の名前は YouTube、検索時は Radio Browser、Audius、Apple のポッドキャスト ディレクトリ。
+
+•  検索：通貨を入力したときに ExchangeRate-API。
 
 •  Google カレンダー：アカウントを接続した場合のみ。
 

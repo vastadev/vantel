@@ -201,7 +201,7 @@ impl Jmap {
         for t in ids.chunks(self.lote) {
             let v = self.una(
                 "Email/get",
-                json!({ "ids": t, "properties": ["id", "threadId", "mailboxIds", "keywords", "size", "receivedAt", "messageId", "inReplyTo", "references", "from", "to", "cc", "bcc", "replyTo", "subject", "textBody", "htmlBody", "attachments"],
+                json!({ "ids": t, "properties": ["id", "threadId", "mailboxIds", "keywords", "size", "receivedAt", "messageId", "inReplyTo", "references", "from", "to", "cc", "bcc", "replyTo", "subject", "textBody", "htmlBody", "attachments", "header:List-Unsubscribe:asRaw", "header:List-Unsubscribe-Post:asRaw"],
                     "bodyProperties": ["partId", "blobId", "size", "name", "type", "charset", "disposition", "cid"] }),
             )?;
             r.extend(v["list"].as_array().ok_or_else(raro)?.iter().map(correo));
@@ -333,7 +333,7 @@ fn correo(m: &Value) -> Correo {
         tam: m["size"].as_u64().unwrap_or(0),
         etiquetas: m["keywords"].as_object().into_iter().flatten().filter(|(n, v)| **v == json!(true) && !n.starts_with('$') && !["junk", "nonjunk", "notjunk"].contains(&n.to_lowercase().as_str())).map(|x| x.0.clone()).collect(),
         // Si solo hay HTML, «textBody» tambien apunta a el.
-        cuerpo: Cuerpos { texto: parte("textBody", "text/plain"), html: parte("htmlBody", "text/html") },
+        cuerpo: Cuerpos { texto: parte("textBody", "text/plain"), html: parte("htmlBody", "text/html"), baja: super::mime::baja(&super::mime::una_linea(&texto(&m["header:List-Unsubscribe:asRaw"])), &texto(&m["header:List-Unsubscribe-Post:asRaw"])) },
         adjuntos: m["attachments"]
             .as_array()
             .into_iter()

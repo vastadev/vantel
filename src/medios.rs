@@ -77,7 +77,9 @@ impl Reproductor {
             }
             let f: IMFMediaEngineClassFactory = CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_INPROC_SERVER)?;
             let m = f.CreateInstance(if d3d.is_some() { 0 } else { MF_MEDIA_ENGINE_AUDIOONLY.0 as u32 }, &attr)?;
-            Ok(Reproductor { m: m.cast()? })
+            let m: IMFMediaEngineEx = m.cast()?;
+            crate::ecualizador::conectar(&m);
+            Ok(Reproductor { m })
         }
     }
 

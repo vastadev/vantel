@@ -168,9 +168,9 @@ pub fn junto_a(video: &Path) -> Vec<PathBuf> {
 // Dentro de un MKV
 // ---------------------------------------------------------------------------------------------
 
-struct Ebml<R> {
-    r: R,
-    pos: u64,
+pub(super) struct Ebml<R> {
+    pub(super) r: R,
+    pub(super) pos: u64,
 }
 
 impl<R: Read + Seek> Ebml<R> {
@@ -181,7 +181,7 @@ impl<R: Read + Seek> Ebml<R> {
         Some(b[0])
     }
     /// Numero de largo variable. Con `marca`, se deja el bit que indica el largo (los identificadores).
-    fn numero(&mut self, marca: bool) -> Option<u64> {
+    pub(super) fn numero(&mut self, marca: bool) -> Option<u64> {
         let a = self.byte()?;
         let n = a.leading_zeros();
         if n > 7 {
@@ -197,7 +197,7 @@ impl<R: Read + Seek> Ebml<R> {
         // Todo en unos: largo desconocido.
         Some(if unos { u64::MAX } else { v })
     }
-    fn ir(&mut self, pos: u64) -> Option<()> {
+    pub(super) fn ir(&mut self, pos: u64) -> Option<()> {
         if pos != self.pos {
             let d = pos as i64 - self.pos as i64;
             // Saltos cortos dentro de lo ya leido: no se vuelve a pedir al disco.
@@ -206,7 +206,7 @@ impl<R: Read + Seek> Ebml<R> {
         }
         Some(())
     }
-    fn datos(&mut self, n: u64) -> Option<Vec<u8>> {
+    pub(super) fn datos(&mut self, n: u64) -> Option<Vec<u8>> {
         if n > 4 << 20 {
             return None;
         }
@@ -215,7 +215,7 @@ impl<R: Read + Seek> Ebml<R> {
         self.pos += n;
         Some(b)
     }
-    fn entero(&mut self, n: u64) -> Option<u64> {
+    pub(super) fn entero(&mut self, n: u64) -> Option<u64> {
         Some(self.datos(n.min(8))?.iter().fold(0, |a, b| a << 8 | *b as u64))
     }
 }

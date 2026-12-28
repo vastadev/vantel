@@ -269,9 +269,9 @@ foto_premium! {
     foto_tema_tareas_2 => en_varios_tareas, "graphite dracula_oscuro bruto clasico";
     foto_tema_descargas => en_varios_descargas, "graphite dracula_oscuro catppuccin_claro solarized_claro bruto";
     foto_tema_convertir => en_varios_convertir, "graphite dracula_oscuro catppuccin_claro solarized_claro bruto";
-    foto_tema_espacio => en_varios_espacio, "premium_oscuro premium_claro graphite catppuccin_claro bruto";
-    foto_tema_desinstalador => en_varios_desinstalador, "premium_oscuro premium_claro graphite catppuccin_claro bruto";
-    foto_tema_actualizador => en_varios_actualizador, "premium_oscuro premium_claro graphite catppuccin_claro bruto";
+    foto_tema_cleaner_1 => en_varios_cleaner, "premium_oscuro premium_claro";
+    foto_tema_cleaner_2 => en_varios_cleaner, "graphite catppuccin_claro";
+    foto_tema_cleaner_3 => en_varios_cleaner, "bruto contraste_claro";
     foto_tema_propiedades => en_varios_propiedades, "premium_oscuro premium_claro graphite catppuccin_claro bruto";
     foto_tema_recorrido => en_varios_recorrido, "premium_oscuro graphite catppuccin_claro";
 }
@@ -288,7 +288,7 @@ macro_rules! en_varios {
 }
 en_varios! {
     en_varios_musica => crate::musica::foto; en_varios_tareas => crate::tareas::foto;
-    en_varios_descargas => crate::descargas::foto; en_varios_convertir => crate::convertir::foto; en_varios_espacio => crate::espacio::foto;
-    en_varios_desinstalador => crate::desinstalador::foto; en_varios_actualizador => crate::actualizador::foto;
+    en_varios_descargas => crate::descargas::foto; en_varios_convertir => crate::convertir::foto;
+    en_varios_cleaner => crate::limpiador::foto;
     en_varios_propiedades => crate::propiedades::foto; en_varios_recorrido => crate::recorrido::foto;
 }

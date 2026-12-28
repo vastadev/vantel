@@ -181,6 +181,7 @@ async fn correr(m: &Arc<Motor>, t: &Arc<Tarea>, ses: &Arc<Session>, de: Fuente) 
     let _ = ses.delete(TorrentIdOrHash::Id(id), false).await;
     drop(h);
     r?;
+    let quedo = std::fs::read(copia(&d.url)).ok();
     // Los que no se eligieron pueden haber quedado a medias: comparten pedazos con los vecinos.
     if let Some(v) = &elegidos {
         for (_, (n, _)) in archivos.iter().enumerate().filter(|(i, _)| !v.contains(i)) {
@@ -199,7 +200,43 @@ async fn correr(m: &Arc<Motor>, t: &Arc<Tarea>, ses: &Arc<Session>, de: Fuente) 
             }
         }
     }
-    colocar(t)
+    colocar(t)?;
+    // Entero y a pedido: se sigue compartiendo desde donde quedo.
+    if let (true, None, Some(b)) = (m.opciones().compartir, &elegidos, quedo) {
+        let d = t.datos();
+        // Los archivos sueltos van directo en la carpeta; los demas, en la suya.
+        let suelto = d.destino().is_file();
+        let mismo = archivos.len() == 1 && archivos[0].0 == d.nombre || !suelto;
+        if mismo {
+            let o = AddTorrentOptions { overwrite: true, output_folder: Some(if suelto { d.carpeta.clone() } else { d.destino() }.to_string_lossy().to_string()), ..Default::default() };
+            if let Ok(AddTorrentResponse::Added(id, _)) = ses.add_torrent(AddTorrent::from_bytes(b), Some(o)).await.map_err(explicar) {
+                llave(&COMPARTIDOS).push((d.id, id));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// (descarga, numero en la sesion) de lo que se sigue compartiendo.
+static COMPARTIDOS: Mutex<Vec<(u64, usize)>> = Mutex::new(Vec::new());
+
+pub fn se_comparte(id: u64) -> bool {
+    llave(&COMPARTIDOS).iter().any(|c| c.0 == id)
+}
+
+/// Deja de compartirlo; el archivo queda.
+pub fn dejar_de_compartir(id: u64) {
+    let Some(n) = ({
+        let mut c = llave(&COMPARTIDOS);
+        c.iter().position(|c| c.0 == id).map(|i| c.remove(i).1)
+    }) else {
+        return;
+    };
+    if let Ok((rt, ses)) = cliente() {
+        rt.spawn(async move {
+            let _ = ses.delete(TorrentIdOrHash::Id(n), false).await;
+        });
+    }
 }
 
 fn espacio(d: &Path) -> Option<u64> {

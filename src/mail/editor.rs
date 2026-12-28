@@ -23,6 +23,11 @@ pub struct Editor {
     enlace: Option<String>,
     /// Donde dejar el cursor en el proximo cuadro.
     cursor: Option<usize>,
+    /// Palabras mal escritas, y para que texto se buscaron.
+    errores: Vec<Range<usize>>,
+    revisado: (String, usize),
+    /// La que se eligio con clic derecho, con sus reemplazos.
+    corrige: Option<(Range<usize>, Vec<String>)>,
 }
 
 fn formato(e: &Estilo) -> TextFormat {
@@ -44,12 +49,30 @@ fn formato(e: &Estilo) -> TextFormat {
 }
 
 /// Cada parrafo se acomoda aparte, para poder alinearlos distinto, y despues se juntan.
-fn acomodar(ui: &Ui, r: &Rico, ancho: f32) -> Arc<Galley> {
+fn acomodar(ui: &Ui, r: &Rico, ancho: f32, errores: &[Range<usize>]) -> Arc<Galley> {
+    // Las palabras mal escritas van con una linea roja debajo.
+    let poner = |j: &mut LayoutJob, t: &str, desde: usize, e: &Estilo| {
+        let f = formato(e);
+        let mut i = 0;
+        for x in errores.iter().filter(|x| x.start < desde + t.len() && x.end > desde) {
+            let (a, b) = (x.start.saturating_sub(desde).max(i), (x.end - desde).min(t.len()));
+            if let (Some(antes), Some(mal)) = (t.get(i..a), t.get(a..b)) {
+                if !antes.is_empty() {
+                    j.append(antes, 0.0, f.clone());
+                }
+                j.append(mal, 0.0, TextFormat { underline: Stroke::new(1.6, kit::peligro()), ..f.clone() });
+                i = b;
+            }
+        }
+        if i < t.len() {
+            j.append(&t[i..], 0.0, f);
+        }
+    };
     let mut entero = LayoutJob { wrap: egui::text::TextWrapping::wrap_at_width(ancho), ..Default::default() };
     let mut i = 0;
     for (n, e) in &r.tramos {
         if let Some(t) = r.texto.get(i..i + n) {
-            entero.append(t, 0.0, formato(e));
+            poner(&mut entero, t, i, e);
         }
         i += n;
     }
@@ -63,7 +86,7 @@ fn acomodar(ui: &Ui, r: &Rico, ancho: f32) -> Arc<Galley> {
             let (a, b) = (i.max(desde), (i + n).min(desde + l.len()));
             if a < b {
                 if let Some(t) = r.texto.get(a..b) {
-                    j.append(t, 0.0, formato(e));
+                    poner(&mut j, t, a, e);
                 }
             }
             i += n;
@@ -237,13 +260,20 @@ impl Editor {
             nuevo.enlace.clear();
         }
         let viejo = r.clone();
+        // Se revisa cuando cambia el texto o el cursor sale de una palabra.
+        if self.revisado.0 != r.texto || self.revisado.1 != self.sel.end {
+            self.errores = crate::ortografia::errores(&r.texto, self.sel.is_empty().then_some(self.sel.end));
+            self.revisado = (r.texto.clone(), self.sel.end);
+        }
+        let errores = self.errores.clone();
         let mut pintar = |ui: &Ui, t: &dyn egui::TextBuffer, ancho: f32| {
             let mut x = viejo.clone();
             if t.as_str() != x.texto {
                 x.texto = t.as_str().to_string();
                 x.tras_editar(&viejo.texto, nuevo.clone());
             }
-            acomodar(ui, &x, ancho)
+            // Con el texto recien cambiado los lugares ya no calzan: se marcan en el proximo cuadro.
+            acomodar(ui, &x, ancho, if x.texto == viejo.texto { &errores } else { &[] })
         };
         let s = egui::TextEdit::multiline(&mut r.texto).id(id).frame(egui::Frame::NONE).hint_text(ayuda).desired_width(f32::INFINITY).desired_rows(filas).margin(egui::Margin::symmetric(4, 6)).layouter(&mut pintar).show(ui);
         let mut estado = s.state;
@@ -275,7 +305,50 @@ impl Editor {
             self.sel = c..c;
             ui.memory_mut(|m| m.request_focus(id));
         }
+        self.corregir(&s.response.response, &s.galley, s.galley_pos, r);
         s.response.response
+    }
+
+    /// Clic derecho en una palabra marcada: como se escribe.
+    fn corregir(&mut self, resp: &egui::Response, g: &Galley, donde: egui::Pos2, r: &mut Rico) {
+        if resp.secondary_clicked() {
+            let c = resp.interact_pointer_pos().map(|p| byte(&r.texto, g.cursor_from_pos(p - donde).index.0));
+            self.corrige = c.and_then(|c| self.errores.iter().find(|x| c >= x.start && c <= x.end).cloned()).and_then(|x| Some((x.clone(), crate::ortografia::sugerencias(r.texto.get(x)?))));
+        }
+        let Some((x, l)) = self.corrige.clone() else { return };
+        let mut elegida = None;
+        let abierto = resp.context_menu(|ui| {
+            ui.set_min_width(160.0);
+            if l.is_empty() {
+                ui.label(egui::RichText::new(tr("Sin sugerencias")).color(kit::tenue()));
+            }
+            for s in &l {
+                if ui.button(egui::RichText::new(s).strong()).clicked() {
+                    elegida = Some(s.clone());
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui.button(tr("Agregar al diccionario")).clicked() {
+                if let Some(w) = r.texto.get(x.clone()) {
+                    crate::ortografia::agregar(w);
+                }
+                self.revisado.1 = usize::MAX;
+                ui.close();
+            }
+        });
+        if let Some(s) = elegida {
+            let e = r.estilo_en(x.start + 1);
+            let antes = r.texto.clone();
+            if antes.get(x.clone()).is_some() {
+                r.texto.replace_range(x.clone(), &s);
+                r.tras_editar(&antes, e);
+                self.cursor = Some(x.start + s.len());
+            }
+        }
+        if abierto.is_none() && !resp.secondary_clicked() {
+            self.corrige = None;
+        }
     }
 
     /// Pone algo donde esta el cursor (una plantilla, un dato).

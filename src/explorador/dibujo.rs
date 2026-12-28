@@ -95,9 +95,22 @@ fn visibles(e: &Ex, lado: usize) -> (usize, usize) {
     let a = area_lista(e, lado);
     let p = e.panel(lado);
     let linea = alto_linea(e);
-    let cols = columnas(e, lado);
+    let (cols, n) = (columnas(e, lado), p.vista.len());
+    if !p.grupos.is_empty() {
+        // Hacia abajo la altura nunca se devuelve: se busca por mitades.
+        let primero = |pasa: &dyn Fn(f32) -> bool| {
+            let (mut a, mut b) = (0, n);
+            while a < b {
+                let m = (a + b) / 2;
+                if pasa(super::lugar(e, lado, m).1) { b = m } else { a = m + 1 }
+            }
+            a
+        };
+        let desde = primero(&|y| y + linea >= p.scroll);
+        return (desde, primero(&|y| y > p.scroll + a.bottom - a.top).max(desde));
+    }
     let desde = ((p.scroll / linea).floor().max(0.0) as usize) * cols;
-    let hasta = ((((p.scroll + a.bottom - a.top) / linea).ceil() as usize + 1) * cols).min(p.vista.len());
+    let hasta = ((((p.scroll + a.bottom - a.top) / linea).ceil() as usize + 1) * cols).min(n);
     (desde.min(hasta), hasta)
 }
 
@@ -204,9 +217,9 @@ pub(super) fn dibujar(e: &mut Ex) {
         ruta: formato(e, &fuente, 13.5, false, false),
         celda: formato(e, &fuente, 12.0, false, true),
         negrita: formato(e, &fuente, 14.0, true, false),
-        sim: render::text_format(&e.gpu.dwrite, SIMBOLOS, px(12.0), false).ok(),
-        sim_g: render::text_format(&e.gpu.dwrite, SIMBOLOS, px(15.0), false).ok(),
-        sim_p: render::text_format(&e.gpu.dwrite, SIMBOLOS, px(9.0), false).ok(),
+        sim: render::text_format(&e.gpu.dwrite, crate::iconos::simbolos(), px(12.0), false).ok(),
+        sim_g: render::text_format(&e.gpu.dwrite, crate::iconos::simbolos(), px(15.0), false).ok(),
+        sim_p: render::text_format(&e.gpu.dwrite, crate::iconos::simbolos(), px(9.0), false).ok(),
     };
     let mut zonas: Vec<(Zona, D2D_RECT_F)> = Vec::new();
 
@@ -243,7 +256,7 @@ pub(super) fn dibujar(e: &mut Ex) {
         if super::selector().is_some() {
             barra_selector(e, &dc, &fs, &c, &mut zonas, wf, hf);
         } else {
-            estado(e, &dc, &fs, &c, wf, hf);
+            estado(e, &dc, &fs, &c, &mut zonas, wf, hf);
         }
     }
     ayuda(e, &dc, &fs, &c, &zonas, wf, hf);
@@ -252,6 +265,7 @@ pub(super) fn dibujar(e: &mut Ex) {
     unsafe {
         let _ = dc.EndDraw(None, None);
     }
+    crate::lector::cuadro(e.hwnd, || para_leer(e, &zonas));
     if let Some(s) = e.surface.as_ref() {
         let _ = s.present();
     }
@@ -306,9 +320,13 @@ unsafe fn pestanas(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, z
     }
     let x0 = px(8.0);
     let disp = wf - bw * 3.0 - x0 - px(56.0);
-    let ancho_tab = (disp / e.pestanas.len() as f32).clamp(px(90.0), px(240.0));
+    // Las fijadas ocupan solo su icono y un par de letras.
+    let fijas = e.pestanas.iter().filter(|p| p.fija).count();
+    let ancho_fija = px(74.0);
+    let ancho_libre = ((disp - fijas as f32 * ancho_fija) / (e.pestanas.len() - fijas).max(1) as f32).clamp(px(90.0), px(240.0));
     let mut x = x0;
     for (i, p) in e.pestanas.iter().enumerate() {
+        let ancho_tab = if p.fija { ancho_fija } else { ancho_libre };
         let r = rect(x, px(8.0), x + ancho_tab - px(2.0), px(TITULO));
         let es = i == e.activa;
         let sobre = *hover == Some(Zona::Tab(i)) || *hover == Some(Zona::TabCerrar(i));
@@ -337,7 +355,12 @@ unsafe fn pestanas(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, z
         if let Some(f) = fs.tab.as_ref() {
             let nombre = datos::nombre_de(p.ruta());
             let txt = if p.cargando && p.items.is_empty() { format!("{nombre} …") } else { nombre };
-            render::draw_text(dc, f, &txt, rect(r.left + px(36.0), r.top, r.right - px(30.0), r.bottom - px(2.0)), t(if es { 0.95 } else { 0.7 }), DWRITE_TEXT_ALIGNMENT_LEADING);
+            render::draw_text(dc, f, &txt, rect(r.left + px(36.0), r.top, r.right - px(if p.fija { 6.0 } else { 30.0 }), r.bottom - px(2.0)), t(if es { 0.95 } else { 0.7 }), DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+        if p.fija {
+            zonas.push((Zona::Tab(i), r));
+            x += ancho_tab;
+            continue;
         }
         let rx = rect(r.right - px(28.0), r.top + px(7.0), r.right - px(8.0), r.top + px(27.0));
         if es || sobre {
@@ -531,7 +554,7 @@ unsafe fn sugerencias(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores
             Clase::Ajuste => '\u{E713}',
             Clase::Carpeta => '\u{E8B7}',
             Clase::Archivo => '\u{E8A5}',
-            Clase::Web => '\u{E774}',
+            Clase::Web | crate::indice::Clase::Mas => '\u{E774}',
         };
         let iq = rect(rf.left + px(12.0), rf.top + px(12.0), rf.left + px(34.0), rf.top + px(34.0));
         let bm = pedido_sug(s).and_then(|(k, _)| e.iconos.get(&k).cloned().flatten());
@@ -600,6 +623,9 @@ unsafe fn herramientas(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colore
     sep(x);
     x += px(7.0);
     for (id, ch, act) in [(1u8, '\u{E8C6}', hay_sel), (2, '\u{E8C8}', hay_sel), (3, '\u{E77F}', !virtual_), (4, '\u{E8AC}', hay_sel), (5, '\u{E72D}', hay_sel), (6, '\u{E74D}', hay_sel), (7, ' ', true)] {
+        if e.cfg.explorador.barra_sin.contains(&id) {
+            continue;
+        }
         let ancho = boton(zonas, x, id, ch, None, false, act, false);
         if id == 7 {
             // Info dibujado a mano: aro fino con la «i» en el color del tema (el glifo de Segoe se ve tosco).
@@ -620,6 +646,9 @@ unsafe fn herramientas(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colore
     let mut xr = wf - px(10.0);
     let medir_boton = |texto: Option<&str>, menu: bool| px(34.0) + texto.map(|s| render::medir(&e.gpu.dwrite, ftx, s) + px(8.0)).unwrap_or(0.0) + if menu { px(16.0) } else { 0.0 } + if texto.is_some() { px(6.0) } else { 0.0 };
     for (id, ch, marcado) in [(13u8, '\u{E8A0}', e.cfg.explorador.detalles), (12, g::DOBLE, e.derecha.is_some())] {
+        if e.cfg.explorador.barra_sin.contains(&id) {
+            continue;
+        }
         xr -= medir_boton(None, false);
         boton(zonas, xr, id, ch, None, false, true, marcado);
         xr -= px(2.0);
@@ -634,6 +663,36 @@ unsafe fn herramientas(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colore
         xr -= px(4.0);
     }
     caja(dc, rect(px(LATERAL), y0 + px(HERR) - px(1.0), wf, y0 + px(HERR)), 0.0, t(0.07));
+}
+
+/// Las partes de la ventana para un lector de pantalla: los archivos primero, con el que tiene el foco.
+fn para_leer(e: &Ex, zonas: &[(Zona, D2D_RECT_F)]) -> Vec<crate::lector::Pieza> {
+    use crate::lector::{Pieza, Tipo};
+    let panel = |p: usize| if p == 1 { e.derecha.as_ref() } else { e.pestanas.get(e.activa) };
+    let mut v: Vec<Pieza> = Vec::new();
+    for (z, r) in zonas {
+        let p = match z {
+            Zona::Lista(_) => continue,
+            Zona::Fila(p, i) => {
+                let Some((t, it)) = panel(*p).and_then(|t| Some((t, *t.vista.get(*i)?))) else { continue };
+                // El nombre completo aunque en pantalla este cortado; el resto de la fila va detras.
+                let Some(x) = t.items.get(it) else { continue };
+                let tam = if x.dir { crate::i18n::tr("carpeta").to_string() } else { super::datos::tamano(x.tam) };
+                Pieza { nombre: format!("{}, {tam}", x.nombre), foco: e.foco == Foco::Lista && e.lado == *p && t.foco == Some(*i), marcada: Some(t.sel.contains(&it)), ..Pieza::nueva(*r, Tipo::Elemento) }
+            }
+            Zona::Tab(i) => Pieza { nombre: e.pestanas.get(*i).map(|t| super::datos::nombre_de(t.ruta())).unwrap_or_default(), marcada: Some(*i == e.activa), ..Pieza::nueva(*r, Tipo::Pestana) },
+            Zona::Ruta | Zona::Buscar | Zona::SelNombre => {
+                let aqui = matches!((z, &e.foco), (Zona::Ruta, Foco::Ruta) | (Zona::Buscar, Foco::Buscar));
+                let n = if *z == Zona::Ruta { crate::i18n::tr("Ruta") } else if *z == Zona::Buscar { crate::i18n::tr("Buscar") } else { crate::i18n::tr("Nombre") };
+                Pieza { nombre: n.into(), foco: aqui, valor: Some(if aqui { e.campo.texto.as_str().into() } else { "".into() }), ..Pieza::nueva(*r, Tipo::Campo) }
+            }
+            Zona::Lugar(p) => Pieza { nombre: super::datos::nombre_de(p), ..Pieza::nueva(*r, Tipo::Opcion) },
+            Zona::Sug(i) => Pieza { foco: e.sug_sel == Some(*i), ..Pieza::nueva(*r, Tipo::Opcion) },
+            z => Pieza { nombre: ayuda_zona(z).map(|t| crate::i18n::tr(t).to_string()).unwrap_or_default(), ..Pieza::nueva(*r, Tipo::Boton) },
+        };
+        v.push(p);
+    }
+    v
 }
 
 /// Texto de ayuda de los botones con solo icono.
@@ -655,6 +714,7 @@ fn ayuda_de(id: u8) -> Option<&'static str> {
         45 => crate::i18n::tr("Compartir"),
         46 => crate::i18n::tr("Eliminar (Supr)"),
         47 => crate::i18n::tr("Quitar la selección (Esc)"),
+        50 => crate::i18n::tr("Pausar o seguir la copia"),
         12 => "Doble panel (Ctrl+Shift+U)",
         13 => crate::i18n::tr("Panel de detalles (Alt+P)"),
         20 => crate::i18n::tr("Copiar ruta"),
@@ -815,7 +875,7 @@ unsafe fn lateral(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zo
     let (a, abierta) = seccion(zonas, 3, crate::i18n::tr("Dispositivos y unidades"), ly);
     ly += a;
     if abierta {
-        for l in &e.unidades {
+        for l in e.unidades.iter().chain(&e.nubes) {
             let (ch, col) = iconos::de_lugar(&l.detalle);
             ly += fila(zonas, l, ly, ch, col);
         }
@@ -991,12 +1051,20 @@ unsafe fn panel(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zona
         return;
     }
 
+    let en_col = super::en_columnas(e);
+    if en_col {
+        columnas_vecinas(e, dc, fs, c, zonas, ap);
+    }
+    let ap = if en_col { rect(lista_r.left, ap.top, lista_r.right, ap.bottom) } else { ap };
+
     // ---- Cabecera de columnas (se esconden las que no caben) ----
     let ancho = ap.right - ap.left;
-    let x_tam = ap.right - px(COL_TAM) - px(16.0);
-    let con_tipo = !grande && ancho > px(640.0);
-    let con_fecha = !grande && ancho > px(470.0);
-    let x_tipo = if con_tipo { x_tam - px(COL_TIPO) } else { x_tam };
+    let x_tam = if en_col { ap.right - px(14.0) } else { ap.right - px(COL_TAM) - px(16.0) };
+    let con_tipo = !grande && !en_col && ancho > px(640.0);
+    let con_fecha = !grande && !en_col && ancho > px(470.0);
+    let con_det = con_tipo && e.cfg.explorador.col_detalles && ancho > px(860.0);
+    let x_det = if con_det { x_tam - px(COL_DET) } else { x_tam };
+    let x_tipo = if con_tipo { x_det - px(COL_TIPO) } else { x_det };
     let x_fecha = if con_fecha { x_tipo - px(COL_FECHA) } else { x_tipo };
     if !grande {
         let mut cols = vec![(Columna::Nombre, crate::i18n::tr("Nombre"), ap.left + px(14.0), x_fecha)];
@@ -1004,9 +1072,14 @@ unsafe fn panel(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zona
             cols.push((Columna::Fecha, crate::i18n::tr("Fecha de modificación"), x_fecha, x_tipo));
         }
         if con_tipo {
-            cols.push((Columna::Tipo, crate::i18n::tr("Tipo"), x_tipo, x_tam));
+            cols.push((Columna::Tipo, crate::i18n::tr("Tipo"), x_tipo, x_det));
         }
-        cols.push((Columna::Tam, crate::i18n::tr("Tamaño"), x_tam, ap.right - px(16.0)));
+        if !en_col {
+            cols.push((Columna::Tam, crate::i18n::tr("Tamaño"), x_tam, ap.right - px(16.0)));
+        }
+        if let (true, Some(f)) = (con_det, fs.peq.as_ref()) {
+            render::draw_text(dc, f, crate::i18n::tr("Detalles"), rect(x_det, ap.top, x_tam - px(8.0), ap.top + px(CABECERA)), t(0.62), DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
         let yc = ap.top;
         for (col, nombre, a, b) in cols.iter() {
             let r = rect(*a, yc, *b, yc + px(CABECERA));
@@ -1031,6 +1104,19 @@ unsafe fn panel(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zona
     let (desde, hasta) = visibles(e, lado);
     let renombrando = if let Foco::Renombrar(r) = &e.foco { Some(r.clone()) } else { None };
     let fila_h = alto_fila(e);
+    // Titulos de los grupos.
+    for (titulo, k) in &p.grupos {
+        let y = lista_r.top + super::lugar(e, lado, *k).1 - p.scroll - px(super::grupos::TITULO) + if grande { px(6.0) } else { 0.0 };
+        if y > lista_r.bottom || y + px(super::grupos::TITULO) < lista_r.top {
+            continue;
+        }
+        if let Some(f) = fs.tit.as_ref() {
+            let r = rect(ap.left + px(16.0), y + px(6.0), ap.right - px(20.0), y + px(30.0));
+            render::draw_text(dc, f, titulo, r, c.acento, DWRITE_TEXT_ALIGNMENT_LEADING);
+            let w = render::medir(dw, f, titulo) + px(12.0);
+            caja(dc, rect(r.left + w, (r.top + r.bottom) / 2.0, r.right, (r.top + r.bottom) / 2.0 + px(1.0)), 0.0, t(0.10));
+        }
+    }
     for k in desde..hasta {
         let i = p.vista[k];
         let it = &p.items[i];
@@ -1107,7 +1193,16 @@ unsafe fn panel(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zona
                 campo(dc, e, &fs.txt, rect(rc.left + px(4.0), rc.top, rc.right - px(4.0), rc.bottom), c.tinta, c.acento);
             } else if let Some(f) = fs.txt.as_ref() {
                 let cy = (rn.top + rn.bottom) / 2.0;
-                let usado = if marcas.is_empty() { 0.0 } else { pildoras(e, dc, fs, &marcas, rn.right, cy, (rn.right - rn.left) * 0.45) + px(8.0) };
+                let mut usado = if marcas.is_empty() { 0.0 } else { pildoras(e, dc, fs, &marcas, rn.right, cy, (rn.right - rn.left) * 0.45) + px(8.0) };
+                if let (true, Some(m), Some(fp)) = (e.cfg.explorador.git, super::git::marca(&it.ruta), fs.tit.as_ref()) {
+                    let rgb = match m {
+                        'A' => 0x3FB950,
+                        'D' | 'U' => 0xF85149,
+                        _ => 0xD29922,
+                    };
+                    render::draw_text(dc, fp, &m.to_string(), rect(rn.right - usado - px(16.0), rn.top, rn.right - usado, rn.bottom), iconos::color(rgb, 1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
+                    usado += px(18.0);
+                }
                 render::draw_text(dc, f, &nombre, rect(rn.left, rn.top, rn.right - usado, rn.bottom), t(0.95 * a), DWRITE_TEXT_ALIGNMENT_LEADING);
             }
             if let Some(f) = fs.peq.as_ref() {
@@ -1115,7 +1210,14 @@ unsafe fn panel(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zona
                     render::draw_text(dc, f, &datos::fecha(it.fecha), rect(x_fecha, y, x_tipo - px(8.0), y + fila_h), t(0.62 * a), DWRITE_TEXT_ALIGNMENT_LEADING);
                 }
                 if con_tipo {
-                    render::draw_text(dc, f, &it.tipo(), rect(x_tipo, y, x_tam - px(8.0), y + fila_h), t(0.62 * a), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    render::draw_text(dc, f, &it.tipo(), rect(x_tipo, y, x_det - px(8.0), y + fila_h), t(0.62 * a), DWRITE_TEXT_ALIGNMENT_LEADING);
+                }
+                if con_det {
+                    if let Some(s) = super::extras::detalle(e.hwnd, it) {
+                        dc.PushAxisAlignedClip(&rect(x_det, y, x_tam - px(4.0), y + fila_h), D2D1_ANTIALIAS_MODE_ALIASED);
+                        render::draw_text(dc, f, &s, rect(x_det, y, x_tam - px(8.0), y + fila_h), t(0.62 * a), DWRITE_TEXT_ALIGNMENT_LEADING);
+                        dc.PopAxisAlignedClip();
+                    }
                 }
                 let tam_txt = if it.dir {
                     match e.tam_carpetas.get(&it.ruta) {
@@ -1126,7 +1228,14 @@ unsafe fn panel(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zona
                 } else {
                     datos::tamano(it.tam)
                 };
-                render::draw_text(dc, f, &tam_txt, rect(x_tam, y, ap.right - px(20.0), y + fila_h), t(0.62 * a), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                if en_col {
+                    // Una carpeta se abre hacia la derecha.
+                    if it.dir {
+                        simbolo(dc, &fs.sim_p, g::CHEVRON, rect(ap.right - px(26.0), y, ap.right - px(10.0), y + fila_h), t(0.45));
+                    }
+                } else {
+                    render::draw_text(dc, f, &tam_txt, rect(x_tam, y, ap.right - px(20.0), y + fila_h), t(0.62 * a), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                }
             }
         }
         zonas.push((z, r));
@@ -1156,6 +1265,49 @@ unsafe fn panel(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zona
         render::draw_text(dc, f, &m, rect(lista_r.left, lista_r.top + px(40.0), lista_r.right, lista_r.top + px(80.0)), if error { c.peligro } else { t(0.5) }, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
     dc.PopAxisAlignedClip();
+}
+
+/// Vista de columnas: a la izquierda la carpeta de arriba y a la derecha lo que hay en la elegida.
+unsafe fn columnas_vecinas(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zonas: &mut Vec<(Zona, D2D_RECT_F)>, ap: D2D_RECT_F) {
+    let px = |v: f32| v * e.dpi;
+    let t = |a: f32| con_a(c.tinta, a);
+    let an = (ap.right - ap.left) / 3.0;
+    let p = e.pest_ref();
+    let padre = p.ruta().parent().map(Path::to_path_buf);
+    let elegida = p.item_foco().filter(|i| i.dir).map(|i| i.ruta.clone());
+    let fila_h = alto_fila(e);
+    for (k, dir) in [(0, padre), (2, elegida)] {
+        let r = rect(ap.left + an * k as f32, ap.top, ap.left + an * (k + 1) as f32, ap.bottom);
+        let x = if k == 0 { r.right } else { r.left };
+        caja(dc, rect(x - px(0.5), r.top + px(6.0), x + px(0.5), r.bottom - px(6.0)), 0.0, t(0.10));
+        let (Some(dir), Some(f)) = (dir, fs.txt.as_ref()) else { continue };
+        if let Some(ft) = fs.tit.as_ref() {
+            render::draw_text(dc, ft, &datos::nombre_de(&dir), rect(r.left + px(16.0), r.top, r.right - px(10.0), r.top + px(CABECERA)), t(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+        let Some(v) = super::vecinas(e, &dir) else { continue };
+        dc.PushAxisAlignedClip(&rect(r.left, r.top + px(CABECERA), r.right, r.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
+        let caben = ((r.bottom - r.top - px(CABECERA)) / fila_h).max(1.0) as usize;
+        // La carpeta en que se esta queda a la vista.
+        let aqui = v.iter().position(|i| k == 0 && i.ruta == p.ruta());
+        let desde = aqui.map_or(0, |i| i.saturating_sub(caben / 2)).min(v.len().saturating_sub(caben));
+        for (n, it) in v.iter().enumerate().skip(desde).take(caben + 1) {
+            let y = r.top + px(CABECERA) + (n - desde) as f32 * fila_h;
+            let rf = rect(r.left + px(6.0), y + 1.0, r.right - px(8.0), y + fila_h - 1.0);
+            let z = Zona::Vecina(it.ruta.clone());
+            if aqui == Some(n) {
+                caja(dc, rf, px(crate::caracter::radio(8.0)), con_a(c.acento, 0.12));
+            } else if e.hover.as_ref() == Some(&z) {
+                caja(dc, rf, px(crate::caracter::radio(8.0)), t(0.05));
+            }
+            let ic = (fila_h - px(10.0)).clamp(px(16.0), px(24.0));
+            let iq = rect(r.left + px(16.0), y + (fila_h - ic) / 2.0, r.left + px(16.0) + ic, y + (fila_h + ic) / 2.0);
+            let bm = bitmap_de(it, false, 64).and_then(|x| e.iconos.get(&x.0).cloned().flatten());
+            iconos::elemento(dc, &e.gpu.dwrite, it, iq, 0.85, c.claro, bm.as_ref());
+            render::draw_text(dc, f, &it.nombre, rect(iq.right + px(10.0), y, r.right - px(14.0), y + fila_h), t(0.75), DWRITE_TEXT_ALIGNMENT_LEADING);
+            zonas.push((z, rf));
+        }
+        dc.PopAxisAlignedClip();
+    }
 }
 
 /// Panel de la derecha: vista previa e informacion de lo seleccionado, y el hash.
@@ -1332,7 +1484,7 @@ fn barra_masa(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zonas:
     zonas.push((Zona::Herr(255), r));
 }
 
-unsafe fn estado(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, wf: f32, hf: f32) {
+unsafe fn estado(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, zonas: &mut Vec<(Zona, D2D_RECT_F)>, wf: f32, hf: f32) {
     let px = |v: f32| v * e.dpi;
     let t = |a: f32| con_a(c.tinta, a);
     let lx = px(LATERAL);
@@ -1349,11 +1501,22 @@ unsafe fn estado(e: &Ex, dc: &ID2D1DeviceContext, fs: &Fuentes, c: &Colores, wf:
             s.push_str(&format!(" ({})", datos::tamano(bytes)));
         }
     }
+    if let Some(g) = Some(()).filter(|_| e.cfg.explorador.git).and_then(|_| super::git::resumen(p.ruta())) {
+        s.push_str(&format!("   ·   ⎇ {g}"));
+    }
     render::draw_text(dc, f, &s, rect(lx + px(16.0), ye, wf * 0.55, hf), t(0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
     // Copia o movimiento en curso: barra de avance a la derecha de la barra de estado.
     if let Some((frac, texto)) = super::ops::avance() {
+        let pausa = super::ops::PAUSA.load(std::sync::atomic::Ordering::Relaxed);
+        let texto = if pausa { crate::i18n::tr("En pausa").to_string() } else { texto };
+        // Un boton para pausar y seguir.
+        let rb = rect(wf - px(40.0), ye + px(3.0), wf - px(14.0), hf - px(3.0));
+        let z = Zona::Herr(50);
+        caja(dc, rb, px(crate::caracter::radio(6.0)), t(if e.hover.as_ref() == Some(&z) { 0.14 } else { 0.06 }));
+        simbolo(dc, &fs.sim, if pausa { '\u{E768}' } else { '\u{E769}' }, rb, t(0.9));
+        zonas.push((z, rb));
         let ancho = px(180.0);
-        let xb = wf - px(16.0) - ancho;
+        let xb = wf - px(50.0) - ancho;
         let yb = ye + (hf - ye) / 2.0 - px(3.0);
         caja(dc, rect(xb, yb, xb + ancho, yb + px(6.0)), px(3.0), t(0.12));
         caja(dc, rect(xb, yb, xb + ancho * frac.clamp(0.0, 1.0), yb + px(6.0)), px(3.0), c.acento);

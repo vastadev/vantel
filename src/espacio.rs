@@ -350,12 +350,13 @@ fn buscar_duplicados(arbol: &Arbol, minimo: u64, b: Arc<BusquedaDup>) {
 // ---------------------------------------------------------------------------------------------
 
 #[derive(PartialEq, Clone, Copy)]
-enum Pest {
+pub(crate) enum Pest {
     Uso,
     Duplicados,
 }
 
-struct App {
+/// Las paginas «Uso del disco» y «Duplicados» de Cleaner.
+pub(crate) struct App {
     unidades: Vec<(String, f32, u64)>,
     raiz: PathBuf,
     escaneo: Arc<Escaneo>,
@@ -383,7 +384,7 @@ fn tam_txt(b: u64) -> String {
     if i == 0 {
         format!("{b} {}", u[0])
     } else {
-        format!("{v:.1} {}", u[i])
+        format!("{} {}", crate::i18n::decimal(v, 1), u[i])
     }
 }
 
@@ -467,44 +468,29 @@ fn unidades() -> Vec<(String, f32, u64)> {
         .collect()
 }
 
-pub fn ejecutar(ruta: Option<PathBuf>, duplicados: bool) {
-    let raiz = ruta.filter(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from("C:\\"));
-    let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(crate::i18n::tr("Vantel Espacio"))
-            .with_icon(egui::IconData { rgba: include_bytes!("../assets/logo/apps/rgba/vantel-explorador-96.rgba").to_vec(), width: 96, height: 96 })
-            .with_inner_size([1280.0, 780.0])
-            .with_min_inner_size([820.0, 480.0]),
-        ..Default::default()
-    };
-    let _ = eframe::run_native(
-        "Vantel",
-        opts,
-        Box::new(move |cc| {
-            crate::ajustes::estilo(&cc.egui_ctx);
-            let mut a = App {
-                raiz: raiz.clone(),
-                escaneo: Arc::default(),
-                arbol: None,
-                actual: 0,
-                elegido: None,
-                pest: if duplicados { Pest::Duplicados } else { Pest::Uso },
-                dup: None,
-                grupos: Vec::new(),
-                minimo_kb: 64,
-                aviso: None,
-                confirmar: None,
-                ruta_texto: raiz.display().to_string(),
-                ayuda: false,
-                unidades: unidades(),
-            };
-            a.analizar(raiz);
-            Ok(Box::new(a))
-        }),
-    );
-}
-
 impl App {
+    pub(crate) fn nueva(ruta: Option<PathBuf>, pest: Pest) -> Self {
+        let raiz = ruta.filter(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from("C:\\"));
+        let mut a = App { raiz: raiz.clone(), escaneo: Arc::default(), arbol: None, actual: 0, elegido: None, pest, dup: None, grupos: Vec::new(), minimo_kb: 64, aviso: None, confirmar: None, ruta_texto: String::new(), ayuda: false, unidades: unidades() };
+        a.analizar(raiz);
+        a
+    }
+
+    pub(crate) fn ver(&mut self, pest: Pest) {
+        if self.pest != pest {
+            self.pest = pest;
+            if pest == Pest::Duplicados && self.dup.is_none() {
+                self.buscar_dups();
+            }
+        }
+    }
+
+    pub(crate) fn abrir_en(&mut self, ruta: PathBuf) {
+        if ruta.is_dir() {
+            self.analizar(ruta);
+        }
+    }
+
     fn analizar(&mut self, raiz: PathBuf) {
         self.escaneo.cancelar.store(true, Ordering::Relaxed);
         if let Some(d) = &self.dup {
@@ -577,13 +563,9 @@ impl App {
         }
     }
 
-    fn lateral(&mut self, ui: &mut egui::Ui) {
+    /// Las unidades, al pie del menu de Cleaner.
+    pub(crate) fn lateral(&mut self, ui: &mut egui::Ui) {
         use crate::i18n::{fmt, tr};
-        for (p, i, n) in [(Pest::Uso, "disco", tr("Uso del disco")), (Pest::Duplicados, "documento", tr("Duplicados"))] {
-            if kit::entrada(ui, i, n, None, self.pest == p).clicked() {
-                self.pest = p;
-            }
-        }
         ui.add_space(12.0);
         if ui.available_width() > 80.0 {
             ui.horizontal(|ui| {
@@ -610,7 +592,7 @@ impl App {
     fn barra(&mut self, ui: &mut egui::Ui) {
         use crate::i18n::tr;
         let t = if self.pest == Pest::Uso { tr("Uso del disco") } else { tr("Duplicados") };
-        let detalle = self.arbol.as_ref().map(|a| format!("{} · {} {} · {:.1} s", tam_txt(a.nodos[0].tam), a.nodos[0].archivos, tr("archivos"), *self.escaneo.segundos.lock().unwrap())).unwrap_or_default();
+        let detalle = self.arbol.as_ref().map(|a| format!("{} · {} {} · {} s", tam_txt(a.nodos[0].tam), a.nodos[0].archivos, tr("archivos"), crate::i18n::decimal(*self.escaneo.segundos.lock().unwrap() as f64, 1))).unwrap_or_default();
         let mut elegida = None;
         kit::cabecera(ui, t, &detalle, |ui| {
             if crate::ayuda::boton(ui) {
@@ -927,8 +909,9 @@ fn dibujar_mapa(p: &egui::Painter, a: &Arbol, nodo: u32, r: Rect, nivel: u32, pu
     }
 }
 
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+impl App {
+    /// El contenido de la pagina, dentro de la hoja de Cleaner.
+    pub(crate) fn pagina(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         // Recoge el arbol cuando termina el recorrido.
         if self.arbol.is_none() && self.escaneo.listo.load(Ordering::Acquire) {
@@ -937,9 +920,7 @@ impl eframe::App for App {
                 self.buscar_dups();
             }
         }
-        kit::lienzo(ui);
-        kit::panel_lateral(ui, "--espacio", |ui| self.lateral(ui));
-        egui::CentralPanel::default().frame(kit::centro()).show(ui, |ui| {
+        ui.scope(|ui| {
             self.barra(ui);
             if self.arbol.is_none() {
                 let e = &self.escaneo;
@@ -1048,8 +1029,8 @@ impl eframe::App for App {
 
 /// Abre la ventana de uso del disco (o de duplicados) para una carpeta.
 pub(crate) fn abrir(ruta: &Path, duplicados: bool) {
-    let mut c = std::process::Command::new(crate::asociaciones::exe_para("--explorador"));
-    c.arg("--espacio");
+    let mut c = std::process::Command::new(crate::asociaciones::exe_para("--cleaner"));
+    c.args(["--cleaner", "--espacio"]);
     if duplicados {
         c.arg("--duplicados");
     }
@@ -1057,7 +1038,7 @@ pub(crate) fn abrir(ruta: &Path, duplicados: bool) {
 }
 
 #[cfg(test)]
-pub(crate) fn foto(tema: &str) {
+pub(crate) fn ejemplo(pest: Pest) -> App {
     // Un arbol inventado: la raiz, tres carpetas y sus archivos.
     let mut nodos = vec![Nodo { nombre: "C:".into(), padre: NINGUNO, tam: 0, archivos: 0, dir: true, fecha: 0, hijos: vec![] }];
     for (carpeta, archivos) in [("Videos", [("viaje.mkv", 5200u64), ("clase.mp4", 2100), ("corto.webm", 700)]), ("Fotos", [("playa.heic", 1900), ("cerro.jpg", 900), ("album.psd", 1400)]), ("Programas", [("motor.dll", 1500), ("datos.pak", 2600), ("copia.zip", 1200)])] {
@@ -1073,10 +1054,7 @@ pub(crate) fn foto(tema: &str) {
         nodos[0].tam += nodos[d as usize].tam;
         nodos[0].archivos += 3;
     }
-    for (n, pest) in [("uso", Pest::Uso), ("duplicados", Pest::Duplicados)] {
-        let e: Arc<Escaneo> = Arc::default();
-        e.listo.store(true, Ordering::SeqCst);
-        let mut a = App { unidades: vec![("C:\\".into(), 0.62, 180 << 30), ("D:\\".into(), 0.94, 12 << 30)], raiz: "C:\\".into(), escaneo: e, arbol: Some(Arbol { nodos: nodos.clone(), raiz: "C:\\".into() }), actual: 0, elegido: Some(1), pest, dup: None, grupos: Vec::new(), minimo_kb: 64, aviso: None, confirmar: None, ruta_texto: "C:\\".into(), ayuda: false };
-        crate::kit_foto::foto(&format!("espacio-{n}-{tema}"), 1180, 680, tema, |ui| eframe::App::ui(&mut a, ui, &mut eframe::Frame::_new_kittest()));
-    }
+    let e: Arc<Escaneo> = Arc::default();
+    e.listo.store(true, Ordering::SeqCst);
+    App { unidades: vec![("C:\\".into(), 0.62, 180 << 30), ("D:\\".into(), 0.94, 12 << 30)], raiz: "C:\\".into(), escaneo: e, arbol: Some(Arbol { nodos, raiz: "C:\\".into() }), actual: 0, elegido: Some(1), pest, dup: None, grupos: Vec::new(), minimo_kb: 64, aviso: None, confirmar: None, ruta_texto: "C:\\".into(), ayuda: false }
 }

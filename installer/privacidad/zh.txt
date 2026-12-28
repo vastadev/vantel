@@ -6,9 +6,11 @@ Vantel 没有账户，也不收集遥测数据。您的文件、笔记、剪贴�
 
 •  更新：GitHub，在 Vantel 启动时及之后定期检查。
 
-•  天气：ip-api.com 根据您的 IP 地址估算城市（连接未加密），Open-Meteo 提供预报。您可以在后续步骤中关闭大致位置，之后在设置中选择城市。
+•  天气：geojs.io 根据您的 IP 地址估算城市，Open-Meteo 提供预报。您可以在后续步骤中关闭大致位置，之后在设置中选择城市。
 
-•  音乐：LRCLIB 提供歌词，YouTube 提供已下载歌曲的名称；搜索时使用 Radio Browser 和 Audius。
+•  音乐：LRCLIB 提供歌词，YouTube 提供已下载歌曲的名称；搜索时使用 Radio Browser、Audius 和 Apple 播客目录。
+
+•  搜索：输入货币时使用 ExchangeRate-API。
 
 •  Google 日历：仅在您连接账户后使用。
 

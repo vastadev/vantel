@@ -42,9 +42,23 @@ pub enum Pedido {
     /// Cambia una cancion de lugar en la cola: de donde estaba a donde queda.
     Mover(usize, usize),
     Vaciar,
+    /// Que todas suenen igual de fuerte.
+    Parejo(bool),
+    /// Se midio una cancion: (ruta, LUFS).
+    Medida(String, f32),
+    Dormir(Dormir),
     Sistema(Sistema),
     Portada(String, Vec<u8>),
     Motor(u64, Aviso),
+}
+
+/// Cuando dejar de sonar sola.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Dormir {
+    #[default]
+    No,
+    En(Instant),
+    AlTerminar,
 }
 
 /// Foto de lo que pasa, para dibujar.
@@ -58,6 +72,7 @@ pub struct Estado {
     pub error: Option<String>,
     /// Cambia cada vez que cambia la cancion.
     pub vez: u64,
+    pub duerme: Dormir,
 }
 
 impl Estado {
@@ -81,7 +96,7 @@ impl Motor {
             unsafe {
                 let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
             }
-            Hilo { tx: tx2, e: e2, cola: Arc::default(), orden: Vec::new(), lugar: 0, hay: false, actual: None, proximo: None, saliente: None, vol: 0.8, aleatorio: false, repetir: Repetir::No, mezcla: 0.0, vez: 0, fallos: 0, error: None, sistema: None, portada: None, pendiente: None, fin_visto: None, azar: std::process::id() as u64 ^ 0x9E37_79B9_7F4A_7C15 }.correr(rx, avisar);
+            Hilo { tx: tx2, e: e2, cola: Arc::default(), orden: Vec::new(), lugar: 0, hay: false, actual: None, proximo: None, saliente: None, vol: 0.8, aleatorio: false, repetir: Repetir::No, mezcla: 0.0, vez: 0, fallos: 0, error: None, sistema: None, portada: None, pendiente: None, fin_visto: None, parejo: false, medidas: leer_medidas(), midiendo: Default::default(), duerme: Dormir::No, azar: std::process::id() as u64 ^ 0x9E37_79B9_7F4A_7C15 }.correr(rx, avisar);
         });
         Motor { tx, e }
     }
@@ -109,7 +124,8 @@ struct Hilo {
     actual: Option<(u64, Reproductor)>,
     /// La siguiente, ya abierta: (lugar, numero, reproductor).
     proximo: Option<(usize, u64, Reproductor)>,
-    saliente: Option<(Reproductor, Instant)>,
+    /// La que se va mientras entra la otra, desde cuando y a que volumen estaba.
+    saliente: Option<(Reproductor, Instant, f32)>,
     vol: f32,
     aleatorio: bool,
     repetir: Repetir,
@@ -123,7 +139,20 @@ struct Hilo {
     fin_visto: Option<(u64, Instant)>,
     /// Donde tiene que partir la cancion que se esta abriendo.
     pendiente: Option<(u64, f64)>,
+    parejo: bool,
+    /// LUFS de cada archivo ya medido.
+    medidas: std::collections::HashMap<String, f32>,
+    midiendo: std::collections::HashSet<String>,
+    duerme: Dormir,
     azar: u64,
+}
+
+fn archivo_medidas() -> std::path::PathBuf {
+    crate::config::carpeta().join("musica-volumen.json")
+}
+
+fn leer_medidas() -> std::collections::HashMap<String, f32> {
+    std::fs::read(archivo_medidas()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
 /// Baraja `0..n` dejando `primero` adelante.
@@ -182,15 +211,39 @@ impl Hilo {
         self.proximo = None;
     }
 
+    /// El volumen que le toca a la cancion de ese lugar.
+    fn vol_de(&self, lugar: usize) -> f32 {
+        let lufs = self.orden.get(lugar).and_then(|i| self.cola.get(*i)).and_then(|c| self.medidas.get(&c.ruta)).filter(|_| self.parejo);
+        // El reproductor eleva el volumen al cuadrado: se le da la raiz.
+        self.vol * lufs.map_or(1.0, |l| crate::ecualizador::factor(*l).sqrt())
+    }
+
+    /// Mide un archivo en otro hilo, si hace falta.
+    fn medir(&mut self, c: &Cancion) {
+        if !self.parejo || c.origen != Origen::Archivo || self.medidas.contains_key(&c.ruta) || !self.midiendo.insert(c.ruta.clone()) {
+            return;
+        }
+        let (tx, r) = (self.tx.clone(), c.ruta.clone());
+        std::thread::spawn(move || {
+            unsafe {
+                let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+            }
+            // Un archivo que no se puede medir queda como esta.
+            let m = crate::convertir::medios::sonoridad(std::path::Path::new(&r)).unwrap_or(crate::ecualizador::META);
+            let _ = tx.send(Pedido::Medida(r, m));
+        });
+    }
+
     fn abrir(&mut self, lugar: usize) -> Option<(u64, Reproductor)> {
-        let c = self.cola.get(*self.orden.get(lugar)?)?;
+        let c = self.cola.get(*self.orden.get(lugar)?)?.clone();
+        self.medir(&c);
         self.vez += 1;
         let (tx, n) = (self.tx.clone(), self.vez);
         let r = Reproductor::nuevo(None, move |a| {
             let _ = tx.send(Pedido::Motor(n, a));
         })
         .ok()?;
-        r.volumen(self.vol);
+        r.volumen(self.vol_de(lugar));
         r.preparar(&c.ruta).ok()?;
         Some((n, r))
     }
@@ -203,7 +256,7 @@ impl Hilo {
         };
         if let Some((_, viejo)) = self.actual.take() {
             if mezclar && self.mezcla > 0.0 {
-                self.saliente = Some((viejo, Instant::now()));
+                self.saliente = Some((viejo, Instant::now(), self.vol_de(self.lugar)));
             }
         }
         self.lugar = l;
@@ -235,6 +288,9 @@ impl Hilo {
     }
 
     fn que_sigue(&self, a_mano: bool) -> Option<usize> {
+        if self.duerme == Dormir::AlTerminar && !a_mano {
+            return None;
+        }
         if self.repetir == Repetir::Una && !a_mano {
             return Some(self.lugar);
         }
@@ -343,9 +399,26 @@ impl Hilo {
             }
             Pedido::Volumen(v) => {
                 self.vol = v;
-                if let Some((_, r)) = &self.actual {
-                    r.volumen(v);
+                self.poner_volumen();
+            }
+            Pedido::Parejo(si) => {
+                self.parejo = si;
+                if let Some(c) = self.indice().and_then(|i| self.cola.get(i)).cloned() {
+                    self.medir(&c);
                 }
+                self.poner_volumen();
+            }
+            Pedido::Medida(r, l) => {
+                self.midiendo.remove(&r);
+                self.medidas.insert(r, l);
+                if let Ok(b) = serde_json::to_vec(&self.medidas) {
+                    let _ = crate::config::escribir_entero(&archivo_medidas(), &b);
+                }
+                self.poner_volumen();
+            }
+            Pedido::Dormir(d) => {
+                self.duerme = d;
+                self.poner_volumen();
             }
             Pedido::Aleatorio(si) => {
                 self.aleatorio = si;
@@ -416,7 +489,13 @@ impl Hilo {
                 match a {
                     Aviso::Termino => match self.que_sigue(false) {
                         Some(l) => self.pasar(l, false, true),
-                        None => self.avisar_estado(),
+                        None => {
+                            // Se durmio al terminar esta: la proxima vez sigue normal.
+                            if self.duerme == Dormir::AlTerminar {
+                                self.duerme = Dormir::No;
+                            }
+                            self.avisar_estado()
+                        }
                     },
                     Aviso::Error => {
                         let e = self.actual.as_ref().and_then(|x| x.1.error()).unwrap_or_default();
@@ -437,8 +516,27 @@ impl Hilo {
         }
     }
 
+    fn poner_volumen(&self) {
+        if let (Some((_, r)), None) = (&self.actual, &self.saliente) {
+            r.volumen(self.vol_de(self.lugar));
+        }
+    }
+
     /// Prepara la siguiente y hace la mezcla.
     fn paso(&mut self) {
+        // Apagado automatico: los ultimos 20 segundos baja de a poco.
+        if let Dormir::En(t) = self.duerme {
+            let falta = t.saturating_duration_since(Instant::now()).as_secs_f32();
+            if falta <= 0.0 {
+                self.duerme = Dormir::No;
+                self.atender(Pedido::Pausar);
+                self.poner_volumen();
+            } else if falta < 20.0 {
+                if let Some((_, r)) = &self.actual {
+                    r.volumen(self.vol_de(self.lugar) * (falta / 20.0).sqrt());
+                }
+            }
+        }
         // Red de seguridad: si la cancion ya termino y no llego el aviso de Windows (a veces se
         // pierde), se pasa igual a la siguiente. Se espera un poco por si el aviso viene en camino.
         match self.actual.as_ref().map(|a| (a.0, a.1.terminado())) {
@@ -476,18 +574,19 @@ impl Hilo {
                 self.pasar(l, true, true);
             }
         }
-        if let Some((r, t)) = &self.saliente {
+        let meta = self.vol_de(self.lugar);
+        if let Some((r, t, de)) = &self.saliente {
             let f = t.elapsed().as_secs_f32() / self.mezcla.max(0.1);
             if f >= 1.0 {
                 self.saliente = None;
                 if let Some((_, a)) = &self.actual {
-                    a.volumen(self.vol);
+                    a.volumen(meta);
                 }
             } else {
                 // Suma de potencias pareja: no se nota un bajon en la mitad.
-                r.volumen(self.vol * (1.0 - f).sqrt().sqrt());
+                r.volumen(de * (1.0 - f).sqrt().sqrt());
                 if let Some((_, a)) = &self.actual {
-                    a.volumen(self.vol * f.sqrt().sqrt());
+                    a.volumen(meta * f.sqrt().sqrt());
                 }
             }
         }
@@ -497,7 +596,7 @@ impl Hilo {
         let (pos, dura) = self.actual.as_ref().map(|a| (a.1.pos(), a.1.dura())).unwrap_or((0.0, 0.0));
         let idx = self.indice();
         let dura = if dura > 0.0 { dura } else { idx.and_then(|i| self.cola.get(i)).map(|c| c.dura).unwrap_or(0.0) };
-        let e = Estado { cola: self.cola.clone(), idx, suena: self.suena(), pos, dura, error: self.error.clone(), vez: self.actual.as_ref().map(|a| a.0).unwrap_or(0) };
+        let e = Estado { cola: self.cola.clone(), idx, suena: self.suena(), pos, dura, error: self.error.clone(), vez: self.actual.as_ref().map(|a| a.0).unwrap_or(0), duerme: self.duerme };
         *self.e.lock().unwrap_or_else(|e| e.into_inner()) = e;
     }
 

@@ -9,6 +9,11 @@ mod kit;
 mod descargas;
 mod video;
 mod visor;
+mod visor_formatos;
+mod ecualizador;
+mod avances;
+mod ortografia;
+mod preguntar;
 mod medios;
 mod convertir;
 mod menu;
@@ -19,6 +24,7 @@ mod kit_foto;
 mod recorrido;
 mod asistente;
 mod recorte;
+mod recorte_largo;
 mod atajos;
 mod colores_auto;
 mod globo;
@@ -42,14 +48,18 @@ mod paquetes;
 mod fondos;
 mod fondo_vivo;
 mod lanzador;
+mod lector;
 mod mail;
 mod explorador;
 mod explorador_windows;
 mod pdf;
 mod buscador;
+mod buscar_mas;
 mod escritorios;
 mod estante;
 mod dock;
+mod dock_extras;
+mod dock_lado;
 mod indice;
 mod menu_inicio;
 mod iconos;
@@ -57,6 +67,7 @@ mod inicio;
 mod media;
 mod notificaciones;
 mod banners;
+mod barra_extras;
 mod bandeja;
 mod notas;
 mod editor;
@@ -85,13 +96,17 @@ mod soporte;
 mod propiedades;
 mod empacar;
 mod escritorio_menu;
+mod escritorio_widgets;
 mod tareas;
 mod desinstalador;
+mod limpiador;
 mod actualizador;
 mod notch;
 mod notch_vistas;
+mod notch_vivo;
 mod interruptores;
 mod accesible;
+mod acomodar;
 mod tinte;
 mod espacio;
 mod ayuda;
@@ -228,7 +243,17 @@ static AL_FRENTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 
 /// La barra reserva espacio (con "solo en el escritorio" nunca: quedaria un hueco vacio).
 fn reserva_activa(b: &config::Barra) -> bool {
-    b.reservar_espacio && !b.solo_escritorio && !notch::solo()
+    b.reservar_espacio && !b.solo_escritorio && b.ocultar == "nunca" && !notch::solo()
+}
+
+/// Hay un menu de Vantel abierto.
+fn menu_a_la_vista() -> bool {
+    unsafe { FindWindowW(w!("Vantel_Menu"), None).is_ok_and(|h| IsWindowVisible(h).as_bool()) }
+}
+
+/// El monitor de una barra.
+pub(crate) fn monitor_de_barra(h: HWND) -> Option<RECT> {
+    con_app(|a| a.bars.iter().find(|b| b.hwnd == h && b.panel.is_none()).map(|b| b.monitor)).flatten()
 }
 
 /// Donde va la barra en el orden de las ventanas: encima de todo, o con "solo en el escritorio"
@@ -584,6 +609,7 @@ fn correr() -> Result<()> {
         dock::restaurar_barra_windows();
         asociaciones::quitar_todo();
         mail::avisos::quitar_tareas();
+        descargas::puente::desconectar();
         return Ok(());
     }
     // Deja a Vantel en «Abrir con» y sale.
@@ -591,6 +617,10 @@ fn correr() -> Result<()> {
         let _ = config::cargar();
         asociaciones::registrar();
         return Ok(());
+    }
+    // El ayudante con permisos de Cleaner: hace lo suyo y termina, sin tocar nada mas.
+    if std::env::args().nth(1).as_deref() == Some(limpiador::admin::BANDERA) {
+        limpiador::admin::ejecutar();
     }
     // Una app que la persona no instalo (o quito): lo explica y ofrece instalarla.
     if modulos::atajar() {
@@ -605,12 +635,9 @@ fn correr() -> Result<()> {
     let mut tiempos = String::new();
     let mut marca = |paso: &str| tiempos.push_str(&format!(" {paso}={}ms", t0.elapsed().as_millis()));
     diag::iniciar();
-    // Uso del disco y duplicados (va antes que los lanzadores: corre con VantelArchivos.exe).
-    if let Some(i) = std::env::args().position(|a| a == "--espacio") {
-        let _ = config::cargar();
-        let dups = std::env::args().any(|a| a == "--duplicados");
-        let ruta = std::env::args().skip(i + 1).find(|a| !a.starts_with("--")).map(std::path::PathBuf::from);
-        espacio::ejecutar(ruta, dups);
+    // Cleaner. Las banderas de las apps que reune siguen sirviendo (accesos directos de antes).
+    if std::env::args().skip(1).any(|a| matches!(a.as_str(), "--cleaner" | "--desinstalador" | "--actualizador" | "--espacio")) {
+        limpiador::ejecutar();
         return Ok(());
     }
     if let Some(i) = std::env::args().position(|a| a == "--explorador") {
@@ -633,16 +660,12 @@ fn correr() -> Result<()> {
                     let _ = config::cargar();
                     tareas::ejecutar();
                 }
-                "--actualizador" => actualizador::ejecutar(),
                 "--descargas" => descargas::ejecutar(),
                 "--video" => video::ejecutar(),
                 "--imagenes" => visor::ejecutar(),
                 "--musica" => musica::ejecutar(),
                 "--mail" => mail::ejecutar(),
-                _ => {
-                    let _ = config::cargar();
-                    desinstalador::ejecutar();
-                }
+                _ => limpiador::ejecutar(),
             }
             return Ok(());
         }
@@ -658,19 +681,11 @@ fn correr() -> Result<()> {
         return Ok(());
     }
     // Las ventanas sueltas (dialogos y tareas) leen la config para usar el idioma elegido.
-    if std::env::args().any(|a| a == "--tareas" || a == "--comprimir" || a == "--extraer" || a == "--convertir" || a == "--propiedades" || a == "--desinstalador") {
+    if std::env::args().any(|a| a == "--tareas" || a == "--comprimir" || a == "--extraer" || a == "--convertir" || a == "--propiedades") {
         let _ = config::cargar();
     }
     if std::env::args().any(|a| a == "--tareas") {
         tareas::ejecutar();
-        return Ok(());
-    }
-    if std::env::args().any(|a| a == "--desinstalador") {
-        desinstalador::ejecutar();
-        return Ok(());
-    }
-    if std::env::args().any(|a| a == "--actualizador") {
-        actualizador::ejecutar();
         return Ok(());
     }
     for (bandera, f) in [("--descargas", descargas::ejecutar as fn()), ("--video", video::ejecutar), ("--imagenes", visor::ejecutar), ("--musica", musica::ejecutar), ("--mail-fondo", mail::ejecutar_fondo), ("--mail", mail::ejecutar)] {
@@ -803,6 +818,7 @@ fn correr() -> Result<()> {
         animar_logo(0.0, Some(1.0));
         // Si Vantel se cerro de golpe con la barra de Windows oculta, se devuelve antes de seguir.
         dock::sincronizar_inicio();
+        escritorio_widgets::sincronizar();
         marca("dock");
         // Menu Inicio propio: gancho de la tecla Windows e indice del buscador en segundo plano.
         menu_inicio::instalar_gancho();
@@ -847,13 +863,13 @@ fn correr() -> Result<()> {
         // al pasar el mouse por el dock se trababan las dos barras.
         let mut msg = MSG::default();
         'principal: loop {
-            if dock::animando() || hay_paneles_animando() || notch::animando() {
+            if dock::animando() || hay_paneles_animando() || notch::animando() || barra_extras::animando() {
                 while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                     if msg.message == WM_QUIT || !procesar(&msg) {
                         break 'principal;
                     }
                 }
-                let dibujo = cuadro_paneles() | notch::cuadro();
+                let dibujo = cuadro_paneles() | notch::cuadro() | barra_extras::cuadro();
                 if dock::animando() {
                     // El dock espera el refresco de pantalla por los dos.
                     dock::bucle();
@@ -871,6 +887,7 @@ fn correr() -> Result<()> {
         guardian::marcar_salida();
         grabar::terminar();
         dock::quitar();
+        escritorio_widgets::quitar();
         bandeja::detener();
         explorador_windows::detener();
         // Sin Vantel, los avisos los vuelve a mostrar Windows.
@@ -1499,7 +1516,12 @@ pub(crate) fn items(app: &App, zona: &str) -> Vec<Item> {
                 }
                 None => ("--°".into(), None),
             },
-            "cuenta" => match segundos_hasta(&c.cuenta.fecha) {
+            "horas" => (barra_extras::horas(&c.horas, c.reloj.formato_24h), None),
+            x if x.starts_with("propio") => {
+                let i = barra_extras::PROPIOS.iter().position(|p| *p == x).unwrap_or(0);
+                (recortar(&c.propios.get(i).map(|p| barra_extras::propio(i, p)).unwrap_or_default(), 60), None)
+            }
+            "cuenta" => match c.cuenta.faltan() {
                 Some(seg) if seg > 0 => {
                     let (dd, hh) = (seg / 86400, (seg % 86400) / 3600);
                     (if f == "completo" { format!("{dd} d {hh} h") } else { format!("{dd} d") }, None)
@@ -1551,7 +1573,7 @@ pub(crate) fn items(app: &App, zona: &str) -> Vec<Item> {
             }
             "captura" => (String::new(), None),
             "activo" => ((if mantener_activo() { crate::i18n::tr("Siempre activo") } else { "Normal" }).to_string(), None),
-            "nomolestar" => ((if notificaciones::no_molestar(c.notificaciones.no_molestar) { crate::i18n::tr("No molestar") } else { "Avisos" }).to_string(), None),
+            "nomolestar" => ((if notificaciones::no_molestar(c.notificaciones.no_molestar) { crate::i18n::tr("No molestar") } else { crate::i18n::tr("Avisos") }).to_string(), None),
             "inicio" => (String::new(), None),
             "alarmas" => {
                 let r = &app.reloj;
@@ -1773,6 +1795,7 @@ fn pantalla_completa(_fg: HWND) {
     }
     let nuestras: Vec<HWND> = nuestras.into_iter().chain(notch::ventanas()).collect();
     let mut llenos: Vec<RECT> = Vec::new();
+    let mut maximizados = Vec::new();
     for m in &monitores {
         // EnumWindows entrega las ventanas de arriba hacia abajo: decide la primera que toque este monitor.
         for &h in &todas {
@@ -1828,12 +1851,17 @@ fn pantalla_completa(_fg: HWND) {
                 let sin_titulo = estilo & WS_CAPTION.0 != WS_CAPTION.0;
                 if cubre && (!IsZoomed(h).as_bool() || sin_titulo) {
                     llenos.push(*m);
+                } else if IsZoomed(h).as_bool() {
+                    maximizados.push((m.left, m.top));
                 }
                 break;
             }
         }
     }
     *LLENOS.lock().unwrap() = llenos.clone();
+    if barra_extras::poner_maximizados(maximizados) && con_app(|a| a.cfg.barra.solida_max).unwrap_or(false) {
+        pedir_repintar_todo();
+    }
     let cambios: Vec<(HWND, bool)> = con_app(|a| {
         let mut v = Vec::new();
         for b in a.bars.iter_mut().filter(|b| b.panel.is_none()) {
@@ -1962,6 +1990,7 @@ fn pintar(hwnd: HWND) {
             let Some(surf) = app.bars[idx].surface.as_ref() else { return };
             let entrada = if app.cfg.animacion.apertura == "ninguna" { 1.0 } else { app.anim.valor_o(&format!("abrir:{}", hwnd.0 as isize), 1.0) };
             let zonas = desplegables::dibujar(app, &surf.dc, id, w as f32, h as f32, d, hover.as_deref(), entrada);
+            lector::cuadro(hwnd, || lector::de_zonas(&zonas, |k| (!k.starts_with("mini:")).then(|| (String::new(), if k.starts_with("slider:") { lector::Tipo::Deslizador } else { lector::Tipo::Boton }, false))));
             let _ = surf.present();
             // Con vidrio (desenfoque de Windows), la ventana se recorta con la forma del panel pegado
             // para que el desenfoque no asome fuera de las curvas.
@@ -2284,6 +2313,7 @@ fn pintar(hwnd: HWND) {
         } else {
             (tm.barra.r, tm.barra.g, tm.barra.b, if panel { tm.barra.a.max(0.95) } else { tm.barra.a })
         };
+        let op = if !panel && b.solida_max && barra_extras::maximizada(&app.bars[idx].monitor) { 1.0 } else { op };
         let Some(surf) = app.bars[idx].surface.as_ref() else { return };
         unsafe {
             let dc = &surf.dc;
@@ -2646,6 +2676,14 @@ fn pintar(hwnd: HWND) {
             }
             let _ = dc.EndDraw(None, None);
         }
+        // Cada widget con su nombre y lo que muestra: «Procesador, 12 %».
+        lector::cuadro(hwnd, || {
+            colocados.iter().filter(|(it, _)| it.id != "separador").map(|(it, r)| {
+                let n = if it.id == ID_FLECHA { i18n::tr("Más íconos").to_string() } else if let Some(i) = it.id.strip_prefix("app:").and_then(|i| i.parse::<usize>().ok()) { app.apps.grupos.get(i).map(|g| g.nombre.clone()).unwrap_or_default() } else { notch_vistas::nombre(&it.id) };
+                let n = if it.texto.is_empty() || it.texto == n { n } else { format!("{n}, {}", it.texto) };
+                lector::Pieza { nombre: n, ..lector::Pieza::nueva(*r, lector::Tipo::Boton) }
+            }).collect()
+        });
         let _ = surf.present();
         app.bars[idx].zonas = colocados.into_iter().map(|(it, r)| (it.id, r)).collect();
     });
@@ -2735,20 +2773,20 @@ fn pintar_si_cambia() {
 /// Capsula de notificacion: si llego una nueva entra con animacion; mientras se ve, la barra se
 /// redibuja cada segundo para que la linea de tiempo avance.
 fn revisar_capsula() {
-    static ULTIMA: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    static ULTIMA: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let actual = con_app(|a| {
         let c = &a.cfg.notificaciones;
-        (c.capsula && !notificaciones::no_molestar(c.no_molestar)).then(|| notificaciones::capsula(c.segundos).map(|(n, _)| n.id)).flatten()
+        (c.capsula && !notificaciones::no_molestar(c.no_molestar)).then(|| notificaciones::capsula(c.segundos).map(|_| notificaciones::turno())).flatten()
     })
     .flatten();
-    let Some(id) = actual else {
+    let Some(turno) = actual else {
         // Paso su tiempo (o se cerro): el aviso se recoge hacia la barra.
         if let Some(h) = toast_hwnd() {
             cerrar_toast(h);
         }
         return;
     };
-    if ULTIMA.swap(id, std::sync::atomic::Ordering::Relaxed) != id {
+    if ULTIMA.swap(turno, std::sync::atomic::Ordering::Relaxed) != turno {
         if let Some(c) = con_app(|a| a.cfg.notificaciones.clone()) {
             notificaciones::sonar(&c);
         }
@@ -2772,6 +2810,9 @@ fn abrir_toast() {
     if let Some(h) = toast_hwnd() {
         pintar(h);
         return;
+    }
+    for (h, m) in con_app(|a| a.bars.iter().filter(|b| b.panel.is_none()).map(|b| (b.hwnd, b.monitor)).collect::<Vec<_>>()).unwrap_or_default() {
+        barra_extras::mostrar_ya(h, m);
     }
     let datos = con_app(|a| {
         let b = a.bars.iter().find(|b| b.panel.is_none() && b.zonas.iter().any(|(z, _)| z == "reloj")).or_else(|| a.bars.iter().find(|b| b.panel.is_none()))?;
@@ -3042,6 +3083,10 @@ fn fijar_tamano(hwnd: HWND, k: f32) {
 
 /// Recarga la configuracion si el archivo cambio.
 fn revisar_config() {
+    // Una nota rapida cambiada en Vantel Notas: el panel abierto la muestra al tiro.
+    if con_app(|a| a.notas.al_dia()).unwrap_or(false) && panel_id().as_deref() == Some("notas") {
+        pintar_todo();
+    }
     let nuevo = config::modificado();
     if con_app(|a| a.cfg_mtime == nuevo).unwrap_or(true) {
         return;
@@ -3094,6 +3139,7 @@ fn revisar_config() {
     notch::sincronizar();
     // El dock se crea, se mueve o se quita segun la barra de tareas en la config.
     dock::sincronizar();
+    escritorio_widgets::sincronizar();
     menu_inicio::sincronizar();
     escritorio_menu::sincronizar(con_app(|a| a.cfg.fondos.menu_propio).unwrap_or(false));
     explorador_windows::sincronizar(con_app(|a| a.cfg.explorador.reemplazar).unwrap_or(false));
@@ -3312,6 +3358,9 @@ fn abrir_panel(barra: HWND, id: &str) {
     }
     if id == ID_FLECHA {
         girar_flecha(1.0);
+    }
+    if let Some(m) = monitor_de_barra(barra) {
+        barra_extras::mostrar_ya(barra, m);
     }
     let datos = con_app(|a| {
         let b = a.bars.iter().find(|b| b.hwnd == barra)?;
@@ -3565,16 +3614,22 @@ fn clic(hwnd: HWND, id: &str) {
         escritorios::ir(i);
         return;
     }
+    if let Some(i) = barra_extras::PROPIOS.iter().position(|p| *p == id) {
+        if let Some(u) = con_app(|a| a.cfg.propios.get(i).map(|p| p.clic.trim().to_string())).flatten().filter(|u| !u.is_empty()) {
+            abrir(&u, "");
+        }
+        return;
+    }
     if id == "fondos" {
         if let Some(f) = con_app(|a| a.cfg.fondos.clone()) {
             fondos::siguiente(&f);
         }
         return;
     }
-    // El actualizador de programas es una app propia: el widget la abre.
+    // Las actualizaciones de programas son una pagina de Cleaner: el widget la abre.
     if id == "paquetes" {
         cerrar_panel();
-        actualizador::abrir();
+        limpiador::abrir("actualizaciones");
         return;
     }
     if id == "actualizaciones" {
@@ -3662,6 +3717,9 @@ fn clic(hwnd: HWND, id: &str) {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(r) = crate::lector::responder(hwnd, msg, wp, lp) {
+        return r;
+    }
     match msg {
         WM_TIMER if wp.0 == TIMER_RELOJ => {
             let primera = con_app(|a| a.bars.first().map(|b| b.hwnd) == Some(hwnd)).unwrap_or(false);
@@ -3756,6 +3814,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         actualizacion::WM_ACTUALIZAR => LRESULT(actualizacion::atender(wp.0)),
+        WM_COPYDATA => LRESULT(avances::recibir(&*(lp.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT)) as isize),
         enviar::WM_ENVIAR => {
             enviar::recibir(wp.0, lp.0);
             LRESULT(0)
@@ -3989,6 +4048,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if RITMO.with(|r| r.replace(ritmo)) != ritmo {
                 SetTimer(hwnd, TIMER_VIS, ritmo, None);
             }
+            if let Some((m, modo, ocupada)) = con_app(|a| {
+                let b = a.bars.iter().find(|b| b.hwnd == hwnd && b.panel.is_none() && !b.oculta)?;
+                // Un panel o un aviso abierto en este monitor la sostiene a la vista.
+                let ocupada = a.bars.iter().any(|x| x.panel.is_some() && x.monitor.left == b.monitor.left && x.monitor.top == b.monitor.top);
+                Some((b.monitor, a.cfg.barra.ocultar.clone(), ocupada))
+            }).flatten() {
+                barra_extras::revisar(hwnd, m, &modo, ocupada || menu_a_la_vista());
+            }
             if animar || cambio_ventana {
                 let hwnds: Vec<HWND> = con_app(|a| a.bars.iter().filter(|b| b.panel.is_none() && !b.oculta).map(|b| b.hwnd).collect()).unwrap_or_default();
                 for h in hwnds {
@@ -4001,6 +4068,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if con_app(|a| a.bars.first().map(|b| b.hwnd) == Some(hwnd)).unwrap_or(false) {
                 revisar_config();
                 notch::tic();
+                thread_local!(static VUELTA: Cell<u32> = const { Cell::new(100) });
+                if VUELTA.with(|v| (v.replace((v.get() + 1) % 130)) == 0) {
+                    con_app(|a| {
+                        notch_vivo::revisar_eventos(a);
+                        notificaciones::poner_calladas(&a.cfg.notificaciones.calladas);
+                    });
+                }
                 // Unos segundos despues de cambiar el area de trabajo, Windows puede volver a mostrar
                 // los iconos del escritorio: se revisa cada ~450 ms.
                 let p = PASADAS_ICONOS.load(std::sync::atomic::Ordering::Relaxed);
@@ -4342,7 +4416,7 @@ pub(crate) fn abrir_calendario() {
 static MENU_EN_CURSOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(crate) fn abrir_desinstalador() {
-    desinstalador::abrir();
+    limpiador::abrir("programas");
 }
 
 pub(crate) fn abrir_tareas() {

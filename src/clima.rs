@@ -65,11 +65,10 @@ pub fn codificar(s: &str) -> String {
 }
 
 fn ubicar_por_ip() -> Option<(f64, f64, String)> {
-    let v: Value = agente().get("http://ip-api.com/json/?fields=status,lat,lon,city&lang=es").call().ok()?.into_json().ok()?;
-    if v["status"] != "success" {
-        return None;
-    }
-    Some((v["lat"].as_f64()?, v["lon"].as_f64()?, v["city"].as_str().unwrap_or("").to_string()))
+    let v: Value = agente().get("https://get.geojs.io/v1/ip/geo.json").call().ok()?.into_json().ok()?;
+    // Vienen como texto.
+    let n = |k: &str| v[k].as_f64().or_else(|| v[k].as_str()?.parse().ok());
+    Some((n("latitude")?, n("longitude")?, v["city"].as_str().unwrap_or("").to_string()))
 }
 
 fn consultar(lat: f64, lon: f64, ciudad: String) -> Option<Datos> {

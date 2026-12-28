@@ -34,6 +34,9 @@ pub mod historial;
 mod ventana;
 mod vista;
 mod vigia;
+mod extras;
+mod git;
+mod grupos;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -182,11 +185,10 @@ const BOTON_VENTANA: f32 = 46.0;
 const COL_FECHA: f32 = 150.0;
 const COL_TIPO: f32 = 170.0;
 const COL_TAM: f32 = 96.0;
+const COL_DET: f32 = 170.0;
 /// Separacion entre los dos paneles.
 const DIVISION: f32 = 6.0;
 
-/// Fuente de simbolos de Windows 11.
-const SIMBOLOS: &str = "Segoe Fluent Icons";
 mod g {
     pub const ATRAS: char = '\u{E72B}';
     pub const ADELANTE: char = '\u{E72A}';
@@ -240,6 +242,10 @@ pub(crate) struct Pestana {
     venia_de: Option<PathBuf>,
     /// Recarga por un cambio de afuera: no mover la lista ni el foco.
     mantener: bool,
+    /// Fijada: va primero y no se cierra por accidente.
+    fija: bool,
+    /// Titulo y primer elemento de cada grupo de `vista` (vacio: sin grupos).
+    grupos: Vec<(String, usize)>,
 }
 
 impl Pestana {
@@ -262,6 +268,8 @@ impl Pestana {
             reseleccionar: Vec::new(),
             venia_de: None,
             mantener: false,
+            fija: false,
+            grupos: Vec::new(),
         }
     }
     fn ruta(&self) -> &Path {
@@ -312,6 +320,8 @@ enum Zona {
     Columna(usize, Columna),
     /// (panel, indice en la vista)
     Fila(usize, usize),
+    /// Algo de las columnas de al lado.
+    Vecina(PathBuf),
     /// Espacio libre de un panel.
     Lista(usize),
     /// Boton de la barra de herramientas o del panel de detalles (ver `herramientas::accion`).
@@ -350,6 +360,8 @@ pub(crate) struct Ex {
     zonas: Vec<(Zona, D2D_RECT_F)>,
     favoritos: Vec<Lugar>,
     unidades: Vec<Lugar>,
+    /// Carpetas de OneDrive, Google Drive y otras.
+    nubes: Vec<Lugar>,
     iconos: HashMap<String, Option<ID2D1Bitmap1>>,
     /// Parte util (sin borde transparente) de cada miniatura.
     recortes: HashMap<String, D2D_RECT_F>,
@@ -400,6 +412,56 @@ pub(crate) struct Ex {
 }
 
 impl Ex {
+    #[allow(clippy::too_many_arguments)]
+    fn nuevo(hwnd: HWND, gpu: Gpu, dpi: f32, cfg: crate::config::Config, pestanas: Vec<Pestana>, activa: usize, derecha: Option<Pestana>, nombre: String) -> Self {
+        Ex {
+            nubes: extras::nubes(),
+            hwnd,
+            gpu,
+            surface: None,
+            dpi,
+            pestanas,
+            activa,
+            derecha,
+            lado: 0,
+            col: Columna::Nombre,
+            asc: true,
+            foco: Foco::Lista,
+            campo: Campo::default(),
+            cursor_vis: true,
+            hover: None,
+            zonas: Vec::new(),
+            favoritos: datos::carpetas_usuario(),
+            unidades: datos::unidades(),
+            iconos: HashMap::new(),
+            recortes: HashMap::new(),
+            cfg,
+            aviso: None,
+            cortados: Default::default(),
+            sug: Vec::new(),
+            sug_sel: None,
+            arrastre: None,
+            toma: None,
+            soltar_en: None,
+            salto: (String::new(), Instant::now()),
+            tam_carpetas: HashMap::new(),
+            calculando: HashSet::new(),
+            previa: None,
+            fijados: Vec::new(),
+            etiquetas: HashMap::new(),
+            nombres_etiquetas: Vec::new(),
+            colores_etiquetas: Vec::new(),
+            unidad_cambiando: None,
+            pedidos: HashSet::new(),
+            plegadas: HashSet::new(),
+            lat_scroll: 0.0,
+            det: None,
+            hashes: None,
+            marco: None,
+            globo: Default::default(),
+            nombre,
+        }
+    }
     /// Carpeta del panel con el foco.
     fn pest(&mut self) -> &mut Pestana {
         if self.lado == 1 && self.derecha.is_some() {
@@ -553,6 +615,8 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         crate::config::log("Explorador: no se pudo iniciar la GPU.");
         return;
     };
+    // Sin carpeta pedida y sin otra ventana abierta, las pestanas de la ultima vez.
+    let sesion = if ruta.is_none() && SELECTOR.get().is_none() && cfg.explorador.recordar && unsafe { FindWindowW(CLASE, None) }.is_err() { extras::sesion() } else { None };
     // Sin carpeta pedida se abre «Este equipo» (o la carpeta personal, si asi se eligio).
     // Si piden un archivo, se abre su carpeta con el archivo marcado («Abrir ubicación»).
     let mut marcar: Vec<String> = ruta.as_ref().filter(|p| p.is_file()).and_then(|p| p.file_name()).map(|n| vec![n.to_string_lossy().to_string()]).unwrap_or_default();
@@ -622,55 +686,18 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         let doble = cfg.explorador.doble;
         let mut primera = Pestana::nueva(inicio.clone());
         primera.reseleccionar = marcar;
-        let (id_izq, id_der) = (primera.id, if doble { Some(GENERACION.load(Ordering::Relaxed)) } else { None });
-        E.with(|e| {
-            *e.borrow_mut() = Some(Ex {
-                hwnd,
-                gpu,
-                surface: None,
-                dpi,
-                pestanas: vec![primera],
-                activa: 0,
-                derecha: if doble { Some(Pestana::nueva(inicio)) } else { None },
-                lado: 0,
-                col: Columna::Nombre,
-                asc: true,
-                foco: Foco::Lista,
-                campo: Campo::default(),
-                cursor_vis: true,
-                hover: None,
-                zonas: Vec::new(),
-                favoritos: datos::carpetas_usuario(),
-                unidades: datos::unidades(),
-                iconos: HashMap::new(),
-                recortes: HashMap::new(),
-                cfg,
-                aviso: None,
-                cortados: Default::default(),
-                sug: Vec::new(),
-                sug_sel: None,
-                arrastre: None,
-                toma: None,
-                soltar_en: None,
-                salto: (String::new(), Instant::now()),
-                tam_carpetas: HashMap::new(),
-                calculando: HashSet::new(),
-                previa: None,
-                fijados: Vec::new(),
-                etiquetas: HashMap::new(),
-                nombres_etiquetas: Vec::new(),
-                colores_etiquetas: Vec::new(),
-                unidad_cambiando: None,
-                pedidos: HashSet::new(),
-                plegadas: HashSet::new(),
-                lat_scroll: 0.0,
-                det: None,
-                hashes: None,
-                marco: None,
-                globo: Default::default(),
-                nombre: nombre_ini,
-            })
-        });
+        let (pestanas, activa) = match sesion {
+            Some((v, a)) => {
+                let v = v.into_iter().map(|(r, fija)| Pestana { fija, ..Pestana::nueva(r) }).collect::<Vec<_>>();
+                (v, a)
+            }
+            None => (vec![primera], 0),
+        };
+        GRUPO.with(|g| g.set(grupos::de_texto(&cfg.explorador.agrupar)));
+        let (id_izq, id_der) = (pestanas[activa].id, if doble { Some(GENERACION.load(Ordering::Relaxed)) } else { None });
+        let derecha = if doble { Some(Pestana::nueva(inicio)) } else { None };
+        let ex = Ex::nuevo(hwnd, gpu, dpi, cfg, pestanas, activa, derecha, nombre_ini);
+        E.with(|e| *e.borrow_mut() = Some(ex));
         // Fuerza el recalculo del marco (sin barra de titulo del sistema).
         let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
         arrastre::registrar(hwnd);
@@ -763,6 +790,10 @@ fn cargar(id: u64, conservar: bool) {
     .flatten();
     let Some((h, gen, ruta)) = datos else { return };
     actualizar_vigia();
+    extras::olvidar_detalles(&ruta);
+    if con(|e| e.cfg.explorador.git).unwrap_or(false) && !vistas::es_virtual(&ruta) && !es_red(&ruta) {
+        git::mirar(h, &ruta);
+    }
     std::thread::spawn(move || {
         let r = if vistas::es_virtual(&ruta) { vistas::leer(&ruta) } else { datos::leer(&ruta) };
         if let Ok(mut v) = pendientes().lock() {
@@ -968,6 +999,11 @@ fn medir_solas() {
     });
 }
 
+thread_local! {
+    /// Como se agrupa la lista en esta ventana.
+    static GRUPO: std::cell::Cell<grupos::Por> = const { std::cell::Cell::new(grupos::Por::Nada) };
+}
+
 fn filtrar(p: &mut Pestana, ocultos: bool) {
     let q = crate::indice::plegar(p.filtro.trim());
     p.vista = (0..p.items.len())
@@ -976,6 +1012,8 @@ fn filtrar(p: &mut Pestana, ocultos: bool) {
             (ocultos || !(it.oculto || it.sistema)) && (q.is_empty() || crate::indice::plegar(&it.nombre).contains(&q))
         })
         .collect();
+    let por = if vistas::ordena(p.ruta()) { GRUPO.with(|g| g.get()) } else { grupos::Por::Nada };
+    p.grupos = grupos::armar(&p.items, &mut p.vista, por);
     if let Some(f) = p.foco {
         if f >= p.vista.len() {
             p.foco = if p.vista.is_empty() { None } else { Some(p.vista.len() - 1) };
@@ -1063,6 +1101,10 @@ fn nueva_pestana(ruta: PathBuf, activar: bool) {
             e.activa += 1;
             e.lado = 0;
         }
+        // Las fijas se quedan todas juntas al comienzo.
+        let id_activa = e.pestanas[e.activa].id;
+        e.pestanas.sort_by_key(|p| !p.fija);
+        e.activa = e.pestanas.iter().position(|p| p.id == id_activa).unwrap_or(0);
         id
     });
     if let Some(id) = id {
@@ -1101,6 +1143,9 @@ fn cerrar_otras() {
 }
 
 fn cerrar_pestana(i: usize) {
+    if con(|e| e.pestanas.get(i).is_some_and(|p| p.fija) && e.pestanas.len() > 1).unwrap_or(false) {
+        return avisar(crate::i18n::tr("Está fijada: suéltala con clic derecho para poder cerrarla."), false);
+    }
     let salir = con(|e| {
         if i >= e.pestanas.len() {
             return false;
@@ -1173,6 +1218,12 @@ fn guardar_preferencias() {
     c.explorador.densidad = x.densidad;
     c.explorador.carpetas_primero = x.carpetas_primero;
     c.explorador.doble = doble;
+    c.explorador.agrupar = x.agrupar;
+    c.explorador.columnas = x.columnas;
+    c.explorador.col_detalles = x.col_detalles;
+    c.explorador.git = x.git;
+    c.explorador.comprobar = x.comprobar;
+    c.explorador.barra_sin = x.barra_sin;
     crate::config::guardar(&c);
 }
 
@@ -1255,10 +1306,18 @@ fn borrar(permanente: bool) {
         return papelera::eliminar();
     }
     let (hwnd, dir, sel) = seleccion_actual();
-    if dentro::mirando(&dir) {
+    let en_zip = dentro::se_edita(&dir);
+    if dentro::mirando(&dir) && !en_zip {
         return avisar(ops::solo_mirar(), true);
     }
     if sel.is_empty() {
+        return;
+    }
+    if en_zip {
+        let t = crate::i18n::fmt("¿Quitar {} elementos de este ZIP?\n\nNo pasan por la papelera y no se pueden recuperar.", &[&sel.len()]);
+        if unsafe { MessageBoxW(hwnd, &HSTRING::from(t), crate::i18n::w("Vantel Archivos"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) } == IDYES {
+            ops::lanzar(hwnd, Tipo::Borrar, sel, None);
+        }
         return;
     }
     let que = if sel.len() == 1 { format!("«{}»", datos::nombre_de(&sel[0])) } else { crate::i18n::fmt("{} elementos", &[&sel.len()]) };
@@ -1851,9 +1910,58 @@ fn area_panel(e: &Ex, lado: usize) -> D2D_RECT_F {
     }
 }
 
+/// Vista de columnas: solo en la lista y con un panel.
+fn en_columnas(e: &Ex) -> bool {
+    e.cfg.explorador.columnas && !e.iconos_grandes() && e.derecha.is_none() && !vistas::es_virtual(e.pest_ref().ruta())
+}
+
+type Vecinas = HashMap<PathBuf, (Instant, Option<std::rc::Rc<Vec<Item>>>)>;
+thread_local! {
+    /// Lo que hay en las carpetas de al lado, en la vista de columnas.
+    static VECINAS: RefCell<Vecinas> = RefCell::new(HashMap::new());
+}
+static VECINAS_LISTAS: Mutex<Vec<(PathBuf, Vec<Item>)>> = Mutex::new(Vec::new());
+
+/// Los elementos de `dir`, leidos en otro hilo. Lo que se muestra se vuelve a leer cada pocos segundos.
+fn vecinas(e: &Ex, dir: &Path) -> Option<std::rc::Rc<Vec<Item>>> {
+    VECINAS.with(|m| {
+        let mut m = m.borrow_mut();
+        for (r, v) in VECINAS_LISTAS.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default() {
+            m.insert(r, (Instant::now(), Some(v.into())));
+        }
+        if m.len() > 60 {
+            m.retain(|_, x| x.0.elapsed().as_secs() < 30);
+        }
+        let hay = m.get(dir).map(|x| (x.0.elapsed().as_secs() > 5, x.1.clone()));
+        if hay.as_ref().is_none_or(|x| x.0) {
+            let antes = hay.as_ref().and_then(|x| x.1.clone());
+            m.insert(dir.to_path_buf(), (Instant::now(), antes));
+            let (h, d, x) = (e.hwnd.0 as isize, dir.to_path_buf(), &e.cfg.explorador);
+            let (ocultos, primero, col, asc) = (x.ocultos, x.carpetas_primero, e.col, e.asc);
+            std::thread::spawn(move || {
+                let mut v = datos::leer(&d).unwrap_or_default();
+                v.retain(|i| ocultos || !(i.oculto || i.sistema));
+                datos::ordenar(&mut v, col, asc, primero);
+                if let Ok(mut l) = VECINAS_LISTAS.lock() {
+                    l.push((d, v));
+                }
+                unsafe {
+                    let _ = PostMessageW(HWND(h as *mut _), ops::WM_OP_AVANCE, WPARAM(0), LPARAM(0));
+                }
+            });
+        }
+        hay.and_then(|x| x.1)
+    })
+}
+
 /// Zona de los elementos (sin la cabecera).
 fn area_lista(e: &Ex, lado: usize) -> D2D_RECT_F {
-    let a = area_panel(e, lado);
+    let mut a = area_panel(e, lado);
+    if en_columnas(e) {
+        // La de arriba a la izquierda, esta al medio y lo elegido a la derecha.
+        let an = (a.right - a.left) / 3.0;
+        (a.left, a.right) = (a.left + an, a.right - an);
+    }
     // La vista de iconos no lleva cabecera de columnas (se ordena desde la barra).
     let cab = if e.iconos_grandes() { 4.0 } else { CABECERA };
     rect(a.left, a.top + cab * e.dpi, a.right, a.bottom)
@@ -1902,22 +2010,28 @@ fn alto_linea(e: &Ex) -> f32 {
     }
 }
 
+/// Columna y altura (sin el desplazamiento) del elemento `k`.
+fn lugar(e: &Ex, lado: usize, k: usize) -> (usize, f32) {
+    let p = e.panel(lado);
+    grupos::lugar(&p.grupos, p.vista.len(), k, columnas(e, lado), alto_linea(e), grupos::TITULO * e.dpi)
+}
+
 /// Rectangulo del elemento `k` del panel, en coordenadas de la ventana (con el desplazamiento).
 fn celda(e: &Ex, lado: usize, k: usize) -> D2D_RECT_F {
     let a = area_lista(e, lado);
     let d = e.dpi;
     let p = e.panel(lado);
+    let (c, y) = lugar(e, lado, k);
     if e.iconos_grandes() {
         let cols = columnas(e, lado);
         let ancho = (a.right - a.left - 16.0 * d) / cols as f32;
-        let (c, f) = (k % cols, k / cols);
         let x = a.left + 8.0 * d + c as f32 * ancho;
         let ch = celda_wh(e).1;
-        let y = a.top + 6.0 * d + f as f32 * ch - p.scroll;
+        let y = a.top + 6.0 * d + y - p.scroll;
         rect(x + 3.0 * d, y, x + ancho - 3.0 * d, y + ch - 6.0 * d)
     } else {
         let h = alto_fila(e);
-        let y = a.top + k as f32 * h - p.scroll;
+        let y = a.top + y - p.scroll;
         rect(a.left + 6.0 * d, y + 1.0, a.right - 8.0 * d, y + h - 1.0)
     }
 }
@@ -1931,11 +2045,10 @@ fn alto_contenido(e: &Ex, lado: usize) -> f32 {
     let n = e.panel(lado).vista.len();
     // Lugar para que la barra de acciones no tape la ultima fila.
     let extra = if hay_barra(e, lado) { 64.0 * e.dpi } else { 0.0 };
-    extra + if e.iconos_grandes() {
-        n.div_ceil(columnas(e, lado)) as f32 * celda_wh(e).1 + 12.0 * e.dpi
-    } else {
-        n as f32 * alto_fila(e)
+    if n == 0 {
+        return extra;
     }
+    extra + lugar(e, lado, n - 1).1 + alto_linea(e) + if e.iconos_grandes() { 12.0 * e.dpi } else { 0.0 }
 }
 
 fn limitar_scroll(e: &mut Ex, lado: usize) {
@@ -1953,10 +2066,12 @@ fn asegurar_visible(e: &mut Ex, lado: usize) {
     let a = area_lista(e, lado);
     let alto = a.bottom - a.top;
     let linea = alto_linea(e);
-    let cols = columnas(e, lado);
+    let y = e.panel(lado).foco.map(|f| lugar(e, lado, f).1);
+    // El primero de un grupo se muestra con su titulo.
+    let titulo = if e.panel(lado).foco.is_some_and(|f| e.panel(lado).grupos.iter().any(|g| g.1 == f)) { grupos::TITULO * e.dpi } else { 0.0 };
     let p = e.panel_mut(lado);
-    if let Some(f) = p.foco {
-        let y = (f / cols) as f32 * linea;
+    if let Some(y) = y {
+        let (y, linea) = (y - titulo, linea + titulo);
         if y < p.scroll_obj {
             p.scroll_obj = y;
         } else if y + linea > p.scroll_obj + alto {
@@ -2024,8 +2139,17 @@ fn flecha(vertical: bool, adelante: bool, shift: bool, ctrl: bool) {
         (true, true) => cols,
         (false, true) => 1,
         (true, false) => 1,
-        // En la lista, izquierda y derecha no mueven el foco.
-        (false, false) => return,
+        // En columnas entran y salen; en la lista no hacen nada.
+        (false, false) => {
+            if con(|e| en_columnas(e)).unwrap_or(false) {
+                match (adelante, con(|e| e.pest_ref().item_foco().filter(|i| i.dir).map(|i| i.ruta.clone())).flatten()) {
+                    (true, Some(r)) => ir(r),
+                    (false, _) => subir(),
+                    _ => {}
+                }
+            }
+            return;
+        }
     };
     mover_foco(if adelante { paso } else { -paso }, shift, ctrl);
 }
@@ -2100,7 +2224,9 @@ fn aplicar_busqueda() {
     let mut sug: Vec<crate::indice::Entrada> = Vec::new();
     if buscando && !t.is_empty() {
         use crate::indice::Clase;
-        let globales = crate::indice::buscar(&t, 12);
+        // Aqui solo sirve lo que se abre: ni ordenes ni ventanas.
+        let mut globales = crate::indice::buscar(&t, 12);
+        globales.retain(|e| e.clase != crate::indice::Clase::Mas);
         sug.extend(globales.iter().filter(|x| matches!(x.clase, Clase::Calculo | Clase::App | Clase::Ajuste)).take(5).cloned());
         for (r, dir) in indice::buscar(&t, 6) {
             let detalle = r.parent().map(|p| p.display().to_string()).unwrap_or_default();
@@ -2188,5 +2314,108 @@ fn aceptar_ruta() {
         pintar();
     } else {
         avisar(crate::i18n::fmt("No se encontró «{}».", &[&t]), true);
+    }
+}
+
+#[cfg(test)]
+mod foto {
+    use super::*;
+
+    /// La ventana de verdad, fuera de la pantalla: grupos, columnas, pestanas fijas y copia en pausa.
+    #[test]
+    fn vistas_de_archivos() {
+        let Ok(gpu) = Gpu::new() else { return eprintln!("saltada: sin tarjeta grafica") };
+        crate::i18n::fijar("es");
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        }
+        let d = std::env::temp_dir().join(format!("vantel-archivos-foto-{}", std::process::id()));
+        for (n, t) in [("Trabajo\\Informes\\enero.txt", 10), ("Trabajo\\Informes\\febrero.txt", 20), ("Trabajo\\Fotos\\a.txt", 5), ("Trabajo\\presupuesto.csv", 90_000), ("Trabajo\\notas.txt", 3000), ("Trabajo\\acta.txt", 0), ("Trabajo\\respaldo.zip", 3 << 20), ("Personal\\x.txt", 1)] {
+            let p = d.join(n);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, vec![b'a'; t]).unwrap();
+        }
+        let h = unsafe { CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW, w!("STATIC"), w!(""), WS_POPUP, -30000, -30000, 1320, 760, None, None, None, None) }.unwrap();
+        let mut cfg = crate::config::fabrica().clone();
+        cfg.barra.estilo = std::env::var("VANTEL_TEMA").unwrap_or("premium_claro".into());
+        crate::tema::fijar(&cfg.barra.estilo);
+        cfg.explorador.detalles = false;
+        let fija = Pestana { fija: true, ..Pestana::nueva(d.join("Personal")) };
+        let p = Pestana::nueva(d.join("Trabajo"));
+        let id = p.id;
+        let mut ex = Ex::nuevo(h, gpu, 1.0, cfg, vec![fija, p], 1, None, String::new());
+        ex.nubes.clear();
+        E.with(|e| *e.borrow_mut() = Some(ex));
+        let espera = |que: &str, f: &dyn Fn(&mut Ex) -> bool| {
+            let t = Instant::now();
+            while !con(|e| f(e)).unwrap() {
+                recibir_listas();
+                assert!(t.elapsed().as_secs() < 15, "no llego: {que}");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        let foto = |n: &str| {
+            // Los iconos y las columnas llegan de otros hilos.
+            for _ in 0..12 {
+                pintar();
+                std::thread::sleep(std::time::Duration::from_millis(25));
+                con(ventana::poner_iconos);
+            }
+            pintar();
+            let (w, h, px) = crate::render::FOTO.with(|f| f.borrow_mut().take()).unwrap();
+            if let Some(d) = std::env::var_os("VANTEL_FOTOS").map(PathBuf::from) {
+                let _ = std::fs::create_dir_all(&d);
+                crate::imagenes::guardar_png(&d.join(format!("archivos-{n}.png")), w, h, &px).unwrap();
+            }
+        };
+        let y_de = |k: usize| con(|e| celda(e, 0, k).top).unwrap();
+        cargar(id, false);
+        espera("lista", &|e| e.pest_ref().items.len() == 6);
+        let junto = y_de(1) - y_de(0);
+        GRUPO.with(|g| g.set(grupos::Por::Tam));
+        reordenar();
+        assert_eq!(con(|e| e.pest_ref().grupos.iter().map(|g| g.0.clone()).collect::<Vec<_>>()).unwrap(), ["Carpetas", "Medianos (1 a 100 MB)", "Chicos (menos de 1 MB)", "Vacíos"]);
+        // Entre un grupo y el siguiente hay lugar para el titulo, y el clic cae donde se ve.
+        assert_eq!(y_de(1) - y_de(0), junto);
+        assert_eq!(y_de(2) - y_de(1), junto + grupos::TITULO);
+        foto("grupos");
+        let r = con(|e| celda(e, 0, 2)).unwrap();
+        assert_eq!(ventana::zona_en(r.left + 50.0, (r.top + r.bottom) / 2.0), Some(Zona::Fila(0, 2)));
+        con(|e| e.cfg.explorador.iconos = true);
+        foto("grupos-iconos");
+        con(|e| (e.cfg.explorador.iconos, e.cfg.explorador.columnas) = (false, true));
+        GRUPO.with(|g| g.set(grupos::Por::Nada));
+        reordenar();
+        con(|e| e.pest().foco = Some(1));
+        pintar();
+        let t = Instant::now();
+        while VECINAS.with(|v| v.borrow().values().filter(|x| x.1.is_some()).count() < 2) {
+            pintar();
+            assert!(t.elapsed().as_secs() < 15, "no llegaron las columnas");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        foto("columnas");
+        assert!(con(|e| e.zonas.iter().filter(|z| matches!(z.0, Zona::Vecina(_))).count()).unwrap() == 4);
+        // Lo que oye alguien con un lector de pantalla.
+        con(|e| e.cfg.explorador.columnas = false);
+        let oido = crate::lector::oir(h, pintar);
+        let hay = |t: &str| oido.iter().find(|x| x.0.starts_with(t)).map(|x| (x.1, x.2));
+        use crate::lector::Tipo;
+        assert_eq!((hay("Informes, "), hay("Personal"), hay(crate::i18n::tr("Atrás (Alt+←)")).map(|x| x.0)), (Some((Tipo::Elemento, true)), Some((Tipo::Pestana, false)), Some(Tipo::Boton)), "{oido:?}");
+        assert!(oido.iter().filter(|x| x.1 == Tipo::Elemento).count() == 6);
+        con(|e| e.cfg.explorador.columnas = true);
+        pintar();
+        // Derecha entra e izquierda vuelve.
+        flecha(false, true, false, false);
+        espera("entrar", &|e| !e.pest_ref().cargando);
+        assert_eq!(con(|e| datos::nombre_de(e.pest_ref().ruta())).unwrap(), "Informes");
+        flecha(false, false, false, false);
+        espera("volver", &|e| !e.pest_ref().cargando);
+        assert_eq!(con(|e| datos::nombre_de(e.pest_ref().ruta())).unwrap(), "Trabajo");
+        // La fijada no se cierra; al fijar la otra quedan las dos al comienzo.
+        cerrar_pestana(0);
+        extras::fijar(1);
+        assert_eq!(con(|e| (e.pestanas.len(), e.activa, e.pestanas.iter().all(|p| p.fija))).unwrap(), (2, 1, true));
+        let _ = std::fs::remove_dir_all(d);
     }
 }

@@ -6,9 +6,11 @@ Estas funciones se conectan a internet, así que el servicio recibe tu direcció
 
 •  Actualizaciones: GitHub, al abrir Vantel y cada cierto tiempo.
 
-•  Clima: ip-api.com estima tu ciudad con tu dirección IP (conexión sin cifrar) y Open-Meteo da el pronóstico. En los próximos pasos puedes desactivar la ubicación aproximada y elegir una ciudad después en Ajustes.
+•  Clima: geojs.io estima tu ciudad con tu dirección IP y Open-Meteo da el pronóstico. En los próximos pasos puedes desactivar la ubicación aproximada y elegir una ciudad después en Ajustes.
 
-•  Música: LRCLIB para las letras, YouTube para el nombre de una canción descargada, y Radio Browser y Audius cuando buscas.
+•  Música: LRCLIB para las letras, YouTube para el nombre de una canción descargada, y Radio Browser, Audius y el directorio de podcasts de Apple cuando buscas.
+
+•  Buscador: ExchangeRate-API, cuando escribes una moneda.
 
 •  Google Calendar: solo si conectas tu cuenta.
 

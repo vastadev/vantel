@@ -6,9 +6,11 @@ Estes recursos se conectam à internet, então o serviço recebe seu endereço I
 
 •  Atualizações: GitHub, ao abrir o Vantel e de tempos em tempos.
 
-•  Clima: ip-api.com estima sua cidade pelo endereço IP (conexão sem criptografia) e Open-Meteo fornece a previsão. Nas próximas etapas você pode desativar a localização aproximada e escolher uma cidade depois em Configurações.
+•  Clima: geojs.io estima sua cidade pelo endereço IP e Open-Meteo fornece a previsão. Nas próximas etapas você pode desativar a localização aproximada e escolher uma cidade depois em Configurações.
 
-•  Música: LRCLIB para as letras, YouTube para o nome de uma música baixada, e Radio Browser e Audius quando você pesquisa.
+•  Música: LRCLIB para as letras, YouTube para o nome de uma música baixada, e Radio Browser, Audius e o diretório de podcasts da Apple quando você pesquisa.
+
+•  Buscador: ExchangeRate-API, quando você digita uma moeda.
 
 •  Google Calendar: só se você conectar sua conta.
 

@@ -57,7 +57,36 @@ pub fn cabeceras(b: &[u8]) -> Nuevo {
     }
     n.refs = refs.join(" ");
     n.fecha = m.date().map(|d| d.to_timestamp()).unwrap_or(0);
+    let g = |k: &str| cabecera_cruda(b, k);
+    n.cuerpo.baja = baja(&g("List-Unsubscribe"), &g("List-Unsubscribe-Post"));
     n
+}
+
+/// El valor de una cabecera tal como viene, uniendo las lineas partidas.
+fn cabecera_cruda(b: &[u8], nombre: &str) -> String {
+    let t = String::from_utf8_lossy(&b[..b.len().min(256 << 10)]);
+    let mut v = String::new();
+    let mut dentro = false;
+    for l in t.lines() {
+        if l.is_empty() {
+            break;
+        }
+        if dentro && l.starts_with([' ', '\t']) {
+            v.push_str(l);
+        } else {
+            dentro = l.split_once(':').is_some_and(|x| x.0.trim().eq_ignore_ascii_case(nombre)) && v.is_empty();
+            if dentro {
+                v.push_str(l.split_once(':').map_or("", |x| x.1));
+            }
+        }
+    }
+    una_linea(&v)
+}
+
+/// Junta las dos cabeceras de baja en un solo texto.
+pub fn baja(donde: &str, post: &str) -> String {
+    let d = donde.trim();
+    if d.is_empty() || d.len() > 4000 { String::new() } else if post.to_lowercase().contains("one-click") { format!("1 {d}") } else { d.into() }
 }
 
 /// «17-Jul-1996 02:44:25 -0700» (INTERNALDATE).
@@ -269,7 +298,9 @@ pub fn pieza_de_archivo(r: &str) -> Res<Pieza> {
     let p = std::path::Path::new(r);
     let datos = std::fs::read(p).map_err(|_| fmt("No se pudo leer «{}».", &[&r]))?;
     let nombre = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    Ok(Pieza { tipo: tipo_mime(&nombre).into(), nombre, cid: String::new(), datos })
+    // La respuesta a una invitacion se anuncia como tal: asi el otro calendario la anota sola.
+    let tipo = if nombre.ends_with(".ics") && datos.windows(12).any(|w| w == b"METHOD:REPLY") { "text/calendar; method=REPLY; charset=utf-8" } else { tipo_mime(&nombre) };
+    Ok(Pieza { tipo: tipo.into(), nombre, cid: String::new(), datos })
 }
 
 /// Archivos que al abrirlos ejecutan algo: se pueden guardar, pero Mail no los abre.
@@ -291,6 +322,7 @@ pub fn tipo_mime(n: &str) -> &'static str {
         "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         "mp3" => "audio/mpeg",
         "mp4" => "video/mp4",
+        "ics" => "text/calendar; charset=utf-8",
         _ => "application/octet-stream",
     }
 }

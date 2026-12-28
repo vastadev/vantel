@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Vantel Descargas",
+  "version": "1.0",
+  "description": "Pasa las descargas del navegador a Vantel Descargas.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqrTkMzWHiHC/EAHMl8GDgQFpKc77F5TTDTv9UtSBmhcFXHsBy/Er33N/MKJorqHsRGwJTDkwnmDijZSZJ5U4YsfB9/NJmca9z9Lw6yIHbum5/3pFLGD8If33ckugvPFWvt1MXmBIOi0nYvcqLARgE+gcOUCPUowh0L/6Uzx1L7WG5gJr75aDa/z4IHooa7SGYD+dmiwTlZTjrkXTLNNYWuFY/hthkpoafai1CWSA9o3gzqGwG1lT9eytfvU9mFjgZrGqUzwq89018++yRsYswHxhqa97fxQ2cBEL1PeOtj8+tFO5D8MWJ6Nfyy/sgyIDJ9cbS9P7nJk+x1JmMf7lXQIDAQAB",
+  "icons": { "48": "icono-48.png", "96": "icono-96.png" },
+  "action": { "default_title": "Vantel Descargas", "default_popup": "panel.html", "default_icon": "icono-48.png" },
+  "background": { "service_worker": "fondo.js", "scripts": ["fondo.js"] },
+  "permissions": ["contextMenus", "downloads", "nativeMessaging", "storage"],
+  "optional_permissions": ["cookies"],
+  "optional_host_permissions": ["<all_urls>"],
+  "browser_specific_settings": { "gecko": { "id": "descargas@vantel.app", "strict_min_version": "128.0" } }
+}

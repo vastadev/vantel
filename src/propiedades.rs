@@ -109,6 +109,7 @@ pub fn ejecutar() {
         Box::new(move |cc| {
             crate::ajustes::estilo(&cc.egui_ctx);
             crate::kit::centrar();
+            crate::kit::sin_destello(&cc.egui_ctx);
             let ctx = cc.egui_ctx.clone();
             std::thread::spawn(move || {
                 for _ in 0..12 {

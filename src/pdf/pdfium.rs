@@ -112,6 +112,12 @@ unsafe fn guardar_doc(l: &Lib, doc: Doc, destino: &std::path::Path) -> Result<()
 }
 
 // Los punteros de funcion y el modulo se pueden compartir: el uso real pasa por el candado.
+impl Lib {
+    pub(super) fn dll(&self) -> HMODULE {
+        self._dll
+    }
+}
+
 unsafe impl Send for Lib {}
 unsafe impl Sync for Lib {}
 
@@ -137,7 +143,8 @@ fn es_el_nuestro(ruta: &std::path::Path) -> Option<std::fs::File> {
 
 fn cargar() -> Option<Lib> {
     let exe = std::env::current_exe().ok()?;
-    let ruta = exe.parent()?.join("pdfium.dll");
+    // Las pruebas corren desde una carpeta interna de cargo: usan el del repositorio.
+    let ruta = if cfg!(test) { std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/pdfium/pdfium.dll") } else { exe.parent()?.join("pdfium.dll") };
     if !ruta.is_file() {
         crate::config::log(&format!("PDF: no esta {}", ruta.display()));
         return None;
@@ -231,6 +238,8 @@ pub fn disponible() -> bool {
 
 /// Documento abierto. Guarda los bytes del archivo: PDFium los lee mientras el documento vive.
 pub struct Documento {
+    /// Se tapo algo: al escribirlo hay que descartar los objetos sueltos.
+    pub(super) barrer: std::cell::Cell<bool>,
     pub doc: Doc,
     _bytes: Vec<u8>,
     pub(super) gotoe: std::cell::OnceCell<super::gotoe::Mapa>,
@@ -248,6 +257,9 @@ pub enum ErrorAbrir {
 
 impl Documento {
     pub fn abrir(ruta: &std::path::Path, clave: &str) -> Result<Self, ErrorAbrir> {
+        if super::obrar::es_comic(ruta) {
+            return Self::de_bytes(super::obrar::comic(ruta).map_err(ErrorAbrir::Archivo)?, "");
+        }
         Self::de_bytes(std::fs::read(ruta).map_err(|e| ErrorAbrir::Archivo(e.to_string()))?, clave)
     }
 
@@ -261,7 +273,7 @@ impl Documento {
             Ok(doc)
         })
         .unwrap_or(Err(ErrorAbrir::SinMotor))
-        .map(|doc| Documento { doc, _bytes: bytes, gotoe: Default::default() })
+        .map(|doc| Documento { doc, _bytes: bytes, gotoe: Default::default(), barrer: Default::default() })
     }
 
     /// Tamano de cada pagina en puntos (1/72 de pulgada).
@@ -298,6 +310,7 @@ impl Documento {
             }
             (l.BitmapFillRect)(m, 0, 0, w, h, 0xFFFF_FFFF);
             (l.RenderPageBitmap)(m, p, 0, 0, w, h, giro, ANOTACIONES | TEXTO_LCD);
+            super::marcas::dibujar_campos(l, self.doc, pagina, m, w, h, giro, ANOTACIONES | TEXTO_LCD);
             let paso = (l.BitmapGetStride)(m) as usize;
             let buf = (l.BitmapGetBuffer)(m);
             let mut v = vec![0u8; w as usize * h as usize * 4];
@@ -402,6 +415,15 @@ impl Documento {
 
     /// Imprime paginas [desde, hasta] en un HDC de impresora (ya con StartDoc hecho por quien llama).
     pub fn imprimir_pagina(&self, hdc: *mut c_void, pagina: i32, x: i32, y: i32, w: i32, h: i32) -> bool {
+        // Los campos de un formulario solo se dibujan en una imagen: la pagina se manda como foto.
+        if usar(|l| unsafe { super::marcas::hay_formulario(l, self.doc) }) == Some(true) {
+            use windows::Win32::Graphics::Gdi::{StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HDC, SRCCOPY};
+            let k = (30_000_000.0 / (w as f32 * h as f32)).sqrt().min(1.0);
+            let (pw, ph) = ((w as f32 * k) as i32, (h as f32 * k) as i32);
+            let Some(px) = self.dibujar(pagina, pw, ph, 0, false) else { return false };
+            let i = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: pw, biHeight: -ph, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+            return unsafe { StretchDIBits(HDC(hdc), x, y, w, h, 0, 0, pw, ph, Some(px.as_ptr() as *const _), &i, DIB_RGB_COLORS, SRCCOPY) } > 0;
+        }
         usar(|l| unsafe {
             let Some(f) = l.RenderPage else { return false };
             let p = (l.LoadPage)(self.doc, pagina);
@@ -509,11 +531,19 @@ impl Drop for Documento {
 
 /// Primera pagina de un PDF como imagen BGRA de hasta `lado` pixeles (para la vista previa).
 pub fn primera_pagina(ruta: &std::path::Path, lado: i32) -> Option<(i32, i32, Vec<u8>)> {
+    pagina_de(ruta, 0, lado).map(|p| p.0)
+}
+
+/// Una pagina cualquiera, y cuantas tiene el documento.
+#[allow(clippy::type_complexity)]
+pub fn pagina_de(ruta: &std::path::Path, n: usize, lado: i32) -> Option<((i32, i32, Vec<u8>), usize)> {
     let d = Documento::abrir(ruta, "").ok()?;
-    let t = *d.tamanos().first()?;
+    let l = d.tamanos();
+    let n = n.min(l.len().saturating_sub(1));
+    let t = *l.get(n)?;
     let k = lado as f32 / t.w.max(t.h);
     let (w, h) = ((t.w * k).round() as i32, (t.h * k).round() as i32);
-    d.dibujar(0, w, h, 0, false).map(|v| (w, h, v))
+    d.dibujar(n as i32, w, h, 0, false).map(|v| ((w, h, v), l.len()))
 }
 
 #[cfg(test)]

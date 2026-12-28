@@ -1316,12 +1316,12 @@ fn lo_que_manda_otra_app() {
     let dir = carpeta("enviar-a");
     let adj = dir.join("Informe ñandú.txt");
     std::fs::write(&adj, "hola").unwrap();
-    let p = crate::enviar::Paquete { archivos: vec![adj.clone()], titulo: "Informe".into(), texto: "Va adjunto.".into() };
+    let p = crate::enviar::Paquete { archivos: vec![adj.clone()], titulo: "Informe".into(), texto: "Va adjunto.".into(), ..Default::default() };
     // Sin cuentas no se pierde: espera a que se conecte una.
     let vacio = carpeta("enviar-a-vacio");
     let mut b = App::nueva(motor(&vacio));
     b.entrantes.lock().unwrap().push(crate::enviar::argumento(&p));
-    b.atender_pedidos();
+    b.atender_pedidos(&egui::Context::default());
     assert!(b.redactor.is_none());
     let pedidos = std::mem::take(&mut *b.entrantes.lock().unwrap());
     assert_eq!(pedidos.len(), 1);
@@ -1329,10 +1329,35 @@ fn lo_que_manda_otra_app() {
     let mut a = App::nueva(ejemplo(&dir));
     a.refrescar(&egui::Context::default());
     a.entrantes.lock().unwrap().extend(pedidos);
-    a.atender_pedidos();
+    a.atender_pedidos(&egui::Context::default());
     let r = &a.redactor.as_ref().unwrap().b;
     assert_eq!((r.asunto.as_str(), r.adjuntos.as_slice(), r.para.is_empty()), ("Informe", &[adj.display().to_string()][..], true));
     assert!(r.cuerpo.texto.contains("Va adjunto."));
+}
+
+/// Un correo guardado en un archivo, sin ninguna cuenta: se lee, muestra su invitacion y no se guarda nada.
+#[test]
+fn un_eml_sin_cuentas() {
+    use super::App;
+    let dir = carpeta("eml");
+    let f = dir.join("reunion.eml");
+    let ics = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:1\r\nDTSTART:20270105T130000Z\r\nDTEND:20270105T140000Z\r\nSUMMARY:Reunión de obra\r\nLOCATION:Sala 3\r\nORGANIZER;CN=Ana Soto:mailto:ana@x.cl\r\nATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:beto@x.cl\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    std::fs::write(&f, format!("From: Ana Soto <ana@x.cl>\r\nTo: beto@x.cl\r\nSubject: Reunion\r\nDate: Thu, 24 Dec 2026 10:00:00 -0300\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=B\r\n\r\n--B\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nNos vemos el martes.\r\n--B\r\nContent-Type: text/calendar; method=REQUEST; name=\"invite.ics\"\r\nContent-Disposition: attachment; filename=\"invite.ics\"\r\n\r\n{ics}\r\n--B--\r\n")).unwrap();
+    let mut a = App::nueva(motor(&dir));
+    a.entrantes.lock().unwrap().push(f.display().to_string());
+    a.atender_pedidos(&egui::Context::default());
+    let x = a.hilo.first().unwrap();
+    assert!(x.m.id < 0 && x.m.texto.as_deref().unwrap().contains("martes") && x.sueltos.len() == 1);
+    assert_eq!(x.invitacion.as_ref().unwrap().as_ref().unwrap().titulo, "Reunión de obra");
+    crate::kit_foto::foto("mail-eml-premium_claro", 900, 620, "premium_claro", |ui| {
+        a.pintar(ui);
+        a.hilo.iter_mut().filter(|x| x.doc.is_none() && x.abierto()).for_each(|x| x.esperar());
+    });
+    assert!(a.hilo.first().is_some_and(|x| x.m.id < 0), "refrescar no lo cierra");
+    let m = a.hilo[0].m.clone();
+    a.responder(&m, false);
+    assert!(a.redactor.is_none() && a.abierta.is_none() && matches!(a.vista, super::Vista::Opciones(_)));
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 pub(crate) fn foto(tema: &str) {

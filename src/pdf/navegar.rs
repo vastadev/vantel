@@ -28,6 +28,20 @@ pub struct Edicion {
     /// Lo escrito antes y lo deshecho, dentro del cuadro.
     pub atras: Vec<Campo>,
     pub adelante: Vec<Campo>,
+    pub uso: Uso,
+}
+
+/// Para que es el cuadro de texto abierto sobre la pagina.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Uso {
+    /// El texto del documento.
+    Texto,
+    /// Un campo de formulario.
+    Campo(i32),
+    /// Un comentario suelto, uno sobre lo elegido, o cambiar uno que ya esta.
+    Nota,
+    Comentar,
+    EditarNota(i32),
 }
 
 /// El documento abierto esta incrustado en otro (su archivo es temporal).
@@ -292,6 +306,13 @@ pub fn guardar() -> bool {
         aviso(crate::i18n::tr("No hay cambios por guardar"));
         return true;
     }
+    if obrar::es_comic(&ruta) {
+        // Un comic no se puede escribir de vuelta: los cambios van a un PDF aparte.
+        let Some(d) = elegir_destino("", "pdf") else { return false };
+        operar(motor::Op::Copia(d));
+        con(|v| v.cambios = false);
+        return true;
+    }
     if firmado {
         let t = crate::i18n::w("Este documento está firmado digitalmente. Si lo guardas con cambios, la firma deja de ser válida.\n\n¿Guardar igual? (Con «Guardar una copia» conservas el original.)");
         if unsafe { MessageBoxW(h, t, crate::i18n::w("Vantel PDF"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } != IDOK {
@@ -340,12 +361,11 @@ pub fn permitir_salir() -> bool {
 /// Donde se ve una pagina en la ventana.
 pub fn rect_pagina(v: &Visor, pag: i32) -> Option<D2D_RECT_F> {
     let i = usize::try_from(pag).ok().filter(|i| *i < v.tams.len())?;
-    let (a, k, d) = (area(v), escala(v), v.dpi);
-    let (aw, total_w) = (a.right - a.left, ancho_total(v));
+    let k = escala(v);
     let (pw, ph) = tam_girado(v, i);
     let (w, h) = (pw * k, ph * k);
-    let y = a.top + posiciones_paginas(v).0[i] - v.scroll;
-    let x = if total_w <= aw { a.left + (aw - w) / 2.0 } else { a.left + MARGEN * d + (total_w - 2.0 * MARGEN * d - w) / 2.0 - v.scroll_x };
+    let y = area(v).top + posiciones_paginas(v).0[i] - v.scroll;
+    let x = izquierda(v, i, ancho_total(v));
     Some(rect(x, y, x + w, y + h))
 }
 
@@ -354,14 +374,14 @@ pub fn en_pagina(v: &Visor, x: f32, y: f32) -> Option<(i32, f32, f32)> {
     if !matches!(v.estado, Estado::Listo) {
         return None;
     }
-    let (a, k, d) = (area(v), escala(v), v.dpi);
+    let (a, k) = (area(v), escala(v));
     let (tops, _) = posiciones_paginas(v);
-    let (aw, total_w) = (a.right - a.left, ancho_total(v));
+    let total_w = ancho_total(v);
     for (i, t) in tops.iter().enumerate() {
         let (pw, ph) = tam_girado(v, i);
         let (w, h) = (pw * k, ph * k);
         let y0 = a.top + t - v.scroll;
-        let x0 = if total_w <= aw { a.left + (aw - w) / 2.0 } else { a.left + MARGEN * d + (total_w - 2.0 * MARGEN * d - w) / 2.0 - v.scroll_x };
+        let x0 = izquierda(v, i, total_w);
         let (p, q) = ((x - x0) / w, (y - y0) / h);
         if (0.0..1.0).contains(&p) && (0.0..1.0).contains(&q) {
             let (p, q) = match v.giro {
@@ -389,6 +409,8 @@ pub fn clic_pagina(x: f32, y: f32) {
         }
     } else if let Some(d) = con(|v| enlace_en(v, x, y)).flatten() {
         ir(d);
+    } else {
+        leer::clic(x, y);
     }
 }
 
@@ -420,7 +442,7 @@ pub fn empezar_texto(pag: i32, x: f32, y: f32, hay: TextoEn) {
         v.campo.ancla = None;
         v.foco = Foco::Texto;
         v.cursor_vis = true;
-        v.edicion = Some(Edicion { pag, x, y, hay, atras: Vec::new(), adelante: Vec::new() });
+        v.edicion = Some(Edicion { pag, x, y, hay, atras: Vec::new(), adelante: Vec::new(), uso: Uso::Texto });
     });
 }
 
@@ -511,6 +533,9 @@ pub fn terminar_texto() {
         let Some(e) = v.edicion.take() else { return };
         v.foco = Foco::Doc;
         let texto = v.campo.texto.clone();
+        if leer::aceptar(v, &e, texto.clone()) {
+            return;
+        }
         if texto == e.hay.texto || (e.hay.objeto.is_none() && texto.trim().is_empty()) {
             return;
         }

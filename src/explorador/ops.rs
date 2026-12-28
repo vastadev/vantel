@@ -26,6 +26,9 @@ static AVANCE: std::sync::Mutex<Option<(f32, String)>> = std::sync::Mutex::new(N
 // Tenia el mismo numero que WM_TAM: cada avance de una copia hacia ademas el trabajo de los tamanos.
 pub const WM_OP_AVANCE: u32 = WM_APP + 62;
 
+/// Copias en pausa (todas las de esta ventana).
+pub static PAUSA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn avance() -> Option<(f32, String)> {
     AVANCE.lock().ok()?.clone()
 }
@@ -75,9 +78,14 @@ impl IFileOperationProgressSink_Impl for Avance_Impl {
         Ok(())
     }
     fn UpdateProgress(&self, total: u32, hecho: u32) -> windows::core::Result<()> {
+        // Windows espera a que esto vuelva para seguir copiando: asi se pausa.
+        while PAUSA.load(std::sync::atomic::Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+        }
         if total > 0 {
-            if let Ok(mut a) = AVANCE.lock() {
-                *a = Some((hecho as f32 / total as f32, self.texto.clone()));
+            let nuevo = AVANCE.lock().is_ok_and(|mut a| a.replace((hecho as f32 / total as f32, self.texto.clone())).is_none());
+            if nuevo {
+                crate::avances::seguir("copia", "--explorador", self.texto.clone(), || avance().map(|a| (Some(a.0), if PAUSA.load(std::sync::atomic::Ordering::Relaxed) { crate::i18n::tr("En pausa").into() } else { String::new() })));
             }
             unsafe {
                 let _ = PostMessageW(HWND(self.hwnd as *mut _), WM_OP_AVANCE, WPARAM(0), LPARAM(0));
@@ -122,6 +130,33 @@ pub fn lanzar(hwnd: HWND, tipo: Tipo, origen: Vec<PathBuf>, destino: Option<Path
     }
     // De un comprimido solo se saca: nada se borra, se mueve ni se guarda adentro.
     let (mut tipo, mut origen) = (tipo, origen);
+    PAUSA.store(false, std::sync::atomic::Ordering::Relaxed);
+    // Un ZIP si se puede cambiar por dentro.
+    if let Some(d) = destino.clone().filter(|d| dentro::se_edita(d)) {
+        std::thread::spawn(move || {
+            let r = dentro::sacar(&origen).and_then(|v| dentro::meter(&d, &v));
+            match &r {
+                Ok(n) => comprimir::avisar_bien(h, crate::i18n::fmt("{} agregados al ZIP (los originales quedaron donde estaban)", &[n])),
+                Err(e) => comprimir::avisar_desde(h, e.clone()),
+            }
+            unsafe {
+                let _ = PostMessageW(HWND(h as *mut _), WM_OP_LISTA, WPARAM(0), LPARAM(0));
+            }
+        });
+        return;
+    }
+    if matches!(tipo, Tipo::Borrar | Tipo::Papelera) && origen.iter().all(|o| dentro::adentro(o) && dentro::se_edita(o)) {
+        std::thread::spawn(move || {
+            match dentro::quitar(&origen) {
+                Ok(n) => comprimir::avisar_bien(h, crate::i18n::fmt("{} quitados del ZIP", &[&n])),
+                Err(e) => comprimir::avisar_desde(h, e),
+            }
+            unsafe {
+                let _ = PostMessageW(HWND(h as *mut _), WM_OP_LISTA, WPARAM(0), LPARAM(0));
+            }
+        });
+        return;
+    }
     if destino.as_deref().is_some_and(dentro::mirando) {
         return comprimir::avisar_desde(h, solo_mirar().into());
     }
@@ -156,6 +191,20 @@ pub fn lanzar(hwnd: HWND, tipo: Tipo, origen: Vec<PathBuf>, destino: Option<Path
             CoUninitialize();
             r
         };
+        // «Comprobar las copias»: byte a byte contra el original.
+        if let (true, Tipo::Copiar, Some(d)) = (ok.is_ok() && crate::config::cargar().explorador.comprobar, tipo, &destino) {
+            if let Ok(mut a) = AVANCE.lock() {
+                *a = Some((1.0, crate::i18n::tr("Comprobando…").into()));
+            }
+            let r = super::extras::comprobar(&origen, d);
+            if let Ok(mut a) = AVANCE.lock() {
+                *a = None;
+            }
+            match r {
+                Ok(n) => comprimir::avisar_bien(h, crate::i18n::fmt("Copia comprobada: {} archivos idénticos al original", &[&n])),
+                Err(e) => comprimir::avisar_desde(h, crate::i18n::fmt("«{}» no quedó igual al original. Cópialo de nuevo.", &[&e])),
+            }
+        }
         if let Err(e) = &ok {
             crate::config::log(&format!("Explorador: operacion {tipo:?} con error: {e}"));
         }

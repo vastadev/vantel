@@ -432,7 +432,7 @@ impl Imap {
             return Ok(Vec::new());
         }
         let gmail = if self.puede("X-GM-EXT-1") { " X-GM-THRID X-GM-LABELS" } else { "" };
-        let r = self.pedir(&conjunto(uids), &format!("UID FLAGS INTERNALDATE RFC822.SIZE{gmail} BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM TO CC BCC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES)]"))?;
+        let r = self.pedir(&conjunto(uids), &format!("UID FLAGS INTERNALDATE RFC822.SIZE{gmail} BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM TO CC BCC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST)]"))?;
         Ok(r.into_iter().filter_map(|f| nuevo(&f)).collect())
     }
 
@@ -647,7 +647,9 @@ fn nuevo(f: &[(String, V)]) -> Option<Nuevo> {
         }
     }
     if let Some(e) = g("BODYSTRUCTURE") {
+        let baja = std::mem::take(&mut n.cuerpo.baja);
         (n.cuerpo, n.adjuntos) = estructura(e);
+        n.cuerpo.baja = baja;
     }
     Some(n)
 }

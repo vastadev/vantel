@@ -6,9 +6,11 @@ Diese Funktionen verbinden sich mit dem Internet, der jeweilige Dienst erhält d
 
 •  Updates: GitHub, beim Start von Vantel und von Zeit zu Zeit.
 
-•  Wetter: ip-api.com schätzt deine Stadt anhand der IP-Adresse (unverschlüsselte Verbindung), Open-Meteo liefert die Vorhersage. In den nächsten Schritten kannst du den ungefähren Standort ausschalten und später in den Einstellungen eine Stadt wählen.
+•  Wetter: geojs.io schätzt deine Stadt anhand der IP-Adresse, Open-Meteo liefert die Vorhersage. In den nächsten Schritten kannst du den ungefähren Standort ausschalten und später in den Einstellungen eine Stadt wählen.
 
-•  Musik: LRCLIB für Songtexte, YouTube für den Namen eines heruntergeladenen Titels sowie Radio Browser und Audius bei der Suche.
+•  Musik: LRCLIB für Songtexte, YouTube für den Namen eines heruntergeladenen Titels sowie Radio Browser, Audius und Apples Podcast-Verzeichnis bei der Suche.
+
+•  Suche: ExchangeRate-API, wenn du eine Währung eingibst.
 
 •  Google Kalender: nur wenn du dein Konto verbindest.
 

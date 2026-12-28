@@ -3,11 +3,13 @@
 //! Corre en su propio proceso. Si ya esta abierta, la segunda copia le pasa el enlace y se
 //! cierra. El trabajo lo hace `motor` en hilos: la ventana solo muestra y da ordenes.
 
+mod ftp;
 mod hls;
 pub mod motor;
 mod navegador;
 pub mod nombres;
 mod paginas;
+pub mod puente;
 #[cfg(test)]
 mod pruebas;
 mod sitios;
@@ -74,6 +76,8 @@ struct App {
     con_foco: bool,
     terminadas: usize,
     preguntar_cierre: bool,
+    /// Escribiendo el SHA-256 que tiene que dar una descarga: (id, texto).
+    sha: Option<(u64, String)>,
     /// Agregadas en esta sesion cuya pagina aun no se abre sola.
     recientes: Vec<u64>,
     fallos: crate::medios::Buzon<String>,
@@ -81,19 +85,32 @@ struct App {
 
 /// Enlaces que vienen en la linea de comandos.
 fn enlaces_pedidos() -> Vec<String> {
-    std::env::args().skip(1).map(|a| a.trim_matches('"').to_string()).filter(|a| se_baja(a)).collect()
+    std::env::args().skip(1).map(|a| a.trim_matches('"').to_string()).filter(|a| se_baja(a) || puente::es_captura(a)).collect()
 }
 
 pub fn ejecutar() {
     // De aqui salen el idioma y el nombre de su ventana.
     let _ = crate::config::cargar();
+    // Lo abrio el navegador para pasarle un enlace: contesta y termina.
+    if puente::me_llama_un_navegador() {
+        return puente::atender();
+    }
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(p) = args.windows(2).find(|a| a[0] == "--esperar").and_then(|a| a[1].parse().ok()) {
+        esperar_proceso(p);
+    }
     let nuevos = enlaces_pedidos();
     if !kit::unica("descargas", &nuevos) {
         return;
     }
     let motor = Motor::abrir(crate::config::carpeta().join("descargas.json"));
     for u in nuevos {
-        motor.agregar(&u, None, None, "");
+        match puente::recoger(&u) {
+            Some(c) => motor.agregar_captura(c),
+            None => {
+                motor.agregar(&u, None, None, "");
+            }
+        }
     }
     let m = motor.clone();
     kit::abrir(crate::i18n::tr("Vantel Descargas"), include_bytes!("../../assets/logo/apps/rgba/vantel-descargas-96.rgba"), [980.0, 640.0], [640.0, 420.0], move |ctx| {
@@ -103,7 +120,45 @@ pub fn ejecutar() {
         kit::vigilar("descargas", ctx, app.entrantes.clone());
         app
     });
+    seguir_sin_ventana(&motor);
     motor.cerrar();
+}
+
+fn esperar_proceso(pid: u32) {
+    use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+    unsafe {
+        if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            WaitForSingleObject(h, 8000);
+            let _ = windows::Win32::Foundation::CloseHandle(h);
+        }
+    }
+}
+
+/// La ventana se cerro con algo bajando: se termina igual, y el programa se cierra al acabar. Si
+/// mientras tanto piden otra cosa o abren la app, una copia nueva sigue con su ventana.
+fn seguir_sin_ventana(motor: &Arc<Motor>) {
+    let o = motor.opciones();
+    // Fuera de su horario no se queda esperando toda la noche.
+    if !o.seguir_cerrada || motor.activas() == 0 {
+        return;
+    }
+    while motor.pendientes() {
+        if let Some(p) = kit::pedidos_nuevos("descargas") {
+            motor.cerrar();
+            let mut c = std::process::Command::new(crate::asociaciones::exe_para("--descargas"));
+            c.args(["--descargas", "--esperar"]).arg(std::process::id().to_string()).args(p);
+            let _ = c.spawn();
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        // Se acabo su horario.
+        if motor.activas() == 0 && motor.opciones().horario {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if motor.activas() == 0 {
+                return;
+            }
+        }
+    }
 }
 
 /// «quedan 4 min».
@@ -128,7 +183,9 @@ fn detalle(d: &Datos, t: &Tarea) -> String {
         Estado::Pagina => tr("Es una página, no un archivo. Ábrela y elige ahí qué descargar.").into(),
         Estado::Elegir => format!("{} · {}", fmt("{} archivos para elegir", &[&d.elementos.len()]), tamano(d.total)),
         Estado::Bajando if sitios::es_conocido(&d.url) && d.bajado == 0 && d.real.is_empty() && d.clave.is_empty() => tr("Mirando qué hay en el enlace…").into(),
+        Estado::Lista if torrent::se_comparte(d.id) => format!("{} · {}", tamano(d.bajado), tr("Compartiendo")),
         Estado::Lista if d.torrent => format!("{} · Torrent", tamano(d.bajado)),
+        Estado::Lista if d.calza == Some(true) => format!("{} · {}", tamano(d.bajado), tr("Coincide con el SHA-256")),
         Estado::Lista => {
             let host = d.url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or("");
             format!("{} · {host}", tamano(d.bajado))
@@ -159,10 +216,14 @@ fn mostrar(d: &Datos) {
 impl App {
     fn nueva(motor: Arc<Motor>) -> App {
         let terminadas = motor.lista().iter().filter(|t| t.datos().estado == Estado::Lista).count();
-        App { eligiendo: None, motor, vista: Vista::Todas, enlace: String::new(), filtro: String::new(), aviso: None, entrantes: Arc::default(), ofrecido: None, visto: String::new(), con_foco: false, terminadas, preguntar_cierre: false, recientes: Vec::new(), fallos: Arc::default() }
+        App { eligiendo: None, motor, vista: Vista::Todas, enlace: String::new(), filtro: String::new(), aviso: None, entrantes: Arc::default(), ofrecido: None, visto: String::new(), con_foco: false, terminadas, preguntar_cierre: false, sha: None, recientes: Vec::new(), fallos: Arc::default() }
     }
 
     fn agregar(&mut self, texto: &str) {
+        if let Some(c) = puente::recoger(texto) {
+            self.vista = Vista::Todas;
+            return self.motor.agregar_captura(c);
+        }
         // La ruta de un .torrent puede llevar espacios.
         let partes: Vec<&str> = if se_baja(texto.trim()) && !es_enlace(texto.trim()) { vec![texto.trim()] } else { texto.split_whitespace().collect() };
         let ids: Vec<u64> = partes.iter().filter_map(|u| self.motor.agregar(u, None, None, "")).collect();
@@ -336,6 +397,14 @@ impl App {
                 self.motor.seguir(t);
                 ui.close();
             }
+            if torrent::se_comparte(d.id) && ui.button(tr("Dejar de compartir")).clicked() {
+                torrent::dejar_de_compartir(d.id);
+                ui.close();
+            }
+            if !d.torrent && ui.button(tr("Comprobar el SHA-256…")).clicked() {
+                self.sha = Some((d.id, d.sha.clone()));
+                ui.close();
+            }
             if ui.button(tr("Copiar el enlace")).clicked() {
                 crate::portapapeles::copiar_texto(&d.url);
                 ui.close();
@@ -431,8 +500,50 @@ impl App {
                 kit::opcion(ui, tr("Límite de velocidad"), tr("Entre todas las descargas, para no ocupar toda tu conexión."), |ui| {
                     kit::segmentos_de(ui, &mut o.limite_kb, &[(0, tr("Sin límite")), (1024, "1 MB/s"), (5 * 1024, "5 MB/s"), (20 * 1024, "20 MB/s")], 330.0);
                 });
+                kit::opcion(ui, tr("Solo a ciertas horas"), tr("Fuera de ese horario las descargas esperan en la cola."), |ui| {
+                    if o.horario {
+                        for (v, t) in [(&mut o.hasta, tr("a las")), (&mut o.desde, tr("de las"))] {
+                            egui::ComboBox::from_id_salt(t).width(70.0).selected_text(format!("{v}:00")).show_ui(ui, |ui| {
+                                for h in 0..24 {
+                                    ui.selectable_value(v, h, format!("{h}:00"));
+                                }
+                            });
+                            ui.label(RichText::new(t).color(kit::tenue()));
+                        }
+                    }
+                    kit::interruptor(ui, &mut o.horario);
+                });
+                kit::opcion(ui, tr("Terminar aunque cierre la ventana"), tr("Lo que esté bajando sigue y te avisa la barra cuando termine. Después, el programa se cierra solo."), |ui| {
+                    kit::interruptor(ui, &mut o.seguir_cerrada);
+                });
+                kit::opcion(ui, tr("Seguir compartiendo los torrents"), tr("Al terminar, los demás pueden seguir bajándolo de ti mientras esta ventana esté abierta. Usa tu conexión de subida."), |ui| {
+                    kit::interruptor(ui, &mut o.compartir);
+                });
+                kit::opcion(ui, tr("Proxy"), tr("Solo si tu red lo exige: http://servidor:puerto. Los torrents y FTP no lo usan."), |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut o.proxy).hint_text("http://10.0.0.1:8080").desired_width(220.0));
+                });
             });
-            kit::chico(ui, tr("Bajan archivos por HTTP y HTTPS y videos por trozos (.m3u8). También torrents: mientras bajan, tu equipo comparte lo que ya tiene con los demás; al terminar deja de compartir. Los videos protegidos no se pueden descargar."));
+            kit::caja(ui, |ui| {
+                let si = puente::conectado();
+                kit::opcion(ui, tr("Conectar con el navegador"), tr("Clic derecho en un enlace > «Descargar con Vantel», o pasarle todas las descargas. Sirve en Chrome, Edge, Brave y Firefox."), |ui| {
+                    if si && kit::secundario(ui, tr("Desconectar"), true) {
+                        puente::desconectar();
+                    }
+                    if kit::secundario(ui, if si { tr("Ver la carpeta") } else { tr("Conectar…") }, true) {
+                        match puente::conectar() {
+                            Ok(d) => {
+                                crate::portapapeles::copiar_texto(&d.display().to_string());
+                                let _ = std::process::Command::new("explorer.exe").arg(&d).spawn();
+                            }
+                            Err(e) => self.aviso = Some(e),
+                        }
+                    }
+                });
+                if si {
+                    kit::chico(ui, tr("La extensión todavía no está en las tiendas, así que se agrega a mano una vez. En Chrome, Edge o Brave: abre la página de extensiones (chrome://extensions), activa «Modo de desarrollador», pulsa «Cargar descomprimida» y elige esa carpeta (su ruta ya está copiada). En Firefox solo dura hasta cerrarlo: about:debugging > Este Firefox > Cargar complemento temporal."));
+                }
+            });
+            kit::chico(ui, tr("Bajan archivos por HTTP y HTTPS y videos por trozos (.m3u8). También torrents: mientras bajan, tu equipo comparte lo que ya tiene con los demás; al terminar deja de compartir, salvo que actives la opción de arriba. Los videos protegidos no se pueden descargar."));
         });
         if o != antes {
             self.motor.poner_opciones(o);
@@ -567,8 +678,46 @@ impl App {
         }
     }
 
+    /// Pega el SHA-256 que publica la pagina: si la descarga ya termino se compara altiro.
+    fn pedir_sha(&mut self, ctx: &egui::Context) {
+        let Some((id, mut t)) = self.sha.take() else { return };
+        let (mut listo, mut cerrar) = (false, false);
+        let m = egui::Modal::new(egui::Id::new("sha")).frame(kit::dialogo()).show(ctx, |ui| {
+            ui.set_width(460.0);
+            kit::titulo(ui, tr("Comprobar el SHA-256"), tr("Pega el que publica la página de la descarga. Si no coincide, el archivo está dañado o no es el original."));
+            ui.add_space(6.0);
+            ui.add(egui::TextEdit::singleline(&mut t).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
+            ui.add_space(8.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                listo = kit::primario(ui, tr("Comprobar"), motor::sha_limpio(&t).is_some());
+                cerrar = kit::secundario(ui, tr("Cancelar"), true);
+            });
+        });
+        if listo {
+            if let (Some(x), Some(s)) = (self.motor.lista().into_iter().find(|x| llave(&x.d).id == id), motor::sha_limpio(&t)) {
+                let lista = {
+                    let mut d = llave(&x.d);
+                    (d.sha, d.calza) = (s, None);
+                    d.estado == Estado::Lista
+                };
+                if lista {
+                    let m = self.motor.clone();
+                    std::thread::spawn(move || {
+                        if let Err(motor::Fallo::Error(e)) = motor::comprobar(&x) {
+                            let mut d = llave(&x.d);
+                            (d.estado, d.error) = (Estado::Error, e);
+                        }
+                        m.guardar();
+                    });
+                }
+            }
+        } else if !cerrar && !m.should_close() {
+            self.sha = Some((id, t));
+        }
+    }
+
     fn cierre(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.viewport().close_requested()) && self.motor.activas() > 0 && !self.preguntar_cierre {
+        if ctx.input(|i| i.viewport().close_requested()) && self.motor.activas() > 0 && !self.preguntar_cierre && !self.motor.opciones().seguir_cerrada {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.preguntar_cierre = true;
         }
@@ -618,6 +767,7 @@ impl eframe::App for App {
         self.entradas(&ctx);
         self.pintar(ui);
         self.elegir(&ctx);
+        self.pedir_sha(&ctx);
         self.cierre(&ctx);
     }
 }

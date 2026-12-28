@@ -143,7 +143,7 @@ pub fn sincronizar_disco() {
     } else {
         let l = lista();
         if let Ok(t) = serde_json::to_string(&l) {
-            let _ = std::fs::write(ruta_archivo(), t);
+            let _ = crate::config::escribir_entero(&ruta_archivo(), t.as_bytes());
         }
     }
 }

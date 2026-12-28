@@ -38,6 +38,8 @@ pub(super) struct Previa {
     pub contenido: Contenido,
     /// Miniatura ya cargada (o None si Windows no dio ninguna) y su parte util.
     pub imagen: Option<Option<(ID2D1Bitmap1, D2D_RECT_F)>>,
+    /// Pagina de un PDF y cuantas tiene (0 si no es uno).
+    pub pag: (usize, usize),
 }
 
 /// Decide si un archivo es texto: por la extension o porque sus primeros bytes no tienen ceros.
@@ -120,7 +122,7 @@ fn preparar(it: &Item) -> Previa {
     } else {
         Contenido::Imagen
     };
-    Previa { ruta: it.ruta.clone(), item: it.clone(), contenido, imagen: None, de: PathBuf::new() }
+    Previa { ruta: it.ruta.clone(), item: it.clone(), contenido, imagen: None, de: PathBuf::new(), pag: (0, 0) }
 }
 
 /// Abre (o actualiza) la vista previa con el elemento que tiene el foco.
@@ -157,6 +159,19 @@ pub(super) fn tecla(vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY
         VK_RETURN => {
             cerrar();
             abrir_seleccion(false);
+        }
+        // Las paginas de un PDF.
+        VK_NEXT | VK_PRIOR => {
+            con(|e| {
+                if let Some(p) = e.previa.as_mut().filter(|p| p.pag.1 > 1) {
+                    let n = if vk == VK_NEXT { (p.pag.0 + 1).min(p.pag.1 - 1) } else { p.pag.0.saturating_sub(1) };
+                    if n != p.pag.0 {
+                        p.pag.0 = n;
+                        p.imagen = None;
+                    }
+                }
+            });
+            pintar();
         }
         VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT => {
             let (vertical, adelante) = match vk {
@@ -199,7 +214,8 @@ pub(super) fn dibujar(e: &mut Ex, dc: &ID2D1DeviceContext, tinta: D2D1_COLOR_F, 
         // PDF: la primera pagina de verdad con PDFium (nitida); si no, la miniatura de Windows.
         let pdf = p.item.ext.eq_ignore_ascii_case("pdf");
         let propia = if pdf {
-            crate::pdf::pdfium::primera_pagina(&p.ruta, (hf * 0.8) as i32).and_then(|(w, h, datos)| {
+            crate::pdf::pdfium::pagina_de(&p.ruta, p.pag.0, (hf * 0.8) as i32).and_then(|((w, h, datos), n)| {
+                p.pag.1 = n;
                 crate::render::bitmap_bgra(dc, w as u32, h as u32, &datos).map(|bm| (bm, rect(0.0, 0.0, w as f32, h as f32)))
             })
         } else {
@@ -238,6 +254,9 @@ pub(super) fn dibujar(e: &mut Ex, dc: &ID2D1DeviceContext, tinta: D2D1_COLOR_F, 
             info.push(datos::tamano(it.tam));
         }
         info.push(datos::fecha(it.fecha));
+        if p.pag.1 > 1 {
+            info.push(crate::i18n::fmt("Página {} de {} (Re Pág y Av Pág)", &[&(p.pag.0 + 1), &p.pag.1]));
+        }
         if let Some(f) = f_info.as_ref() {
             render::draw_text(dc, f, &info.join("  ·  "), rect(r.left + px(20.0), r.top + px(34.0), r.right - px(20.0), r.top + px(54.0)), con_a(tinta, 0.6), DWRITE_TEXT_ALIGNMENT_LEADING);
             render::draw_text(dc, f, crate::i18n::tr("Espacio cierra · Enter abre · flechas: siguiente"), rect(r.right - px(380.0), r.top + px(10.0), r.right - px(20.0), r.top + px(36.0)), con_a(tinta, 0.45), DWRITE_TEXT_ALIGNMENT_TRAILING);

@@ -1,5 +1,34 @@
 # Cambios
 
+## 2.10.1 - sin publicar
+
+- **Avisos de Vantel**: «Captura copiada» y los demás avisos propios salen siempre. Antes salía solo el primero desde que se abría Vantel, y las capturas siguientes no tenían desde dónde enviarse.
+- **PDF**: resaltar, comentar, deshacer o rehacer ya no deja la página ni su miniatura en blanco un instante.
+- **Ventanas**: Convertir, Ajustes, Monitor, Propiedades y las demás aparecen ya dibujadas, sin el destello blanco del comienzo.
+
+## 2.10.0 - sin publicar
+
+- **Vantel Cleaner** (nuevo): junta el Desinstalador, el Actualizador y Espacio, y suma limpieza, arranque, memoria, privacidad y las apps que trae Windows. Eliges de cuándo limpiar: minutos, horas, días, semanas, meses, un rango o todo. Cada opción lleva un color (verde, recomendado; naranjo, con cuidado; rojo, mejor no tocar) y dice qué pierdes. Los ajustes se devuelven con el mismo interruptor. El antivirus, el firewall, SmartScreen y el control de cuentas no se tocan.
+- **Notas rápidas** dentro de Vantel Notas, y un guardado que no pierde nada si se corta la luz, también para pendientes, estante, usos y posiciones.
+- **Buscador y menú Inicio**: el índice se mantiene al día sin recorrer los discos cada vez. Encuentra ventanas abiertas, notas, pendientes, lo copiado, correos y documentos por lo que dicen. Cambia monedas, dice la hora de otras ciudades, escribe emojis y textos guardados, y cumple órdenes como «vaciar la papelera». Eliges con qué buscar en la web.
+- **Notch**: avance en vivo de descargas, copias, conversiones y grabaciones; punto de cámara o micrófono en uso; aviso antes de un evento con entrada a la reunión; letra de la canción; espejo de la cámara; acomodar ventanas; y eliges qué apps pueden avisar.
+- **Barra**: se oculta sola, puede quedar sólida con ventanas maximizadas, y tres widgets propios con un texto o el resultado de una orden. Hora de otras ciudades.
+- **Escritorio**: widgets sobre el fondo de pantalla.
+- **Dock**: a la izquierda o a la derecha, grupos de apps, carpetas que se despliegan, tareas propias de cada app y avance sobre el ícono.
+- **Íconos**: el estilo elegido se usa en todas las apps, no solo en la barra.
+- **Lector de pantalla**: la barra, el notch, el dock, el menú Inicio, el buscador, Archivos, PDF, Notas, Video e Imágenes ya se pueden leer con Narrador, NVDA y otros.
+- **PDF**: elegir texto, resaltar, subrayar, tachar y comentar; formularios; mover páginas; pestañas; lectura en voz alta; tapar datos de verdad; marca de agua; copia con contraseña; ver quién firmó; y cómics CBZ.
+- **Archivos**: recuerda las pestañas, grupos, columnas, estado de Git, nubes, comparar carpetas, comprobar copias, pausar, ordenar una carpeta y cambiar un ZIP sin sacarlo.
+- **Capturas**: números, difuminar, tapar, más colores, cuentagotas, espera, captura de una página larga y grabar en GIF, a 60 cuadros o mostrando los clics.
+- **Imágenes**: recortar, guardar el giro sin perder calidad, cambiar el tamaño, comparar, presentación, renombrar, imprimir, SVG y PSD.
+- **Música**: ecualizador, volumen parejo, podcasts, editar datos, listas M3U, apagado automático y reproductor chico. **Video**: capítulos, vista previa en la línea de tiempo, repetir un tramo, brillo, contraste y color.
+- **Mail**: responder invitaciones, cancelar suscripciones, aviso de rastreadores, corrector ortográfico y abrir archivos `.eml`.
+- **Descargas**: horario, proxy, FTP, usuario y clave, SHA-256, videos con el sonido aparte, compartir torrents y una extensión para el navegador (carpeta `extension`).
+- **Privacidad**: la sesión de Google Calendar queda cifrada y la ubicación aproximada ya no viaja sin cifrar.
+- **Recorrido de inicio** rehecho, con las advertencias de Cleaner.
+- **Arreglos**: la cuenta regresiva de fábrica pasa sola al año que viene; «Solo música» ya no deja pasar videos largos; «No disponible» en equipos sin Wi-Fi o Bluetooth; los formularios de los PDF se ven.
+- Vantel está hecho para Windows 11. En Windows 10 podría funcionar.
+
 ## 2.9.1 - 2026-12-24
 
 - **Notas** ya no se cierra de golpe al abrirla con un archivo que no existe o no se puede leer: abre una nota vacía y dice qué pasó.

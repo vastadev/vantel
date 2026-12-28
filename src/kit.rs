@@ -233,8 +233,7 @@ pub fn panel_lateral<R>(ui: &mut Ui, bandera: &'static str, f: impl FnOnce(&mut 
 
 /// Icono y nombre de la app, sin «Vantel» (ya lo dice la barra de titulo).
 pub fn marca_app(ui: &mut Ui, bandera: &'static str) {
-    let espacio = bandera == "--espacio";
-    let Some(a) = crate::asociaciones::APPS.iter().find(|a| a.0 == if espacio { "--explorador" } else { bandera }) else { return };
+    let Some(a) = crate::asociaciones::APPS.iter().find(|a| a.0 == bandera) else { return };
     let id = egui::Id::unique(("marca", bandera));
     let t: egui::TextureHandle = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| {
         let t = ui.ctx().load_texture(bandera, egui::ColorImage::from_rgba_unmultiplied([96, 96], a.4), egui::TextureOptions::LINEAR);
@@ -246,8 +245,7 @@ pub fn marca_app(ui: &mut Ui, bandera: &'static str) {
     let q = Rect::from_center_size(egui::pos2(if chico { r.center().x } else { r.left() + 20.0 }, r.center().y), Vec2::splat(26.0));
     ui.painter().image(t.id(), q, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
     if !chico {
-        // Vantel Espacio corre con el programa de Archivos, pero es otra ventana.
-        let n = if espacio { crate::i18n::tr("Vantel Espacio") } else { crate::asociaciones::nombre_app(a.1).unwrap_or_default() };
+        let n = crate::asociaciones::nombre_app(a.1).unwrap_or_default();
         let n = n.strip_prefix("Vantel ").unwrap_or(n);
         ui.painter().with_clip_rect(r).text(egui::pos2(r.left() + 42.0, r.center().y), Align2::LEFT_CENTER, n, FontId::proportional(tipo::SUBTITULO), texto());
     }
@@ -414,6 +412,53 @@ pub fn centrar() {
     }
 }
 
+/// Que la ventana aparezca ya dibujada. eframe la muestra justo antes de entregar el primer cuadro y
+/// Windows alcanza a pintarla en blanco; ademas los dialogos ajustan su alto en el segundo. Queda
+/// tapada (existe, pero no se ve) hasta que pasaron esos cuadros.
+pub fn sin_destello(ctx: &egui::Context) {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, TRUE};
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, GetWindowTextLengthW};
+    /// Cuadros que se dibujan tapados: el primero y el del alto ya ajustado.
+    const CUADROS: u32 = 2;
+    unsafe extern "system" fn cada(h: HWND, l: LPARAM) -> BOOL {
+        if GetWindowTextLengthW(h) > 0 {
+            let tapar = BOOL(l.0 as i32);
+            let _ = DwmSetWindowAttribute(h, DWMWA_CLOAK, &tapar as *const _ as *const _, 4);
+        }
+        TRUE
+    }
+    fn poner(hilo: u32, tapar: bool) {
+        unsafe {
+            let _ = EnumThreadWindows(hilo, Some(cada), LPARAM(tapar as isize));
+        }
+    }
+    let hilo = unsafe { GetCurrentThreadId() };
+    static LISTA: AtomicBool = AtomicBool::new(false);
+    static VAN: AtomicU32 = AtomicU32::new(0);
+    poner(hilo, true);
+    // Pase lo que pase con los cuadros, la ventana no se queda escondida.
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        if !LISTA.swap(true, Relaxed) {
+            poner(hilo, false);
+        }
+    });
+    ctx.on_begin_pass("destello", std::sync::Arc::new(move |ui: &mut egui::Ui| {
+        if LISTA.load(Relaxed) {
+            return;
+        }
+        if VAN.fetch_add(1, Relaxed) >= CUADROS {
+            LISTA.store(true, Relaxed);
+            poner(hilo, false);
+        } else {
+            ui.ctx().request_repaint();
+        }
+    }));
+}
+
 /// Abre una ventana de la suite con el tema elegido. Lee la configuracion (idioma y tema).
 pub fn abrir<A: eframe::App + 'static>(titulo: &str, icono: &'static [u8], tam: [f32; 2], minimo: [f32; 2], crear: impl FnOnce(&egui::Context) -> A + 'static) {
     let opts = eframe::NativeOptions {
@@ -431,6 +476,7 @@ pub fn abrir<A: eframe::App + 'static>(titulo: &str, icono: &'static [u8], tam: 
         Box::new(move |cc| {
             crate::ajustes::estilo(&cc.egui_ctx);
             centrar();
+            sin_destello(&cc.egui_ctx);
             Ok(Box::new(crear(&cc.egui_ctx)))
         }),
     );
@@ -458,6 +504,17 @@ pub fn unica(nombre: &str, pedidos: &[String]) -> bool {
 
 fn buzon(nombre: &str) -> std::path::PathBuf {
     crate::config::carpeta().join(format!("{nombre}-nuevas"))
+}
+
+/// Lo que dejo otra copia, sin esperar. `Some` aunque no pida nada: alguien abrio la app.
+pub fn pedidos_nuevos(nombre: &str) -> Option<Vec<String>> {
+    let mut v = None;
+    for e in std::fs::read_dir(buzon(nombre)).ok()?.flatten() {
+        let t = std::fs::read_to_string(e.path()).unwrap_or_default();
+        let _ = std::fs::remove_file(e.path());
+        v.get_or_insert_with(Vec::new).extend(t.lines().filter(|l| !l.is_empty()).map(str::to_string));
+    }
+    v
 }
 
 /// Espera lo que dejen las otras copias y trae la ventana al frente.
@@ -520,7 +577,17 @@ pub fn pintar_titulo() {
 // ---------------------------------------------------------------------------------------------
 
 fn fuente_icono(tam: f32) -> FontId {
-    FontId::new(tam, FontFamily::Name("phosphor".into()))
+    FontId::new(tam, FontFamily::Name(crate::iconos::elegido().into()))
+}
+
+/// Los simbolos de los botones de las apps, en el estilo elegido.
+fn fuente_simbolo(tam: f32) -> FontId {
+    FontId::new(tam, FontFamily::Name(format!("apps_{}", crate::iconos::elegido()).into()))
+}
+
+/// Un simbolo de `iconos::APPS`, centrado.
+pub fn pintar_simbolo(p: &egui::Painter, c: egui::Pos2, ch: char, tam: f32, color: Color32) {
+    centrado(p, c, ch, fuente_simbolo(tam), color);
 }
 
 /// Pinta un simbolo con su dibujo justo al centro. Las fuentes de iconos traen aire de mas a un
@@ -531,7 +598,7 @@ fn centrado(p: &egui::Painter, c: egui::Pos2, t: impl ToString, fuente: FontId, 
 }
 
 fn glifo(clave: &str) -> char {
-    crate::iconos::glifo("phosphor", clave)
+    crate::iconos::glifo(crate::iconos::elegido(), clave)
 }
 
 pub fn icono(clave: &str, tam: f32, color: Color32) -> RichText {
@@ -751,7 +818,7 @@ pub fn boton_simbolo(ui: &mut Ui, t: &str, ayuda: &str, elegido: bool) -> egui::
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(ALTO), Sense::click());
     let h = anim(ui, resp.id, resp.hovered(), movimiento::RAPIDO);
     ui.painter().rect_filled(r, rc_dentro(1), texto().gamma_multiply(capa::ENCIMA * 1.6 * h + if elegido { capa::ELEGIDO } else { 0.0 }));
-    centrado(ui.painter(), r.center(), t, FontId::new(15.0, FontFamily::Name("simbolos".into())), if elegido { tinta_acento() } else { mezcla(tenue(), texto(), 0.4 + 0.6 * h) });
+    centrado(ui.painter(), r.center(), t, fuente_simbolo(15.0), if elegido { tinta_acento() } else { mezcla(tenue(), texto(), 0.4 + 0.6 * h) });
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, elegido, ayuda));
     resp.on_hover_text(ayuda)
 }
@@ -785,7 +852,7 @@ pub fn boton_redondo(ui: &mut Ui, clave: &str, ayuda: &str, lado: f32) -> egui::
     }
     // Un triangulo pesa mas del lado ancho: se ve centrado un poco a la derecha.
     let c = r.center() + Vec2::new(if clave == "play" { lado * 0.03 } else { 0.0 }, 0.0);
-    centrado(ui.painter(), c, crate::iconos::glifo("phosphor_fill", clave), FontId::new(lado * 0.46, FontFamily::Name("phosphor_fill".into())), sobre_acento());
+    centrado(ui.painter(), c, crate::iconos::glifo(crate::iconos::relleno(), clave), FontId::new(lado * 0.46, FontFamily::Name(crate::iconos::relleno().into())), sobre_acento());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, ayuda));
     resp.on_hover_text(ayuda)
 }

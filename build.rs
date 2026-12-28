@@ -13,8 +13,7 @@ fn main() {
 3 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-notas.ico"
 4 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-pdf.ico"
 5 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-tareas.ico"
-6 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-desinstalador.ico"
-7 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-actualizador.ico"
+6 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-cleaner.ico"
 8 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-descargas.ico"
 9 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-video.ico"
 10 ICON DISCARDABLE "{raiz}\\assets\\logo\\apps\\ico\\vantel-musica.ico"
@@ -77,9 +76,10 @@ fn copiar_pdfium() {
         println!("cargo:warning=Falta vendor/pdfium/pdfium.dll: Vantel PDF no podra abrir documentos.");
         return;
     }
-    // OUT_DIR es target\<perfil>\build\vantel-xxxx\out: tres carpetas arriba esta la del exe.
+    // OUT_DIR esta en target\<perfil>\build\…, y cuantas carpetas mas adentro depende de la version de
+    // cargo: la del exe es la que contiene a «build».
     let out = std::env::var("OUT_DIR").unwrap();
-    let Some(destino) = std::path::Path::new(&out).ancestors().nth(3).map(|d| d.join("pdfium.dll")) else { return };
+    let Some(destino) = std::path::Path::new(&out).ancestors().find(|d| d.file_name().is_some_and(|n| n == "build")).and_then(|d| d.parent()).map(|d| d.join("pdfium.dll")) else { return };
     let igual = std::fs::metadata(&destino).ok().zip(std::fs::metadata(origen).ok()).is_some_and(|(a, b)| a.len() == b.len() && a.modified().ok() >= b.modified().ok());
     if !igual {
         if let Err(e) = std::fs::copy(origen, &destino) {

@@ -104,11 +104,26 @@ pub fn pintar(p: &egui::Painter, c: Pos2, clave: &str, tam: f32, color: Color32)
         }
         return;
     }
+    // Los que estan en todos los estilos siguen al elegido; el resto se traza con su grosor.
+    let ch = match clave {
+        "sobre" => '\u{E715}',
+        "lupa" => '\u{E721}',
+        "lapiz" => '\u{E70F}',
+        "fijar" => '\u{E718}',
+        "etiqueta" => '\u{E8EC}',
+        "vista_lista" => '\u{E8FD}',
+        "vista_dividida" => '\u{E89F}',
+        "archivar" => '\u{E7B8}',
+        _ => '\0',
+    };
+    if ch != '\0' {
+        return kit::pintar_simbolo(p, c, ch, tam, color);
+    }
     let t = trazos(clave);
     if t.is_empty() {
         return kit::pintar_icono(p, c, clave, tam, color);
     }
-    let s = Stroke::new((tam / 13.0).max(1.1), color);
+    let s = Stroke::new((tam / 13.0).max(1.1) * crate::iconos::grosor(), color);
     for l in t {
         p.add(Shape::line(l.iter().map(|(x, y)| c + Vec2::new(x - 12.0, y - 12.0) * (tam / 24.0)).collect(), s));
     }

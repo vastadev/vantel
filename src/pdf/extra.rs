@@ -180,18 +180,18 @@ unsafe fn a_norma(x: &Extra, p: Pagina, px: f32, py: f32) -> (f32, f32) {
     (a as f32 / LADO as f32, b as f32 / LADO as f32)
 }
 
-unsafe fn rect_norma(x: &Extra, p: Pagina, r: [f32; 4]) -> [f32; 4] {
+pub(super) unsafe fn rect_norma(x: &Extra, p: Pagina, r: [f32; 4]) -> [f32; 4] {
     let ((a, b), (c, d)) = (a_norma(x, p, r[0], r[1]), a_norma(x, p, r[2], r[3]));
     [a.min(c), b.min(d), a.max(c), b.max(d)]
 }
 
-unsafe fn de_norma(x: &Extra, p: Pagina, u: f32, v: f32) -> (f32, f32) {
+pub(super) unsafe fn de_norma(x: &Extra, p: Pagina, u: f32, v: f32) -> (f32, f32) {
     let (mut a, mut b) = (0.0, 0.0);
     (x.DeviceToPage)(p, 0, 0, LADO, LADO, 0, (u * LADO as f32) as i32, (v * LADO as f32) as i32, &mut a, &mut b);
     (a as f32, b as f32)
 }
 
-fn de_u16(b: &[u16]) -> String {
+pub(super) fn de_u16(b: &[u16]) -> String {
     String::from_utf16_lossy(b).trim_end_matches('\0').to_string()
 }
 
@@ -547,7 +547,11 @@ impl Documento {
 
     /// El documento, con sus cambios, como archivo.
     pub fn bytes(&self) -> Result<Vec<u8>, String> {
-        usar(|l| unsafe { bytes_doc(l, self.doc) }).unwrap_or(Err(crate::i18n::tr("Falta PDFium").into()))
+        let b = usar(|l| unsafe { bytes_doc(l, self.doc) }).unwrap_or(Err(crate::i18n::tr("Falta PDFium").into()))?;
+        if !self.barrer.get() {
+            return Ok(b);
+        }
+        super::cifrar::barrer(&b).ok_or_else(|| crate::i18n::tr("No se pudo borrar del todo lo tapado; no se guardó nada.").to_string())
     }
 
     /// Lleva firma digital (cualquier cambio la invalida).

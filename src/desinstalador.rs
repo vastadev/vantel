@@ -35,11 +35,6 @@ fn tr(s: &'static str) -> &'static str {
     crate::i18n::tr(s)
 }
 
-/// Abre el desinstalador en un proceso aparte.
-pub(crate) fn abrir() {
-    crate::asociaciones::lanzar("--desinstalador", &[]);
-}
-
 // ---------------------------------------------------------------------------------------------
 // Modelo
 // ---------------------------------------------------------------------------------------------
@@ -673,7 +668,7 @@ fn cerrar_procesos_en(dirs: &[String]) {
 }
 
 /// Quita una app de la Microsoft Store con la API de Windows (lo mismo que hace Configuracion).
-fn quitar_de_la_tienda(paquete: &str) -> windows::core::Result<()> {
+pub(crate) fn quitar_de_la_tienda(paquete: &str) -> windows::core::Result<()> {
     use windows::Management::Deployment::PackageManager;
     let paquete = HSTRING::from(paquete);
     // En su propio hilo: esperar el resultado desde un hilo con ventanas lo dejaria trabado.
@@ -1388,7 +1383,8 @@ enum Confirmar {
     BorrarRestos,
 }
 
-struct App {
+/// La pagina «Instalados» de Cleaner.
+pub(crate) struct App {
     ayuda: bool,
     c: Arc<Comp>,
     progs: Vec<Prog>,
@@ -1402,27 +1398,6 @@ struct App {
     confirmar: Option<Confirmar>,
     restos: Option<Vec<Resto>>,
     aviso: Option<String>,
-}
-
-pub fn ejecutar() {
-    let c = Arc::new(Comp::default());
-    cargar(&c);
-    let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(tr("Vantel Desinstalador"))
-            .with_icon(egui::IconData { rgba: include_bytes!("../assets/logo/apps/rgba/vantel-desinstalador-96.rgba").to_vec(), width: 96, height: 96 })
-            .with_inner_size([1060.0, 700.0])
-            .with_min_inner_size([760.0, 460.0]),
-        ..Default::default()
-    };
-    let _ = eframe::run_native(
-        "Vantel",
-        opts,
-        Box::new(move |cc| {
-            crate::ajustes::estilo(&cc.egui_ctx);
-            Ok(Box::new(App { ayuda: false, c, progs: Vec::new(), texturas: HashMap::new(), buscar: String::new(), filtro: Filtro::Todos, col: Col::Nombre, desc: false, sel: HashSet::new(), silencioso: false, confirmar: None, restos: None, aviso: None }))
-        }),
-    );
 }
 
 fn boton_peligro(ui: &mut egui::Ui, t: &str, activo: bool) -> bool {
@@ -1441,6 +1416,21 @@ impl Filtro {
 }
 
 impl App {
+    pub(crate) fn nueva() -> Self {
+        let c = Arc::new(Comp::default());
+        cargar(&c);
+        Self::con(c, Vec::new())
+    }
+
+    fn con(c: Arc<Comp>, progs: Vec<Prog>) -> Self {
+        App { ayuda: false, c, progs, texturas: HashMap::new(), buscar: String::new(), filtro: Filtro::Todos, col: Col::Nombre, desc: false, sel: HashSet::new(), silencioso: false, confirmar: None, restos: None, aviso: None }
+    }
+
+    /// Desinstalando o buscando restos.
+    pub(crate) fn ocupada(&self) -> bool {
+        self.c.cola.lock().unwrap().activa || self.c.buscando_restos.load(Ordering::SeqCst)
+    }
+
     fn recoger(&mut self, ctx: &egui::Context) {
         if let Some(l) = self.c.lista.lock().unwrap().take() {
             let ids: HashSet<&String> = l.iter().map(|p| &p.id).collect();
@@ -1489,31 +1479,17 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+impl App {
+    /// El contenido de la pagina, dentro de la hoja de Cleaner.
+    pub(crate) fn pagina(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.recoger(&ctx);
         let ocupado = self.c.cargando.load(Ordering::SeqCst) || self.c.cola.lock().unwrap().activa || self.c.buscando_restos.load(Ordering::SeqCst);
         ctx.request_repaint_after(Duration::from_millis(if ocupado { 250 } else { 1000 }));
 
-        kit::lienzo(ui);
-        kit::panel_lateral(ui, "--desinstalador", |ui| {
-            let cuenta = |f: Filtro| self.progs.iter().filter(|p| f.tiene(p)).count();
-            for (f, i, n) in [(Filtro::Todos, "cuadricula", tr("Todos")), (Filtro::Escritorio, "monitor", tr("Escritorio")), (Filtro::Tienda, "portatil", tr("Tienda")), (Filtro::Rotos, "enchufe", tr("Rotos"))] {
-                if kit::entrada(ui, i, n, Some(cuenta(f)), self.filtro == f).clicked() {
-                    self.filtro = f;
-                }
-            }
-        });
-        egui::CentralPanel::default().frame(kit::centro()).show(ui, |ui| {
-            let t = match self.filtro {
-                Filtro::Todos => tr("Todos"),
-                Filtro::Escritorio => tr("Escritorio"),
-                Filtro::Tienda => tr("Tienda"),
-                Filtro::Rotos => tr("Rotos"),
-            };
+        {
             let nombre = self.buscar.trim().to_string();
-            kit::cabecera(ui, t, "", |ui| {
+            kit::cabecera(ui, tr("Instalados"), "", |ui| {
                 if crate::ayuda::boton(ui) {
                     self.ayuda = !self.ayuda;
                 }
@@ -1542,6 +1518,10 @@ impl eframe::App for App {
                 self.ayuda = a;
             }
             ui.add_space(4.0);
+            let cuenta = |f: Filtro| self.progs.iter().filter(|p| f.tiene(p)).count();
+            let nombres = [(Filtro::Todos, tr("Todos")), (Filtro::Escritorio, tr("Escritorio")), (Filtro::Tienda, tr("Tienda")), (Filtro::Rotos, tr("Rotos"))].map(|(f, n)| (f, format!("{n}  {}", cuenta(f))));
+            kit::segmentos_de(ui, &mut self.filtro, &nombres.each_ref().map(|x| (x.0, x.1.as_str())), ui.available_width().min(560.0));
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let el = self.elegidos();
                 let n = el.len();
@@ -1599,7 +1579,7 @@ impl eframe::App for App {
             }
 
             self.tabla(ui);
-        });
+        }
 
         self.dialogos(&ctx);
     }
@@ -1914,10 +1894,11 @@ mod pruebas_tienda {
 }
 
 #[cfg(test)]
-pub(crate) fn foto(tema: &str) {
+pub(crate) fn ejemplo() -> App {
     let p = |id: &str, nombre: &str, editor: &str, mb: u64, origen, roto| Prog { id: id.into(), nombre: nombre.into(), editor: editor.into(), version: "2.4.1".into(), tam: mb << 20, fecha: "2026-11-08".into(), icono: String::new(), desinst: "x".into(), silencioso: String::new(), ubicacion: String::new(), origen, clave: id.into(), msi: false, roto, descripcion: String::new() };
     let c = Arc::new(Comp::default());
     let progs = vec![p("a", "Blender", "Blender Foundation", 912, Origen::Hklm64, false), p("b", "Inkscape", "Inkscape Project", 540, Origen::Hklm64, false), p("c", "Editor antiguo", "Estudio Sur", 0, Origen::Hkcu, true), p("d", "Calculadora", "Microsoft", 12, Origen::Tienda, false), p("e", "Microsoft Visual C++ 2022 Redistributable", "Microsoft", 24, Origen::Hklm32, false)];
-    let mut a = App { ayuda: false, c, progs, texturas: HashMap::new(), buscar: String::new(), filtro: Filtro::Todos, col: Col::Nombre, desc: false, sel: ["b".to_string()].into_iter().collect(), silencioso: false, confirmar: None, restos: None, aviso: None };
-    crate::kit_foto::foto(&format!("desinstalador-{tema}"), 1060, 640, tema, |ui| eframe::App::ui(&mut a, ui, &mut eframe::Frame::_new_kittest()));
+    let mut a = App::con(c, progs);
+    a.sel.insert("b".to_string());
+    a
 }

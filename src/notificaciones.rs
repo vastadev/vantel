@@ -86,6 +86,15 @@ pub fn iniciar() {
     let _ = std::thread::Builder::new().name("notificaciones".into()).spawn(ciclo);
 }
 
+/// Sube con cada aviso que se muestra. El id no sirve para saber si es otro: los avisos propios
+/// comparten uno solo, y desde el segundo la barra y el notch creian que ya lo habian mostrado.
+static TURNO: AtomicU64 = AtomicU64::new(0);
+
+/// Numero del aviso que se esta mostrando (o del ultimo que se mostro).
+pub fn turno() -> u64 {
+    TURNO.load(Ordering::Relaxed)
+}
+
 /// Version de la lista: si cambia, hay algo nuevo que dibujar.
 pub fn version() -> u64 {
     VERSION.load(Ordering::Relaxed)
@@ -120,7 +129,7 @@ fn archivo() -> std::path::PathBuf {
 
 fn guardar(lista: &[Noti]) {
     if let Ok(t) = serde_json::to_string(lista) {
-        let _ = std::fs::write(archivo(), t);
+        let _ = crate::config::escribir_entero(&archivo(), t.as_bytes());
     }
 }
 
@@ -161,6 +170,7 @@ pub fn capsula(segundos: u32) -> Option<(Noti, f32)> {
         if let Some(n) = e.cola.pop_front() {
             e.ultima = Some(n.clone());
             e.capsula = Some((n, Instant::now()));
+            TURNO.fetch_add(1, Ordering::Relaxed);
         }
     }
     let (n, t) = e.capsula.as_ref()?;
@@ -174,6 +184,25 @@ pub fn ultima_capsula() -> Option<Noti> {
     estado().lock().ok()?.ultima.clone()
 }
 
+/// Apps que la persona no quiere que avisen (`Notificaciones::calladas`, al dia con la configuracion).
+static CALLADAS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub fn poner_calladas(v: &[String]) {
+    if let Ok(mut c) = CALLADAS.lock() {
+        if c.as_slice() != v {
+            *c = v.to_vec();
+        }
+    }
+}
+
+/// Las apps que han avisado hace poco (de lo que guarda la barra), para elegir cuales pueden.
+pub fn apps_vistas() -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_to_string(archivo()).ok().and_then(|t| serde_json::from_str::<Vec<Noti>>(&t).ok()).unwrap_or_default().into_iter().map(|n| n.app).filter(|a| !a.is_empty()).collect();
+    v.sort_by_key(|a| a.to_lowercase());
+    v.dedup();
+    v
+}
+
 /// El archivo del ultimo aviso propio (una captura, una grabacion): el clic ofrece que hacer con el.
 static ARCHIVO: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 
@@ -182,6 +211,14 @@ pub fn notificar_archivo(titulo: &str, cuerpo: &str, ruta: &str) {
     notificar_propio(titulo, cuerpo);
     if let Ok(mut a) = ARCHIVO.lock() {
         *a = Some(ruta.into());
+    }
+}
+
+/// Aviso propio que al tocarlo abre un enlace (una reunion por empezar).
+pub fn notificar_enlace(titulo: &str, cuerpo: &str, enlace: &str) {
+    notificar_propio(titulo, cuerpo);
+    if let Ok(mut a) = ARCHIVO.lock() {
+        *a = Some(enlace.into());
     }
 }
 
@@ -194,6 +231,7 @@ pub fn notificar_propio(titulo: &str, cuerpo: &str) {
         let n = Noti { id: u32::MAX, app: "Vantel".into(), aumid: String::new(), titulo: titulo.into(), cuerpo: cuerpo.into(), llegada: 0 };
         e.ultima = Some(n.clone());
         e.capsula = Some((n, Instant::now()));
+        TURNO.fetch_add(1, Ordering::Relaxed);
         VERSION.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -238,7 +276,12 @@ pub fn retener_capsula() {
 /// Clic en un aviso: abre el programa que lo mando y lo quita de la lista. False si no se sabe cual es.
 pub fn abrir_programa(n: &Noti) -> bool {
     if n.id == u32::MAX {
-        let ruta = ARCHIVO.lock().ok().and_then(|mut a| a.take()).filter(|r| r.is_file());
+        let ruta = ARCHIVO.lock().ok().and_then(|mut a| a.take());
+        if let Some(u) = ruta.as_ref().and_then(|r| r.to_str()).filter(|u| u.starts_with("https://")) {
+            crate::abrir(u, "");
+            return true;
+        }
+        let ruta = ruta.filter(|r| r.is_file());
         let Some(r) = ruta else { return false };
         crate::enviar::menu_de_archivo(crate::notch::ventanas().first().copied().unwrap_or_default(), &r);
         return true;
@@ -498,7 +541,8 @@ fn ciclo() {
                 if !nuevas.is_empty() {
                     e.desde = 0;
                 }
-                e.cola.extend(nuevas.iter().cloned());
+                let calladas = CALLADAS.lock().map(|c| c.clone()).unwrap_or_default();
+                e.cola.extend(nuevas.iter().filter(|n| !calladas.contains(&n.app)).cloned());
                 // Tras una rafaga larga no se quedan avisos viejos esperando: estan en la lista.
                 while e.cola.len() > 5 {
                     e.cola.pop_front();
@@ -597,6 +641,21 @@ mod pruebas {
 
     fn n(id: u32, app: &str, titulo: &str, llegada: i64) -> Noti {
         Noti { id, app: app.into(), aumid: app.into(), titulo: titulo.into(), cuerpo: String::new(), llegada }
+    }
+
+    /// Los avisos propios comparten id: cada uno cuenta como nuevo aunque diga lo mismo.
+    #[test]
+    fn cada_aviso_propio_es_uno_nuevo() {
+        let mut antes = turno();
+        for _ in 0..3 {
+            notificar_archivo("Captura copiada", "Clic para abrirla", "C:\\a.png");
+            assert_eq!(capsula(6).unwrap().0.titulo, "Captura copiada");
+            assert!(turno() > antes);
+            antes = turno();
+        }
+        // Mirarlo otra vez no lo repite.
+        let _ = capsula(6);
+        assert_eq!(turno(), antes);
     }
 
     #[test]

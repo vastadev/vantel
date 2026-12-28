@@ -6,9 +6,11 @@ Ces fonctions se connectent à Internet ; le service reçoit donc votre adresse 
 
 •  Mises à jour : GitHub, au démarrage de Vantel puis de temps en temps.
 
-•  Météo : ip-api.com estime votre ville à partir de votre adresse IP (connexion non chiffrée) et Open-Meteo fournit les prévisions. Aux étapes suivantes, vous pouvez désactiver la position approximative et choisir une ville plus tard dans les Paramètres.
+•  Météo : geojs.io estime votre ville à partir de votre adresse IP et Open-Meteo fournit les prévisions. Aux étapes suivantes, vous pouvez désactiver la position approximative et choisir une ville plus tard dans les Paramètres.
 
-•  Musique : LRCLIB pour les paroles, YouTube pour le nom d'un morceau téléchargé, Radio Browser et Audius lors d'une recherche.
+•  Musique : LRCLIB pour les paroles, YouTube pour le nom d'un morceau téléchargé, Radio Browser, Audius et l'annuaire de podcasts d'Apple lors d'une recherche.
+
+•  Recherche : ExchangeRate-API, quand vous tapez une devise.
 
 •  Google Agenda : seulement si vous connectez votre compte.
 

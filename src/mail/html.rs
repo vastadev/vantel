@@ -131,6 +131,8 @@ pub struct Doc {
     pub con_colores: bool,
     /// Direcciones de las imagenes de internet.
     pub remotas: Vec<String>,
+    /// Sitios de las imagenes invisibles que avisan cuando se abre el correo. No se cargan nunca.
+    pub espias: Vec<String>,
     cuenta: u32,
 }
 
@@ -642,6 +644,12 @@ impl Lector {
         // Una imagen de un punto no es una imagen: avisa a quien la mando que se abrio el correo.
         let punto = |m: Medida| matches!(m, Medida::Px(p) if p <= 2.0);
         if punto(ancho) || punto(alto) {
+            if let Some(h) = src.split_once("://").and_then(|x| x.1.split(['/', '?', ':']).next()).filter(|h| h.contains('.')) {
+                let h = h.to_lowercase();
+                if !self.doc.espias.contains(&h) && self.doc.espias.len() < 50 {
+                    self.doc.espias.push(h);
+                }
+            }
             return;
         }
         let b = src.to_ascii_lowercase();
@@ -885,8 +893,9 @@ mod pruebas {
 
     #[test]
     fn espias_y_texto_escondido() {
-        let d = leer(r#"<div style="display:none">oculto</div><img src="https://x/p.gif" width=1 height=1><img src="https://x/foto.jpg" width="50%"><img src="cid:a%40b">"#);
+        let d = leer(r#"<div style="display:none">oculto</div><img src="https://espia.cl/p.gif" width=1 height=1><img src="https://x/foto.jpg" width="50%"><img src="cid:a%40b">"#);
         assert_eq!(d.remotas, ["https://x/foto.jpg"]);
+        assert_eq!(d.espias, ["espia.cl"]);
         let mut v = Vec::new();
         textos(&d.raiz, &mut v);
         assert_eq!(v, ["[https://x/foto.jpg]", "[cid:a%40b]"]);

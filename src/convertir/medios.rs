@@ -602,6 +602,161 @@ fn copiar_datos(de: &Path, a: &Path) {
     }
 }
 
+/// Junta la imagen de un archivo con el sonido de otro en un MP4. La imagen no se vuelve a comprimir.
+pub fn unir(video: &Path, audio: &Path, dest: &Path) -> Result<(), String> {
+    let r = (|| -> Res<()> {
+        let (v, a) = (abrir(video)?, abrir(audio)?);
+        let iv = v.video.ok_or_else(|| Some(tr("Este archivo no tiene imagen.").to_string()))?;
+        let ia = a.audio.ok_or_else(|| Some(tr("Este archivo no tiene sonido.").to_string()))?;
+        v.solo(&[iv])?;
+        a.solo(&[ia])?;
+        let (hz, c) = sonido(&a, ia, false)?;
+        let no = tr("Windows no pudo juntar la imagen con el sonido.");
+        let sal = escritor(dest, &MFTranscodeContainerType_MPEG4, false)?;
+        let (sv, sa) = unsafe {
+            (|| -> windows::core::Result<(u32, u32)> {
+                let t = v.r.GetNativeMediaType(iv, 0)?;
+                v.r.SetCurrentMediaType(iv, None, &t)?;
+                let sv = sal.AddStream(&t)?;
+                sal.SetInputMediaType(sv, &t, None)?;
+                let sa = sal.AddStream(&aac(hz, c, 90)?)?;
+                sal.SetInputMediaType(sa, &pcm(hz, c)?, None)?;
+                sal.BeginWriting()?;
+                Ok((sv, sa))
+            })()
+            .o(no)?
+        };
+        // Los dos avanzan parejos: el escritor no guarda de mas.
+        let mut pistas = [(&v, iv, sv, 0i64, None::<i64>, false), (&a, ia, sa, 0, None, false)];
+        while let Some(p) = pistas.iter_mut().filter(|p| !p.5).min_by_key(|p| p.3) {
+            let (_, t, s, fin) = p.0.leer(p.1)?;
+            if let Some(s) = s {
+                // Cada uno puede partir en un momento distinto.
+                let cero = *p.4.get_or_insert(t);
+                p.3 = t - cero;
+                unsafe {
+                    let _ = s.SetSampleTime((t - cero).max(0));
+                    sal.WriteSample(p.2, &s).o(no)?;
+                }
+            }
+            if fin {
+                p.5 = true;
+                unsafe {
+                    let _ = sal.NotifyEndOfSegment(p.2);
+                }
+            }
+        }
+        unsafe { sal.Finalize() }.o(no)
+    })();
+    r.map_err(|e| {
+        let _ = std::fs::remove_file(dest);
+        e.unwrap_or_default()
+    })
+}
+
+/// Que tan fuerte suena un archivo, en LUFS.
+pub fn sonoridad(p: &Path) -> Option<f32> {
+    let f = abrir(p).ok()?;
+    let a = f.audio?;
+    f.solo(&[a]).ok()?;
+    let (r, c) = sonido(&f, a, false).ok()?;
+    let mut m = crate::ecualizador::Medidor::nuevo(r as f32, c as usize);
+    loop {
+        let (_, _, s, acabo) = f.leer(a).ok()?;
+        if let Some(s) = s {
+            bytes(&s, |b| m.sumar(&b.chunks_exact(2).map(|x| i16::from_le_bytes([x[0], x[1]])).collect::<Vec<_>>())).ok()?;
+        }
+        if acabo {
+            return m.terminar();
+        }
+    }
+}
+
+/// La primera camara del equipo: entrega cuadros (ancho, alto, BGRA) hasta que `f` diga que no. None si
+/// no hay camara, otra app la tiene tomada o Windows no la presta.
+pub fn camara(mut f: impl FnMut(u32, u32, Vec<u8>) -> bool) -> Option<()> {
+    empezar();
+    unsafe {
+        let mut a = None;
+        MFCreateAttributes(&mut a, 1).ok()?;
+        let a: IMFAttributes = a?;
+        a.SetGUID(&MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID).ok()?;
+        let (mut l, mut n) = (std::ptr::null_mut(), 0);
+        MFEnumDeviceSources(&a, &mut l, &mut n).ok()?;
+        let v: Vec<Option<IMFActivate>> = (0..n as usize).map(|i| std::ptr::read(l.add(i))).collect();
+        windows::Win32::System::Com::CoTaskMemFree(Some(l as *const _));
+        let fuente: IMFMediaSource = v.into_iter().flatten().next()?.ActivateObject().ok()?;
+        let r = (|| {
+            let mut a = None;
+            MFCreateAttributes(&mut a, 1).ok()?;
+            let a: IMFAttributes = a?;
+            let _ = a.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1);
+            let r = MFCreateSourceReaderFromMediaSource(&fuente, &a).ok()?;
+            let i = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+            // La medida mas cercana a 640 de ancho: alcanza para un espejo.
+            let (mut w, mut h, mut mejor) = (640, 480, u32::MAX);
+            for k in 0..200 {
+                let Ok(t) = r.GetNativeMediaType(i, k) else { break };
+                let (a, b) = separar(t.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or(0));
+                if a > 0 && a.abs_diff(640) < mejor {
+                    (w, h, mejor) = (a, b, a.abs_diff(640));
+                }
+            }
+            let t = cuadro(&MFVideoFormat_RGB32, w, h, 30, 1).ok()?;
+            r.SetCurrentMediaType(i, None, &t).ok()?;
+            let t = r.GetCurrentMediaType(i).ok()?;
+            let (w, h) = separar(t.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or(par(w, h)));
+            let de_abajo = t.GetUINT32(&MF_MT_DEFAULT_STRIDE).is_ok_and(|s| (s as i32) < 0);
+            loop {
+                let (mut marcas, mut s) = (0u32, None);
+                r.ReadSample(i, 0, None, Some(&mut marcas), None, Some(&mut s)).ok()?;
+                if marcas & (MF_SOURCE_READERF_ERROR.0 | MF_SOURCE_READERF_ENDOFSTREAM.0) as u32 != 0 {
+                    return None;
+                }
+                let Some(s) = s else { continue };
+                let (cw, ch) = (w as usize * 4, h as usize);
+                let px = bytes(&s, |b| (b.len() >= cw * ch).then(|| (0..ch).flat_map(|y| { let y = if de_abajo { ch - 1 - y } else { y }; b[y * cw..(y + 1) * cw].iter().copied() }).collect::<Vec<u8>>())).ok()??;
+                let mut px = px;
+                px.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+                if !f(w, h, px) {
+                    return Some(());
+                }
+            }
+        })();
+        let _ = fuente.Shutdown();
+        r
+    }
+}
+
+/// Cuadros chicos de un video, para verlos al pasar por la linea de tiempo.
+pub struct Miniaturas(Cuadros);
+
+impl Miniaturas {
+    /// `lado`: ancho de cada una.
+    pub fn abrir(p: &Path, lado: u32) -> Option<Self> {
+        cuadros(p, |w, h| (lado & !1, ((lado as f64 * h as f64 / w as f64) as u32).max(2) & !1)).ok().map(Self)
+    }
+    /// El cuadro del segundo `t`. Se avanza desde el cuadro clave anterior, pero sin tardar mas de un
+    /// momento: si el video tiene pocos cuadros clave, sale uno cercano. (ancho, alto, BGRA)
+    pub fn en(&self, t: f64) -> Option<(u32, u32, Vec<u8>)> {
+        let c = &self.0;
+        let v = windows::core::PROPVARIANT::from((t.max(0.0) * 1e7) as i64);
+        unsafe { c.f.r.SetCurrentPosition(&GUID::zeroed(), &v) }.ok()?;
+        let (plazo, meta) = (std::time::Instant::now(), (t * 1e7) as i64);
+        let mut mejor = None;
+        for _ in 0..2000 {
+            let (_, t, s, fin) = c.f.leer(c.v).ok()?;
+            mejor = s.or(mejor);
+            if fin || mejor.is_some() && (t + 10_000 >= meta || plazo.elapsed().as_millis() > 180) {
+                break;
+            }
+        }
+        let mut px = c.rgba(&mejor?).ok()?;
+        px.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+        Some((c.w, c.h, px))
+    }
+}
+
 /// Lector de cuadros sueltos en RGBA.
 struct Cuadros {
     f: Fuente,
@@ -717,6 +872,20 @@ mod pruebas {
     fn dura(p: &Path) -> (f64, bool, bool) {
         let f = abrir(p).unwrap();
         (f.dura as f64 / 1e7, f.video.is_some(), f.audio.is_some())
+    }
+
+    #[test]
+    fn junta_imagen_y_sonido() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let (Some(v), Some(a)) = (crate::medios::muestra("mp4"), crate::medios::muestra("mp3")) else { return eprintln!("saltada: faltan muestras") };
+        let d = std::env::temp_dir().join(format!("vantel-unir-{}.mp4", std::process::id()));
+        unir(Path::new(&v), Path::new(&a), &d).unwrap();
+        let (n, video, audio) = dura(&d);
+        assert!(video && audio && n > 1.0, "{n} {video} {audio}");
+        assert!(sonoridad(&d).is_some());
+        assert!(unir(Path::new(&a), Path::new(&a), &d).is_err() && !d.exists());
     }
 
     #[test]

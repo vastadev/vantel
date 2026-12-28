@@ -337,7 +337,7 @@ fn relleno(dc: &ID2D1DeviceContext, r: D2D_RECT_F, radio: f32, col: D2D1_COLOR_F
 
 /// Simbolo de la fuente de iconos, centrado en `r`, del tamano dado.
 pub fn glifo(dc: &ID2D1DeviceContext, dw: &IDWriteFactory, ch: char, r: D2D_RECT_F, tam: f32, col: D2D1_COLOR_F) {
-    if let Ok(f) = render::text_format(dw, super::SIMBOLOS, tam.max(4.0), false) {
+    if let Ok(f) = render::text_format(dw, crate::iconos::simbolos(), tam.max(4.0), false) {
         unsafe {
             let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);

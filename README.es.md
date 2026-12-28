@@ -4,18 +4,18 @@
 
 # Vantel
 
-**Barra, dock y las apps que elijas para Windows 10 y 11, en una sola instalación liviana.**<br>
+**Barra, dock y las apps que elijas para Windows 11, en una sola instalación liviana.**<br>
 Gratis y de código abierto.
 
 <br>
 
 <a href="https://github.com/vastadev/vantel/releases/latest/download/Vantel-Setup.exe"><img src="https://img.shields.io/badge/%E2%AC%87%20Descargar%20Vantel%20para%20Windows-2EDE96?style=for-the-badge&labelColor=0A110F&color=2EDE96" alt="Descargar Vantel para Windows" height="44"></a>
 
-<sub>Windows 10 y 11 &nbsp;·&nbsp; un instalador, 8 idiomas</sub>
+<sub>Hecho para Windows 11 (en Windows 10 podría funcionar) &nbsp;·&nbsp; un instalador, 8 idiomas</sub>
 
 <br>
 
-![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-30363D?style=flat-square)
+![Windows 11](https://img.shields.io/badge/Windows-11-30363D?style=flat-square)
 ![Hecho en Rust](https://img.shields.io/badge/Rust-30363D?style=flat-square&logo=rust&logoColor=white)
 ![Licencia: GPL v3](https://img.shields.io/badge/Licencia-GPL%20v3-30363D?style=flat-square)
 [![Última versión](https://img.shields.io/github/v/release/vastadev/vantel?style=flat-square&color=2EDE96&labelColor=0A110F)](https://github.com/vastadev/vantel/releases/latest)
@@ -30,19 +30,21 @@ Gratis y de código abierto.
 
 | | |
 |---|---|
-| **Notch** | Wi-Fi, sonido, brillo, agenda, ventanas y música en un panel arriba al centro. |
-| **Barra y dock** | Widgets, temas, íconos y fondos animados. El dock puede reemplazar la barra de tareas. |
-| **Menú Inicio y buscador** | Apps, archivos, cuentas y conversiones con Alt + Espacio. |
-| **Vantel Archivos** | Pestañas, doble panel, vista previa, etiquetas y comprimidos que se abren como carpetas. |
-| **Captura y grabación** | Zona, ventana o pantalla: anotar, copiar el texto o grabar en MP4 con sonido y micrófono. |
-| **Vantel Mail** | Correo de cualquier proveedor (IMAP, SMTP y JMAP): bandeja unificada, conversaciones, reglas, posponer, envío programado y búsqueda al instante. |
-| **Vantel Descargas** | Varias conexiones, torrents, magnet y carpetas de la nube. |
-| **Vantel Video y Música** | Subtítulos, letras sincronizadas, listas y radios. |
-| **Vantel Imágenes** | Tus fotos se abren al instante: gira, copia y envía a otra app. |
-| **Vantel PDF y Notas** | Leer, editar, firmar, unir y comprimir PDF. Bloc de notas con pestañas. |
+| **Notch** | Wi-Fi, sonido, brillo, agenda, ventanas y música en un panel arriba al centro. Muestra en vivo tus descargas y copias, y avisa si una app usa la cámara o el micrófono. |
+| **Barra y dock** | Widgets, temas, íconos y fondos animados. El dock puede reemplazar la barra de tareas, ir abajo o a un costado y juntar apps en grupos. También hay widgets para el escritorio. |
+| **Menú Inicio y buscador** | Apps, archivos (también por lo que dicen), ventanas, notas, correos, órdenes, cuentas, medidas y monedas con Alt + Espacio. |
+| **Vantel Archivos** | Pestañas, doble panel, columnas, grupos, vista previa, etiquetas, Git, y comprimidos que se abren y se editan como carpetas. |
+| **Captura y grabación** | Zona, ventana o pantalla: anotar, difuminar, copiar el texto, capturar una página larga o grabar en MP4 o GIF. |
+| **Vantel Mail** | Correo de cualquier proveedor (IMAP, SMTP y JMAP): bandeja unificada, conversaciones, reglas, posponer, envío programado, invitaciones, corrector y búsqueda al instante. |
+| **Vantel Descargas** | Varias conexiones, torrents, magnet, FTP y carpetas de la nube, con horario y comprobación SHA-256. |
+| **Vantel Video y Música** | Subtítulos, capítulos, letras sincronizadas, listas, radios, podcasts y ecualizador. |
+| **Vantel Imágenes** | Tus fotos se abren al instante: gira, recorta, compara, mira una presentación y envía a otra app. |
+| **Vantel PDF y Notas** | Leer, marcar, comentar, llenar formularios, firmar, proteger, unir y comprimir PDF. Bloc de notas con pestañas y notas rápidas. |
 | **Convertir y comprimir** | Imágenes, video, audio, tablas y documentos, sin subir nada. ZIP, 7z y más. |
 | **Enviar a…** | Pasa archivos, capturas y texto entre las apps de Vantel: a un correo, una nota, un pendiente, el calendario o el estante. |
-| **Tu equipo** | Administrador de tareas, actualizador de programas, desinstalador y uso del disco. |
+| **Vantel Cleaner** | Limpia temporales y navegadores por fecha, apaga telemetría y apps de Windows que no uses, desinstala, actualiza programas y muestra qué llena el disco. Verde: recomendado; naranjo: con cuidado; rojo: mejor no tocar. |
+| **Vantel Monitor** | Procesos, rendimiento y registro. |
+| **Para todos** | 14 estilos de íconos en todas las apps, temas de alto contraste y lectura con Narrador o NVDA. |
 | **Productividad** | Alarmas, pomodoro, tareas, portapapeles con historial y Google Calendar. |
 
 Todo está disponible para todos.
@@ -50,7 +52,7 @@ Todo está disponible para todos.
 ## Por qué una sola instalación
 
 - **Tú eliges qué instalar.** Agrega o quita apps después desde Ajustes.
-- **Un programa de unos 28 MB** en lugar de una docena con sus instaladores y actualizadores.
+- **Un programa de unos 30 MB** en lugar de una docena con sus instaladores y actualizadores.
 - **Rust y tarjeta gráfica.** Las ventanas no llevan un navegador por dentro.
 - **Cada app corre solo mientras la usas.** Al cerrarla, devuelve su memoria. No instala servicios de Windows.
 - **Tus archivos se procesan en tu PC**: convertir, firmar o comprimir no sube nada a internet.
@@ -59,7 +61,7 @@ Todo está disponible para todos.
 
 Sin cuentas ni nube: tus datos viven en tu PC y puedes exportar tu configuración a un archivo `.vantel` para llevarla a otro equipo.
 
-Vantel no manda datos de uso. Se conecta a internet solo para lo que hace cada función: buscar actualizaciones (de Vantel y de tus programas), el clima, el soporte cuando tú lo pides, lo que bajas en Descargas, las letras, radios y música libre en Música y, si lo activas, Google Calendar (directo entre tu PC y Google). La [política de privacidad](PRIVACY.md#política-de-privacidad) detalla cada servicio.
+Vantel no manda datos de uso. Se conecta a internet solo para lo que hace cada función: buscar actualizaciones (de Vantel y de tus programas), el clima, el cambio de monedas, el soporte cuando tú lo pides, lo que bajas en Descargas, las letras, radios, podcasts y música libre en Música y, si lo activas, Google Calendar (directo entre tu PC y Google). La [política de privacidad](PRIVACY.md#política-de-privacidad) detalla cada servicio.
 
 ## Instalar
 

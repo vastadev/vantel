@@ -282,6 +282,14 @@ impl Imagen {
         self.a_medida(((self.w as f64 * e).round() as u32).max(1), ((self.h as f64 * e).round() as u32).max(1))
     }
 
+    /// Solo el trozo pedido (sin salirse).
+    pub fn recortar(&self, x: u32, y: u32, w: u32, h: u32) -> Imagen {
+        let (x, y) = (x.min(self.w - 1), y.min(self.h - 1));
+        let (w, h) = (w.clamp(1, self.w - x), h.clamp(1, self.h - y));
+        let px = (y..y + h).flat_map(|f| self.px[((f * self.w + x) * 4) as usize..((f * self.w + x + w) * 4) as usize].iter().copied()).collect();
+        Imagen { w, h, px }
+    }
+
     fn a_medida(&self, w: u32, h: u32) -> Result<Imagen, String> {
         unsafe {
             (|| {
@@ -436,6 +444,31 @@ fn icono(i: &Imagen) -> Result<Vec<u8>, String> {
 
 /// Un PDF con una imagen por pagina. La pagina toma la forma de la imagen, con el ancho de una carta.
 pub fn pdf(l: &[Imagen], calidad: u32) -> Result<Vec<u8>, String> {
+    let jpegs = l.iter().map(|im| Ok((im.w, im.h, codificar(im, Formato::Jpeg, calidad)?))).collect::<Result<Vec<_>, String>>()?;
+    Ok(pdf_de_jpegs(&jpegs))
+}
+
+/// Ancho y alto de un JPEG en colores (tres canales); None si es de otra clase.
+pub fn medidas_jpeg(b: &[u8]) -> Option<(u32, u32)> {
+    let mut i = 2;
+    loop {
+        let m = b.get(i..i + 4)?;
+        if m[0] != 0xFF {
+            return None;
+        }
+        let largo = u16::from_be_bytes([m[2], m[3]]) as usize;
+        // SOF0 a SOF15, menos DHT, JPG y DAC, que caen en el mismo rango.
+        if matches!(m[1], 0xC0..=0xCF) && !matches!(m[1], 0xC4 | 0xC8 | 0xCC) {
+            let s = b.get(i + 4..i + 10)?;
+            let (h, w) = (u16::from_be_bytes([s[1], s[2]]) as u32, u16::from_be_bytes([s[3], s[4]]) as u32);
+            return (s[0] == 8 && s[5] == 3 && w > 0 && h > 0).then_some((w, h));
+        }
+        i += if m[1] == 0xFF { 1 } else { 2 + largo };
+    }
+}
+
+/// Lo mismo con las fotos ya en JPEG: (ancho, alto, archivo).
+pub fn pdf_de_jpegs(l: &[(u32, u32, Vec<u8>)]) -> Vec<u8> {
     let mut v = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
     let mut donde = Vec::new();
     let mut obj = |v: &mut Vec<u8>, n: usize, cuerpo: &[u8]| {
@@ -447,17 +480,16 @@ pub fn pdf(l: &[Imagen], calidad: u32) -> Result<Vec<u8>, String> {
     let hijos: Vec<String> = (0..l.len()).map(|i| format!("{} 0 R", 3 + i * 3)).collect();
     obj(&mut v, 1, b"<< /Type /Catalog /Pages 2 0 R >>");
     obj(&mut v, 2, format!("<< /Type /Pages /Count {} /Kids [{}] >>", l.len(), hijos.join(" ")).as_bytes());
-    for (i, im) in l.iter().enumerate() {
+    for (i, (iw, ih, j)) in l.iter().enumerate() {
         let n = 3 + i * 3;
         // Ancho de carta, o largo si esta acostada.
-        let e = if im.w > im.h { 792.0 / im.w as f64 } else { 612.0 / im.w as f64 }.min(14_000.0 / im.h as f64);
-        let (w, h) = (im.w as f64 * e, im.h as f64 * e);
-        let j = codificar(im, Formato::Jpeg, calidad)?;
+        let e = if iw > ih { 792.0 / *iw as f64 } else { 612.0 / *iw as f64 }.min(14_000.0 / *ih as f64);
+        let (w, h) = (*iw as f64 * e, *ih as f64 * e);
         let dibujo = format!("q {w:.2} 0 0 {h:.2} 0 0 cm /I Do Q");
         obj(&mut v, n, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /XObject << /I {} 0 R >> >> /Contents {} 0 R >>", n + 2, n + 1).as_bytes());
         obj(&mut v, n + 1, format!("<< /Length {} >>\nstream\n{dibujo}\nendstream", dibujo.len()).as_bytes());
-        let mut b = format!("<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n", im.w, im.h, j.len()).into_bytes();
-        b.extend(&j);
+        let mut b = format!("<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n", iw, ih, j.len()).into_bytes();
+        b.extend(j);
         b.extend(b"\nendstream");
         obj(&mut v, n + 2, &b);
     }
@@ -468,7 +500,36 @@ pub fn pdf(l: &[Imagen], calidad: u32) -> Result<Vec<u8>, String> {
         v.extend(format!("{p:010} 00000 n \n").bytes());
     }
     v.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{x}\n%%EOF\n", donde.len() + 1).bytes());
-    Ok(v)
+    v
+}
+
+/// Gira un JPEG cambiando solo como dice que se mire (EXIF): la foto no se vuelve a comprimir. None si
+/// trae datos de camara sin ese campo.
+pub fn girar_jpeg(b: &[u8], veces: u32) -> Option<Vec<u8>> {
+    // Un cuarto a la derecha: de cada orientacion a la que sigue.
+    let vuelta = |o: u16| (0..veces % 4).fold(o, |o, _| [6, 7, 8, 5, 2, 3, 4, 1][(o.clamp(1, 8) - 1) as usize]);
+    if !b.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    let mut i = 2;
+    while i + 4 <= b.len() && b[i] == 0xFF && b[i + 1] != 0xDA {
+        let n = u16::from_be_bytes([b[i + 2], b[i + 3]]) as usize + 2;
+        if b[i + 1] == 0xE1 && b.get(i + 4..i + 10) == Some(b"Exif\0\0") {
+            let t = b.get(i + 10..i + n)?;
+            let e = lugar_orientacion(t)?;
+            let o = vuelta(orientacion_exif(t)?);
+            let mut v = b.to_vec();
+            let k = i + 10 + e + 8;
+            v[k..k + 2].copy_from_slice(&if t.starts_with(b"MM") { o.to_be_bytes() } else { o.to_le_bytes() });
+            return Some(v);
+        }
+        i += n;
+    }
+    let mut v = vec![0xFF, 0xD8, 0xFF, 0xE1, 0, 34];
+    v.extend(b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0");
+    v.extend([vuelta(1) as u8, 0, 0, 0, 0, 0, 0]);
+    v.extend(&b[2..]);
+    Some(v)
 }
 
 /// Quita los datos ocultos (lugar, camara, autor) sin volver a comprimir: la imagen queda identica.
@@ -516,11 +577,18 @@ fn limpiar_jpeg(b: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn orientacion_exif(t: &[u8]) -> Option<u16> {
+    let e = lugar_orientacion(t)?;
+    let b = t.get(e + 8..e + 10)?;
+    Some(if t.starts_with(b"MM") { u16::from_be_bytes([b[0], b[1]]) } else { u16::from_le_bytes([b[0], b[1]]) })
+}
+
+/// Donde esta anotada la orientacion (la entrada entera de 12 bytes).
+fn lugar_orientacion(t: &[u8]) -> Option<usize> {
     let grande = t.starts_with(b"MM");
     let u16e = |i: usize| t.get(i..i + 2).map(|b| if grande { u16::from_be_bytes([b[0], b[1]]) } else { u16::from_le_bytes([b[0], b[1]]) });
     let u32e = |i: usize| Some(if grande { (u16e(i)? as u32) << 16 | u16e(i + 2)? as u32 } else { (u16e(i + 2)? as u32) << 16 | u16e(i)? as u32 });
     let d = u32e(4)? as usize;
-    (0..u16e(d)? as usize).map(|k| d + 2 + k * 12).find(|e| u16e(*e) == Some(0x112)).and_then(|e| u16e(e + 8))
+    (0..u16e(d)? as usize).map(|k| d + 2 + k * 12).find(|e| u16e(*e) == Some(0x112))
 }
 
 fn limpiar_png(b: &[u8]) -> Option<Vec<u8>> {
@@ -548,6 +616,30 @@ mod pruebas {
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
         }
+    }
+
+    #[test]
+    fn girar_sin_volver_a_comprimir() {
+        com();
+        let p = std::env::temp_dir().join(format!("vantel-girar-{}.jpg", std::process::id()));
+        let b = codificar(&muestra(false), Formato::Jpeg, 90).unwrap();
+        let abrir_ = |b: &[u8]| {
+            std::fs::write(&p, b).unwrap();
+            abrir(&p).unwrap()
+        };
+        let recta = abrir_(&b);
+        let g1 = girar_jpeg(&b, 1).unwrap();
+        // Los datos de la foto son los mismos; solo se ve girada.
+        assert!(g1.ends_with(&b[2..]));
+        assert!(abrir_(&g1).px == abrir_(&b).girar(1).px);
+        let g3 = girar_jpeg(&g1, 2).unwrap();
+        assert_eq!(g3.len(), g1.len());
+        assert!(abrir_(&g3).px == abrir_(&b).girar(3).px);
+        assert!(abrir_(&girar_jpeg(&g3, 1).unwrap()).px == recta.px);
+        assert_eq!(girar_jpeg(b"nada", 1), None);
+        let _ = std::fs::remove_file(p);
+        let r = recta.recortar(290, 10, 50, 5);
+        assert_eq!((r.w, r.h, &r.px[..4]), (10, 5, &recta.px[(10 * 300 + 290) * 4..][..4]));
     }
 
     fn muestra(alfa: bool) -> Imagen {

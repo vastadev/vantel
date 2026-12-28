@@ -131,7 +131,11 @@ pub fn guardar(ruta: &Path, texto: &str, codif: Codif) -> Result<Codif, String> 
         },
     };
     let tmp = ruta.with_extension(format!("{}.vantel-tmp", ruta.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default()));
-    std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+    // `sync_all`: el contenido llega al disco antes de cambiar uno por otro.
+    std::fs::File::create(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, &bytes).and_then(|_| f.sync_all())).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })?;
     if let Err(e) = std::fs::rename(&tmp, ruta) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e.to_string());
@@ -154,6 +158,9 @@ pub struct PestanaGuardada {
     pub col: usize,
     /// Numero de las notas sin nombre ("Sin título 3").
     pub numero: usize,
+    /// Es la nota rapida con este id: su texto vive en notas.json.
+    #[serde(default)]
+    pub rapida: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -174,11 +181,7 @@ pub fn cargar_sesion() -> Sesion {
 
 pub fn guardar_sesion(s: &Sesion) {
     if let Ok(t) = serde_json::to_string(s) {
-        let destino = archivo_sesion();
-        let tmp = destino.with_extension("json.tmp");
-        if std::fs::write(&tmp, t).is_ok() {
-            let _ = std::fs::rename(&tmp, &destino);
-        }
+        let _ = crate::config::escribir_entero(&archivo_sesion(), t.as_bytes());
     }
 }
 

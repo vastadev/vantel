@@ -312,13 +312,12 @@ unsafe extern "system" fn gancho(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 
 /// Apps de la suite de Vantel: (ruta, nombre, icono). Se anclan de fabrica, siempre van primero
 /// y se pueden desanclar como cualquier otra.
-const SUITE: [(&str, &str, &str); 12] = [
+const SUITE: [(&str, &str, &str); 11] = [
     ("vantel:archivos", "Vantel Archivos", "carpeta"),
     ("vantel:notas", "Vantel Notas", "nota"),
     ("vantel:pdf", "Vantel PDF", "documento"),
     ("vantel:tareas", "Vantel Monitor", "tareas"),
-    ("vantel:desinstalador", "Vantel Desinstalador", "basura"),
-    ("vantel:actualizador", "Vantel Actualizador", "subida"),
+    ("vantel:cleaner", "Vantel Cleaner", "hoja"),
     ("vantel:descargas", "Vantel Descargas", "bajada"),
     ("vantel:video", "Vantel Video", "video"),
     ("vantel:imagenes", "Vantel Imágenes", "imagen"),
@@ -336,15 +335,6 @@ pub(crate) fn asegurar_suite(a: &mut crate::App) {
     }
     if a.cfg.inicio.suite_iniciada {
         // Las apps que llegaron despues se anclan una vez (si se desanclan, no vuelven).
-        if !a.cfg.inicio.suite_actualizador {
-            a.cfg.inicio.suite_actualizador = true;
-            let l = &mut a.cfg.inicio.ancladas;
-            if crate::modulos::activa("vantel:actualizador") && !l.iter().any(|x| x.ruta == "vantel:actualizador") {
-                let i = l.iter().position(|x| x.ruta == "vantel:desinstalador").map(|i| i + 1).unwrap_or(0);
-                l.insert(i, crate::config::Entrada { nombre: crate::i18n::tr("Vantel Actualizador").into(), ruta: "vantel:actualizador".into(), icono: "subida".into() });
-            }
-            crate::guardar_cfg(a);
-        }
         // Vantel Connect paso a ser Vantel Mail: lo que estaba anclado cambia en su mismo lugar.
         if a.cfg.inicio.ancladas.iter().any(|x| x.ruta == "vantel:connect") {
             let l = &mut a.cfg.inicio.ancladas;
@@ -410,9 +400,8 @@ pub(crate) fn png_suite(ruta: &str) -> &'static [u8] {
         "vantel:notas" => include_bytes!("../assets/logo/apps/png/vantel-notas-256.png"),
         "vantel:pdf" => include_bytes!("../assets/logo/apps/png/vantel-pdf-256.png"),
         "vantel:tareas" => include_bytes!("../assets/logo/apps/png/vantel-tareas-256.png"),
-        "vantel:desinstalador" => include_bytes!("../assets/logo/apps/png/vantel-desinstalador-256.png"),
+        "vantel:cleaner" => include_bytes!("../assets/logo/apps/png/vantel-cleaner-256.png"),
         "vantel:configurar" => include_bytes!("../assets/logo/apps/png/vantel-ajustes-256.png"),
-        "vantel:actualizador" => include_bytes!("../assets/logo/apps/png/vantel-actualizador-256.png"),
         "vantel:descargas" => include_bytes!("../assets/logo/apps/png/vantel-descargas-256.png"),
         "vantel:video" => include_bytes!("../assets/logo/apps/png/vantel-video-256.png"),
         "vantel:imagenes" => include_bytes!("../assets/logo/apps/png/vantel-imagenes-256.png"),
@@ -447,7 +436,7 @@ pub(crate) fn dibujar_icono_suite(dc: &ID2D1DeviceContext, ruta: &str, q: D2D_RE
 }
 
 pub(crate) fn es_suite(ruta: &str) -> bool {
-    ruta.starts_with("vantel:")
+    ruta.starts_with("vantel:") && !ruta.starts_with(crate::buscar_mas::PREFIJO)
 }
 
 pub(crate) fn icono_suite(ruta: &str) -> &'static str {
@@ -467,8 +456,7 @@ pub(crate) fn abrir_suite(ruta: &str) {
         "vantel:notas" => "--notas",
         "vantel:pdf" => "--pdf",
         "vantel:tareas" => "--tareas",
-        "vantel:desinstalador" => "--desinstalador",
-        "vantel:actualizador" => "--actualizador",
+        "vantel:cleaner" => "--cleaner",
         "vantel:descargas" => "--descargas",
         "vantel:video" => "--video",
         "vantel:imagenes" => "--imagenes",
@@ -510,7 +498,7 @@ pub(crate) fn registrar_uso(ruta: &str) {
     let mut u = usos();
     *u.entry(ruta.to_lowercase()).or_insert(0) += 1;
     if let Ok(t) = serde_json::to_string(&u) {
-        let _ = std::fs::write(ruta_usos(), t);
+        let _ = crate::config::escribir_entero(&ruta_usos(), t.as_bytes());
     }
 }
 
@@ -615,7 +603,7 @@ fn refrescar_ancladas() {
 fn menu_contextual(hwnd: HWND, zona: &str) {
     let Some(e) = entrada_de(zona) else { return };
     // Una cuenta o una busqueda en la web no se anclan.
-    if matches!(e.clase, Clase::Calculo | Clase::Web) {
+    if matches!(e.clase, Clase::Calculo | Clase::Web | Clase::Mas) {
         return;
     }
     let es_anclada = esta_anclada(&e.ruta);
@@ -852,6 +840,11 @@ fn abrir_entrada(e: &Entrada, ubicacion: bool) {
     if let Some(n) = e.ruta.strip_prefix("vantel:calc:") {
         crate::portapapeles::copiar_texto(n);
         cerrar();
+        return;
+    }
+    if e.clase == Clase::Mas {
+        cerrar();
+        crate::buscar_mas::hacer(&e.ruta);
         return;
     }
     if es_suite(&e.ruta) {
@@ -1211,6 +1204,12 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
             l.caja(q, 10.0, ac(0.22));
             l.texto(&f_nombre_n, "=", q, acento, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
+        (Clase::Mas, _) => {
+            l.caja(q, 10.0, ac(0.22));
+            if let Some(f) = &f_ico {
+                render::draw_icono(&dc, &app.gpu.dwrite, f, &glifo(crate::buscar_mas::simbolo(&e.ruta)), q, acento);
+            }
+        }
         (Clase::Web, _) => {
             l.caja(q, 10.0, t(0.1));
             if let Some(f) = &f_ico {
@@ -1332,7 +1331,7 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
                     Clase::Carpeta => crate::i18n::fmt("Carpeta · {}", &[&e.detalle]),
                     Clase::Archivo => e.detalle.clone(),
                     Clase::Calculo => crate::i18n::fmt("{} · Enter para copiar el resultado", &[&e.detalle]),
-                    Clase::Web => e.detalle.clone(),
+                    Clase::Web | Clase::Mas => e.detalle.clone(),
                 };
                 l.texto(&f_chico, &l.cabe(&f_chico, &det, ancho_t), rect(iq.right + px(16.0), iq.top + px(30.0), q.right - px(230.0), iq.bottom), t(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
                 let mut bx = q.right - px(18.0);
@@ -1356,8 +1355,9 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
                 y += px(118.0);
             }
             // El resto, agrupado.
-            let grupos: [(&str, &dyn Fn(Clase) -> bool); 4] = [
+            let grupos: [(&str, &dyn Fn(Clase) -> bool); 5] = [
                 (crate::i18n::tr("Apps"), &|c: Clase| c == Clase::App),
+                (crate::i18n::tr("Ventanas, acciones y lo tuyo"), &|c: Clase| c == Clase::Mas),
                 (crate::i18n::tr("Ajustes"), &|c: Clase| c == Clase::Ajuste),
                 (crate::i18n::tr("Archivos y carpetas"), &|c: Clase| matches!(c, Clase::Archivo | Clase::Carpeta)),
                 (crate::i18n::tr("En la web"), &|c: Clase| c == Clase::Web),
@@ -1613,6 +1613,17 @@ fn dibujar(app: &mut crate::App, m: &mut Menu) {
         dc.PopLayer();
         let _ = dc.EndDraw(None, None);
     }
+    crate::lector::cuadro(m.hwnd, || {
+        use crate::lector::Tipo;
+        let buscando = !m.texto.trim().is_empty();
+        crate::lector::de_zonas(&zonas, |k| {
+            let i = k.strip_prefix("res:").and_then(|i| i.parse::<usize>().ok());
+            Some(match i {
+                Some(i) => (m.resultados.get(i).map(|e| if e.detalle.is_empty() { e.nombre.clone() } else { format!("{}, {}", e.nombre, e.detalle) }).unwrap_or_default(), Tipo::Opcion, buscando && i == m.sel),
+                None => (String::new(), Tipo::Boton, false),
+            })
+        })
+    });
     m.zonas = zonas;
     m.area = rect(px(M), px(ARRIBA), wf - px(M), hf - px(PIE) - px(6.0));
     if let Some(s) = m.surface.as_ref() {
@@ -1668,6 +1679,9 @@ fn alto_visible(m: &Menu) -> f32 {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(r) = crate::lector::responder(hwnd, msg, wp, lp) {
+        return r;
+    }
     let punto = || ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
     match msg {
         WM_ACTIVATE => {

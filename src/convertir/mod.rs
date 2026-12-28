@@ -190,6 +190,11 @@ fn preparar(p: &Path, a: &Ajustes) -> Result<imagen::Imagen, String> {
 fn lanzar(v: Vec<PathBuf>, c: Clase, a: Ajustes, ctx: egui::Context) -> Arc<Trabajo> {
     let t = Arc::new(Trabajo::default());
     let w = t.clone();
+    let (s, n) = (t.clone(), v.len().max(1));
+    crate::avances::seguir("convertir", "--convertir", tr("Convirtiendo").into(), move || {
+        let h = s.hechos.load(Relaxed);
+        (!s.fin.load(Relaxed)).then(|| (Some((h as f32 + s.parte.load(Relaxed) as f32 / 1000.0) / n as f32), format!("{h} / {n}")))
+    });
     std::thread::spawn(move || {
         let tam = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
         if c == Clase::Imagen && a.imagen == Some(imagen::Formato::Pdf) && a.un_pdf && v.len() > 1 {

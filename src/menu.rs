@@ -178,7 +178,7 @@ impl Menu<'_> {
             }
         };
         let simbolo = |s: char, tam: f32, r: D2D_RECT_F, c: D2D1_COLOR_F| {
-            if let Ok(f) = render::text_format(&self.gpu.dwrite, "Segoe Fluent Icons", tam * d, false) {
+            if let Ok(f) = render::text_format(&self.gpu.dwrite, crate::iconos::simbolos(), tam * d, false) {
                 unsafe {
                     let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                     let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);

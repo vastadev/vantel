@@ -567,6 +567,7 @@ fn dibujar(app: &mut crate::App, l: &mut Lanzador) {
         dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 });
         let _ = dc.EndDraw(None, None);
     }
+    crate::lector::cuadro(l.hwnd, || crate::lector::de_zonas(&l.zonas, |i| Some((String::new(), crate::lector::Tipo::Opcion, l.hover == Some(*i)))));
     if let Some(s) = l.surface.as_ref() {
         let _ = s.present();
     }
@@ -585,6 +586,9 @@ fn dentro(q: &D2D_RECT_F, x: f32, y: f32) -> bool {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(r) = crate::lector::responder(hwnd, msg, wp, lp) {
+        return r;
+    }
     let punto = || ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
     match msg {
         WM_ACTIVATE => {

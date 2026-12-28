@@ -9,6 +9,9 @@ use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{OnceLock, RwLock};
 
+#[path = "indice_vigia.rs"]
+mod vigia;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Clase {
     App,
@@ -19,6 +22,8 @@ pub enum Clase {
     Calculo,
     /// Buscar lo escrito en la web.
     Web,
+    /// Una ventana, una orden, una nota, un correo… (ver `buscar_mas`).
+    Mas,
 }
 
 /// Un resultado del buscador.
@@ -54,6 +59,9 @@ struct Archivos {
     nombres: String,
     minus: String,
     items: Vec<Item>,
+    /// Lo que se borro o cambio de nombre despues de armarlo: ruta en minusculas -> cuantos elementos
+    /// habia entonces. Los de antes, en esa ruta o adentro, ya no valen; los agregados despues si.
+    borrados: std::collections::HashMap<String, usize>,
 }
 
 impl Archivos {
@@ -95,6 +103,43 @@ impl Archivos {
             format!("{c}{}", self.nombre(it))
         } else {
             format!("{c}\\{}", self.nombre(it))
+        }
+    }
+
+    /// ¿El elemento `i`, que esta en `ruta`, se borro despues de anotarlo?
+    fn borrado(&self, i: usize, ruta: &str) -> bool {
+        if self.borrados.is_empty() {
+            return false;
+        }
+        let r = ruta.to_lowercase();
+        let mut hasta = r.len();
+        loop {
+            if self.borrados.get(&r[..hasta]).is_some_and(|n| i < *n) {
+                return true;
+            }
+            match r[..hasta].rfind('\\') {
+                Some(p) if p > 2 => hasta = p,
+                _ => return false,
+            }
+        }
+    }
+
+    /// Anota un cambio que aviso Windows. `dir`: None si ya no esta.
+    fn cambiar(&mut self, ruta: &str, dir: Option<bool>) {
+        let Some((padre, nombre)) = ruta.rsplit_once('\\') else { return };
+        if nombre.is_empty() {
+            return;
+        }
+        // Tambien al crear: asi, si ya estaba anotado, no sale dos veces.
+        self.borrados.insert(ruta.to_lowercase(), self.items.len());
+        if let Some(es_dir) = dir.filter(|_| self.items.len() < MAXIMO) {
+            let padre = if padre.ends_with(':') { format!("{padre}\\") } else { padre.to_string() };
+            // Varios archivos seguidos en la misma carpeta (copiar, descomprimir) la comparten.
+            let id = match self.carpetas.last() {
+                Some(u) if **u == *padre => (self.carpetas.len() - 1) as u32,
+                _ => self.carpeta(&padre),
+            };
+            self.agregar(id, nombre, es_dir);
         }
     }
 
@@ -436,13 +481,28 @@ fn url_web(q: &str) -> String {
             _ => c.push_str(&format!("%{b:02X}")),
         }
     }
-    format!("https://www.google.com/search?q={c}")
+    let (b, propia) = crate::con_app(|a| (a.cfg.inicio.buscador_web.clone(), a.cfg.inicio.web_propia.clone())).unwrap_or_default();
+    // El de la persona, si es una direccion de verdad.
+    let base = if b == "propio" && propia.starts_with("https://") && propia.contains("{q}") { propia } else { BUSCADORES.iter().find(|x| x.0 == b).unwrap_or(&BUSCADORES[0]).2.to_string() };
+    base.replace("{q}", &c)
 }
+
+/// (clave, nombre, direccion)
+pub const BUSCADORES: [(&str, &str, &str); 8] = [
+    ("google", "Google", "https://www.google.com/search?q={q}"),
+    ("bing", "Bing", "https://www.bing.com/search?q={q}"),
+    ("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q={q}"),
+    ("brave", "Brave Search", "https://search.brave.com/search?q={q}"),
+    ("ecosia", "Ecosia", "https://www.ecosia.org/search?q={q}"),
+    ("startpage", "Startpage", "https://www.startpage.com/sp/search?query={q}"),
+    ("yandex", "Yandex", "https://yandex.com/search/?text={q}"),
+    ("baidu", "Baidu", "https://www.baidu.com/s?wd={q}"),
+];
 static INDEXANDO: AtomicBool = AtomicBool::new(false);
 static APPS_LISTAS: AtomicBool = AtomicBool::new(false);
 static CONTADOS: AtomicUsize = AtomicUsize::new(0);
 /// Sube cada vez que cambian las apps o los archivos.
-static VERSION: AtomicU64 = AtomicU64::new(0);
+pub(crate) static VERSION: AtomicU64 = AtomicU64::new(0);
 
 /// Numero que cambia cuando cambian las apps o los archivos: las ventanas abiertas lo comparan
 /// para mostrar lo nuevo sin tener que cerrarse.
@@ -548,17 +608,40 @@ pub fn refrescar_apps() {
     });
 }
 
+/// Un recorrido completo vale este rato; entre medio, los cambios los avisa Windows.
+const VIGENCIA: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+/// Si Windows no alcanzo a avisar todo (miles de cambios juntos), se recorre de nuevo, pero no seguido.
+const ESPERA: std::time::Duration = std::time::Duration::from_secs(600);
+static RECORRIDO: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+/// Se perdieron avisos: el proximo que abra el buscador recorre de nuevo.
+static PERDIDOS: AtomicBool = AtomicBool::new(false);
+
+/// ¿Hace falta recorrer los discos? `hace`: hace cuanto se recorrieron en esta sesion.
+fn toca_recorrer(hace: Option<std::time::Duration>, perdidos: bool) -> bool {
+    hace.map_or(true, |h| h > VIGENCIA || (perdidos && h > ESPERA))
+}
+
 /// Arranca el indice de archivos en segundo plano. Se llama recien al abrir el menu Inicio
 /// (antes se cargaba al prender el equipo y ocupaba memoria aunque nunca se buscara nada).
+///
+/// Los discos se recorren una vez por sesion, sin molestar a lo demas. Despues `vigia` anota lo que
+/// se crea, se borra o cambia de nombre: abrir el menu o el buscador ya no vuelve a leer el disco.
 pub fn iniciar() {
     iniciar_apps();
-    if INDEXANDO.swap(true, Ordering::SeqCst) {
+    let hace = RECORRIDO.lock().unwrap_or_else(|e| e.into_inner()).map(|t| t.elapsed());
+    if !toca_recorrer(hace, PERDIDOS.load(Ordering::SeqCst)) || INDEXANDO.swap(true, Ordering::SeqCst) {
         return;
     }
     std::thread::spawn(|| {
-        cargar_cache();
+        // Antes de recorrer: lo que cambie mientras tanto queda en la cola y se anota al final.
+        vigia::iniciar();
+        PERDIDOS.store(false, Ordering::SeqCst);
+        if datos().read().map(|d| d.archivos.len() == 0).unwrap_or(true) {
+            cargar_cache();
+        }
         // Sin indice guardado (primera vez), los archivos se van mostrando a medida que se encuentran.
         let directo = datos().read().map(|d| d.archivos.len() == 0).unwrap_or(true);
+        let calma = if directo { None } else { Some(Calma::nueva()) };
         let mut nuevos = recorrer(directo);
         if directo {
             if let Ok(mut d) = datos().write() {
@@ -571,13 +654,55 @@ pub fn iniciar() {
         } else {
             nuevos.ajustar();
             guardar_cache(&nuevos);
+            // Con el indice tomado no se puede ir lento: el buscador lo estaria esperando.
+            drop(calma);
             if let Ok(mut d) = datos().write() {
                 d.archivos = nuevos;
             }
         }
+        *RECORRIDO.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
         VERSION.fetch_add(1, Ordering::SeqCst);
         INDEXANDO.store(false, Ordering::SeqCst);
     });
+}
+
+/// Mientras existe, este hilo cede el procesador y el disco a todo lo demas.
+struct Calma;
+
+impl Calma {
+    fn nueva() -> Self {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+        unsafe {
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+        }
+        Self
+    }
+}
+
+impl Drop for Calma {
+    fn drop(&mut self) {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_END};
+        unsafe {
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
+        }
+    }
+}
+
+/// Los cambios que Windows aviso, ya filtrados: (ruta, Some(es carpeta) si esta; None si se fue).
+fn anotar(cambios: Vec<(String, Option<bool>)>) {
+    if cambios.is_empty() {
+        return;
+    }
+    // Mientras se recorren los discos, el indice que se esta armando va a reemplazar a este: se espera.
+    while INDEXANDO.load(Ordering::SeqCst) {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    if let Ok(mut d) = datos().write() {
+        for (r, dir) in &cambios {
+            d.archivos.cambiar(r, *dir);
+        }
+    }
+    VERSION.fetch_add(1, Ordering::SeqCst);
 }
 
 /// (cantidad de apps, cantidad de archivos, sigue indexando, archivos recorridos en esta vuelta).
@@ -700,10 +825,19 @@ fn cargar_cache() {
 }
 
 fn guardar_cache(a: &Archivos) {
-    let Ok(f) = std::fs::File::create(ruta_cache()) else { return };
+    // Aparte y despues a su lugar: cerrar Vantel a la mitad no deja un indice cortado.
+    let tmp = ruta_cache().with_extension("nuevo");
+    let Ok(f) = std::fs::File::create(&tmp) else { return };
     let mut w = std::io::BufWriter::new(f);
-    for it in &a.items {
-        let _ = writeln!(w, "{}{}", if it.es_dir { "d|" } else { "f|" }, a.ruta(it));
+    for (i, it) in a.items.iter().enumerate() {
+        let ruta = a.ruta(it);
+        if !a.borrado(i, &ruta) {
+            let _ = writeln!(w, "{}{ruta}", if it.es_dir { "d|" } else { "f|" });
+        }
+    }
+    if w.flush().is_ok() {
+        drop(w);
+        let _ = std::fs::rename(&tmp, ruta_cache());
     }
 }
 
@@ -802,7 +936,7 @@ fn recorrer(directo: bool) -> Archivos {
 
 /// Que tan bien coincide `nombre` (ya plegado) con la busqueda. None si no coincide.
 /// 0 = empieza igual, 1 = una palabra empieza igual (o las iniciales, si `iniciales`), 2 = aparece en el medio.
-fn puntaje(nombre: &str, q: &str, palabras: &[&str], iniciales: bool) -> Option<u8> {
+pub(crate) fn puntaje(nombre: &str, q: &str, palabras: &[&str], iniciales: bool) -> Option<u8> {
     const SEP: [char; 5] = [' ', '-', '_', '.', '('];
     if palabras.iter().all(|p| nombre.contains(p)) {
         return Some(if nombre.starts_with(q) {
@@ -825,18 +959,17 @@ fn puntaje(nombre: &str, q: &str, palabras: &[&str], iniciales: bool) -> Option<
 
 /// Busca en apps, ajustes y archivos. Devuelve primero las apps, despues ajustes y al final archivos.
 /// Apps de Vantel para el buscador: (ruta, nombre, otros nombres con que se buscan, separados por |).
-const SUITE_BUSQUEDA: [(&str, &str, &str); 12] = [
+const SUITE_BUSQUEDA: [(&str, &str, &str); 11] = [
     ("vantel:archivos", "Vantel Archivos", "archivos|explorador|explorador de archivos|vantel archivos|carpetas"),
     ("vantel:notas", "Vantel Notas", "notas|vantel notas|bloc de notas|notepad|editor de texto|texto"),
     ("vantel:pdf", "Vantel PDF", "pdf|visor pdf|lector pdf|firmar|firma"),
     ("vantel:tareas", "Vantel Monitor", "tareas|monitor|administrador de tareas|procesos|task manager"),
-    ("vantel:desinstalador", "Vantel Desinstalador", "desinstalador|desinstalar|desinstalar programas|quitar programas"),
+    ("vantel:cleaner", "Vantel Cleaner", "cleaner|ccleaner|limpiar|limpieza|desinstalador|desinstalar|desinstalar programas|quitar programas|actualizador|actualizar programas|updates|winget|uninstall|clean|espacio|disco lleno|duplicados|temporales|telemetria|bloatware"),
     ("vantel:descargas", "Vantel Descargas", "descargas|gestor de descargas|bajar|download"),
     ("vantel:video", "Vantel Video", "video|reproductor de video|pelicula|player"),
     ("vantel:imagenes", "Vantel Imágenes", "imagenes|imágenes|fotos|visor de imagenes|visor de fotos|galeria|photos|imageglass"),
     ("vantel:musica", "Vantel Música", "musica|reproductor de musica|canciones|music"),
     ("vantel:mail", "Vantel Mail", "connect|correo|correos|email|mail|mensajes|bandeja de entrada|chat|telegram|matrix|slack|discord"),
-    ("vantel:actualizador", "Vantel Actualizador", "actualizador|actualizar|actualizaciones|actualizar programas|updates|winget"),
     ("vantel:configurar", "Vantel Ajustes", "ajustes de vantel|ajustes|configuracion|configurar vantel|vantel"),
 ];
 
@@ -855,6 +988,7 @@ pub fn buscar(texto: &str, max: usize) -> Vec<Entrada> {
         let n = numero(v);
         res.push(Entrada { nombre: format!("= {n} {u}"), ruta: format!("vantel:calc:{n}"), detalle: texto.trim().to_string(), clase: Clase::Calculo });
     }
+    res.extend(crate::buscar_mas::antes(texto));
     // Apps de Vantel (no estan en el menu Inicio de Windows: se abren por dentro).
     let mut suite: Vec<(u8, usize, Entrada)> = SUITE_BUSQUEDA
         .iter()
@@ -872,6 +1006,7 @@ pub fn buscar(texto: &str, max: usize) -> Vec<Entrada> {
     let mut apps: Vec<(u8, std::cmp::Reverse<u32>, usize, &App)> = d.apps.iter().filter_map(|a| puntaje(&a.plegado, &q, &palabras, true).map(|p| (p, std::cmp::Reverse(usos_de(&a.entrada.ruta)), a.plegado.len(), a))).collect();
     apps.sort_by_key(|x| (x.0, x.1, x.2));
     res.extend(apps.iter().filter(|x| x.3.existe()).take(8).map(|x| x.3.entrada.clone()));
+    res.extend(crate::buscar_mas::medio(&q, &palabras));
     let mut aj: Vec<(u8, usize, Entrada)> = AJUSTES
         .iter()
         .filter_map(|(n, r)| {
@@ -882,24 +1017,29 @@ pub fn buscar(texto: &str, max: usize) -> Vec<Entrada> {
         .collect();
     aj.sort_by_key(|x| (x.0, x.1));
     res.extend(aj.into_iter().take(4).map(|x| x.2));
+    res.extend(crate::buscar_mas::propio(texto, &q, &palabras));
     // Archivos: se juntan los mejores sin ordenar todo el indice.
     let quedan = max.saturating_sub(res.len());
     if quedan > 0 {
         let a = &d.archivos;
-        let mut f: Vec<(u8, bool, usize, Item)> = Vec::new();
-        for it in &a.items {
+        let mut f: Vec<(u8, bool, usize, usize)> = Vec::new();
+        for (i, it) in a.items.iter().enumerate() {
             if let Some(p) = puntaje(a.minus(it), &q, &palabras, false) {
-                f.push((p, !it.es_dir, a.carpeta_de(it).len() + it.largo as usize, *it));
+                f.push((p, !it.es_dir, a.carpeta_de(it).len() + it.largo as usize, i));
                 if f.len() > 4000 {
                     f.sort_by_key(|x| (x.0, x.1, x.2));
                     // Con margen, por si algunos ya se borraron.
-                    f.truncate(quedan * 4);
+                    f.truncate(quedan * 4 + 64);
                 }
             }
         }
         f.sort_by_key(|x| (x.0, x.1, x.2));
         // Lo que se borro despues de armar el indice no se muestra.
-        for (_, _, _, it) in f.into_iter().filter(|x| sigue_estando(&a.ruta(&x.3))).take(quedan) {
+        let vivos = f.into_iter().map(|x| (x.3, a.items[x.3])).filter(|(i, it)| {
+            let ruta = a.ruta(it);
+            !a.borrado(*i, &ruta) && sigue_estando(&ruta)
+        });
+        for (_, it) in vivos.take(quedan) {
             res.push(Entrada {
                 nombre: a.nombre(&it).to_string(),
                 ruta: a.ruta(&it),
@@ -908,9 +1048,55 @@ pub fn buscar(texto: &str, max: usize) -> Vec<Entrada> {
             });
         }
     }
+    // Los que lo dicen por dentro y no salieron ya por el nombre.
+    let dentro: Vec<Entrada> = crate::buscar_mas::adentro(texto).into_iter().filter(|e| !res.iter().any(|x| x.ruta.eq_ignore_ascii_case(&e.ruta))).collect();
+    res.extend(dentro);
     // Al final, buscarlo en la web.
     res.push(Entrada { nombre: crate::i18n::fmt("Buscar «{}» en la web", &[&texto.trim()]), ruta: url_web(texto), detalle: crate::i18n::tr("Se abre en tu navegador").into(), clase: Clase::Web });
     res
+}
+
+#[cfg(test)]
+mod pruebas_archivos {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn se_recorre_una_vez() {
+        let m = |x: u64| Some(Duration::from_secs(x * 60));
+        assert!(toca_recorrer(None, false));
+        // Abrir el menu mil veces en el dia no vuelve a leer el disco.
+        assert!(!toca_recorrer(m(0), false) && !toca_recorrer(m(600), false));
+        assert!(toca_recorrer(m(24 * 60 + 1), false));
+        assert!(!toca_recorrer(m(5), true) && toca_recorrer(m(11), true));
+    }
+
+    #[test]
+    fn cambios_sin_recorrer() {
+        let mut a = Archivos::default();
+        let c = a.carpeta("D:\\casa");
+        a.agregar(c, "fotos", true);
+        a.agregar(c, "cuentas.xlsx", false);
+        let f = a.carpeta("D:\\casa\\fotos");
+        a.agregar(f, "mar.jpg", false);
+        let vivos = |a: &Archivos| {
+            let mut v: Vec<String> = a.items.iter().enumerate().map(|(i, x)| (i, a.ruta(x))).filter(|(i, r)| !a.borrado(*i, r)).map(|x| x.1).collect();
+            v.sort();
+            v
+        };
+        a.cambiar("D:\\casa\\nuevo.txt", Some(false));
+        a.cambiar("D:\\casa\\nuevo.txt", Some(false));
+        assert_eq!(vivos(&a).iter().filter(|r| r.ends_with("nuevo.txt")).count(), 1);
+        // Borrar una carpeta se lleva lo de adentro, tambien con otras mayusculas.
+        a.cambiar("D:\\Casa\\Fotos", None);
+        assert_eq!(vivos(&a), ["D:\\casa\\cuentas.xlsx", "D:\\casa\\nuevo.txt"]);
+        // Volver a crearla no revive lo que tenia.
+        a.cambiar("D:\\casa\\fotos", Some(true));
+        a.cambiar("D:\\casa\\fotos\\sol.jpg", Some(false));
+        assert_eq!(vivos(&a), ["D:\\casa\\cuentas.xlsx", "D:\\casa\\fotos", "D:\\casa\\fotos\\sol.jpg", "D:\\casa\\nuevo.txt"]);
+        a.cambiar("D:\\suelto.txt", Some(false));
+        assert!(vivos(&a).contains(&"D:\\suelto.txt".to_string()));
+    }
 }
 
 #[cfg(test)]

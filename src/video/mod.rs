@@ -7,7 +7,8 @@
 //! - Abre la carpeta como lista, recuerda donde quedo cada video y carga sus subtitulos.
 //! - Clic: pausa. Doble clic o F: pantalla completa. Arrastrar: mover la ventana. Rueda: volumen.
 
-pub mod subtitulos;
+pub mod capitulos;
+mod subtitulos;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -38,6 +39,7 @@ use crate::i18n::{fmt, tr};
 use crate::kit::duracion;
 use crate::medios::{self, Aviso, Buzon, Orden, Reproductor, Sistema};
 use crate::render::{self, rect, rgba, Gpu, Surface};
+use capitulos::Capitulo;
 use subtitulos::Pista;
 
 const CLASE: PCWSTR = w!("Vantel_Video");
@@ -48,8 +50,8 @@ const TIMER_CLIC: usize = 1;
 /// ventana): mientras eso dura, `bucle` esta detenido y el video se veria congelado.
 const TIMER_CUADRO: usize = 2;
 const BARRA: f32 = 44.0;
-const SIMBOLOS: &str = "Segoe Fluent Icons";
 const VELOCIDADES: [f64; 8] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
+const NORMAL: [f32; 3] = [0.0, 1.0, 1.0];
 const OCULTAR: Duration = Duration::from_millis(2200);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -82,10 +84,14 @@ struct Guardado {
     tam_subs: f32,
     /// Donde quedo cada video (los mas recientes al final).
     posiciones: Vec<(String, f64)>,
+    /// Brillo (-0,5 a 0,5), contraste (0,5 a 1,5) y color (0 a 2).
+    imagen: [f32; 3],
+    /// Ajuste del ecualizador (el lugar en `ecualizador::AJUSTES`).
+    sonido: usize,
 }
 impl Default for Guardado {
     fn default() -> Self {
-        Guardado { volumen: 0.8, tam_subs: 1.0, posiciones: Vec::new() }
+        Guardado { volumen: 0.8, tam_subs: 1.0, posiciones: Vec::new(), imagen: NORMAL, sonido: 0 }
     }
 }
 
@@ -138,6 +144,16 @@ struct Visor {
     sub_visto: String,
     clic: bool,
     pausado_por_clic: Option<Instant>,
+    capitulos: Vec<Capitulo>,
+    capitulos_leidos: Buzon<(u32, Vec<Capitulo>)>,
+    /// Tramo que se repite: comienzo y, si ya se eligio, final.
+    tramo: Option<(f64, Option<f64>)>,
+    /// Pide el cuadro de un momento (su numero y el segundo) y los que ya llegaron.
+    pedir_mini: Option<std::sync::mpsc::Sender<(i32, f64)>>,
+    minis: std::collections::HashMap<i32, Option<ID2D1Bitmap1>>,
+    minis_leidas: Buzon<(u32, i32, Option<(u32, u32, Vec<u8>)>)>,
+    /// Ajuste de color, si no es el normal.
+    efecto: Option<ID2D1Effect>,
 }
 
 thread_local! {
@@ -233,6 +249,7 @@ pub fn ejecutar() {
 }
 
 fn nuevo(gpu: Gpu, hwnd: HWND, dpi: f32, g: Guardado) -> Option<Visor> {
+    poner_sonido(&g);
     let d3d: ID3D11Device = gpu.dxgi.cast().ok()?;
     // El motor de video usa el dispositivo desde sus propios hilos.
     if let Ok(mt) = d3d.cast::<ID3D11Multithread>() {
@@ -284,6 +301,13 @@ fn nuevo(gpu: Gpu, hwnd: HWND, dpi: f32, g: Guardado) -> Option<Visor> {
         sub_visto: String::new(),
         clic: false,
         pausado_por_clic: None,
+        capitulos: Vec::new(),
+        capitulos_leidos: Default::default(),
+        tramo: None,
+        pedir_mini: None,
+        minis: Default::default(),
+        minis_leidas: Default::default(),
+        efecto: None,
     })
 }
 
@@ -320,6 +344,11 @@ fn avanzar(v: &mut Visor) -> bool {
     v.ultimo = Instant::now();
     let suena = v.rep.as_ref().is_some_and(|r| !r.pausado());
     let cuadro = traer_cuadro(v);
+    if let (Some((a, Some(b))), Some(r)) = (v.tramo, &v.rep) {
+        if suena && v.tirando.is_none() && (r.pos() >= b || r.pos() < a - 1.0) {
+            r.ir(a);
+        }
+    }
     let quieto = v.movido.elapsed() > OCULTAR && v.tirando.is_none() && !v.panel && !matches!(v.hover, Some(z) if z != Zona::Panel || v.movido.elapsed() < OCULTAR * 2);
     let meta = if quieto && suena && v.error.is_none() { 0.0 } else { 1.0 };
     let antes = v.ver;
@@ -455,7 +484,7 @@ fn recordar(v: &mut Visor) {
     }
     if let Ok(b) = serde_json::to_vec(&v.g) {
         let _ = std::fs::create_dir_all(crate::config::carpeta());
-        let _ = std::fs::write(archivo(), b);
+        let _ = crate::config::escribir_entero(&archivo(), &b);
     }
 }
 
@@ -469,6 +498,10 @@ fn cargar(v: &mut Visor, i: usize) {
     v.sub = None;
     v.sub_dif = 0.0;
     v.apunta = None;
+    v.capitulos.clear();
+    v.tramo = None;
+    v.minis.clear();
+    v.pedir_mini = None;
     v.movido = Instant::now();
     v.parar_mkv.store(true, Relaxed);
     v.parar_mkv = Default::default();
@@ -496,6 +529,34 @@ fn cargar(v: &mut Visor, i: usize) {
     }
     v.sub = (!v.subs.is_empty()).then_some(0);
     if p.is_file() {
+        // Los capitulos y los cuadros chicos se leen aparte.
+        let (b, m, h, q) = (v.capitulos_leidos.clone(), v.minis_leidas.clone(), v.hwnd.0 as isize, p.clone());
+        let (tx, rx) = std::sync::mpsc::channel::<(i32, f64)>();
+        v.pedir_mini = Some(tx);
+        std::thread::spawn(move || {
+            let avisa = || unsafe {
+                let _ = PostMessageW(HWND(h as *mut _), WM_AVISO, WPARAM(0), LPARAM(0));
+            };
+            let c = capitulos::leer(&q);
+            if !c.is_empty() {
+                b.lock().unwrap_or_else(|e| e.into_inner()).push((vez, c));
+                avisa();
+            }
+            unsafe {
+                let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+            }
+            let mut lector = None;
+            while let Ok((mut i, mut n)) = rx.recv() {
+                // Solo interesa donde esta el mouse ahora.
+                while let Ok(x) = rx.try_recv() {
+                    (i, n) = x;
+                }
+                let l = lector.get_or_insert_with(|| crate::convertir::medios::Miniaturas::abrir(&q, 240));
+                let c = l.as_ref().and_then(|l| l.en(n));
+                m.lock().unwrap_or_else(|e| e.into_inner()).push((vez, i, c));
+                avisa();
+            }
+        });
         let (parar, b, h) = (v.parar_mkv.clone(), v.subs_mkv.clone(), v.hwnd.0 as isize);
         std::thread::spawn(move || {
             let l = subtitulos::de_mkv(&p, &parar);
@@ -513,8 +574,80 @@ fn cargar(v: &mut Visor, i: usize) {
     }
 }
 
+/// Cada cuantos segundos hay un cuadro en la vista previa de la linea de tiempo.
+fn paso_mini(dura: f64) -> f64 {
+    (dura / 150.0).clamp(0.25, 10.0)
+}
+
+/// Va al capitulo de antes o al que sigue.
+fn capitulo(d: i32) {
+    con(|v| {
+        let Some(r) = &v.rep else { return };
+        let i = capitulos::en(&v.capitulos, r.pos()).unwrap_or(0) as i32;
+        // Hacia atras, primero al comienzo del que se esta viendo.
+        let i = if d < 0 && v.capitulos.get(i as usize).is_some_and(|c| r.pos() - c.ini > 3.0) { i } else { i + d };
+        if let Some(c) = usize::try_from(i).ok().and_then(|i| v.capitulos.get(i)).cloned() {
+            r.ir(c.ini);
+            avisar(v, &c.nombre);
+        }
+    });
+}
+
+/// Marca el comienzo, despues el final, y la tercera vez deja de repetir.
+fn marcar_tramo() {
+    con(|v| {
+        let Some(p) = v.rep.as_ref().map(|r| r.pos()) else { return };
+        let (t, m) = match v.tramo {
+            None => (Some((p, None)), fmt("Se repite desde {}. Pulsa B donde termina.", &[&duracion(p)])),
+            Some((a, None)) if p > a + 0.3 => (Some((a, Some(p))), fmt("Se repite de {} a {}", &[&duracion(a), &duracion(p)])),
+            _ => (None, tr("Ya no se repite").to_string()),
+        };
+        v.tramo = t;
+        avisar(v, &m);
+    });
+}
+
+/// La imagen con el brillo, el contraste y el color elegidos. None si va tal cual.
+fn con_color(v: &mut Visor, dc: &ID2D1DeviceContext) -> Option<ID2D1Effect> {
+    if v.g.imagen == NORMAL {
+        v.efecto = None;
+        return None;
+    }
+    unsafe {
+        if v.efecto.is_none() {
+            v.efecto = dc.CreateEffect(&CLSID_D2D1ColorMatrix).ok();
+        }
+        let e = v.efecto.clone()?;
+        let [b, c, s] = v.g.imagen;
+        // Color: se mezcla con su gris. Contraste: se aleja del medio.
+        let g = [0.2126, 0.7152, 0.0722];
+        let mut m = [0f32; 20];
+        for sale in 0..3 {
+            for entra in 0..3 {
+                m[entra * 4 + sale] = c * (g[entra] * (1.0 - s) + if entra == sale { s } else { 0.0 });
+            }
+            m[16 + sale] = 0.5 * (1.0 - c) + b;
+        }
+        m[15] = 1.0;
+        let bytes = std::slice::from_raw_parts(m.as_ptr() as *const u8, 80);
+        e.SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX.0 as u32, D2D1_PROPERTY_TYPE_UNKNOWN, bytes).ok()?;
+        e.SetInput(0, &v.textura.as_ref()?.1, true);
+        Some(e)
+    }
+}
+
 /// Atiende lo que avisaron el motor, Windows y el lector de subtitulos.
 fn atender() {
+    con(|v| {
+        for (_, c) in medios::vaciar(&v.capitulos_leidos).into_iter().filter(|c| c.0 == v.vez) {
+            v.capitulos = c;
+        }
+        let dc = v.surface.as_ref().map(|s| s.dc.clone());
+        for (_, n, px) in medios::vaciar(&v.minis_leidas).into_iter().filter(|c| c.0 == v.vez) {
+            let b = px.and_then(|(w, h, px)| dc.as_ref().and_then(|dc| render::bitmap_bgra(dc, w, h, &px)));
+            v.minis.insert(n, b);
+        }
+    });
     let Some((avisos, ordenes, subs, vez)) = con(|v| (medios::vaciar(&v.avisos), medios::vaciar(&v.ordenes), medios::vaciar(&v.subs_mkv), v.vez)) else { return };
     for (_, l) in subs.into_iter().filter(|s| s.0 == vez) {
         con(|v| {
@@ -843,7 +976,13 @@ fn capturar() {
 
 fn leer_cuadro(v: &Visor) -> Option<(u32, u32, Vec<u8>)> {
     let (t, _, w, h) = v.textura.as_ref().filter(|_| v.hay_cuadro)?;
-    leer_textura(&v.d3d, t, *w, *h).map(|p| (*w, *h, p))
+    leer_textura(&v.d3d, t, *w, *h).map(opaca).map(|p| (*w, *h, p))
+}
+
+/// Sin transparencia: cada pixel queda solido.
+fn opaca(mut px: Vec<u8>) -> Vec<u8> {
+    px.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+    px
 }
 
 fn leer_textura(d3d: &ID3D11Device, t: &ID3D11Texture2D, w: u32, h: u32) -> Option<Vec<u8>> {
@@ -865,7 +1004,6 @@ fn leer_textura(d3d: &ID3D11Device, t: &ID3D11Texture2D, w: u32, h: u32) -> Opti
             out.extend_from_slice(std::slice::from_raw_parts((m.pData as *const u8).add(y * m.RowPitch as usize), w as usize * 4));
         }
         ctx.Unmap(&c, 0);
-        out.chunks_exact_mut(4).for_each(|p| p[3] = 255);
         Some(out)
     }
 }
@@ -893,6 +1031,22 @@ fn pintar_con(v: &mut Visor) {
         dc.BeginDraw();
         dibujar(v, &dc, w as f32, h as f32);
         let mal = dc.EndDraw(None, None).is_err();
+        crate::lector::cuadro(v.hwnd, || {
+            use crate::lector::Tipo;
+            let z: Vec<_> = v.zonas.iter().map(|(r, z)| (*z, *r)).collect();
+            crate::lector::de_zonas(&z, |z| {
+                let tr = crate::i18n::tr;
+                Some(match z {
+                    Zona::Elemento(_) => (String::new(), Tipo::Opcion, false),
+                    Zona::Volumen => (tr("Volumen").into(), Tipo::Deslizador, false),
+                    Zona::Tiempo => (tr("Línea de tiempo").into(), Tipo::Deslizador, false),
+                    Zona::Velocidad => (tr("Velocidad").into(), Tipo::Boton, false),
+                    Zona::Encima => (tr("Siempre encima").into(), Tipo::Boton, false),
+                    Zona::Panel => return None,
+                    _ => (String::new(), Tipo::Boton, false),
+                })
+            })
+        });
         if mal || v.surface.as_ref().is_some_and(|s| s.present().is_err()) {
             v.surface = None;
         }
@@ -918,7 +1072,7 @@ fn texto(v: &Visor, dc: &ID2D1DeviceContext, s: &str, tam: f32, negrita: bool, r
 }
 
 fn simbolo(v: &Visor, dc: &ID2D1DeviceContext, s: char, tam: f32, r: D2D_RECT_F, c: D2D1_COLOR_F) {
-    if let Ok(f) = render::text_format(&v.gpu.dwrite, SIMBOLOS, tam * v.dpi, false) {
+    if let Ok(f) = render::text_format(&v.gpu.dwrite, crate::iconos::simbolos(), tam * v.dpi, false) {
         unsafe {
             let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -952,6 +1106,7 @@ fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32) {
     v.zonas.clear();
     unsafe {
         dc.Clear(Some(&rgba(0.0, 0.0, 0.0, 1.0)));
+        let color = if v.hay_cuadro { con_color(v, dc) } else { None };
         if let (true, Some((_, b, vw, vh))) = (v.hay_cuadro, &v.textura) {
             let (vw, vh) = (*vw as f32, *vh as f32);
             let e = if v.llenar { (w / vw).max(h / vh) } else { (w / vw).min(h / vh) };
@@ -959,7 +1114,16 @@ fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32) {
             let (x, y) = (((w - aw) / 2.0).round(), ((h - ah) / 2.0).round());
             // Al achicar mucho se usa un filtro mejor para que no salgan dientes.
             let modo = if e < 0.6 { D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC } else { D2D1_INTERPOLATION_MODE_LINEAR };
-            dc.DrawBitmap(b, Some(&rect(x, y, x + aw, y + ah)), 1.0, modo, None, None);
+            match color {
+                Some(c) => {
+                    dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: e, M12: 0.0, M21: 0.0, M22: e, M31: x, M32: y });
+                    if let Ok(c) = c.GetOutput() {
+                        dc.DrawImage(&c, None, None, modo, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+                    }
+                    dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2::identity());
+                }
+                None => dc.DrawBitmap(b, Some(&rect(x, y, x + aw, y + ah)), 1.0, modo, None, None),
+            }
         }
     }
     let a = v.ver;
@@ -1164,10 +1328,41 @@ fn dibujar_control(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, a: f3
     let viva = v.hover == Some(Zona::Tiempo) || v.tirando == Some(Zona::Tiempo);
     linea(v, dc, rt, if dura > 0.0 { (pos / dura) as f32 } else { 0.0 }, viva, a);
     v.zonas.push((rt, Zona::Tiempo));
+    let cy = (rt.top + rt.bottom) / 2.0;
+    let en = |s: f64| rt.left + (rt.right - rt.left) * (s / dura.max(0.001)).clamp(0.0, 1.0) as f32;
+    // Un corte en la linea donde empieza cada capitulo, y el tramo que se repite.
+    for c in v.capitulos.iter().filter(|c| c.ini > 0.5 && c.ini < dura) {
+        let x = en(c.ini);
+        caja(dc, rect(x - 1.0 * d, cy - 3.5 * d, x + 1.0 * d, cy + 3.5 * d), 0.0, rgba(0.05, 0.05, 0.06, a));
+    }
+    if let Some((i, f)) = v.tramo {
+        let (x0, x1) = (en(i), en(f.unwrap_or(pos).max(i)));
+        caja(dc, rect(x0, cy + 6.0 * d, x1.max(x0 + 2.0 * d), cy + 8.5 * d), 1.2 * d, rgba(1.0, 0.78, 0.2, a));
+    }
     if viva && dura > 0.0 {
         let x = v.raton.0.clamp(rt.left, rt.right);
-        let s = duracion(dura * ((x - rt.left) / (rt.right - rt.left)) as f64);
-        let an = medir(v, &s, 12.0) + 16.0 * d;
+        let seg = dura * ((x - rt.left) / (rt.right - rt.left)) as f64;
+        let mut s = duracion(seg);
+        if let Some(c) = capitulos::en(&v.capitulos, seg).and_then(|i| v.capitulos.get(i)) {
+            s = format!("{s}  ·  {}", c.nombre);
+        }
+        let an = (medir(v, &s, 12.0) + 16.0 * d).min(w - 16.0 * d);
+        let x = x.clamp(an / 2.0 + 8.0 * d, (w - an / 2.0 - 8.0 * d).max(an / 2.0 + 8.0 * d));
+        // La imagen de ese momento.
+        let n = (seg / paso_mini(dura)).round() as i32;
+        if let (false, Some(p)) = (v.minis.contains_key(&n), &v.pedir_mini) {
+            let _ = p.send((n, n as f64 * paso_mini(dura)));
+        }
+        // Mientras llega, la mas cercana que ya este.
+        let cerca = (0..4).flat_map(|k| [n - k, n + k]).find_map(|k| v.minis.get(&k).cloned().flatten());
+        if let Some(b) = cerca {
+            let z = unsafe { b.GetSize() };
+            let (bw, bh) = (180.0 * d, 180.0 * d * z.height / z.width.max(1.0));
+            let bx = v.raton.0.clamp(bw / 2.0 + 10.0 * d, (w - bw / 2.0 - 10.0 * d).max(bw / 2.0 + 10.0 * d));
+            let r = rect(bx - bw / 2.0, t - 40.0 * d - bh, bx + bw / 2.0, t - 40.0 * d);
+            caja(dc, rect(r.left - 3.0 * d, r.top - 3.0 * d, r.right + 3.0 * d, r.bottom + 3.0 * d), 5.0 * d, rgba(0.07, 0.075, 0.08, 0.94));
+            unsafe { dc.DrawBitmap(&b, Some(&r), 1.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None) };
+        }
         let g = rect(x - an / 2.0, t - 32.0 * d, x + an / 2.0, t - 6.0 * d);
         caja(dc, g, crate::caracter::radio(8.0) * d, rgba(0.07, 0.075, 0.08, 0.94));
         texto(v, dc, &s, 12.0, true, g, rgba(1.0, 1.0, 1.0, 1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -1319,6 +1514,32 @@ fn menu() {
             let _ = AppendMenuW(m, MF_POPUP, ma.0 as usize, &HSTRING::from(tr("Sonido")));
         }
         let _ = AppendMenuW(m, MF_POPUP, mv.0 as usize, &HSTRING::from(tr("Velocidad")));
+        let (caps, va, tramo, imagen, sonido) = con(|v| (v.capitulos.clone(), v.rep.as_ref().and_then(|r| capitulos::en(&v.capitulos, r.pos())), v.tramo, v.g.imagen, v.g.sonido)).unwrap_or_default();
+        if let (false, Ok(mc)) = (caps.is_empty(), CreatePopupMenu()) {
+            for (i, c) in caps.iter().enumerate().take(200) {
+                item(mc, 400 + i, &format!("{}\t{}", c.nombre, duracion(c.ini)), true, va == Some(i));
+            }
+            let _ = AppendMenuW(m, MF_POPUP, mc.0 as usize, &HSTRING::from(tr("Capítulos")));
+        }
+        if let Ok(mi) = CreatePopupMenu() {
+            for (i, t) in [tr("Más brillo"), tr("Menos brillo"), tr("Más contraste"), tr("Menos contraste"), tr("Más color"), tr("Menos color")].iter().enumerate() {
+                item(mi, 700 + i, t, hay, false);
+            }
+            sep(mi);
+            item(mi, 706, tr("Como viene"), hay, imagen == NORMAL);
+            let _ = AppendMenuW(m, MF_POPUP, mi.0 as usize, &HSTRING::from(tr("Imagen")));
+        }
+        if let Ok(me) = CreatePopupMenu() {
+            for (i, a) in crate::ecualizador::AJUSTES.iter().enumerate() {
+                item(me, 720 + i, tr(a.0), true, sonido == i);
+            }
+            let _ = AppendMenuW(m, MF_POPUP, me.0 as usize, &HSTRING::from(tr("Ecualizador")));
+        }
+        item(m, 9, &format!("{}\tB", match tramo {
+            None => tr("Repetir un tramo desde aquí"),
+            Some((_, None)) => tr("Repetir hasta aquí"),
+            _ => tr("Dejar de repetir el tramo"),
+        }), hay, tramo.is_some());
         item(m, 3, &format!("{}\tA", tr("Llenar la ventana")), hay, llenar);
         item(m, 4, &format!("{}\tL", tr("Repetir este video")), hay, bucle);
         item(m, 5, &format!("{}\tT", tr("Siempre encima")), true, encima);
@@ -1353,6 +1574,34 @@ fn menu() {
                 }
             }
             8 => atajos(h),
+            9 => marcar_tramo(),
+            400..=600 => {
+                con(|v| {
+                    if let (Some(c), Some(r)) = (v.capitulos.get(id - 400), &v.rep) {
+                        r.ir(c.ini);
+                    }
+                });
+            }
+            700..=706 => {
+                con(|v| {
+                    let i = &mut v.g.imagen;
+                    match id {
+                        700 | 701 => i[0] = (i[0] + if id == 700 { 0.05 } else { -0.05 }).clamp(-0.5, 0.5),
+                        702 | 703 => i[1] = (i[1] + if id == 702 { 0.1 } else { -0.1 }).clamp(0.5, 1.5),
+                        704 | 705 => i[2] = (i[2] + if id == 704 { 0.15 } else { -0.15 }).clamp(0.0, 2.0),
+                        _ => *i = NORMAL,
+                    }
+                    let [b, c, s] = *i;
+                    let t = fmt("Brillo {} · Contraste {} % · Color {} %", &[&format!("{:+.0}", b * 100.0), &format!("{:.0}", c * 100.0), &format!("{:.0}", s * 100.0)]);
+                    avisar(v, &t);
+                });
+            }
+            720..=740 => {
+                con(|v| {
+                    v.g.sonido = id - 720;
+                    poner_sonido(&v.g);
+                });
+            }
             100 => {
                 con(|v| v.sub = None);
             }
@@ -1374,6 +1623,11 @@ fn menu() {
     repintar();
 }
 
+fn poner_sonido(g: &Guardado) {
+    let a = crate::ecualizador::AJUSTES.get(g.sonido).unwrap_or(&crate::ecualizador::AJUSTES[0]);
+    crate::ecualizador::poner(g.sonido > 0, &a.1);
+}
+
 fn atajos(h: HWND) {
     let l = [
         ("Espacio", crate::i18n::tr("Reproducir o pausar")),
@@ -1390,6 +1644,8 @@ fn atajos(h: HWND) {
         ("A", crate::i18n::tr("Llenar la ventana")),
         ("L", crate::i18n::tr("Repetir")),
         ("T", crate::i18n::tr("Siempre encima")),
+        ("B", crate::i18n::tr("Repetir un tramo: comienzo, final y dejar")),
+        ("Re Pág, Av Pág", crate::i18n::tr("Capítulo anterior o siguiente")),
     ];
     let t = l.map(|(a, b)| format!("{}\t{}", tr(a), tr(b))).join("\n");
     unsafe {
@@ -1455,6 +1711,9 @@ fn tecla(k: VIRTUAL_KEY, ctrl: bool) {
         VK_N => saltar(1),
         VK_S => capturar(),
         VK_T => alternar_encima(),
+        VK_B => marcar_tramo(),
+        VK_PRIOR => capitulo(-1),
+        VK_NEXT => capitulo(1),
         VK_A | VK_L => {
             con(|v| {
                 if k == VK_A {
@@ -1472,6 +1731,9 @@ fn tecla(k: VIRTUAL_KEY, ctrl: bool) {
 }
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(r) = crate::lector::responder(h, msg, wp, lp) {
+        return r;
+    }
     let punto = || ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
     match msg {
         WM_NCCALCSIZE if wp.0 != 0 => {
@@ -1739,9 +2001,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     }
 }
 
-/// Dibuja en una textura que no se ve y devuelve sus pixeles (para las pruebas).
+/// Lo mismo, sin transparencia (para las pruebas).
 #[cfg(test)]
 pub(crate) fn pintar_aparte(gpu: &Gpu, w: u32, h: u32, f: impl FnOnce(&ID2D1DeviceContext)) -> windows::core::Result<Vec<u8>> {
+    pintar_textura(gpu, w, h, f).map(opaca)
+}
+
+/// Dibuja en una textura que no se ve y devuelve sus pixeles, premultiplicados.
+pub(crate) fn pintar_textura(gpu: &Gpu, w: u32, h: u32, f: impl FnOnce(&ID2D1DeviceContext)) -> windows::core::Result<Vec<u8>> {
     unsafe {
         let d3d: ID3D11Device = gpu.dxgi.cast()?;
         let d = D3D11_TEXTURE2D_DESC { Width: w, Height: h, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_B8G8R8A8_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32, ..Default::default() };
@@ -1757,7 +2024,7 @@ pub(crate) fn pintar_aparte(gpu: &Gpu, w: u32, h: u32, f: impl FnOnce(&ID2D1Devi
         f(&dc);
         dc.EndDraw(None, None)?;
         render::olvidar(&dc);
-        Ok(leer_textura(&d3d, &t, w, h).unwrap())
+        leer_textura(&d3d, &t, w, h).ok_or(E_FAIL.into())
     }
 }
 
@@ -1793,7 +2060,38 @@ mod pruebas {
         v.raton = (500.0, 0.0);
         let (w, h) = (1000u32, 600u32);
         let gpu = v.gpu.clone();
-        let px = pintar_aparte(&gpu, w, h, |dc| dibujar(&mut v, dc, w as f32, h as f32)).unwrap();
+        let dura = v.rep.as_ref().unwrap().dura();
+        v.capitulos = vec![Capitulo { ini: 0.0, nombre: "Inicio".into() }, Capitulo { ini: dura * 0.4, nombre: "La llegada".into() }, Capitulo { ini: dura * 0.8, nombre: "Final".into() }];
+        v.tramo = Some((dura * 0.45, Some(dura * 0.7)));
+        // El cuadro chico llega de su hilo.
+        let k = (dura / 2.0 / paso_mini(dura)).round() as i32;
+        v.pedir_mini.as_ref().unwrap().send((k, dura / 2.0)).unwrap();
+        let mut llego = None;
+        for _ in 0..150 {
+            std::thread::sleep(Duration::from_millis(40));
+            llego = medios::vaciar(&v.minis_leidas).pop();
+            if llego.is_some() {
+                break;
+            }
+        }
+        let (mw, mh, mpx) = llego.expect("no llego el cuadro chico").2.expect("sin cuadro chico");
+        let claro = mpx.chunks_exact(4).map(|p| p[0].max(p[1]).max(p[2])).max();
+        assert!(mw >= 200 && mpx.len() == (mw * mh * 4) as usize && claro > Some(30), "{mw}x{mh} {} {claro:?} de {dura} s", mpx.len());
+        // Sin color, todo queda en grises; normal, no.
+        let gris = |px: &[u8]| px.chunks_exact(4).filter(|p| p[0].abs_diff(p[1]) > 6 || p[1].abs_diff(p[2]) > 6).count();
+        (v.ver, v.panel) = (0.0, false);
+        let normal = gris(&pintar_aparte(&gpu, w, h, |dc| dibujar(&mut v, dc, w as f32, h as f32)).unwrap());
+        v.g.imagen = [0.0, 1.0, 0.0];
+        let sin = gris(&pintar_aparte(&gpu, w, h, |dc| dibujar(&mut v, dc, w as f32, h as f32)).unwrap());
+        assert!(normal > 1000 && sin < normal / 50, "{normal} {sin}");
+        v.efecto = None;
+        v.g.imagen = NORMAL;
+        (v.ver, v.panel) = (1.0, true);
+        let px = pintar_aparte(&gpu, w, h, |dc| {
+            v.minis.insert(k, render::bitmap_bgra(dc, mw, mh, &mpx));
+            dibujar(&mut v, dc, w as f32, h as f32)
+        })
+        .unwrap();
         {
             assert!(px.chunks_exact(4).any(|p| p[0] > 40), "todo negro");
             let dir = std::env::var_os("VANTEL_FOTOS").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);

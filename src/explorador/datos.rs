@@ -142,7 +142,7 @@ pub fn tamano(n: u64) -> String {
         i += 1;
     }
     if v < 10.0 {
-        format!("{v:.1} {}", U[i])
+        format!("{} {}", crate::i18n::decimal(v, 1), U[i])
     } else {
         format!("{v:.0} {}", U[i])
     }

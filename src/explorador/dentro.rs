@@ -190,6 +190,81 @@ pub fn sacar(rutas: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     Ok(v)
 }
 
+/// Un ZIP se puede cambiar sin volver a comprimirlo entero; los demas formatos, no.
+pub fn se_edita(p: &Path) -> bool {
+    partir(p).is_some_and(|(a, _)| a.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("cbz")))
+}
+
+/// Reescribe el ZIP `a` en un archivo al lado y al final cambia uno por otro: si algo falla a medio
+/// camino, el original queda como estaba. `quitar` dice que nombres se van; `poner`, (archivo, nombre).
+fn reescribir(a: &Path, quitar: &dyn Fn(&str) -> bool, poner: &[(PathBuf, String)]) -> Result<(), String> {
+    let mal = |e: zip::result::ZipError| e.to_string();
+    let io = |e: std::io::Error| super::datos::error_claro(&e);
+    let mut z = zip::ZipArchive::new(std::io::BufReader::new(std::fs::File::open(a).map_err(io)?)).map_err(mal)?;
+    let nuevo = a.with_file_name(format!(".vantel-{}-{}", std::process::id(), a.file_name().unwrap_or_default().to_string_lossy()));
+    let r = (|| {
+        let mut w = zip::ZipWriter::new(std::io::BufWriter::new(std::fs::File::create(&nuevo).map_err(io)?));
+        w.set_raw_comment(z.comment().to_vec().into_boxed_slice());
+        for i in 0..z.len() {
+            let f = z.by_index_raw(i).map_err(mal)?;
+            if f.encrypted() {
+                return Err(tr("Este ZIP tiene contraseña: extráelo para cambiarlo.").to_string());
+            }
+            let n = normal(f.name());
+            if !quitar(&n) && !poner.iter().any(|p| p.1.eq_ignore_ascii_case(&n)) {
+                // Tal cual, sin descomprimir.
+                w.raw_copy_file(f).map_err(mal)?;
+            }
+        }
+        for (p, n) in poner {
+            let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).large_file(std::fs::metadata(p).is_ok_and(|m| m.len() > u32::MAX as u64));
+            if p.is_dir() {
+                w.add_directory(format!("{n}/"), o).map_err(mal)?;
+                continue;
+            }
+            w.start_file(n.as_str(), o).map_err(mal)?;
+            std::io::copy(&mut std::fs::File::open(p).map_err(io)?, &mut w).map_err(io)?;
+        }
+        w.finish().map_err(mal)?.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(io)
+    })();
+    drop(z);
+    r.and_then(|_| std::fs::rename(&nuevo, a).map_err(io)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&nuevo);
+    })
+}
+
+/// Mete archivos y carpetas en la carpeta `dir` de un ZIP. Lo que ya estaba con ese nombre se reemplaza.
+pub fn meter(dir: &Path, rutas: &[PathBuf]) -> Result<usize, String> {
+    let (a, d) = partir(dir).ok_or_else(|| tr("La carpeta ya no existe.").to_string())?;
+    fn juntar(p: &Path, n: String, v: &mut Vec<(PathBuf, String)>) {
+        if p.is_dir() {
+            v.push((p.to_path_buf(), n.clone()));
+            for e in std::fs::read_dir(p).into_iter().flatten().flatten() {
+                juntar(&e.path(), format!("{n}/{}", e.file_name().to_string_lossy()), v);
+            }
+        } else {
+            v.push((p.to_path_buf(), n));
+        }
+    }
+    let mut v = Vec::new();
+    for r in rutas {
+        // Un ZIP no se puede meter dentro de si mismo.
+        if *r == a || a.starts_with(r) {
+            return Err(tr("No se puede meter un comprimido dentro de sí mismo.").into());
+        }
+        let n = r.file_name().unwrap_or_default().to_string_lossy().to_string();
+        juntar(r, if d.is_empty() { n } else { format!("{d}/{n}") }, &mut v);
+    }
+    reescribir(&a, &|_| false, &v).map(|_| rutas.len())
+}
+
+/// Saca del ZIP lo elegido, para siempre.
+pub fn quitar(rutas: &[PathBuf]) -> Result<usize, String> {
+    let partes: Vec<(PathBuf, String)> = rutas.iter().filter_map(|r| partir(r)).filter(|p| !p.1.is_empty()).collect();
+    let Some((a, _)) = partes.first().cloned() else { return Ok(0) };
+    reescribir(&a, &|n| partes.iter().any(|p| p.0 == a && bajo(n, &p.1)), &[]).map(|_| partes.len())
+}
+
 /// Si el comprimido vino de internet, lo de adentro tambien: asi Windows avisa igual al abrirlo.
 fn heredar_marca(de: &Path, a: &Path, nivel: u32) {
     let zona = |p: &Path| {
@@ -258,6 +333,34 @@ mod pruebas {
             assert_eq!(std::fs::read_to_string(v[0].join("b ñ.txt")).unwrap(), "be");
             let _ = std::fs::remove_dir_all(v[0].parent().unwrap());
         }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn cambia_un_zip_sin_tocar_lo_demas() {
+        let d = std::env::temp_dir().join(format!("vantel-meter-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("carpeta").join("sub")).unwrap();
+        let z = d.join("a.zip");
+        let mut w = zip::ZipWriter::new(std::fs::File::create(&z).unwrap());
+        let o = zip::write::SimpleFileOptions::default();
+        for (n, c) in [("uno.txt", "uno"), ("fotos/1.jpg", "1"), ("fotos/2.jpg", "2"), ("fotos2/x", "x")] {
+            w.start_file(n, o).unwrap();
+            w.write_all(c.as_bytes()).unwrap();
+        }
+        w.finish().unwrap();
+        std::fs::write(d.join("carpeta").join("sub").join("ñ.txt"), "nuevo").unwrap();
+        std::fs::write(d.join("uno.txt"), "cambiado").unwrap();
+        assert!(se_edita(&z.join("fotos")) && !se_edita(&d));
+        meter(&z.join("fotos"), &[d.join("carpeta")]).unwrap();
+        meter(&z, &[d.join("uno.txt")]).unwrap();
+        let leer_ = |p: PathBuf| std::fs::read_to_string(&sacar(&[p]).unwrap()[0]).unwrap();
+        assert_eq!(leer_(z.join("fotos").join("carpeta").join("sub").join("ñ.txt")), "nuevo");
+        assert_eq!((leer_(z.join("uno.txt")), leer_(z.join("fotos").join("2.jpg"))), ("cambiado".into(), "2".into()));
+        // «fotos» se va entera; «fotos2» no es lo mismo.
+        quitar(&[z.join("fotos")]).unwrap();
+        assert_eq!(leer(&z).unwrap().iter().map(|i| i.nombre.clone()).collect::<Vec<_>>(), ["fotos2", "uno.txt"]);
+        assert!(meter(&z, &[z.clone()]).is_err() && meter(&z, &[d.clone()]).is_err());
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 3, "quedo un archivo a medio hacer");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

@@ -374,3 +374,79 @@ fn mira_un_enlace() {
     m.cerrar();
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn por_ftp_y_sigue_donde_quedo() {
+    let dir = carpeta("ftp");
+    let datos = azar(1_500_000);
+    let p = super::ftp::pruebas::servidor(datos.clone());
+    let m = motor(&dir);
+    let id = m.agregar(&format!("ftp://ana:secreta@127.0.0.1:{p}/pub/mi%20libro.pdf"), None, None, "").unwrap();
+    let d = esperar(&m, id);
+    // El primer intento se corta a la mitad.
+    assert_eq!((d.estado, d.bajado), (Estado::Error, 750_000), "{}", d.error);
+    m.seguir(&m.lista()[0]);
+    let d = esperar(&m, id);
+    assert_eq!(d.estado, Estado::Lista, "{}", d.error);
+    assert_eq!(d.nombre, "mi libro.pdf");
+    assert!(std::fs::read(d.destino()).unwrap() == datos);
+    // La clave no queda escrita en la marca del archivo.
+    assert!(!std::fs::read_to_string(format!("{}:Zone.Identifier", d.destino().display())).unwrap().contains("secreta"));
+    let id = m.agregar(&format!("ftp://ana:otra@127.0.0.1:{p}/x.bin"), None, None, "").unwrap();
+    assert!(esperar(&m, id).error.contains("ftp://"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sha_horario_y_usuario() {
+    let dir = carpeta("sha");
+    let datos = azar(200_000);
+    let url = servidor(vec![("/a.bin", datos.clone()), ("/b.bin", datos.clone())], true, 0);
+    let m = motor(&dir);
+    std::fs::write(dir.join("igual"), &datos).unwrap();
+    let bueno = super::motor::sha256(&dir.join("igual")).unwrap();
+    assert_eq!(super::motor::sha_limpio(&format!("  {} *a.bin\r\n", bueno.to_uppercase())), Some(bueno.clone()));
+    assert_eq!(super::motor::sha_limpio("abc"), None);
+    m.poner_opciones(Opciones { simultaneas: 0, horario: true, desde: 0, hasta: 0, ..m.opciones() });
+    for (n, sha, fin) in [("a", bueno.clone(), Estado::Lista), ("b", "0".repeat(64), Estado::Error)] {
+        // Se escribe antes de que alcance a terminar.
+        let id = {
+            m.poner_opciones(Opciones { horario: true, desde: 25, hasta: 26, ..m.opciones() });
+            let id = m.agregar(&format!("{url}/{n}.bin"), None, None, "").unwrap();
+            m.lista()[0].d.lock().unwrap().sha = sha;
+            id
+        };
+        std::thread::sleep(Duration::from_millis(700));
+        // Fuera de hora no baja nada.
+        assert_eq!(m.lista()[0].datos().estado, Estado::EnCola);
+        m.poner_opciones(Opciones { horario: false, ..m.opciones() });
+        let d = esperar(&m, id);
+        assert_eq!((d.estado, d.calza), (fin, Some(fin == Estado::Lista)), "{}", d.error);
+    }
+    let o = |desde, hasta| Opciones { horario: true, desde, hasta, ..Default::default() };
+    assert_eq!([22, 23, 3, 7].map(|h| o(23, 7).es_hora(h)), [false, true, true, false]);
+    assert_eq!([8, 9, 12].map(|h| o(9, 12).es_hora(h)), [false, true, false]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un video de verdad con el sonido en otra lista: queda un solo MP4 con los dos.
+#[test]
+fn hls_con_sonido_aparte() {
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+    }
+    let (Some(v), Some(a)) = (crate::medios::muestra("mp4"), crate::medios::muestra("mp3")) else { return eprintln!("saltada: faltan muestras") };
+    let dir = carpeta("aparte");
+    let maestra = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"s\",NAME=\"es\",DEFAULT=YES,URI=\"son.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=900,AUDIO=\"s\"\nvid.m3u8\n";
+    let l = |n: &str| format!("#EXTM3U\n#EXTINF:4,\n{n}\n#EXT-X-ENDLIST\n").into_bytes();
+    let url = servidor(vec![("/peli.m3u8", maestra.into()), ("/vid.m3u8", l("v.mp4")), ("/son.m3u8", l("a.mp3")), ("/v.mp4", std::fs::read(v).unwrap()), ("/a.mp3", std::fs::read(a).unwrap())], true, 0);
+    let m = motor(&dir);
+    let id = m.agregar(&format!("{url}/peli.m3u8"), None, None, "").unwrap();
+    let d = esperar(&m, id);
+    assert_eq!((d.estado, d.nombre.as_str()), (Estado::Lista, "peli.mp4"), "{}", d.error);
+    assert!(crate::convertir::medios::sonoridad(&d.destino()).is_some(), "sin sonido");
+    assert!(crate::convertir::medios::Miniaturas::abrir(&d.destino(), 100).and_then(|m| m.en(1.0)).is_some(), "sin imagen");
+    // No quedan pedazos.
+    assert_eq!(std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x != "json")).count(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

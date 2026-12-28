@@ -205,6 +205,11 @@ fn abrir(i: usize, ubicacion: bool) {
         cerrar();
         return;
     }
+    if e.clase == Clase::Mas {
+        cerrar();
+        crate::buscar_mas::hacer(&e.ruta);
+        return;
+    }
     if crate::menu_inicio::es_suite(&e.ruta) {
         cerrar();
         crate::menu_inicio::abrir_suite(&e.ruta);
@@ -284,6 +289,7 @@ fn etiqueta(c: Clase) -> &'static str {
         Clase::Archivo => crate::i18n::tr("Archivo"),
         Clase::Calculo => crate::i18n::tr("Enter copia el resultado"),
         Clase::Web => crate::i18n::tr("Web"),
+        Clase::Mas => "",
     }
 }
 
@@ -312,7 +318,7 @@ fn dibujar(app: &mut crate::App, b: &mut Buscador) {
     let f_caja = render::text_format(&app.gpu.dwrite, &fuente, px(22.0), false).ok();
     let f_nombre = render::text_format(&app.gpu.dwrite, &fuente, px(14.5), false).ok();
     let f_detalle = render::text_format(&app.gpu.dwrite, &fuente, px(11.5), false).ok();
-    let f_simbolo = render::text_format(&app.gpu.dwrite, "Segoe Fluent Icons", px(16.0), false).ok();
+    let f_simbolo = render::text_format(&app.gpu.dwrite, crate::iconos::simbolos(), px(16.0), false).ok();
     let f_letra = render::text_format(&app.gpu.dwrite, &fuente, px(14.0), true).ok();
 
     // Iconos de las filas visibles: los trae la precarga del menu Inicio en segundo plano.
@@ -321,17 +327,18 @@ fn dibujar(app: &mut crate::App, b: &mut Buscador) {
     ICONOS.with(|c| {
         let mut c = c.borrow_mut();
         for e in &b.lista[b.desde.min(hasta)..hasta] {
-            if matches!(e.clase, Clase::Calculo | Clase::Web) || e.ruta.starts_with("ms-settings:") || crate::menu_inicio::es_suite(&e.ruta) || c.contains_key(&e.ruta) {
+            let ruta = crate::buscar_mas::imagen(e).to_string();
+            if matches!(e.clase, Clase::Calculo | Clase::Web) || ruta.is_empty() || ruta.starts_with("ms-settings:") || ruta.starts_with("vantel:") || c.contains_key(&ruta) {
                 continue;
             }
-            match crate::menu_inicio::precarga::tomar(&e.ruta) {
+            match crate::menu_inicio::precarga::tomar(&ruta) {
                 Some(Some((w, h, px))) => {
-                    c.insert(e.ruta.clone(), render::bitmap_bgra(&dc, w, h, &px));
+                    c.insert(ruta, render::bitmap_bgra(&dc, w, h, &px));
                 }
                 Some(None) => {
-                    c.insert(e.ruta.clone(), None);
+                    c.insert(ruta, None);
                 }
-                None => faltan.push(e.ruta.clone()),
+                None => faltan.push(ruta),
             }
         }
     });
@@ -393,18 +400,25 @@ fn dibujar(app: &mut crate::App, b: &mut Buscador) {
                 let ts = |a: f32| D2D1_COLOR_F { a, ..sobre };
                 let iq = rect(px(22.0), y + (px(FILA) - px(ICONO)) / 2.0, px(22.0) + px(ICONO), y + (px(FILA) + px(ICONO)) / 2.0);
                 let suite_ok = crate::menu_inicio::es_suite(&e.ruta) && crate::menu_inicio::dibujar_icono_suite(&dc, &e.ruta, iq);
-                match iconos.get(&e.ruta).cloned().flatten() {
+                match iconos.get(crate::buscar_mas::imagen(e)).cloned().flatten() {
                     _ if suite_ok => {}
                     Some(bm) => dc.DrawBitmap(&bm, Some(&iq), p, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None),
                     None => {
                         if let Ok(br) = render::pincel(&dc, &ts(0.16 * p)) {
                             dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: iq, radiusX: px(8.0), radiusY: px(8.0) }, &br);
                         }
-                        if let Some(f) = f_letra.as_ref() {
+                        // Los simbolos de Vantel, en el estilo que se haya elegido.
+                        let glifo = match e.clase {
+                            Clase::Mas => crate::buscar_mas::simbolo(&e.ruta),
+                            Clase::Web => "red",
+                            Clase::Ajuste => "ajustes",
+                            _ => "",
+                        };
+                        if let (false, Ok(f)) = (glifo.is_empty(), render::icon_format(&app.gpu, &app.cfg.iconos.estilo, px(17.0))) {
+                            render::draw_icono(&dc, &app.gpu.dwrite, &f, &crate::iconos::glifo(&app.cfg.iconos.estilo, glifo).to_string(), iq, ts(0.9 * p));
+                        } else if let Some(f) = f_letra.as_ref() {
                             let ini = match e.clase {
                                 Clase::Calculo => "=".to_string(),
-                                Clase::Web => "↗".to_string(),
-                                Clase::Ajuste => "⚙".to_string(),
                                 _ => e.nombre.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default(),
                             };
                             render::draw_text(&dc, f, &ini, iq, ts(0.9 * p), windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -439,6 +453,16 @@ fn dibujar(app: &mut crate::App, b: &mut Buscador) {
         }
         let _ = dc.EndDraw(None, None);
     }
+    crate::lector::cuadro(b.hwnd, || {
+        use crate::lector::{Pieza, Tipo};
+        let mut v = vec![Pieza { nombre: crate::i18n::tr("Buscar").into(), valor: Some(b.texto.as_str().into()), foco: b.lista.is_empty(), ..Pieza::nueva(rect(0.0, 0.0, wf, px(CAJA)), Tipo::Campo) }];
+        v.extend(b.zonas.iter().filter_map(|(i, r)| {
+            let e = b.lista.get(*i)?;
+            let det = if e.detalle.is_empty() || e.detalle == "App" { etiqueta(e.clase) } else { &e.detalle };
+            Some(Pieza { nombre: format!("{}, {det}", e.nombre), foco: *i == b.sel, ..Pieza::nueva(*r, Tipo::Opcion) })
+        }));
+        v
+    });
     if let Some(s) = b.surface.as_ref() {
         let _ = s.present();
     }
@@ -457,6 +481,9 @@ fn dentro(q: &D2D_RECT_F, x: f32, y: f32) -> bool {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(r) = crate::lector::responder(hwnd, msg, wp, lp) {
+        return r;
+    }
     let punto = || ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
     match msg {
         WM_ACTIVATE => {
@@ -594,5 +621,42 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_NCHITTEST => LRESULT(HTCLIENT as isize),
         WM_DESTROY => LRESULT(0),
         _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+#[cfg(test)]
+mod foto {
+    use super::*;
+
+    /// VANTEL_FOTOS=<carpeta> cargo test foto_del_buscador -- --ignored
+    #[test]
+    #[ignore]
+    fn foto_del_buscador() {
+        let Some(sale) = std::env::var_os("VANTEL_FOTOS").map(std::path::PathBuf::from) else { return };
+        unsafe {
+            let _ = windows::Win32::System::Ole::OleInitialize(None);
+        }
+        crate::app_de_prueba(crate::config::cargar());
+        indice::iniciar_apps();
+        crate::con_app(|a| {
+            a.tareas.escribir(None, "Pagar la cuenta del agua");
+            a.apps.forzar();
+            a.cfg.portapapeles.textos.push(crate::config::TextoGuardado { abrevia: "dir".into(), texto: "Av. Siempre Viva 742".into() });
+        });
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        for (n, t) in [("ordenes", "ventanas"), ("emoji", ":fuego"), ("texto", "dir"), ("notas", "cuenta")] {
+            let h = unsafe { CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW, w!("STATIC"), w!(""), WS_POPUP, -30000, -30000, 10, 10, None, None, None, None) }.unwrap();
+            let mut b = Buscador { hwnd: h, surface: None, dpi: 1.5, texto: t.into(), cursor: true, lista: indice::buscar(t, 40), version: 0, sel: 0, desde: 0, hover: None, zonas: Vec::new(), carpetas: Vec::new(), sobre_carpeta: false, abierto_en: Instant::now() - std::time::Duration::from_secs(5), arriba: 0, izq: 0 };
+            let alto = (CAJA + 16.0 + b.lista.len().min(MAX_FILAS) as f32 * FILA) * 1.5;
+            let _ = unsafe { SetWindowPos(h, None, 0, 0, (ANCHO * 1.5) as i32, alto as i32, SWP_NOMOVE | SWP_NOACTIVATE) };
+            crate::con_app(|a| {
+                for _ in 0..3 {
+                    dibujar(a, &mut b);
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
+            });
+            let (w, a, px) = render::FOTO.with(|f| f.borrow_mut().take()).unwrap();
+            crate::imagenes::guardar_png(&sale.join(format!("buscar-{n}.png")), w, a, &px).unwrap();
+        }
     }
 }

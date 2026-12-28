@@ -1,6 +1,7 @@
 //! Musica y radios de internet, solo de servicios abiertos y legales, sin cuentas ni claves:
 //! - Audius: canciones que sus propios autores publican para escuchar gratis.
 //! - Radio Browser: directorio comunitario de radios.
+//! - Directorio de podcasts de Apple: solo para encontrar la direccion de cada programa.
 //! - LRCLIB: letras sincronizadas.
 //! - YouTube: solo el titulo y el autor de un video bajado de ahi, para buscar su letra.
 //!
@@ -83,6 +84,55 @@ fn leer_radios(r: &Value) -> Vec<Cancion> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Un programa y la direccion donde publica sus episodios.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Podcast {
+    pub nombre: String,
+    pub autor: String,
+    pub feed: String,
+    pub imagen: String,
+}
+
+pub fn podcasts(q: &str) -> Result<Vec<Podcast>, String> {
+    let r = pedir("https://itunes.apple.com/search", &[("media", "podcast"), ("limit", "60"), ("country", &pais()), ("term", q)])?;
+    Ok(leer_podcasts(&r))
+}
+
+fn leer_podcasts(r: &Value) -> Vec<Podcast> {
+    let l = r["results"].as_array().map(|l| l.as_slice()).unwrap_or_default();
+    l.iter().map(|p| Podcast { nombre: s(p, "collectionName"), autor: s(p, "artistName"), feed: s(p, "feedUrl"), imagen: s(p, "artworkUrl600") }).filter(|p| p.feed.starts_with("http") && !p.nombre.is_empty()).collect()
+}
+
+/// Los episodios de un programa, del mas nuevo al mas viejo.
+pub fn episodios(feed: &str, p: &Podcast) -> Result<Vec<Cancion>, String> {
+    use std::io::Read;
+    let r = ureq::get(feed).set("User-Agent", "Vantel").timeout(Duration::from_secs(25)).call().map_err(|_| crate::i18n::tr("Sin conexión con el servicio.").to_string())?;
+    let mut t = Vec::new();
+    r.into_reader().take(30 << 20).read_to_end(&mut t).map_err(|_| crate::i18n::tr("Se cortó la conexión.").to_string())?;
+    leer_feed(&String::from_utf8_lossy(&t), p).ok_or_else(|| crate::i18n::tr("El servicio respondió algo que no se entiende.").into())
+}
+
+fn leer_feed(t: &str, p: &Podcast) -> Option<Vec<Cancion>> {
+    let d = roxmltree::Document::parse_with_options(t.trim_start(), roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).ok()?;
+    let texto = |n: &roxmltree::Node, k: &str| n.children().find(|c| c.tag_name().name() == k).and_then(|c| c.text()).unwrap_or("").trim().to_string();
+    Some(
+        d.descendants()
+            .filter(|n| n.tag_name().name() == "item")
+            .take(1000)
+            .filter_map(|i| {
+                let u = i.children().find(|c| c.tag_name().name() == "enclosure")?.attribute("url")?.trim().to_string();
+                // «1:02:03», «62:03» o segundos.
+                let dura = texto(&i, "duration").split(':').try_fold(0.0, |a, x| x.trim().parse::<f64>().ok().map(|x| a * 60.0 + x)).unwrap_or(0.0);
+                // «Tue, 02 Dec 2025 08:00:00 GMT»: basta el dia.
+                let fecha = texto(&i, "pubDate").split_whitespace().skip(1).take(3).collect::<Vec<_>>().join(" ");
+                let imagen = i.children().find(|c| c.tag_name().name() == "image").and_then(|c| c.attribute("href")).unwrap_or(&p.imagen).to_string();
+                u.starts_with("http").then(|| Cancion { ruta: u, titulo: texto(&i, "title"), artista: if fecha.is_empty() { p.nombre.clone() } else { format!("{} · {fecha}", p.nombre) }, album: p.nombre.clone(), dura, portada: imagen, origen: Origen::Internet, ..Default::default() })
+            })
+            .collect(),
+    )
 }
 
 /// Pais de Windows, en dos letras («CL»).
@@ -329,6 +379,18 @@ mod pruebas {
     }
 
     /// Contra los servicios de verdad. Se corre a mano: `cargo test en_la_red -- --ignored`.
+    #[test]
+    fn lee_podcasts() {
+        let v = serde_json::json!({"results": [{"collectionName": "Ciencia", "artistName": "Ana", "feedUrl": "https://x.cl/feed", "artworkUrl600": "https://x.cl/a.jpg"}, {"collectionName": "Sin feed"}]});
+        let p = leer_podcasts(&v);
+        assert_eq!((p.len(), p[0].feed.as_str()), (1, "https://x.cl/feed"));
+        let f = r#"<?xml version="1.0"?><rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>Ciencia</title><item><title>Uno &amp; dos</title><enclosure url="https://x.cl/1.mp3" type="audio/mpeg"/><itunes:duration>1:02:03</itunes:duration><pubDate>Tue, 02 Dec 2025 08:00:00 GMT</pubDate></item><item><title>Sin sonido</title></item><item><title>Tres</title><enclosure url="https://x.cl/3.mp3"/><itunes:duration>95</itunes:duration><itunes:image href="https://x.cl/3.jpg"/></item></channel></rss>"#;
+        let l = leer_feed(f, &p[0]).unwrap();
+        assert_eq!(l.iter().map(|c| (c.titulo.as_str(), c.dura, c.artista.as_str())).collect::<Vec<_>>(), [("Uno & dos", 3723.0, "Ciencia · 02 Dec 2025"), ("Tres", 95.0, "Ciencia")]);
+        assert_eq!((l[0].portada.as_str(), l[1].portada.as_str()), ("https://x.cl/a.jpg", "https://x.cl/3.jpg"));
+        assert!(leer_feed("<html", &p[0]).is_none());
+    }
+
     #[test]
     #[ignore = "necesita internet"]
     fn en_la_red() {

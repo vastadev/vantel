@@ -1,7 +1,7 @@
 //! Paneles que se abren al hacer clic en cada widget.
 
 use crate::render::{draw_text, icon_format, rect, rgba, text_format};
-use crate::{clima, color_plan, iconos, num, por_consumo, red, segundos_hasta, sistema, App};
+use crate::{clima, color_plan, iconos, num, por_consumo, red, sistema, App};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_BEZIER_SEGMENT, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP, D2D1_COLOR_F, D2D_POINT_2F, D2D_RECT_F};
 use windows::core::Interface;
 use windows::Win32::Graphics::Direct2D::{ID2D1Factory, ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RenderTarget, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES};
@@ -22,6 +22,14 @@ pub fn dibujar_incrustado(app: &App, dc: &ID2D1DeviceContext, id: &str, w: f32, 
     z
 }
 
+/// El panel entero, con su fondo, en una ventana que no esta pegada a la barra (el escritorio).
+pub fn dibujar_suelto(app: &App, dc: &ID2D1DeviceContext, id: &str, w: f32, h: f32, d: f32, hover: Option<&str>) -> Vec<(String, D2D_RECT_F)> {
+    SUELTO.with(|c| c.set(true));
+    let z = dibujar(app, dc, id, w, h, d, hover, 1.0);
+    SUELTO.with(|c| c.set(false));
+    z
+}
+
 /// Alto y margen lateral reales del contenido de un panel la ultima vez que se dibujo dentro del
 /// notch (unidades logicas): el notch deja abajo el mismo margen que a los lados.
 pub fn medido(id: &str) -> Option<(f32, f32)> {
@@ -29,6 +37,7 @@ pub fn medido(id: &str) -> Option<(f32, f32)> {
 }
 
 thread_local! {
+    static SUELTO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static MEDIDOS: std::cell::RefCell<std::collections::HashMap<String, (f32, f32)>> = std::cell::RefCell::new(std::collections::HashMap::new());
     /// Puntos suspensivos de cada formato de texto (para no crearlos en cada cuadro).
     static SIGNOS: std::cell::RefCell<std::collections::HashMap<usize, IDWriteInlineObject>> = std::cell::RefCell::new(std::collections::HashMap::new());
@@ -38,7 +47,7 @@ const ANCHO: f32 = 330.0;
 const M: f32 = 18.0;
 
 pub fn tiene(id: &str) -> bool {
-    matches!(id, "cpu" | "gpu" | "ram" | "discos" | "energia" | "bateria" | "reloj" | "sonido" | "microfono" | "red" | "wifi" | "usb" | "clima" | "cuenta" | "media" | "bluetooth" | "brillo" | "inicio" | "alarmas" | "portapapeles" | "notas" | "tareas" | "procesos" | "selector" | "vantel_update" | "estante")
+    matches!(id, "cpu" | "gpu" | "ram" | "discos" | "energia" | "bateria" | "reloj" | "sonido" | "microfono" | "red" | "wifi" | "usb" | "clima" | "cuenta" | "horas" | "media" | "bluetooth" | "brillo" | "inicio" | "alarmas" | "portapapeles" | "notas" | "tareas" | "procesos" | "selector" | "vantel_update" | "estante")
 }
 
 fn blanco(a: f32) -> D2D1_COLOR_F {
@@ -72,6 +81,7 @@ pub fn tamano(app: &App, id: &str, d: f32) -> (f32, f32) {
         "usb" => 70.0 + 56.0 * app.sis.d.discos.iter().filter(|k| k.tipo == 2).count().max(1) as f32,
         "clima" => 420.0,
         "cuenta" => 190.0,
+        "horas" => 84.0 + 46.0 * app.cfg.horas.len().max(1) as f32,
         "inicio" => alto_inicio(app),
         "alarmas" => alto_alarmas(app),
         "portapapeles" => alto_portapapeles(app),
@@ -1223,7 +1233,8 @@ impl Lienzo<'_> {
 pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f32, d: f32, hover: Option<&str>, entrada: f32) -> Vec<(String, D2D_RECT_F)> {
     // Pegado a la barra: la ventana es mas ancha que el panel para que quepan las orejas.
     let incrustado = INCRUSTADO.with(|c| c.get());
-    let pegado = !incrustado && es_pegado(app, id);
+    let suelto = SUELTO.with(|c| c.get());
+    let pegado = !incrustado && !suelto && es_pegado(app, id);
     let oreja = if pegado { OREJA * d } else { 0.0 };
     let w = w_total - 2.0 * oreja;
     let mut zonas = Vec::new();
@@ -2398,7 +2409,13 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
                 y += 40.0;
             }
             if editando.is_none() {
-                l.boton("nt:nueva", crate::i18n::tr("Nueva nota"), M, y, ancho, true, hover, &mut zonas);
+                let bw = (ancho - 8.0) / 2.0;
+                if crate::modulos::activa("--notas") {
+                    l.boton("nt:app", crate::i18n::tr("Abrir en Notas"), M, y, bw, false, hover, &mut zonas);
+                    l.boton("nt:nueva", crate::i18n::tr("Nueva nota"), M + bw + 8.0, y, bw, true, hover, &mut zonas);
+                } else {
+                    l.boton("nt:nueva", crate::i18n::tr("Nueva nota"), M, y, ancho, true, hover, &mut zonas);
+                }
             }
         }
         "tareas" => {
@@ -2670,10 +2687,26 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
             l.boton("aviso:posponer", crate::i18n::tr("Posponer 5 min"), M, M + 66.0, bw, false, hover, &mut zonas);
             l.boton("aviso:detener", crate::i18n::tr("Detener"), M + bw + 8.0, M + 66.0, bw, true, hover, &mut zonas);
         }
+        "horas" => {
+            let mut y = l.encabezado("red", crate::i18n::tr("Hora en otras ciudades"), "");
+            if app.cfg.horas.is_empty() {
+                l.texto(crate::i18n::tr("Agrega ciudades en Ajustes > Widgets propios y horas."), M, y, ancho, 24.0, 12.5, false, blanco(0.55), DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+            for z in &app.cfg.horas {
+                let t = crate::barra_extras::hora_en(&z.zona);
+                l.caja(M, y, ancho, 40.0, 11.0, blanco(0.05));
+                l.texto(&z.nombre, M + 12.0, y + 3.0, ancho * 0.55, 20.0, 13.5, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+                if let Some((h, m, dias, min)) = t {
+                    l.texto(&crate::barra_extras::diferencia(dias, min), M + 12.0, y + 20.0, ancho * 0.55, 17.0, 11.0, false, blanco(0.5), DWRITE_TEXT_ALIGNMENT_LEADING);
+                    l.texto(&crate::barra_extras::texto_hora(h, m, app.cfg.reloj.formato_24h), M + ancho * 0.5, y + 6.0, ancho * 0.5 - 12.0, 28.0, 18.0, true, blanco(1.0), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                }
+                y += 46.0;
+            }
+        }
         "cuenta" => {
             let c = &app.cfg.cuenta;
             let y = l.encabezado("reloj_arena", &c.titulo, &c.fecha);
-            match segundos_hasta(&c.fecha) {
+            match c.faltan() {
                 Some(seg) if seg > 0 => {
                     let partes = [(seg / 86400, crate::i18n::tr("días")), ((seg % 86400) / 3600, crate::i18n::tr("horas")), ((seg % 3600) / 60, "min"), (seg % 60, "seg")];
                     let cw = (ancho - 18.0) / 4.0;
@@ -2695,13 +2728,13 @@ pub fn dibujar(app: &App, dc: &ID2D1DeviceContext, id: &str, w_total: f32, h: f3
         MEDIDOS.with(|m| m.borrow_mut().insert(id.to_string(), (abajo, izq.clamp(8.0, M))));
     }
     // Marca de la esquina que se arrastra para cambiar el tamaño.
-    if !incrustado && (tiene(id) || id.starts_with("app:")) {
+    if !incrustado && !suelto && (tiene(id) || id.starts_with("app:")) {
         for (x, y) in [(8.0, 8.0), (12.5, 8.0), (8.0, 12.5)] {
             l.circulo(w / d - x, h / d - y, 1.0, blanco(0.3));
         }
     }
     // Desplegable fijado: un punto de acento arriba a la derecha.
-    if FIJADO.load(std::sync::atomic::Ordering::Relaxed) {
+    if !suelto && FIJADO.load(std::sync::atomic::Ordering::Relaxed) {
         l.circulo(w / d - 9.0, 9.0, 3.0, verde());
     }
     unsafe {
@@ -4008,6 +4041,11 @@ pub fn clic(app: &mut App, zona: &str, frac: f32) -> (bool, bool) {
     }
     if let Some(resto) = zona.strip_prefix("nt:") {
         crate::confirmar_campo(app, false);
+        if resto == "app" {
+            let a = std::ffi::OsString::from(crate::notas::PREFIJO);
+            crate::asociaciones::lanzar("--notas", &[a.as_os_str()]);
+            return (false, true);
+        }
         let h = &mut app.notas;
         let mut p = resto.split(':');
         match (p.next(), p.next().and_then(|x| x.parse::<usize>().ok())) {

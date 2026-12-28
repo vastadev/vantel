@@ -105,13 +105,22 @@ pub(super) fn olvidar_cancelacion() {
     }
 }
 
-/// Un aviso desde otro hilo.
+/// Un problema, avisado desde otro hilo.
 pub(super) fn avisar_desde(hwnd: isize, t: String) {
+    dejar_aviso(hwnd, t, true);
+}
+
+/// Lo mismo, cuando algo salio bien.
+pub(super) fn avisar_bien(hwnd: isize, t: String) {
+    dejar_aviso(hwnd, t, false);
+}
+
+fn dejar_aviso(hwnd: isize, t: String, error: bool) {
     if let Ok(mut g) = resultado_ref().lock() {
         *g = Some((t, None));
     }
     unsafe {
-        let _ = PostMessageW(HWND(hwnd as *mut _), WM_ZIP, WPARAM(1), LPARAM(0));
+        let _ = PostMessageW(HWND(hwnd as *mut _), WM_ZIP, WPARAM(error as usize), LPARAM(0));
     }
 }
 
@@ -122,6 +131,10 @@ fn empezar() -> bool {
     CANCELAR.store(false, Ordering::Relaxed);
     HECHO.store(0, Ordering::Relaxed);
     TOTAL.store(0, Ordering::Relaxed);
+    crate::avances::seguir("zip", "--explorador", crate::i18n::tr("Comprimidos").into(), || {
+        let (h, t) = (HECHO.load(Ordering::Relaxed), TOTAL.load(Ordering::Relaxed));
+        OCUPADO.load(Ordering::Relaxed).then(|| ((t > 1).then(|| (h as f32 / t as f32).min(1.0)), String::new()))
+    });
     true
 }
 

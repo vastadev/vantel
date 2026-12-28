@@ -38,7 +38,6 @@ const CLASE: PCWSTR = w!("Vantel_Imagenes");
 const WM_LISTO: u32 = WM_APP + 71;
 const TIMER_GIF: usize = 1;
 const TIMER_MIRAR: usize = 2;
-const SIMBOLOS: &str = "Segoe Fluent Icons";
 const OCULTAR: Duration = Duration::from_millis(2400);
 /// Lado máximo de un mapa de bits de Direct2D en casi todas las tarjetas.
 const MAX_LADO: u32 = 16384;
@@ -47,7 +46,7 @@ const TIRA: f32 = 88.0;
 const PANEL: f32 = 300.0;
 
 /// Formatos que se ofrecen al abrir y en «Abrir con».
-pub const EXTENSIONES: &[&str] = &["jpg", "jpeg", "jfif", "jpe", "png", "gif", "bmp", "dib", "tif", "tiff", "webp", "heic", "heif", "avif", "jxl", "ico", "jxr", "wdp", "dds", "qoi", "arw", "cr2", "cr3", "nef", "dng", "orf", "rw2", "raf"];
+pub const EXTENSIONES: &[&str] = &["jpg", "jpeg", "jfif", "jpe", "png", "gif", "bmp", "dib", "tif", "tiff", "webp", "heic", "heif", "avif", "jxl", "ico", "jxr", "wdp", "dds", "qoi", "arw", "cr2", "cr3", "nef", "dng", "orf", "rw2", "raf", "svg", "svgz", "psd", "psb"];
 
 fn es_imagen(p: &Path) -> bool {
     p.extension().map(|e| e.to_string_lossy().to_lowercase()).is_some_and(|e| EXTENSIONES.contains(&e.as_str()))
@@ -100,6 +99,21 @@ fn decodificar(ruta: &Path, lado: u32) -> Result<Decod, String> {
         }
         return Ok(Decod { ruta: ruta.into(), w: i.w, h: i.h, bw: i.w, bh: i.h, cuadros: vec![(px, 0)], completo: true });
     }
+    if es(ruta, &["svg", "svgz"]) {
+        // Es un dibujo: se hace al tamano pedido, siempre nitido.
+        let ((w, h, px), _) = crate::visor_formatos::svg(ruta, lado.min(8192))?;
+        return Ok(Decod { ruta: ruta.into(), w, h, bw: w, bh: h, cuadros: vec![(px, 0)], completo: true });
+    }
+    if es(ruta, &["psd", "psb"]) {
+        let b = std::fs::read(ruta).map_err(|e| e.to_string())?;
+        let (w, h, mut px) = crate::visor_formatos::psd(&b)?;
+        let (mut bw, mut bh) = (w, h);
+        if w.max(h) > MAX_LADO {
+            let i = crate::convertir::imagen::Imagen { w, h, px }.achicar(MAX_LADO)?;
+            (bw, bh, px) = (i.w, i.h, i.px);
+        }
+        return Ok(Decod { ruta: ruta.into(), w, h, bw, bh, cuadros: vec![(px, 0)], completo: true });
+    }
     let r = || -> windows::core::Result<Decod> {
         unsafe {
             let f = crate::imagenes::fabrica()?;
@@ -138,6 +152,9 @@ fn decodificar(ruta: &Path, lado: u32) -> Result<Decod, String> {
             let k = f.CreateFormatConverter()?;
             k.Initialize(&o, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
             o = k.cast()?;
+            if let Some(c) = a_srgb(&f, &c, &o) {
+                o = c;
+            }
             if gira != WICBitmapTransformRotate0 {
                 let r = f.CreateBitmapFlipRotator()?;
                 let m = f.CreateBitmapFromSource(&o, WICBitmapCacheOnLoad)?;
@@ -165,6 +182,33 @@ fn decodificar(ruta: &Path, lado: u32) -> Result<Decod, String> {
             _ => fmt("No se pudo abrir: {}", &[&e.message()]),
         }
     })
+}
+
+fn es(p: &Path, l: &[&str]) -> bool {
+    p.extension().is_some_and(|e| l.iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
+/// Colores exactos: si la foto trae un perfil propio (Display P3, Adobe RGB), se pasa a sRGB, que es
+/// lo que espera la pantalla. None si no trae o ya es sRGB.
+unsafe fn a_srgb(f: &IWICImagingFactory, c: &IWICBitmapFrameDecode, o: &IWICBitmapSource) -> Option<IWICBitmapSource> {
+    let mut n = 0;
+    c.GetColorContexts(&mut [], &mut n).ok()?;
+    if n == 0 || n > 8 {
+        return None;
+    }
+    let mut l: Vec<Option<IWICColorContext>> = (0..n).map(|_| f.CreateColorContext().ok()).collect();
+    c.GetColorContexts(&mut l, &mut n).ok()?;
+    let perfil = l.into_iter().flatten().find(|p| match p.GetType() {
+        Ok(WICColorContextProfile) => true,
+        // 1 es sRGB; 2, Adobe RGB.
+        Ok(WICColorContextExifColorSpace) => p.GetExifColorSpace() == Ok(2),
+        _ => false,
+    })?;
+    let srgb = f.CreateColorContext().ok()?;
+    srgb.InitializeFromExifColorSpace(1).ok()?;
+    let t = f.CreateColorTransformer().ok()?;
+    t.Initialize(o, &perfil, &srgb, &GUID_WICPixelFormat32bppPBGRA).ok()?;
+    t.cast().ok()
 }
 
 /// Decodifica con el escalado propio del formato, al tamaño más chico que no baje de (nw, nh).
@@ -318,6 +362,20 @@ enum Zona {
     Carpeta,
     Copiar,
     Mini(usize),
+    /// Aparecen con un giro o un recorte por guardar.
+    Guardar,
+    Recortar,
+    Presentar,
+    Comparar,
+}
+
+/// Una esquina o el centro del recorte, y donde estaba el mouse al tomarlo.
+#[derive(Clone, Copy)]
+struct Toma {
+    /// Que lados mueve: izquierda, arriba, derecha, abajo.
+    lados: [bool; 4],
+    desde: (f32, f32),
+    era: [f32; 4],
 }
 
 struct Mostrada {
@@ -365,6 +423,13 @@ struct Visor {
     aviso: Option<(String, Instant)>,
     damero: Option<ID2D1BitmapBrush>,
     detalles: Option<(PathBuf, Vec<(String, String)>)>,
+    /// Recortando: lo que queda, de 0 a 1 en la imagen como se ve.
+    recorte: Option<[f32; 4]>,
+    toma: Option<Toma>,
+    /// Cuentagotas: el clic copia el color.
+    gotas: bool,
+    /// Lado a lado con la siguiente.
+    comparar: bool,
 }
 
 thread_local! {
@@ -390,7 +455,7 @@ fn vecinos(p: &Path) -> Vec<PathBuf> {
 }
 
 /// Barra de titulo de Windows con los colores del tema.
-unsafe fn pintar_marco(hwnd: HWND) {
+pub(crate) unsafe fn pintar_marco(hwnd: HWND) {
     let t = crate::tema::t();
     let fondo = fondo_color(&t);
     let rgb = |c: D2D1_COLOR_F| (c.r * 255.0) as u32 | ((c.g * 255.0) as u32) << 8 | ((c.b * 255.0) as u32) << 16;
@@ -465,6 +530,10 @@ pub fn ejecutar() {
             aviso: None,
             damero: None,
             detalles: None,
+            recorte: None,
+            toma: None,
+            gotas: false,
+            comparar: false,
         };
         V.with(|c| *c.borrow_mut() = Some(v));
         let m = monitor(hwnd).rcWork;
@@ -554,6 +623,8 @@ fn ir(i: usize) {
         v.zoom = None;
         v.desp = (0.0, 0.0);
         v.giro = 0;
+        v.recorte = None;
+        v.toma = None;
         v.error = None;
         v.detalles = None;
         let ruta = v.lista[i].clone();
@@ -698,7 +769,24 @@ fn area(v: &Visor, w: f32, h: f32) -> D2D_RECT_F {
     let d = v.dpi;
     let der = if v.info { PANEL * d } else { 0.0 };
     let abajo = if v.tira { TIRA * d } else { 0.0 };
-    rect(0.0, 0.0, w - der, h - abajo)
+    // Al comparar, la otra foto ocupa la mitad derecha.
+    let an = (w - der) * if otra(v).is_some() { 0.5 } else { 1.0 };
+    rect(0.0, 0.0, an, h - abajo)
+}
+
+/// La foto de al lado, al comparar.
+fn otra(v: &Visor) -> Option<&Mostrada> {
+    v.vecinas.first().filter(|m| v.comparar && v.actual.as_ref().is_some_and(|a| a.ruta != m.ruta))
+}
+
+/// Donde se ve la imagen en la ventana.
+fn visto(v: &Visor) -> Option<D2D_RECT_F> {
+    let (w, h) = tam(v.hwnd);
+    let ar = area(v, w, h);
+    let (iw, ih) = medidas(v)?;
+    let e = escala(v, ar);
+    let (cx, cy) = ((ar.left + ar.right) / 2.0 + v.desp.0, (ar.top + ar.bottom) / 2.0 + v.desp.1);
+    Some(rect(cx - iw * e / 2.0, cy - ih * e / 2.0, cx + iw * e / 2.0, cy + ih * e / 2.0))
 }
 
 /// Tamaño de la imagen con el giro de la vista.
@@ -773,7 +861,7 @@ fn texto(v: &Visor, dc: &ID2D1DeviceContext, s: &str, tam: f32, negrita: bool, r
 }
 
 fn simbolo(v: &Visor, dc: &ID2D1DeviceContext, s: char, tam: f32, r: D2D_RECT_F, c: D2D1_COLOR_F) {
-    if let Ok(f) = render::text_format(&v.gpu.dwrite, SIMBOLOS, tam * v.dpi, false) {
+    if let Ok(f) = render::text_format(&v.gpu.dwrite, crate::iconos::simbolos(), tam * v.dpi, false) {
         render::draw_text(dc, &f, &s.to_string(), r, c, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
 }
@@ -806,6 +894,16 @@ fn pintar() {
             dibujar(v, &dc, w, h, damero);
             let _ = dc.EndDraw(None, None);
         }
+        crate::lector::cuadro(v.hwnd, || {
+            use crate::lector::Tipo;
+            let z: Vec<_> = v.zonas.iter().map(|(r, z)| (*z, *r)).collect();
+            crate::lector::de_zonas(&z, |z| {
+                Some(match z {
+                    Zona::Mini(i) => (v.lista.get(*i).and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), Tipo::Opcion, *i == v.idx),
+                    _ => (String::new(), Tipo::Boton, false),
+                })
+            })
+        });
         if let Some(s) = v.surface.as_ref() {
             let _ = s.present();
         }
@@ -844,6 +942,50 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
         dc.DrawBitmap(b, Some(&dest), 1.0, interp, None, None);
         dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2::identity());
         dc.PopAxisAlignedClip();
+        if let Some(o) = otra(v) {
+            // La otra, con el mismo acercamiento y corrida: para comparar el mismo punto.
+            let an = ar.right - ar.left;
+            let ao = rect(ar.right, ar.top, ar.right + an, ar.bottom);
+            let base = ((an - 24.0 * d) / o.w as f32).min((ao.bottom - ao.top - 24.0 * d) / o.h as f32).min(1.0);
+            let eo = v.zoom.map_or(base, |z| z * a.w as f32 / o.w as f32);
+            let (cx, cy) = ((ao.left + ao.right) / 2.0 + v.desp.0, (ao.top + ao.bottom) / 2.0 + v.desp.1);
+            let (dw, dh) = (o.w as f32 * eo / 2.0, o.h as f32 * eo / 2.0);
+            dc.PushAxisAlignedClip(&ao, D2D1_ANTIALIAS_MODE_ALIASED);
+            dc.DrawBitmap(&o.bmps[0].0, Some(&rect(cx - dw, cy - dh, cx + dw, cy + dh)), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
+            dc.PopAxisAlignedClip();
+            caja(dc, rect(ao.left - d, ao.top, ao.left + d, ao.bottom), 0.0, tinta(0.25));
+            let n = nombre(&o.ruta);
+            texto(v, dc, &n, 13.0, true, rect(ao.left + 16.0 * d, ao.top + 14.0 * d, ao.right - 16.0 * d, ao.top + 46.0 * d), tinta(0.9), DWRITE_TEXT_ALIGNMENT_TRAILING);
+        }
+        if let Some(q) = v.recorte {
+            let r = rect(visto.left + q[0] * (visto.right - visto.left), visto.top + q[1] * (visto.bottom - visto.top), visto.left + q[2] * (visto.right - visto.left), visto.top + q[3] * (visto.bottom - visto.top));
+            let velo = rgba(0.0, 0.0, 0.0, 0.55);
+            for z in [rect(visto.left, visto.top, visto.right, r.top), rect(visto.left, r.bottom, visto.right, visto.bottom), rect(visto.left, r.top, r.left, r.bottom), rect(r.right, r.top, visto.right, r.bottom)] {
+                caja(dc, z, 0.0, velo);
+            }
+            // Los tercios, para encuadrar.
+            for k in 1..3 {
+                let (x, y) = (r.left + (r.right - r.left) * k as f32 / 3.0, r.top + (r.bottom - r.top) * k as f32 / 3.0);
+                caja(dc, rect(x - 0.5, r.top, x + 0.5, r.bottom), 0.0, rgba(1.0, 1.0, 1.0, 0.35));
+                caja(dc, rect(r.left, y - 0.5, r.right, y + 0.5), 0.0, rgba(1.0, 1.0, 1.0, 0.35));
+            }
+            borde(dc, r, 0.0, rgba(1.0, 1.0, 1.0, 0.95));
+            for (x, y) in [(r.left, r.top), (r.right, r.top), (r.left, r.bottom), (r.right, r.bottom), ((r.left + r.right) / 2.0, r.top), ((r.left + r.right) / 2.0, r.bottom), (r.left, (r.top + r.bottom) / 2.0), (r.right, (r.top + r.bottom) / 2.0)] {
+                caja(dc, rect(x - 5.0 * d, y - 5.0 * d, x + 5.0 * d, y + 5.0 * d), 5.0 * d, rgba(0.0, 0.0, 0.0, 0.5));
+                caja(dc, rect(x - 4.0 * d, y - 4.0 * d, x + 4.0 * d, y + 4.0 * d), 4.0 * d, rgba(1.0, 1.0, 1.0, 1.0));
+            }
+        }
+        // Un giro o un recorte sin guardar: como guardarlo.
+        if v.giro != 0 || v.recorte.is_some() {
+            let s = if v.recorte.is_some() { tr("Recortar y guardar… (Enter)") } else { tr("Guardar el giro (Ctrl+S)") };
+            let f = render::text_format(&v.gpu.dwrite, t.fuente, 13.0 * d, true).ok();
+            let an = f.map(|f| render::medir(&v.gpu.dwrite, &f, s)).unwrap_or(160.0) + 36.0 * d;
+            let cx = (ar.left + ar.right) / 2.0;
+            let r = rect(cx - an / 2.0, ar.top + 14.0 * d, cx + an / 2.0, ar.top + 48.0 * d);
+            let letra = crate::caracter::principal(dc, r, d, t.acento, t.acento2, v.hover == Some(Zona::Guardar));
+            texto(v, dc, s, 13.0, true, r, letra, DWRITE_TEXT_ALIGNMENT_CENTER);
+            v.zonas.push((r, Zona::Guardar));
+        }
     } else if v.cargando {
         texto(v, dc, tr("Abriendo…"), 14.0, false, ar, tinta(0.55), DWRITE_TEXT_ALIGNMENT_CENTER);
     } else if let Some(e) = v.error.clone() {
@@ -867,7 +1009,9 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
         v.zonas.push((rb, Zona::Abrir));
     }
 
-    let visible = v.movido.elapsed() < OCULTAR || v.hover.is_some() || v.actual.is_none();
+    let visible = (v.movido.elapsed() < OCULTAR || v.hover.is_some() || v.actual.is_none()) && !PRESENTA.with(|p| p.get());
+    // Los controles usan todo el ancho, también al comparar.
+    let ar = rect(ar.left, ar.top, w - if v.info { PANEL * d } else { 0.0 }, ar.bottom);
     // ---- Nombre y posición, arriba a la izquierda ----
     if let Some(p) = v.lista.get(v.idx).cloned() {
         if visible {
@@ -887,7 +1031,7 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
     // ---- Barra de herramientas flotante ----
     if visible && !v.lista.is_empty() {
         let completa = v.completa.is_some();
-        let botones: [(Zona, char, &str); 14] = [
+        let mut botones = vec![
             (Zona::Anterior, '\u{E76B}', tr("Anterior (←)")),
             (Zona::Siguiente, '\u{E76C}', tr("Siguiente (→)")),
             (Zona::Alejar, '\u{E71F}', tr("Alejar (−)")),
@@ -895,6 +1039,9 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
             (Zona::Ajustar, '\u{E9A6}', tr("Ajustar a la ventana (F)")),
             (Zona::Real, '\u{E71E}', tr("Tamaño real (1)")),
             (Zona::Girar, '\u{E7AD}', tr("Girar (R)")),
+            (Zona::Recortar, '\u{E7A8}', tr("Recortar (C)")),
+            (Zona::Comparar, '\u{E89F}', tr("Comparar con la siguiente (V)")),
+            (Zona::Presentar, '\u{E768}', tr("Presentación (F5)")),
             (Zona::Tira, '\u{E8A9}', tr("Miniaturas (T)")),
             (Zona::Info, '\u{E946}', tr("Información (I)")),
             (Zona::Copiar, '\u{E8C8}', tr("Copiar (Ctrl+C)")),
@@ -906,6 +1053,12 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
         let lado = 36.0 * d;
         let sep = 10.0 * d;
         let zoom_an = 58.0 * d;
+        // En una ventana angosta quedan las de siempre; las otras siguen en el clic derecho.
+        for z in [Zona::Comparar, Zona::Carpeta, Zona::Presentar, Zona::Enviar, Zona::Copiar, Zona::Recortar, Zona::Real, Zona::Tira] {
+            if lado * botones.len() as f32 + zoom_an + sep * 3.0 + 32.0 * d > ar.right - ar.left {
+                botones.retain(|b| b.0 != z);
+            }
+        }
         let an = lado * botones.len() as f32 + zoom_an + sep * 3.0 + 16.0 * d;
         let cx = (ar.left + ar.right) / 2.0;
         let y = ar.bottom - 64.0 * d;
@@ -916,12 +1069,12 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
         let mut x = barra.left + 8.0 * d;
         let ey = barra.top + 6.0 * d;
         let ajustado = v.zoom.is_none();
-        for (i, (z, ch, _)) in botones.iter().enumerate() {
-            if i == 2 || i == 6 || i == 12 {
+        for (z, ch, _) in botones.iter() {
+            if matches!(z, Zona::Alejar | Zona::Girar | Zona::Papelera) {
                 caja(dc, rect(x + sep / 2.0 - 0.5, barra.top + 14.0 * d, x + sep / 2.0 + 0.5, barra.bottom - 14.0 * d), 0.0, tinta(0.12));
                 x += sep;
             }
-            if i == 4 {
+            if *z == Zona::Ajustar {
                 // Porcentaje entre alejar y acercar.
                 let e = escala(v, ar);
                 let rz = rect(x, ey, x + zoom_an, ey + lado);
@@ -932,6 +1085,8 @@ unsafe fn dibujar(v: &mut Visor, dc: &ID2D1DeviceContext, w: f32, h: f32, damero
             let activo = match z {
                 Zona::Ajustar => ajustado,
                 Zona::Info => v.info,
+                Zona::Recortar => v.recorte.is_some(),
+                Zona::Comparar => v.comparar,
                 Zona::Tira => v.tira,
                 Zona::Completa => completa,
                 _ => false,
@@ -1076,7 +1231,7 @@ fn detalles(p: &Path, dims: Option<(u32, u32)>) -> Vec<(String, String)> {
         }
     }
     if let Some((w, h)) = dims {
-        v.push((tr("Dimensiones").into(), format!("{w} × {h}  ·  {:.1} MP", (w as f64 * h as f64) / 1e6)));
+        v.push((tr("Dimensiones").into(), format!("{w} × {h}  ·  {} MP", crate::i18n::decimal((w as f64 * h as f64) / 1e6, 1))));
     }
     v.push((tr("Formato").into(), p.extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default()));
     let camara = unsafe { exif(p) };
@@ -1215,6 +1370,22 @@ fn hacer(z: Zona) {
         }
         Zona::Papelera => papelera(),
         Zona::Mini(k) => ir(k),
+        Zona::Guardar => guardar_cambios(),
+        Zona::Recortar => {
+            con(|v| {
+                v.recorte = if v.recorte.is_none() && v.actual.as_ref().is_some_and(|a| a.bmps.len() == 1) { Some([0.1, 0.1, 0.9, 0.9]) } else { None };
+                (v.zoom, v.desp, v.comparar, v.gotas) = (None, (0.0, 0.0), false, false);
+            });
+        }
+        Zona::Comparar => {
+            con(|v| {
+                v.comparar = !v.comparar && v.lista.len() > 1;
+                (v.zoom, v.desp, v.recorte) = (None, (0.0, 0.0), None);
+                let g = v.gen.load(Relaxed);
+                precargar(v, g);
+            });
+        }
+        Zona::Presentar => presentar(true),
     }
     repintar();
 }
@@ -1247,6 +1418,266 @@ fn papelera() {
     }
 }
 
+thread_local! {
+    /// En presentacion: pasa sola y sin controles.
+    static PRESENTA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+const TIMER_PASAR: usize = 3;
+
+fn presentar(si: bool) {
+    let Some((h, completa, n)) = con(|v| (v.hwnd, v.completa.is_some(), v.lista.len())) else { return };
+    if si && n == 0 || si == PRESENTA.with(|p| p.replace(si)) {
+        return;
+    }
+    if si != completa {
+        alternar_completa();
+    }
+    unsafe {
+        if si {
+            con(|v| (v.recorte, v.comparar, v.info, v.tira, v.sentido) = (None, false, false, false, 1));
+            SetTimer(h, TIMER_PASAR, 4000, None);
+            // Que la pantalla no se apague mientras pasan las fotos.
+            windows::Win32::System::Power::SetThreadExecutionState(windows::Win32::System::Power::ES_CONTINUOUS | windows::Win32::System::Power::ES_DISPLAY_REQUIRED);
+        } else {
+            let _ = KillTimer(h, TIMER_PASAR);
+            windows::Win32::System::Power::SetThreadExecutionState(windows::Win32::System::Power::ES_CONTINUOUS);
+        }
+    }
+}
+
+/// Como guardar lo cambiado: el mismo formato si se sabe escribir; si no, PNG.
+fn formato(p: &Path) -> Option<crate::convertir::imagen::Formato> {
+    use crate::convertir::imagen::Formato::*;
+    let e = p.extension()?.to_string_lossy().to_lowercase();
+    Some(match e.as_str() {
+        "jpg" | "jpeg" | "jpe" | "jfif" => Jpeg,
+        "png" => Png,
+        "webp" => Webp,
+        "tif" | "tiff" => Tiff,
+        _ => return None,
+    })
+}
+
+/// Guarda `b` junto a `p`: en su lugar (la original queda en la papelera) o como copia. Devuelve donde.
+fn escribir(p: &Path, b: &[u8], ext: &str, reemplazar: bool, sufijo: &str) -> Result<PathBuf, String> {
+    let error = |e: std::io::Error| crate::explorador::datos::error_claro(&e);
+    if reemplazar {
+        // Primero lo nuevo en disco, despues la original a la papelera: nunca se queda sin ninguna.
+        let nuevo = p.with_file_name(format!(".vantel-{}-{}", std::process::id(), nombre(p)));
+        crate::config::escribir_entero(&nuevo, b).map_err(error)?;
+        let r = unsafe { crate::explorador::ops::papelera_sin_dialogo(&[p.to_path_buf()]) };
+        if r.is_err() || p.exists() {
+            let _ = std::fs::remove_file(&nuevo);
+            return Err(tr("No se pudo reemplazar: el archivo está en uso o es de solo lectura.").into());
+        }
+        std::fs::rename(&nuevo, p).map_err(error)?;
+        return Ok(p.to_path_buf());
+    }
+    let base = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let destino = (1..).map(|n| p.with_file_name(if n == 1 { format!("{base} {sufijo}.{ext}") } else { format!("{base} {sufijo} {n}.{ext}") })).find(|d| !d.exists()).unwrap_or_default();
+    crate::config::escribir_entero(&destino, b).map_err(error)?;
+    Ok(destino)
+}
+
+/// La imagen completa como se ve ahora: los formatos propios del visor y los de Windows.
+fn completa(p: &Path) -> Result<crate::convertir::imagen::Imagen, String> {
+    if !es(p, &["svg", "svgz", "psd", "psb"]) {
+        return crate::convertir::imagen::abrir(p);
+    }
+    let mut d = decodificar(p, 4096)?;
+    let mut px = std::mem::take(&mut d.cuadros[0].0);
+    for q in px.chunks_exact_mut(4) {
+        q.swap(0, 2);
+        let a = q[3] as u32;
+        if a > 0 && a < 255 {
+            q[..3].iter_mut().for_each(|c| *c = (*c as u32 * 255 / a).min(255) as u8);
+        }
+    }
+    Ok(crate::convertir::imagen::Imagen { w: d.bw, h: d.bh, px })
+}
+
+fn terminar_guardado(r: Result<PathBuf, String>, aviso: &str) {
+    match r {
+        Ok(p) => {
+            con(|v| {
+                v.vecinas.clear();
+                v.minis.remove(&p);
+                v.pedidas.remove(&p);
+            });
+            abrir(p);
+            con(|v| avisar(v, aviso));
+        }
+        Err(e) => {
+            con(|v| avisar(v, e));
+        }
+    }
+    repintar();
+}
+
+/// Un menu corto junto al mouse; 0 si no se eligio nada.
+fn elegir(h: HWND, ops: &[&str]) -> usize {
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return 0 };
+        for (i, t) in ops.iter().enumerate() {
+            let _ = AppendMenuW(m, MF_STRING, i + 1, &HSTRING::from(*t));
+        }
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let r = crate::menu::seguir(m, pt.x, pt.y, h, &[]);
+        let _ = DestroyMenu(m);
+        r as usize
+    }
+}
+
+/// El giro va directo al archivo (en JPEG sin volver a comprimir); el recorte pregunta donde.
+fn guardar_cambios() {
+    let Some((h, Some(p), giro, rec)) = con(|v| (v.hwnd, v.lista.get(v.idx).cloned(), v.giro, v.recorte)) else { return };
+    let Some(q) = rec else {
+        if giro == 0 {
+            return;
+        }
+        let r = (|| {
+            if formato(&p) == Some(crate::convertir::imagen::Formato::Jpeg) {
+                let b = std::fs::read(&p).map_err(|e| crate::explorador::datos::error_claro(&e))?;
+                if let Some(n) = crate::convertir::imagen::girar_jpeg(&b, giro) {
+                    return crate::config::escribir_entero(&p, &n).map(|_| p.clone()).map_err(|e| crate::explorador::datos::error_claro(&e));
+                }
+            }
+            let i = completa(&p)?.girar(giro);
+            let f = formato(&p);
+            let b = crate::convertir::imagen::codificar(&i, f.unwrap_or(crate::convertir::imagen::Formato::Png), 95)?;
+            escribir(&p, &b, "png", f.is_some(), tr("girada"))
+        })();
+        return terminar_guardado(r, tr("Giro guardado"));
+    };
+    let f = formato(&p);
+    let ops = [tr("Guardar una copia"), tr("Reemplazar (la original va a la papelera)")];
+    let k = elegir(h, if f.is_some() { &ops } else { &ops[..1] });
+    if k == 0 {
+        return;
+    }
+    let r = (|| {
+        let i = completa(&p)?.girar(giro);
+        let en = |v: f32, m: u32| (v * m as f32).round() as u32;
+        let (x, y) = (en(q[0], i.w), en(q[1], i.h));
+        let i = i.recortar(x, y, en(q[2], i.w).saturating_sub(x), en(q[3], i.h).saturating_sub(y));
+        let fo = f.unwrap_or(crate::convertir::imagen::Formato::Png);
+        escribir(&p, &crate::convertir::imagen::codificar(&i, fo, 95)?, fo.ext(), k == 2, tr("recortada"))
+    })();
+    terminar_guardado(r, tr("Recorte guardado"));
+}
+
+/// Una copia mas chica.
+fn cambiar_tamano() {
+    let Some((h, Some(p), Some((w, al)))) = con(|v| (v.hwnd, v.lista.get(v.idx).cloned(), v.actual.as_ref().map(|a| (a.w, a.h)))) else { return };
+    let Some(s) = crate::preguntar::texto(h, tr("Cambiar el tamaño"), &fmt("Mide {} × {}. ¿Cuánto debe medir el lado mayor, en píxeles?", &[&w.to_string(), &al.to_string()]), &w.max(al).min(1920).to_string(), None) else { return };
+    let r = (|| {
+        let lado: u32 = s.trim().parse().ok().filter(|n| *n > 0).ok_or(tr("Escribe un número de píxeles"))?;
+        if lado >= w.max(al) {
+            return Err(tr("Ya mide eso o menos: agrandarla solo la dejaría borrosa.").to_string());
+        }
+        let i = completa(&p)?.achicar(lado)?;
+        let f = formato(&p).unwrap_or(crate::convertir::imagen::Formato::Png);
+        escribir(&p, &crate::convertir::imagen::codificar(&i, f, 90)?, f.ext(), false, &format!("{}x{}", i.w, i.h))
+    })();
+    terminar_guardado(r, tr("Copia guardada"));
+}
+
+fn renombrar() {
+    let Some((h, Some(p))) = con(|v| (v.hwnd, v.lista.get(v.idx).cloned())) else { return };
+    let base = p.file_stem().unwrap_or_default().to_string_lossy().chars().count();
+    let Some(n) = crate::preguntar::texto(h, tr("Renombrar"), tr("Nombre nuevo"), &nombre(&p), Some(base)) else { return };
+    match crate::explorador::ops::renombrar(&p, &n) {
+        Ok(q) => abrir(q),
+        Err(e) => {
+            con(|v| avisar(v, e));
+        }
+    }
+}
+
+/// Fondo de escritorio: una copia en la carpeta de Vantel, por si la foto se mueve despues.
+fn poner_de_fondo() {
+    use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETDESKWALLPAPER};
+    let Some((Some(p), giro)) = con(|v| (v.lista.get(v.idx).cloned(), v.giro)) else { return };
+    let r = (|| {
+        let i = completa(&p)?.girar(giro).achicar(7680)?;
+        let b = crate::convertir::imagen::codificar(&i, crate::convertir::imagen::Formato::Jpeg, 95)?;
+        let d = crate::config::carpeta().join("fondo-escritorio.jpg");
+        crate::config::escribir_entero(&d, &b).map_err(|e| crate::explorador::datos::error_claro(&e))?;
+        let mut u: Vec<u16> = d.to_string_lossy().encode_utf16().chain([0]).collect();
+        unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(u.as_mut_ptr() as *mut _), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) }.map_err(|e| e.message())
+    })();
+    con(|v| avisar(v, if r.is_ok() { tr("Puesta de fondo de escritorio").to_string() } else { r.unwrap_err() }));
+}
+
+fn imprimir() {
+    let Some((h, Some(p))) = con(|v| (v.hwnd, v.lista.get(v.idx).cloned())) else { return };
+    let r = unsafe { windows::Win32::UI::Shell::ShellExecuteW(h, w!("print"), &HSTRING::from(p.as_os_str()), None, None, SW_SHOWNORMAL) };
+    if r.0 as isize <= 32 {
+        con(|v| avisar(v, tr("Windows no sabe imprimir este formato. Conviértela a JPG o PNG.")));
+    }
+}
+
+/// El color que se ve bajo el mouse.
+fn copiar_color() {
+    unsafe {
+        let mut p = POINT::default();
+        let _ = GetCursorPos(&mut p);
+        let dc = windows::Win32::Graphics::Gdi::GetDC(None);
+        let c = windows::Win32::Graphics::Gdi::GetPixel(dc, p.x, p.y).0;
+        windows::Win32::Graphics::Gdi::ReleaseDC(None, dc);
+        let s = format!("#{:02X}{:02X}{:02X}", c & 255, c >> 8 & 255, c >> 16 & 255);
+        crate::explorador::ops::texto_poner(&s);
+        con(|v| {
+            v.gotas = false;
+            avisar(v, fmt("{} copiado", &[&s]));
+        });
+    }
+}
+
+/// Que lados del recorte toma el mouse en (x, y).
+fn tomar(v: &Visor, x: f32, y: f32) -> Option<Toma> {
+    let (q, r) = (v.recorte?, visto(v)?);
+    let (rw, rh, m) = (r.right - r.left, r.bottom - r.top, 12.0 * v.dpi);
+    let (l, t, d, b) = (r.left + q[0] * rw, r.top + q[1] * rh, r.left + q[2] * rw, r.top + q[3] * rh);
+    let cerca = |a: f32, c: f32| (a - c).abs() < m;
+    let (enx, eny) = (x > l - m && x < d + m, y > t - m && y < b + m);
+    let mut lados = [cerca(x, l) && eny, cerca(y, t) && enx, cerca(x, d) && eny, cerca(y, b) && enx];
+    if lados == [false; 4] {
+        if !(x > l && x < d && y > t && y < b) {
+            return None;
+        }
+        // Desde adentro se mueve entero.
+        lados = [true; 4];
+    }
+    Some(Toma { lados, desde: (x, y), era: q })
+}
+
+fn mover_recorte(v: &mut Visor, x: f32, y: f32) {
+    let (Some(t), Some(r)) = (v.toma, visto(v)) else { return };
+    let (mut dx, mut dy) = ((x - t.desde.0) / (r.right - r.left), (y - t.desde.1) / (r.bottom - r.top));
+    let e = t.era;
+    let mut q = e;
+    if t.lados == [true; 4] {
+        dx = dx.clamp(-e[0], 1.0 - e[2]);
+        dy = dy.clamp(-e[1], 1.0 - e[3]);
+        q = [e[0] + dx, e[1] + dy, e[2] + dx, e[3] + dy];
+    } else {
+        let m = 0.02;
+        if t.lados[0] {
+            q[0] = (e[0] + dx).clamp(0.0, e[2] - m);
+        } else if t.lados[2] {
+            q[2] = (e[2] + dx).clamp(e[0] + m, 1.0);
+        }
+        if t.lados[1] {
+            q[1] = (e[1] + dy).clamp(0.0, e[3] - m);
+        } else if t.lados[3] {
+            q[3] = (e[3] + dy).clamp(e[1] + m, 1.0);
+        }
+    }
+    v.recorte = Some(q);
+}
+
 /// Clic derecho sobre la imagen.
 fn menu(h: HWND) {
     let Some(p) = con(|v| v.lista.get(v.idx).cloned()).flatten() else { return };
@@ -1261,6 +1692,15 @@ fn menu(h: HWND) {
         item(2, tr("Mostrar en la carpeta"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         item(3, &format!("{}\tR", tr("Girar")));
+        item(6, tr("Recortar\tC"));
+        item(7, tr("Cambiar el tamaño…"));
+        item(8, tr("Copiar un color\tP"));
+        item(9, tr("Comparar con la siguiente\tV"));
+        item(10, tr("Presentación\tF5"));
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        item(11, tr("Renombrar…\tF2"));
+        item(12, tr("Poner de fondo de escritorio"));
+        item(13, tr("Imprimir…\tCtrl+P"));
         item(4, &format!("{}\tF11", tr("Pantalla completa")));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         item(5, tr("Mover a la papelera\tSupr"));
@@ -1276,6 +1716,16 @@ fn menu(h: HWND) {
         3 => hacer(Zona::Girar),
         4 => hacer(Zona::Completa),
         5 => hacer(Zona::Papelera),
+        6 => hacer(Zona::Recortar),
+        7 => cambiar_tamano(),
+        8 => {
+            con(|v| v.gotas = true);
+        }
+        9 => hacer(Zona::Comparar),
+        10 => hacer(Zona::Presentar),
+        11 => renombrar(),
+        12 => poner_de_fondo(),
+        13 => imprimir(),
         r => {
             if crate::enviar::elegido(r as i32, &paquete) == Some(false) {
                 con(|v| avisar(v, tr("No se pudo enviar. Revisa que Vantel esté abierto.")));
@@ -1339,6 +1789,9 @@ fn punto(lp: LPARAM) -> (f32, f32) {
 }
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(r) = crate::lector::responder(h, msg, wp, lp) {
+        return r;
+    }
     match msg {
         WM_PAINT => {
             let mut ps = windows::Win32::Graphics::Gdi::PAINTSTRUCT::default();
@@ -1376,8 +1829,35 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             recibir();
             LRESULT(0)
         }
+        WM_SETCURSOR if (lp.0 & 0xFFFF) as u32 == HTCLIENT => {
+            let c = con(|v| {
+                let (x, y) = v.raton;
+                if v.hover.is_some() {
+                    return IDC_ARROW;
+                }
+                if v.gotas {
+                    return IDC_CROSS;
+                }
+                match tomar(v, x, y).map(|t| t.lados) {
+                    None => IDC_ARROW,
+                    Some([true, true, true, true]) => IDC_SIZEALL,
+                    Some([true, true, ..]) | Some([_, _, true, true]) => IDC_SIZENWSE,
+                    Some([true, _, _, true]) | Some([_, true, true, _]) => IDC_SIZENESW,
+                    Some([a, _, c, _]) if a || c => IDC_SIZEWE,
+                    _ => IDC_SIZENS,
+                }
+            });
+            SetCursor(LoadCursorW(None, c.unwrap_or(IDC_ARROW)).unwrap_or_default());
+            LRESULT(1)
+        }
         WM_TIMER => {
             match wp.0 {
+                TIMER_PASAR => {
+                    // Un GIF o una foto que aun carga se dejan ver.
+                    if con(|v| !v.cargando).unwrap_or(false) {
+                        pasar(1);
+                    }
+                }
                 TIMER_GIF => {
                     let ms = con(|v| {
                         let a = v.actual.as_ref()?;
@@ -1419,6 +1899,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     v.desp = (dx + x - x0, dy + y - y0);
                     limitar(v);
                 }
+                if v.toma.is_some() {
+                    mover_recorte(v, x, y);
+                }
             });
             let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
             let _ = TrackMouseEvent(&mut t);
@@ -1434,7 +1917,17 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_LBUTTONDOWN => {
             let (x, y) = punto(lp);
             if zona_en(x, y).is_none() {
+                if con(|v| v.gotas).unwrap_or(false) {
+                    copiar_color();
+                    repintar();
+                    return LRESULT(0);
+                }
                 con(|v| {
+                    if v.recorte.is_some() {
+                        v.toma = tomar(v, x, y);
+                        let _ = SetCapture(h);
+                        return;
+                    }
                     // Solo se arrastra si la imagen es más grande que la vista.
                     if v.zoom.is_some() {
                         v.arrastre = Some((x, y, v.desp.0, v.desp.1));
@@ -1450,9 +1943,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_LBUTTONUP => {
             let (x, y) = punto(lp);
-            let estaba = con(|v| v.arrastre.take()).flatten();
+            let estaba = con(|v| v.arrastre.take().is_some() | v.toma.take().is_some()).unwrap_or(false);
             let _ = ReleaseCapture();
-            if estaba.is_none() {
+            if !estaba {
                 if let Some(z) = zona_en(x, y) {
                     hacer(z);
                 }
@@ -1499,15 +1992,31 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 VK_OEM_PLUS | VK_ADD => zoom_paso(true),
                 VK_OEM_MINUS | VK_SUBTRACT => zoom_paso(false),
                 VK_DELETE => papelera(),
+                VK_RETURN if con(|v| v.recorte.is_some()).unwrap_or(false) => guardar_cambios(),
+                VK_F5 => presentar(true),
+                VK_F2 => renombrar(),
+                VK_F11 | VK_RETURN if PRESENTA.with(|p| p.get()) => presentar(false),
                 VK_F11 | VK_RETURN => alternar_completa(),
                 VK_ESCAPE => {
-                    if con(|v| v.completa.is_some()).unwrap_or(false) {
+                    if PRESENTA.with(|p| p.get()) {
+                        presentar(false);
+                    } else if con(|v| {
+                        let hay = v.recorte.is_some() || v.gotas || v.comparar;
+                        (v.recorte, v.gotas, v.comparar) = (None, false, false);
+                        hay
+                    })
+                    .unwrap_or(false)
+                    {
+                        // Esc suelta primero la herramienta.
+                    } else if con(|v| v.completa.is_some()).unwrap_or(false) {
                         alternar_completa();
                     } else {
                         let _ = PostMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0));
                     }
                 }
                 _ if ctrl && k.0 == b'O' as u16 => elegir_archivo(),
+                _ if ctrl && k.0 == b'S' as u16 => guardar_cambios(),
+                _ if ctrl && k.0 == b'P' as u16 => imprimir(),
                 _ if ctrl && k.0 == b'C' as u16 => hacer(Zona::Copiar),
                 _ if ctrl && k.0 == b'W' as u16 => {
                     let _ = PostMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0));
@@ -1521,6 +2030,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         v.giro = (v.giro + if izq { 3 } else { 1 }) % 4;
                         v.desp = (0.0, 0.0);
                     });
+                }
+                _ if k.0 == b'C' as u16 => hacer(Zona::Recortar),
+                _ if k.0 == b'V' as u16 => hacer(Zona::Comparar),
+                _ if k.0 == b'P' as u16 => {
+                    con(|v| v.gotas = !v.gotas);
                 }
                 _ if k.0 == b'I' as u16 => hacer(Zona::Info),
                 _ if k.0 == b'T' as u16 => hacer(Zona::Tira),
@@ -1565,7 +2079,7 @@ mod foto {
             let Ok(gpu) = Gpu::con_video() else { return eprintln!("saltada: sin tarjeta gráfica") };
             for vacio in [false, true] {
                 let ruta = |n: &str| PathBuf::from(format!("C:\\Fotos\\{n}.jpg"));
-                let mut v = Visor { hwnd: HWND::default(), gpu: gpu.clone(), surface: None, dpi: 1.0, lista: if vacio { vec![] } else { vec![ruta("cerro"), ruta("playa"), ruta("puerto")] }, idx: if vacio { 0 } else { 1 }, actual: None, cuadro: 0, vecinas: vec![], sentido: 1, error: None, cargando: false, pedir: std::sync::mpsc::channel().0, hecho: Default::default(), gen: Default::default(), zoom: None, desp: (0.0, 0.0), giro: 0, arrastre: None, raton: (-1.0, -1.0), movido: Instant::now(), hover: Some(if vacio { Zona::Abrir } else { Zona::Girar }), zonas: vec![], info: false, tira: !vacio, minis: HashMap::new(), pedidas: Default::default(), completa: None, aviso: None, damero: None, detalles: None };
+                let mut v = Visor { hwnd: HWND::default(), gpu: gpu.clone(), surface: None, dpi: 1.0, lista: if vacio { vec![] } else { vec![ruta("cerro"), ruta("playa"), ruta("puerto")] }, idx: if vacio { 0 } else { 1 }, actual: None, cuadro: 0, vecinas: vec![], sentido: 1, error: None, cargando: false, pedir: std::sync::mpsc::channel().0, hecho: Default::default(), gen: Default::default(), zoom: None, desp: (0.0, 0.0), giro: 0, arrastre: None, raton: (-1.0, -1.0), movido: Instant::now(), hover: Some(if vacio { Zona::Abrir } else { Zona::Girar }), zonas: vec![], info: false, tira: !vacio, minis: HashMap::new(), pedidas: Default::default(), completa: None, aviso: None, damero: None, detalles: None, recorte: None, toma: None, gotas: false, comparar: false };
                 let (w, h) = (1000u32, 640u32);
                 let px = crate::video::pintar_aparte(&gpu, w, h, |dc| unsafe {
                     if !vacio {
@@ -1576,8 +2090,51 @@ mod foto {
                 })
                 .unwrap();
                 let dir = std::env::var_os("VANTEL_FOTOS").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+                if !vacio && tema == "premium_claro" {
+                    // Recortando, y dos lado a lado.
+                    let px = crate::video::pintar_aparte(&gpu, w, h, |dc| unsafe {
+                        (v.recorte, v.giro, v.hover) = (Some([0.2, 0.1, 0.9, 0.7]), 1, Some(Zona::Recortar));
+                        dibujar(&mut v, dc, w as f32, h as f32, None);
+                    })
+                    .unwrap();
+                    crate::imagenes::guardar_png(&dir.join("visor-recortar.png"), w, h, &px).unwrap();
+                    let px = crate::video::pintar_aparte(&gpu, w, h, |dc| unsafe {
+                        (v.recorte, v.giro, v.hover, v.comparar) = (None, 0, None, true);
+                        let img: Vec<u8> = (0..200u32 * 300).flat_map(|i| [60, (i / 200 / 2) as u8, 180, 255]).collect();
+                        v.vecinas = vec![Mostrada { ruta: ruta("puerto"), w: 200, h: 300, bmps: vec![(render::bitmap_bgra(dc, 200, 300, &img).unwrap(), 0)], completo: true, bw: 300 }];
+                        dibujar(&mut v, dc, w as f32, h as f32, None);
+                    })
+                    .unwrap();
+                    crate::imagenes::guardar_png(&dir.join("visor-comparar.png"), w, h, &px).unwrap();
+                }
                 crate::imagenes::guardar_png(&dir.join(format!("visor-{}{tema}.png", if vacio { "vacio-" } else { "" })), w, h, &px).unwrap();
             }
         }
+    }
+
+    #[test]
+    fn recortar_guardar_y_no_perder_la_original() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let d = std::env::temp_dir().join(format!("vantel-visor-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("foto.png");
+        std::fs::write(&p, b"original").unwrap();
+        // Copias con nombre propio, sin pisar nada.
+        assert_eq!(escribir(&p, b"1", "png", false, "recortada").unwrap(), d.join("foto recortada.png"));
+        assert_eq!(escribir(&p, b"2", "png", false, "recortada").unwrap(), d.join("foto recortada 2.png"));
+        assert_eq!(std::fs::read(&p).unwrap(), b"original");
+        // Un PSD y un SVG se leen completos para poder guardarlos.
+        let s = d.join("a.svg");
+        std::fs::write(&s, r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"><rect width="4" height="2" fill="#0000ff" fill-opacity="0.5"/></svg>"##).unwrap();
+        if Gpu::new().is_ok() {
+            let i = completa(&s).unwrap();
+            assert_eq!((i.w, i.h), (4096, 2048));
+            assert!(i.px[2] > 250 && i.px[0] < 5 && (120..136).contains(&i.px[3]), "{:?}", &i.px[..4]);
+        }
+        assert_eq!(formato(Path::new("a.JPG")), Some(crate::convertir::imagen::Formato::Jpeg));
+        assert_eq!(formato(Path::new("a.heic")), None);
+        let _ = std::fs::remove_dir_all(d);
     }
 }

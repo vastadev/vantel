@@ -34,6 +34,11 @@ pub struct Barra {
     /// La barra queda en el escritorio, debajo de las ventanas (no reserva espacio). Ctrl+Alt+B la
     /// trae al frente.
     pub solo_escritorio: bool,
+    /// Se esconde en el borde de arriba: "nunca", "siempre" o "maximizada" (solo con una ventana
+    /// maximizada). Escondida no reserva espacio.
+    pub ocultar: String,
+    /// Con una ventana maximizada, el fondo pasa a solido.
+    pub solida_max: bool,
     pub todos_los_monitores: bool,
     /// Descargar e instalar sola las actualizaciones (con aviso y cuenta regresiva).
     pub actualizaciones_auto: bool,
@@ -85,6 +90,8 @@ impl Default for Barra {
             color_texto: "#FFFFFF".into(),
             reservar_espacio: true,
             solo_escritorio: false,
+            ocultar: "nunca".into(),
+            solida_max: false,
             seguir_windows: false,
             color_mapple: String::new(),
             estilo: "vantel".into(),
@@ -171,7 +178,7 @@ const fn def(id: &'static str, nombre: &'static str, icono: &'static str, zona: 
 }
 
 /// Widgets disponibles.
-pub const CATALOGO: [Def; 39] = [
+pub const CATALOGO: [Def; 43] = [
     def("reloj", "Reloj y calendario", "reloj", "centro", false, true, true),
     def("cpu", "Procesador (CPU)", "cpu", "derecha", true, true, true),
     def("gpu", "Tarjeta gráfica (GPU)", "gpu", "derecha", true, true, true),
@@ -209,6 +216,10 @@ pub const CATALOGO: [Def; 39] = [
     def("actualizaciones", "Actualizaciones de Windows", "reiniciar", "derecha", true, true, false),
     def("paquetes", "Actualizar programas (winget, Scoop, Chocolatey, pip)", "subida", "derecha", true, true, false),
     def("fondos", "Fondo de pantalla (cambiar)", "imagen", "derecha", true, false, false),
+    def("horas", "Hora en otras ciudades", "red", "derecha", false, true, false),
+    def("propio", "Widget propio 1", "estrella", "derecha", true, true, false),
+    def("propio2", "Widget propio 2", "estrella", "derecha", true, true, false),
+    def("propio3", "Widget propio 3", "estrella", "derecha", true, true, false),
     def("estante", "Estante de arrastre", "carpeta", "derecha", true, true, false),
     def("separador", "Separador (línea fina entre grupos)", "menu", "derecha", false, false, false),
 ];
@@ -283,6 +294,8 @@ pub fn iconos_de(id: &str) -> &'static [&'static str] {
         "paquetes" => &["subida", "bajada", "cuadricula", "estrella"],
         "fondos" => &["imagen", "estrella", "monitor"],
         "estante" => &["carpeta", "bajada", "documento", "estrella"],
+        "horas" => &["red", "reloj", "luna"],
+        "propio" | "propio2" | "propio3" => &["estrella", "terminal", "rayo", "corazon", "nota", "red", "grafico", "actividad", "cohete", "casa", "circulo"],
         _ => &["circulo"],
     }
 }
@@ -320,6 +333,8 @@ pub fn descripcion_widget(id: &str) -> &'static str {
         "procesos" => crate::i18n::tr("Qué programas usan más procesador y memoria."),
         "activo" => crate::i18n::tr("Un clic y el equipo no se suspende ni apaga la pantalla. Otro clic y vuelve a lo normal."),
         "estante" => crate::i18n::tr("Suelta ahí archivos, textos o enlaces mientras arrastras y después sácalos hacia otra ventana."),
+        "horas" => crate::i18n::tr("Qué hora es ahora en las ciudades que elijas."),
+        "propio" | "propio2" | "propio3" => crate::i18n::tr("Un texto tuyo o el resultado de una orden, cada cierto tiempo."),
         "paquetes" => crate::i18n::tr("Revisa si tus programas tienen versión nueva (winget, Scoop, Chocolatey y pip) y elige cuáles actualizar."),
         _ => "",
     }
@@ -329,7 +344,7 @@ pub fn descripcion_widget(id: &str) -> &'static str {
 pub const CATEGORIAS: [(&str, &[&str]); 4] = [
     ("Lo esencial", &["inicio", "reloj", "apps", "sonido", "wifi", "bateria", "activo"]),
     ("Música y sonido", &["media", "visualizador", "microfono", "bluetooth"]),
-    ("Productividad", &["alarmas", "notas", "tareas", "portapapeles", "estante", "cuenta", "captura", "clima", "ventana", "idioma"]),
+    ("Productividad", &["alarmas", "notas", "tareas", "portapapeles", "estante", "cuenta", "captura", "clima", "horas", "ventana", "idioma", "propio", "propio2", "propio3"]),
     ("Estado del equipo", &["cpu", "gpu", "ram", "discos", "procesos", "red", "energia", "brillo", "usb"]),
 ];
 
@@ -435,6 +450,11 @@ pub struct Inicio {
     pub atajo_lista: String,
     /// Combinacion que abre el buscador flotante (ver `atajos::BUSCADOR`).
     pub atajo_buscador: String,
+    /// Donde se busca «en la web» (ver `indice::BUSCADORES`) o "propio", con la direccion en `web_propia`.
+    pub buscador_web: String,
+    pub web_propia: String,
+    /// Buscar tambien dentro de los documentos (le pregunta al indice de Windows).
+    pub buscar_dentro: bool,
     /// Apps y accesos anclados al menu Inicio (aparte de los del dock).
     pub ancladas: Vec<Entrada>,
     /// Ya se armo la lista de ancladas de fabrica (si el usuario las quita todas, no vuelven).
@@ -470,6 +490,9 @@ impl Default for Inicio {
             recorte_propio: true,
             atajo_lista: "ctrl_alt_k".into(),
             atajo_buscador: "alt_espacio".into(),
+            buscador_web: "google".into(),
+            web_propia: String::new(),
+            buscar_dentro: true,
             ancladas: Vec::new(),
             ancladas_iniciadas: false,
             suite_iniciada: false,
@@ -533,11 +556,15 @@ pub struct Notificaciones {
     pub sonido: String,
     /// Archivo .wav propio para el aviso.
     pub sonido_archivo: String,
+    /// Apps (por nombre) que no sacan aviso: quedan igual en la lista.
+    pub calladas: Vec<String>,
+    /// Minutos antes de un evento del calendario en que se avisa (0 = nunca).
+    pub antes_evento: u32,
 }
 
 impl Default for Notificaciones {
     fn default() -> Self {
-        Self { capsula: true, segundos: 7, no_molestar: false, solo_vantel: false, en_reloj: true, sonido: "predeterminado".into(), sonido_archivo: String::new() }
+        Self { capsula: true, segundos: 7, no_molestar: false, solo_vantel: false, en_reloj: true, sonido: "predeterminado".into(), sonido_archivo: String::new(), calladas: Vec::new(), antes_evento: 10 }
     }
 }
 
@@ -607,6 +634,15 @@ pub struct Portapapeles {
     pub guardar: bool,
     /// Largo del ultimo copiado en la barra.
     pub max_caracteres: u32,
+    /// Textos que se escriben desde el buscador con una abreviatura.
+    pub textos: Vec<TextoGuardado>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TextoGuardado {
+    pub abrevia: String,
+    pub texto: String,
 }
 
 /// Estante de arrastre (lo que se suelta ahi vive en estante.rs).
@@ -648,11 +684,13 @@ pub struct PdfCfg {
     pub recordar: bool,
     /// Mostrar el indice al abrir si el documento lo trae.
     pub indice: bool,
+    /// Los documentos se abren en pestanas de la misma ventana.
+    pub pestanas: bool,
 }
 
 impl Default for PdfCfg {
     fn default() -> Self {
-        Self { oscuro: false, recordar: true, indice: true }
+        Self { oscuro: false, recordar: true, indice: true, pestanas: true }
     }
 }
 
@@ -683,11 +721,25 @@ pub struct Explorador {
     pub inicio_equipo: bool,
     /// Calcular solo el tamaño de las carpetas que se ven.
     pub tam_auto: bool,
+    /// Abrir con las pestañas de la última vez.
+    pub recordar: bool,
+    /// "" (sin grupos), "tipo", "fecha", "tamano" o "letra".
+    pub agrupar: String,
+    /// Vista de columnas: la carpeta de arriba a la izquierda y lo elegido a la derecha.
+    pub columnas: bool,
+    /// Columna con medidas, duración, artista o páginas.
+    pub col_detalles: bool,
+    /// Rama y cambios de Git.
+    pub git: bool,
+    /// Comparar cada copia con su original al terminar.
+    pub comprobar: bool,
+    /// Botones escondidos de la barra de herramientas.
+    pub barra_sin: Vec<u8>,
 }
 
 impl Default for Explorador {
     fn default() -> Self {
-        Self { predeterminado: false, reemplazar: false, densidad: "normal".into(), ocultos: false, extensiones: true, carpetas_primero: true, iconos: false, doble: false, indice_extra: Vec::new(), tam_icono: 96.0, detalles: true, inicio_equipo: true, tam_auto: false }
+        Self { predeterminado: false, reemplazar: false, densidad: "normal".into(), ocultos: false, extensiones: true, carpetas_primero: true, iconos: false, doble: false, indice_extra: Vec::new(), tam_icono: 96.0, detalles: true, inicio_equipo: true, tam_auto: false, recordar: true, agrupar: String::new(), columnas: false, col_detalles: true, git: false, comprobar: false, barra_sin: Vec::new() }
     }
 }
 
@@ -715,6 +767,12 @@ pub struct Notch {
     pub solo_musica: bool,
     /// Se esconde en el borde y aparece al acercar el mouse o cuando tiene algo que avisar.
     pub ocultar: bool,
+    /// Junto a la hora: cuanto falta de lo que hacen las apps de Vantel.
+    pub en_vivo: bool,
+    /// Un punto cuando alguna app usa la camara (verde) o el microfono (naranjo).
+    pub uso: bool,
+    /// La letra de la cancion en la pestaña Musica. Manda titulo, artista y duracion a LRCLIB.
+    pub letra: bool,
     pub brillo: bool,
     /// Aparece un momento al conectar audifonos Bluetooth o un USB.
     pub dispositivos: bool,
@@ -757,6 +815,9 @@ impl Default for Notch {
             caratula: true,
             ondas: true,
             avisos: true,
+            en_vivo: true,
+            uso: true,
+            letra: false,
             volumen: true,
             cancion: true,
             solo_musica: true,
@@ -812,7 +873,7 @@ impl Default for EstanteCfg {
 
 impl Default for Portapapeles {
     fn default() -> Self {
-        Self { activo: true, max_entradas: 50, guardar: true, max_caracteres: 20 }
+        Self { activo: true, max_entradas: 50, guardar: true, max_caracteres: 20, textos: Vec::new() }
     }
 }
 
@@ -899,17 +960,77 @@ impl Default for Fondos {
     }
 }
 
+/// Un widget de la barra hecho por la persona.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Propio {
+    /// Muestra lo que responde `orden`; si no, `texto`.
+    pub es_orden: bool,
+    pub texto: String,
+    pub orden: String,
+    /// Segundos entre una vez y la siguiente.
+    pub cada: u32,
+    /// Que se abre al hacer clic: un programa, una carpeta o una pagina.
+    pub clic: String,
+}
+
+impl Default for Propio {
+    fn default() -> Self {
+        Self { es_orden: false, texto: String::new(), orden: String::new(), cada: 60, clic: String::new() }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct EnEscritorio {
+    pub id: String,
+    pub x: i32,
+    pub y: i32,
+    pub escala: f32,
+}
+
+impl Default for EnEscritorio {
+    fn default() -> Self {
+        Self { id: String::new(), x: 60, y: 80, escala: 1.0 }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Horas {
+    pub nombre: String,
+    /// La zona, con el nombre que le da Windows («Tokyo Standard Time»).
+    pub zona: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Cuenta {
     pub titulo: String,
     /// "AAAA-MM-DD HH:MM"
     pub fecha: String,
+    /// Cada año vuelve a empezar (un cumpleaños, el año nuevo).
+    pub anual: bool,
+}
+
+impl Cuenta {
+    /// Segundos que faltan. Las que se repiten cada año pasan solas a la siguiente, un dia despues de llegar.
+    pub fn faltan(&self) -> Option<i64> {
+        let s = crate::segundos_hasta(&self.fecha)?;
+        // El año nuevo que venia de fabrica no decia que se repite.
+        if s > -86_400 || !(self.anual || self.fecha.trim().ends_with("-01-01 00:00")) {
+            return Some(s);
+        }
+        let (a, resto) = self.fecha.trim().split_once('-')?;
+        let a = a.parse::<i32>().ok()?;
+        (1..400).find_map(|k| crate::segundos_hasta(&format!("{}-{resto}", a + k)).filter(|s| *s > -86_400))
+    }
 }
 
 impl Default for Cuenta {
     fn default() -> Self {
-        Self { titulo: crate::i18n::tr("Año nuevo").into(), fecha: "2027-01-01 00:00".into() }
+        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        Self { titulo: crate::i18n::tr("Año nuevo").into(), fecha: format!("{}-01-01 00:00", t.wYear + 1), anual: true }
     }
 }
 
@@ -945,6 +1066,12 @@ pub struct Config {
     pub energia: Energia,
     pub clima: Clima,
     pub cuenta: Cuenta,
+    /// Los widgets «propio», «propio2» y «propio3».
+    pub propios: Vec<Propio>,
+    /// Widgets puestos sobre el fondo de pantalla.
+    pub escritorio: Vec<EnEscritorio>,
+    /// Otras ciudades, para el widget de la hora.
+    pub horas: Vec<Horas>,
     pub multimedia: Multimedia,
     pub visualizador: Visualizador,
     pub ventana: Ventana,
@@ -1065,6 +1192,8 @@ pub struct Anclado {
     pub clave: String,
     /// Icono del boton Inicio (uno de los logos, por ejemplo "logo_win11").
     pub icono: String,
+    /// Las apps de un "grupo".
+    pub dentro: Vec<Anclado>,
 }
 
 impl Anclado {
@@ -1762,7 +1891,7 @@ pub fn fabrica() -> &'static Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let mut c = Self { nombres_cortos: false, tamanos: Default::default(), version: 0, idioma: String::new(), barra: Barra::default(), aspecto: Default::default(), modulos: Default::default(), reloj: Reloj::default(), iconos: Iconos::default(), energia: Energia::default(), clima: Clima::default(), cuenta: Cuenta::default(), multimedia: Multimedia::default(), visualizador: Visualizador::default(), ventana: Ventana::default(), inicio: Inicio::default(), alarmas: Alarmas::default(), portapapeles: Portapapeles::default(), estante: EstanteCfg::default(), paquetes: Paquetes::default(), notch: Notch::default(), explorador: Explorador::default(), notas: NotasCfg::default(), pdf: PdfCfg::default(), google: Google::default(), animacion: Animacion::default(), notificaciones: Notificaciones::default(), widgets: Vec::new(), fondos: Fondos::default(), barra_tareas: BarraTareas::default() };
+        let mut c = Self { nombres_cortos: false, tamanos: Default::default(), version: 0, idioma: String::new(), barra: Barra::default(), aspecto: Default::default(), modulos: Default::default(), reloj: Reloj::default(), iconos: Iconos::default(), energia: Energia::default(), clima: Clima::default(), cuenta: Cuenta::default(), propios: Vec::new(), horas: Vec::new(), escritorio: Vec::new(), multimedia: Multimedia::default(), visualizador: Visualizador::default(), ventana: Ventana::default(), inicio: Inicio::default(), alarmas: Alarmas::default(), portapapeles: Portapapeles::default(), estante: EstanteCfg::default(), paquetes: Paquetes::default(), notch: Notch::default(), explorador: Explorador::default(), notas: NotasCfg::default(), pdf: PdfCfg::default(), google: Google::default(), animacion: Animacion::default(), notificaciones: Notificaciones::default(), widgets: Vec::new(), fondos: Fondos::default(), barra_tareas: BarraTareas::default() };
         c.normalizar();
         c
     }
@@ -1771,6 +1900,7 @@ impl Default for Config {
 impl Config {
     /// Agrega los widgets nuevos que falten y quita los desconocidos.
     pub fn normalizar(&mut self) {
+        self.propios.resize_with(3, Default::default);
         if self.version < 2 {
             for w in self.widgets.iter_mut().filter(|w| w.id == "energia" && w.icono == "rayo") {
                 w.icono = "velocimetro".into();
@@ -1860,6 +1990,23 @@ impl Config {
         } else if self.fondos.estilo == "geometrico" {
             self.fondos.estilo = String::new();
         }
+        // El Desinstalador y el Actualizador ahora son Cleaner: lo anclado cambia en su mismo lugar.
+        crate::modulos::unir_en_cleaner(&mut self.modulos);
+        let mut ya = self.inicio.ancladas.iter().any(|x| x.ruta == "vantel:cleaner");
+        self.inicio.ancladas.retain_mut(|x| {
+            if !matches!(x.ruta.as_str(), "vantel:desinstalador" | "vantel:actualizador") {
+                return true;
+            }
+            *x = Entrada { nombre: "Vantel Cleaner".into(), ruta: "vantel:cleaner".into(), icono: "hoja".into() };
+            !std::mem::replace(&mut ya, true)
+        });
+        let mut ya = self.barra_tareas.anclados.iter().any(|x| x.ruta.to_lowercase().ends_with("vantelcleaner.exe"));
+        self.barra_tareas.anclados.retain_mut(|x| {
+            let Some(v) = crate::asociaciones::EXES_VIEJOS.iter().find(|v| x.ruta.to_lowercase().ends_with(&format!("\\{}", v.to_lowercase()))) else { return true };
+            x.ruta = format!("{}{}", &x.ruta[..x.ruta.len() - v.len()], crate::asociaciones::EXE_CLEANER);
+            (x.nombre, x.clave) = ("Vantel Cleaner".into(), x.ruta.to_lowercase());
+            !std::mem::replace(&mut ya, true)
+        });
         self.widgets.retain(|w| CATALOGO.iter().any(|c| c.id == w.id));
         let mut vistos = std::collections::HashSet::new();
         self.widgets.retain(|w| vistos.insert(w.id.clone()));
@@ -1939,6 +2086,7 @@ pub fn cargar() -> Config {
     crate::tema::fijar_seguir(c.barra.seguir_windows);
     crate::tema::fijar_color(&c.barra.color_mapple);
     crate::aspecto::fijar(&c.aspecto);
+    crate::iconos::elegir(&c.iconos.estilo);
     crate::modulos::fijar(&c.modulos);
     crate::temas_propios::olvidar();
     c

@@ -206,6 +206,15 @@ impl Lector<'_> {
     }
 }
 
+/// El texto que empieza en `i`, "(...)" o "<...>", y donde termina.
+pub(super) fn cadena(b: &[u8], i: usize) -> (Vec<u8>, usize) {
+    let mut l = Lector { b, i };
+    match l.valor(0) {
+        Some(Val::Texto(t)) => (t, l.i),
+        _ => (Vec::new(), (i + 1).max(l.i)),
+    }
+}
+
 /// Texto de PDF: UTF-16 o UTF-8 si lleva marca; si no, se toma como Latin-1.
 fn texto(b: &[u8]) -> String {
     match b {

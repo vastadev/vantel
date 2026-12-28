@@ -19,7 +19,7 @@ use crate::render::{self, rect, rgba};
 use crate::App;
 
 /// (id, nombre, icono)
-pub const ESPECIALES: [(&str, &str, &str); 8] = [("portapapeles_nt", "Portapapeles", "portapapeles"), ("control", "Centro de control", "deslizadores"), ("interruptores", "Interruptores", "rayo"), ("bluetooth_nt", "Dispositivos Bluetooth", "bluetooth"), ("musica", "Música", "musica"), ("selector", "Ventanas", "ventana"), ("escritorios_nt", "Escritorios", "monitor"), ("mas", "Todo lo de la barra", "cuadricula")];
+pub const ESPECIALES: [(&str, &str, &str); 9] = [("portapapeles_nt", "Portapapeles", "portapapeles"), ("control", "Centro de control", "deslizadores"), ("interruptores", "Interruptores", "rayo"), ("bluetooth_nt", "Dispositivos Bluetooth", "bluetooth"), ("musica", "Música", "musica"), ("selector", "Ventanas", "ventana"), ("escritorios_nt", "Escritorios", "monitor"), ("espejo", "Espejo", "camara"), ("mas", "Todo lo de la barra", "cuadricula")];
 
 pub fn es_especial(id: &str) -> bool {
     ESPECIALES.iter().any(|e| e.0 == id)
@@ -89,6 +89,7 @@ pub fn corto(id: &str) -> String {
         "tareas" => tr("Pendientes").into(),
         "cpu" => tr("Procesador").into(),
         "ram" => tr("Memoria").into(),
+        "gpu" => tr("Gráfica").into(),
         "estante" => tr("Estante").into(),
         "sonido" => tr("Sonido").into(),
         _ => nombre(id).split([' ', '（']).next().filter(|_| nombre(id).contains(['(', '（'])).map(str::to_string).unwrap_or_else(|| nombre(id)),
@@ -189,10 +190,11 @@ fn bandeja_por_fila(w: f32, d: f32) -> usize {
 /// Alto (en pixeles) de una vista propia de `w` pixeles de ancho: su contenido mas el margen.
 pub fn alto(a: &App, id: &str, w: f32, d: f32) -> Option<f32> {
     let contenido = match id {
-        "control" => CONTROL_ALTO + if brillo_de(a).is_some() { 40.0 } else { 0.0 } + alto_notis(),
+        "control" => CONTROL_ALTO + if brillo_de(a).is_some() { 40.0 } else { 0.0 } + alto_vivo() + alto_notis(),
+        "espejo" => 300.0,
         "musica" => {
             if a.media.leer().is_some() {
-                215.0
+                215.0 + if a.cfg.notch.letra { 54.0 } else { 0.0 }
             } else {
                 180.0
             }
@@ -209,12 +211,12 @@ pub fn alto(a: &App, id: &str, w: f32, d: f32) -> Option<f32> {
             if n == 0 {
                 60.0
             } else {
-                6.0 + n.div_ceil(2) as f32 * (tarjeta_ventana(w, d).1 / d + 10.0) - 10.0
+                6.0 + n.div_ceil(2) as f32 * (tarjeta_ventana(w, d).1 / d + 10.0) - 10.0 + 70.0
             }
         }
         "mas" => {
             let (chips, bandeja) = items_mas(a);
-            let filas = 6.0 + chips.len().div_ceil(4).max(1) as f32 * 78.0;
+            let filas = 6.0 + chips.len().div_ceil(4).max(1) as f32 * 90.0;
             if bandeja.is_empty() {
                 filas - 8.0
             } else {
@@ -404,6 +406,7 @@ pub fn dibujar(a: &App, dc: &ID2D1DeviceContext, id: &str, w: f32, h: f32, d: f3
         "bluetooth_nt" => bluetooth(a, dc, w, d, hover, &mut z),
         "escritorios_nt" => escritorios(a, dc, w, d, hover, &mut z),
         "portapapeles_nt" => copias(a, dc, w, d, hover, &mut z),
+        "espejo" => espejo(a, dc, w, h, d, hover, &mut z),
         _ => {}
     }
     unsafe {
@@ -427,9 +430,9 @@ fn control(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>
     let mic_mudo = mic.is_some_and(|m| m.1);
     let si = |b: bool| if b { tr("Activado") } else { tr("Desactivado") };
     let botones = [
-        ("nt:cc:wifi", "wifi", "Wi-Fi", r.wifi, r.hay_wifi, si(r.wifi)),
-        ("nt:cc:bt", "bluetooth", "Bluetooth", r.bt, r.hay_bt, si(r.bt)),
-        ("nt:cc:mic", if mic_mudo { "microfono_mute" } else { "microfono" }, tr("Micrófono"), mic_mudo, mic.is_some(), if mic_mudo { tr("Silenciado") } else { tr("Activado") }),
+        ("nt:cc:wifi", "wifi", "Wi-Fi", r.wifi, r.hay_wifi, if r.hay_wifi { si(r.wifi) } else { tr("No disponible") }),
+        ("nt:cc:bt", "bluetooth", "Bluetooth", r.bt, r.hay_bt, if r.hay_bt { si(r.bt) } else { tr("No disponible") }),
+        ("nt:cc:mic", if mic_mudo { "microfono_mute" } else { "microfono" }, tr("Micrófono"), mic_mudo, mic.is_some(), if mic.is_none() { tr("No disponible") } else if mic_mudo { tr("Silenciado") } else { tr("Activado") }),
         ("nt:cc:nomolestar", "luna", tr("No molestar"), nm, true, si(nm)),
     ];
     let cw = (w - 2.0 * p) / 4.0;
@@ -521,7 +524,94 @@ fn control(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>
     teclado(a, dc, caja, &teclas.map(|(k, i, n, on)| (k.to_string(), i, n, if !on { None } else if k == "nt:cc:grabar" { Some(crate::tema::estado(crate::tema::Estado::Peligro)) } else { Some(acento) })), hover, d, z);
     y = caja.bottom + 12.0 * d;
 
+    y = en_vivo(a, dc, w, y, d, hover, z);
     notis(a, dc, w, y, d, hover, z);
+}
+
+const VIVO_ALTO: f32 = 44.0;
+
+fn alto_vivo() -> f32 {
+    match crate::notch_vivo::lineas().len() {
+        0 => 0.0,
+        n => 8.0 + n as f32 * VIVO_ALTO,
+    }
+}
+
+/// Lo que esta pasando ahora: bajadas, copias, conversiones, y quien usa la camara o el microfono.
+fn en_vivo(a: &App, dc: &ID2D1DeviceContext, w: f32, y0: f32, d: f32, hover: Option<&str>, z: &mut Vec<(String, D2D_RECT_F)>) -> f32 {
+    let l = crate::notch_vivo::lineas();
+    if l.is_empty() {
+        return y0;
+    }
+    let p = LADO * d;
+    pelo(dc, p, w - p, y0);
+    let mut y = y0 + 4.0 * d;
+    for x in &l {
+        let r = rect(p - 8.0 * d, y, w - p + 8.0 * d, y + (VIVO_ALTO - 2.0) * d);
+        if sobre(hover, &x.zona) {
+            rr(dc, r, 12.0 * d, blanco(0.08));
+        }
+        let color = match x.icono {
+            "camara" => crate::tema::estado(crate::tema::Estado::Bien),
+            "microfono" => crate::tema::estado(crate::tema::Estado::Aviso),
+            "video" => crate::tema::estado(crate::tema::Estado::Peligro),
+            _ => crate::tema::acento_a(1.0),
+        };
+        ico(a, dc, x.icono, rect(p, y, p + 22.0 * d, r.bottom), 16.0 * d, color);
+        let (x0, x1) = (p + 34.0 * d, w - p);
+        let (ty, det) = (if x.fraccion.is_some() { y + 4.0 * d } else { y + 10.0 * d }, match x.fraccion {
+            Some(f) if x.detalle.is_empty() => format!("{} %", (f * 100.0) as u32),
+            Some(f) => format!("{} · {} %", x.detalle, (f * 100.0) as u32),
+            None => x.detalle.clone(),
+        });
+        let wd = crate::notch::fmt(a, 11.5 * d, 500).map_or(90.0 * d, |f| render::medir(&a.gpu.dwrite, &f, &det)).min((x1 - x0) * 0.6) + 2.0 * d;
+        txt(a, dc, &x.titulo, rect(x0, ty, x1 - wd - 8.0 * d, ty + 21.0 * d), 13.0 * d, 600, blanco(0.95), DWRITE_TEXT_ALIGNMENT_LEADING);
+        txt(a, dc, &det, rect(x1 - wd, ty, x1, ty + 21.0 * d), 11.5 * d, 500, blanco(0.55), DWRITE_TEXT_ALIGNMENT_TRAILING);
+        if let Some(f) = x.fraccion {
+            crate::medida::barra(dc, rect(x0, y + 30.0 * d, x1, y + 34.0 * d), f, blanco(0.16), crate::medida::relleno());
+        }
+        z.push((x.zona.clone(), r));
+        y += VIVO_ALTO * d;
+    }
+    y + 4.0 * d
+}
+
+/// Verse antes de una llamada. La camara se prende solo con el boton.
+fn espejo(a: &App, dc: &ID2D1DeviceContext, w: f32, h: f32, d: f32, hover: Option<&str>, z: &mut Vec<(String, D2D_RECT_F)>) {
+    let tr = crate::i18n::tr;
+    let r = rect(14.0 * d, 4.0 * d, w - 14.0 * d, h - 14.0 * d);
+    let encima = sobre(hover, "nt:espejo");
+    z.push(("nt:espejo".into(), r));
+    if let Some(c) = crate::notch_vivo::espejo_cuadro() {
+        let p = D2D1_BITMAP_PROPERTIES1 { pixelFormat: D2D1_PIXEL_FORMAT { format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE }, dpiX: 96.0, dpiY: 96.0, bitmapOptions: D2D1_BITMAP_OPTIONS_NONE, colorContext: std::mem::ManuallyDrop::new(None) };
+        if let Ok(b) = unsafe { dc.CreateBitmap(windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U { width: c.0, height: c.1 }, Some(c.2.as_ptr() as *const _), c.0 * 4, &p) } {
+            // Dado vuelta, como un espejo de verdad.
+            unsafe {
+                dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: -1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: w, M32: 0.0 });
+                render::dibujar_imagen(dc, &b, r, 18.0 * d);
+                dc.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 });
+            }
+        }
+        if encima {
+            let t = tr("Clic para apagar");
+            let c = rect(w / 2.0 - 70.0 * d, r.bottom - 38.0 * d, w / 2.0 + 70.0 * d, r.bottom - 12.0 * d);
+            rr(dc, c, 13.0 * d, rgba(0.0, 0.0, 0.0, 0.6));
+            txt(a, dc, t, c, 12.0 * d, 600, rgba(1.0, 1.0, 1.0, 0.95), DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+        return;
+    }
+    rr(dc, r, 18.0 * d, blanco(if encima { 0.10 } else { 0.06 }));
+    let cy = (r.top + r.bottom) / 2.0;
+    ico(a, dc, "camara", rect(r.left, cy - 58.0 * d, r.right, cy - 10.0 * d), 34.0 * d, blanco(0.6));
+    let (t, s) = if crate::notch_vivo::espejo_encendido() {
+        (tr("Abriendo la cámara…"), "")
+    } else if crate::notch_vivo::espejo_fallo() {
+        (tr("No se pudo usar la cámara"), tr("No hay ninguna, otra app la está usando o Windows no da permiso."))
+    } else {
+        (tr("Mírate antes de una llamada"), tr("Clic para prender la cámara. No se graba ni sale del equipo."))
+    };
+    txt(a, dc, t, rect(r.left, cy, r.right, cy + 24.0 * d), 14.5 * d, 650, blanco(0.92), DWRITE_TEXT_ALIGNMENT_CENTER);
+    txt(a, dc, s, rect(r.left + 10.0 * d, cy + 24.0 * d, r.right - 10.0 * d, cy + 44.0 * d), 12.0 * d, 450, blanco(0.5), DWRITE_TEXT_ALIGNMENT_CENTER);
 }
 
 /// Varias acciones en una sola pieza, separadas por un pelo. `on`: el color si esta encendida.
@@ -713,6 +803,12 @@ fn musica(a: &App, dc: &ID2D1DeviceContext, w: f32, h: f32, d: f32, hover: Optio
         }
         z.push((k.to_string(), rect(x - rad, by - rad, x + rad, by + rad)));
     }
+    if a.cfg.notch.letra {
+        let y = by + 40.0 * d;
+        let (l1, l2) = crate::notch_vivo::letra(&m).unwrap_or_default();
+        txt(a, dc, if l1.is_empty() && l2.is_empty() { "" } else if l1.is_empty() { "♪" } else { &l1 }, rect(p, y, w - p, y + 22.0 * d), 14.0 * d, 650, blanco(0.97), DWRITE_TEXT_ALIGNMENT_CENTER);
+        txt(a, dc, &l2, rect(p, y + 22.0 * d, w - p, y + 40.0 * d), 12.0 * d, 450, blanco(0.5), DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
 }
 
 fn ventanas(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, z: &mut Vec<(String, D2D_RECT_F)>) {
@@ -744,6 +840,30 @@ fn ventanas(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str
         z.push((ki, r));
         z.push((format!("mini:{h}"), mr));
     }
+    // Acomodarlas: cada tecla dibuja como quedan.
+    let y = 6.0 * d + v.len().min(MAX_VENTANAS).div_ceil(2) as f32 * (ch + g);
+    let volver = crate::acomodar::se_puede_volver();
+    let n = crate::acomodar::FORMAS.len() + volver as usize;
+    let tw = (w - 2.0 * p - (n - 1) as f32 * 6.0 * d) / n as f32;
+    for i in 0..n {
+        let x = p + i as f32 * (tw + 6.0 * d);
+        let r = rect(x, y, x + tw, y + 60.0 * d);
+        let (k, nombre) = crate::acomodar::FORMAS.get(i).map_or(("volver", "Como estaban"), |f| *f);
+        let zona = format!("nt:aco:{k}");
+        rr(dc, r, 12.0 * d, blanco(if sobre(hover, &zona) { 0.14 } else { 0.06 }));
+        let caja = windows::Win32::Foundation::RECT { left: 0, top: 0, right: 1600, bottom: 1000 };
+        let (mw, mh) = (40.0 * d, 25.0 * d);
+        let (mx, my) = (x + (tw - mw) / 2.0, y + 9.0 * d);
+        if k == "volver" {
+            ico(a, dc, "reiniciar", rect(mx, my, mx + mw, my + mh), 17.0 * d, blanco(0.8));
+        }
+        for q in crate::acomodar::lugares(k, if k == "volver" { 0 } else { 4 }, caja, 50) {
+            let e = mw / 1600.0;
+            rr(dc, rect(mx + q.left as f32 * e, my + q.top as f32 * e, mx + q.right as f32 * e, my + q.bottom as f32 * e), 2.0 * d, blanco(if k == "cascada" { 0.35 } else { 0.75 }));
+        }
+        txt(a, dc, crate::i18n::tr(nombre), rect(x + 3.0 * d, y + 38.0 * d, x + tw - 3.0 * d, y + 56.0 * d), 10.0 * d, 550, blanco(0.65), DWRITE_TEXT_ALIGNMENT_CENTER);
+        z.push((zona, r));
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -752,7 +872,7 @@ fn mas(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, ca
     let p = 14.0 * d;
     let g = 8.0 * d;
     let cw = (w - 2.0 * p - 3.0 * g) / 4.0;
-    let chh = 70.0 * d;
+    let chh = 82.0 * d;
     for (i, it) in chips.iter().enumerate() {
         let x = p + (i % 4) as f32 * (cw + g);
         let y = 6.0 * d + (i / 4) as f32 * (chh + g);
@@ -769,8 +889,14 @@ fn mas(a: &App, dc: &ID2D1DeviceContext, w: f32, d: f32, hover: Option<&str>, ca
             }
             None => ico(a, dc, clave_def, ic_r, 18.0 * d, blanco(0.9)),
         }
-        let texto = if it.texto.trim().is_empty() { nombre(&it.id) } else { it.texto.clone() };
-        rotulo(a, dc, &texto, rect(r.left + 6.0 * d, r.top + 38.0 * d, r.right - 6.0 * d, r.bottom - 8.0 * d), 11.0 * d, 550, blanco(0.8));
+        // El dato y, debajo, de que es: «37 %» solo no decia nada.
+        let n = corto(&it.id);
+        if it.texto.trim().is_empty() || it.texto == n {
+            rotulo(a, dc, &n, rect(r.left + 6.0 * d, r.top + 40.0 * d, r.right - 6.0 * d, r.bottom - 10.0 * d), 11.0 * d, 550, blanco(0.8));
+        } else {
+            txt(a, dc, &it.texto, rect(r.left + 6.0 * d, r.top + 38.0 * d, r.right - 6.0 * d, r.top + 56.0 * d), 12.0 * d, 600, blanco(0.92), DWRITE_TEXT_ALIGNMENT_CENTER);
+            txt(a, dc, &n, rect(r.left + 6.0 * d, r.top + 56.0 * d, r.right - 6.0 * d, r.top + 73.0 * d), 10.5 * d, 500, blanco(0.5), DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
         z.push((k, r));
     }
     if bandeja.is_empty() {

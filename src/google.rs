@@ -55,6 +55,8 @@ pub struct Evento {
     pub fin_hora: Option<String>,
     pub lugar: String,
     pub descripcion: String,
+    /// Enlace a la videollamada, si el evento trae una.
+    pub sala: String,
     /// Se puede modificar: el calendario es tuyo y el evento lo organizas tu (o te dejan editarlo).
     pub editable: bool,
     /// Version del evento en Google, para no pisar cambios hechos en otra parte.
@@ -87,6 +89,19 @@ pub struct Borrador {
 impl Borrador {
     pub fn nuevo(fecha: (i32, i32, i32)) -> Self {
         Self { id: None, etag: String::new(), titulo: String::new(), lugar: String::new(), descripcion: String::new(), fecha, dias_extra: 0, todo_dia: false, inicio: (9, 0), fin: (10, 0), editable: true, esperando: None, aviso: None }
+    }
+
+    /// Pone cuando empieza y termina (segundos desde 1970). Sin final: todo el dia.
+    pub fn poner_horario(&mut self, desde: i64, hasta: i64) {
+        let l = crate::mail::hora_local;
+        let (a, b) = (l(desde), l(hasta.max(desde)));
+        self.fecha = (a.0, a.1 as i32, a.2 as i32);
+        self.inicio = (a.3, a.4);
+        self.todo_dia = hasta <= 0;
+        if !self.todo_dia {
+            self.fin = (b.3, b.4);
+            self.dias_extra = ((hasta - desde) / 86_400).clamp(0, 60) as u32 + ((b.3, b.4) < (a.3, a.4)) as u32;
+        }
     }
 
     pub fn desde(e: &Evento) -> Self {
@@ -188,14 +203,46 @@ fn segundos() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// Como queda en el disco: la sesion entera cifrada con la cuenta de Windows (DPAPI). Copiada a otro
+/// equipo o a otra cuenta no se puede abrir.
+#[derive(Serialize, Deserialize)]
+struct Sobre {
+    cifrado: String,
+}
+
+fn cerrar(s: &Sesion) -> Option<String> {
+    use base64::Engine;
+    let c = crate::mail::oauth::dpapi(&serde_json::to_vec(s).ok()?, true)?;
+    serde_json::to_string(&Sobre { cifrado: base64::engine::general_purpose::STANDARD.encode(c) }).ok()
+}
+
+/// La sesion y si estaba sin cifrar (las de antes de la 2.10).
+fn abrir(t: &str) -> Option<(Sesion, bool)> {
+    use base64::Engine;
+    if let Ok(x) = serde_json::from_str::<Sobre>(t) {
+        let c = base64::engine::general_purpose::STANDARD.decode(x.cifrado).ok()?;
+        return serde_json::from_slice(&crate::mail::oauth::dpapi(&c, false)?).ok().map(|s| (s, false));
+    }
+    serde_json::from_str(t).ok().map(|s| (s, true))
+}
+
 fn leer_sesion() -> Option<Sesion> {
-    std::fs::read_to_string(ruta()).ok().and_then(|t| serde_json::from_str::<Sesion>(&t).ok()).filter(|s| !s.refresh.is_empty())
+    let (s, sin_cifrar) = abrir(&std::fs::read_to_string(ruta()).ok()?)?;
+    if s.refresh.is_empty() {
+        return None;
+    }
+    if sin_cifrar {
+        guardar_sesion(&s);
+    }
+    Some(s)
 }
 
 fn guardar_sesion(s: &Sesion) {
     let _ = std::fs::create_dir_all(crate::config::carpeta());
-    if let Ok(t) = serde_json::to_string_pretty(s) {
-        let _ = std::fs::write(ruta(), t);
+    // Si Windows no puede cifrar no se guarda: mejor pedir la cuenta otra vez que dejarla a la vista.
+    match cerrar(s).map(|t| crate::config::escribir_entero(&ruta(), t.as_bytes())) {
+        Some(Ok(())) => {}
+        _ => crate::config::log("Google: no se pudo guardar la sesion cifrada"),
     }
 }
 
@@ -692,6 +739,7 @@ fn eventos(s: &mut Sesion, a: i32, m: i32) -> Result<Vec<Evento>, Fallo> {
             fin_hora,
             lugar: it["location"].as_str().unwrap_or_default().into(),
             descripcion: it["description"].as_str().unwrap_or_default().into(),
+            sala: it["hangoutLink"].as_str().or_else(|| it["conferenceData"]["entryPoints"].as_array()?.iter().find(|p| p["entryPointType"] == "video")?["uri"].as_str()).filter(|u| u.starts_with("https://")).unwrap_or_default().into(),
             editable: escribe && (organiza || invitado_edita) && tipo_normal && !bloqueado,
             etag: it["etag"].as_str().unwrap_or_default().into(),
         });
@@ -828,6 +876,19 @@ fn dia_siguiente(f: &str) -> String {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    /// En el disco no se ve ni el correo ni los permisos, y las sesiones de antes se siguen leyendo.
+    #[test]
+    fn sesion_cifrada() {
+        let s = Sesion { refresh: "1//refresco".into(), access: "ya29.acceso".into(), correo: "ana@x.cl".into(), expira: 9, ..Default::default() };
+        let t = cerrar(&s).unwrap();
+        assert!(!["1//refresco", "ya29", "ana@"].iter().any(|x| t.contains(x)), "{t}");
+        let (leida, vieja) = abrir(&t).unwrap();
+        assert!(!vieja && leida.refresh == s.refresh && leida.access == s.access && leida.correo == s.correo && leida.expira == 9);
+        let (leida, vieja) = abrir(&serde_json::to_string_pretty(&s).unwrap()).unwrap();
+        assert!(vieja && leida.refresh == s.refresh);
+        assert!(abrir("{\"cifrado\":\"AAAA\"}").is_none() && abrir("nada").is_none());
+    }
 
     #[test]
     fn ritmo() {

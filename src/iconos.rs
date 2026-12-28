@@ -111,6 +111,69 @@ pub const ESTILOS: [Estilo; 14] = [
     Estilo { id: "bootstrap", nombre: "Bootstrap", familia: "Vantel bootstrap", datos: include_bytes!("../assets/iconos/bootstrap.ttf"), cps: [0xF2D6, 0xF2D6, 0xF6E2, 0xF6E3, 0xF412, 0xF8C4, 0xF46D, 0xF90C, 0xF845, 0xF580, 0xF186, 0xF185, 0xF4F7, 0xF66B, 0xF17E, 0xF5CD, 0xF670, 0xF302, 0xF456, 0xF425, 0xF3FC, 0xF479, 0xF3E5, 0xF56B, 0xF293, 0xF214, 0xF290, 0xF46B, 0xF61C, 0xF682, 0xF611, 0xF490, 0xF18A, 0xF49E, 0xF2C1, 0xF5A2, 0xF497, 0xF4CA, 0xF6F2, 0xF4FF, 0xF282, 0xF286, 0xF284, 0xF588, 0xF417, 0xF188, 0xF911, 0xF187, 0xF186, 0xF451, 0xF128, 0xF148, 0xF2B6, 0xF2AB, 0xF56D, 0xF2A2, 0xF2BE, 0xF61B, 0xF60D, 0xF48F, 0xF41F, 0xF102, 0xF597, 0xF2EE, 0xF6D5, 0xF220, 0xF4F5, 0xF4C4, 0xF55E, 0xF552, 0xF1D2, 0xF620, 0xF57C, 0xF3D7, 0xF38B, 0xF42A, 0xF21F, 0xF5C3, 0xF116, 0xF47B, 0xF1C3, 0xF473, 0xF18A, 0xF597, 0xF64D, 0xF78B, 0xF593, 0xF28A] },
 ];
 
+/// Los simbolos de los botones de las apps, en cada estilo y en los mismos codigos de «Segoe Fluent Icons»
+/// (tools/iconos_apps.py): (estilo, familia, fuente).
+pub const APPS: [(&str, &str, &[u8]); 14] = [
+    ("vantel", "Vantel apps vantel", include_bytes!("../assets/iconos/apps/vantel.ttf")),
+    ("mapple", "Vantel apps mapple", include_bytes!("../assets/iconos/apps/mapple.ttf")),
+    ("phosphor", "Vantel apps phosphor", include_bytes!("../assets/iconos/apps/phosphor.ttf")),
+    ("phosphor_bold", "Vantel apps phosphor_bold", include_bytes!("../assets/iconos/apps/phosphor_bold.ttf")),
+    ("phosphor_fill", "Vantel apps phosphor_fill", include_bytes!("../assets/iconos/apps/phosphor_fill.ttf")),
+    ("lucide", "Vantel apps lucide", include_bytes!("../assets/iconos/apps/lucide.ttf")),
+    ("tabler", "Vantel apps tabler", include_bytes!("../assets/iconos/apps/tabler.ttf")),
+    ("material", "Vantel apps material", include_bytes!("../assets/iconos/apps/material.ttf")),
+    ("material_fill", "Vantel apps material_fill", include_bytes!("../assets/iconos/apps/material_fill.ttf")),
+    ("fluent", "Vantel apps fluent", include_bytes!("../assets/iconos/apps/fluent.ttf")),
+    ("fluent_fill", "Vantel apps fluent_fill", include_bytes!("../assets/iconos/apps/fluent_fill.ttf")),
+    ("mingcute", "Vantel apps mingcute", include_bytes!("../assets/iconos/apps/mingcute.ttf")),
+    ("mingcute_fill", "Vantel apps mingcute_fill", include_bytes!("../assets/iconos/apps/mingcute_fill.ttf")),
+    ("bootstrap", "Vantel apps bootstrap", include_bytes!("../assets/iconos/apps/bootstrap.ttf")),
+];
+
+static ELEGIDO: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(2);
+
+/// El estilo de la configuracion, para lo que dibujan las apps.
+pub fn elegir(id: &str) {
+    if let Some(i) = ESTILOS.iter().position(|e| e.id == id) {
+        ELEGIDO.store(i, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+pub fn elegido() -> &'static str {
+    // Para las fotos: VANTEL_ICONOS=mapple.
+    #[cfg(test)]
+    if let Some(e) = std::env::var("VANTEL_ICONOS").ok().and_then(|v| ESTILOS.iter().find(|e| e.id == v)) {
+        return e.id;
+    }
+    ESTILOS[ELEGIDO.load(std::sync::atomic::Ordering::Relaxed).min(ESTILOS.len() - 1)].id
+}
+
+/// La familia con los simbolos de las apps en el estilo elegido.
+pub fn simbolos() -> &'static str {
+    let e = elegido();
+    APPS.iter().find(|a| a.0 == e).map_or(APPS[2].1, |a| a.1)
+}
+
+/// El mismo estilo en su version rellena, si tiene (para un icono blanco sobre un color).
+pub fn relleno() -> &'static str {
+    match elegido() {
+        "phosphor" | "phosphor_bold" | "vantel" => "phosphor_fill",
+        "material" => "material_fill",
+        "fluent" => "fluent_fill",
+        "mingcute" => "mingcute_fill",
+        e => e,
+    }
+}
+
+/// Grosor del trazo comparado con el normal, para lo que se dibuja a mano.
+pub fn grosor() -> f32 {
+    match elegido() {
+        "phosphor" | "fluent" | "bootstrap" | "vantel" => 1.0,
+        "phosphor_bold" | "phosphor_fill" | "mapple" | "material_fill" | "fluent_fill" | "mingcute_fill" => 1.4,
+        _ => 1.2,
+    }
+}
+
 pub fn estilo(id: &str) -> &'static Estilo {
     ESTILOS.iter().find(|e| e.id == id).unwrap_or(&ESTILOS[0])
 }
@@ -156,6 +219,15 @@ pub const LOGOS: [(&str, &str, u32); 12] = [
     ("logo_mint", "Linux Mint", 0xF8FA),
 ];
 
+/// El nombre de un dibujo del estilo elegido (para quien usa un lector de pantalla).
+pub fn nombre_de(c: char) -> Option<&'static str> {
+    let cp = c as u32;
+    if let Some(l) = LOGOS.iter().find(|l| l.2 == cp) {
+        return Some(l.1);
+    }
+    estilo(elegido()).cps.iter().position(|x| *x == cp).map(|i| CLAVES[i].1)
+}
+
 /// Los logos viven en la fuente "vantel": con una clave de logo se usa esa familia sea cual sea el estilo.
 pub fn familia<'a>(estilo: &'a str, clave: &str) -> &'a str {
     if LOGOS.iter().any(|l| l.0 == clave) {
@@ -168,6 +240,33 @@ pub fn familia<'a>(estilo: &'a str, clave: &str) -> &'a str {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    /// Cada simbolo que usan las apps esta en todos los estilos.
+    #[test]
+    fn simbolos_completos() {
+        let mut usados = std::collections::BTreeSet::new();
+        let mut v = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        while let Some(d) = v.pop() {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    v.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("src/iconos.rs") && !p.ends_with("recorte.rs") {
+                    let t = std::fs::read_to_string(&p).unwrap();
+                    usados.extend(t.split("\\u{").skip(1).filter_map(|r| r.split('}').next()).filter_map(|h| u32::from_str_radix(h, 16).ok()).filter(|c| (0xE001..0xF8FF).contains(c)));
+                }
+            }
+        }
+        assert!(usados.len() > 90);
+        crate::kit_foto::foto("simbolos-apps", 1200, 40, "premium_oscuro", |ui| {
+            for (id, ..) in APPS {
+                let f = eframe::egui::FontId::new(16.0, eframe::egui::FontFamily::Name(format!("apps_{id}").into()));
+                let faltan: Vec<String> = usados.iter().filter(|c| !ui.ctx().fonts_mut(|x| x.has_glyph(&f, char::from_u32(**c).unwrap()))).map(|c| format!("{c:X}")).collect();
+                assert!(faltan.is_empty(), "{id}: corre tools/iconos_apps.py, faltan {faltan:?}");
+            }
+        });
+        assert!(APPS.iter().zip(&ESTILOS).all(|(a, e)| a.0 == e.id));
+    }
 
     /// Cada clave de Mapple tiene su propio dibujo.
     #[test]

@@ -56,6 +56,12 @@ pub fn decimal_con_punto() -> bool {
     matches!(codigo(), "en" | "zh" | "ja")
 }
 
+/// Un numero con `d` decimales, escrito como en el idioma activo: «4,7» o «4.7».
+pub fn decimal(v: f64, d: usize) -> String {
+    let t = format!("{v:.d$}");
+    if decimal_con_punto() { t } else { t.replace('.', ",") }
+}
+
 pub fn nombre_nativo(codigo: &str) -> &'static str {
     indice_de(codigo).map(|i| IDIOMAS[i].1).unwrap_or("English")
 }
@@ -73,7 +79,7 @@ fn tabla(i: usize) -> &'static HashMap<&'static str, &'static str> {
 }
 
 /// Las apps de Vantel. La persona elige si se ven como «Vantel Notas» o solo «Notas».
-pub const APPS: [&str; 14] = ["Vantel Archivos", "Vantel Notas", "Vantel PDF", "Vantel Música", "Vantel Video", "Vantel Descargas", "Vantel Monitor", "Vantel Actualizador", "Vantel Desinstalador", "Vantel Ajustes", "Vantel Recorte", "Vantel Espacio", "Vantel Mail", "Vantel Imágenes"];
+pub const APPS: [&str; 12] = ["Vantel Archivos", "Vantel Notas", "Vantel PDF", "Vantel Música", "Vantel Video", "Vantel Descargas", "Vantel Monitor", "Vantel Cleaner", "Vantel Ajustes", "Vantel Recorte", "Vantel Mail", "Vantel Imágenes"];
 static CORTOS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Nombres de las apps sin «Vantel» adelante. Devuelve si cambio.

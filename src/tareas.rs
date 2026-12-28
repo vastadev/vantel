@@ -153,6 +153,7 @@ pub fn ejecutar() {
         opts,
         Box::new(move |cc| {
             crate::ajustes::estilo(&cc.egui_ctx);
+            crate::kit::sin_destello(&cc.egui_ctx);
             let cola_iconos: Arc<Mutex<(VecDeque<String>, Vec<(String, u32, u32, Vec<u8>)>)>> = Arc::default();
             {
                 let q = cola_iconos.clone();
@@ -215,7 +216,7 @@ fn hora_de(f: FILETIME) -> String {
 }
 
 /// (descripcion, editor, version) del ejecutable, de su recurso de version.
-fn info_version(ruta: &str) -> (String, String, String) {
+pub(crate) fn info_version(ruta: &str) -> (String, String, String) {
     use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
     let r = windows::core::HSTRING::from(ruta);
     unsafe {
@@ -1012,7 +1013,7 @@ impl App {
                 x += ancho_desc;
                 pinta(ui, x, anchos[1], &if *n > 1 { String::new() } else { p.pid.to_string() }, None, true);
                 x += anchos[1];
-                pinta(ui, x, anchos[2], &format!("{:.1} %", p.cpu), calor(p.cpu * 4.0), true);
+                pinta(ui, x, anchos[2], &format!("{} %", crate::i18n::decimal(p.cpu as f64, 1)), calor(p.cpu * 4.0), true);
                 x += anchos[2];
                 pinta(ui, x, anchos[3], &crate::procesos::memoria(p.ram), calor((p.ram as f32 / m.ram_total.max(1) as f32) * 400.0), true);
                 x += anchos[3];
@@ -1097,7 +1098,7 @@ impl App {
                     ("PID", p.pid.to_string()),
                     (tr("Abierto por"), padre),
                     (tr("Inicio"), p.inicio.clone()),
-                    ("CPU", format!("{:.1} %", p.cpu)),
+                    ("CPU", format!("{} %", crate::i18n::decimal(p.cpu as f64, 1))),
                     (tr("Memoria privada"), tamano(p.ram)),
                     (tr("Memoria en uso"), tamano(p.trabajo)),
                     (tr("Disco"), velocidad(p.disco)),
@@ -1169,8 +1170,8 @@ impl App {
                 let gb = |v: f32| format!("{v:.1} GB");
                 let s = m.encendido;
                 datos(&mut c[0], tr("Equipo"), &[
-                    (tr("Velocidad"), format!("{:.2} GHz", e.cpu_ghz)),
-                    (tr("Velocidad base"), format!("{:.2} GHz", e.cpu_base_mhz as f32 / 1000.0)),
+                    (tr("Velocidad"), format!("{} GHz", crate::i18n::decimal(e.cpu_ghz as f64, 2))),
+                    (tr("Velocidad base"), format!("{} GHz", crate::i18n::decimal(e.cpu_base_mhz as f64 / 1000.0, 2))),
                     (tr("Caché L3"), format!("{:.0} MB", e.l3_mb)),
                     (tr("Procesos"), m.procs.len().to_string()),
                     (tr("Hilos"), m.hilos.to_string()),

@@ -41,7 +41,7 @@ const BUSCADOR: f32 = 44.0;
 const ESTADO: f32 = 28.0;
 const BOTON_VENTANA: f32 = 46.0;
 const FUENTE: &str = "Cascadia Mono";
-const SIMBOLOS: &str = "Segoe Fluent Icons";
+
 
 #[derive(Clone, PartialEq, Debug)]
 enum Foco {
@@ -96,10 +96,16 @@ struct Doc {
     scroll_x: f32,
     /// Resaltado elegido a mano: None = segun la extension.
     lengua: Option<super::color::Lenguaje>,
+    /// Es una nota rapida de la barra (Some(None): nueva, todavia sin id). Se guarda sola.
+    rapida: Option<Option<u64>>,
 }
 
 impl Doc {
     fn nombre(&self) -> String {
+        if self.rapida.is_some() {
+            let t = self.texto.lineas.iter().map(|l| l.trim().trim_start_matches(['#', ' '])).find(|l| !l.is_empty());
+            return t.map(|l| crate::portapapeles::vista(l, 28)).unwrap_or_else(|| crate::i18n::tr("Nota rápida").into());
+        }
         match &self.ruta {
             Some(r) => r.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
             None => crate::i18n::fmt("Sin título {}", &[&self.numero.to_string()]),
@@ -247,15 +253,22 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         let ses = archivo::cargar_sesion();
         let mut docs = Vec::new();
         for p in &ses.pestanas {
+            if let Some(id) = p.rapida {
+                // Su texto es el de ahora, que pudo cambiar en la barra. Borrada alla, no vuelve.
+                if ruta.is_none() {
+                    docs.extend(crate::notas::rapidas().iter().find(|n| n.id == id).map(doc_rapido));
+                }
+                continue;
+            }
             // Abierta para un archivo: no vuelven las notas ya guardadas de la vez anterior, solo
             // las que tienen texto sin guardar (para no perderlo).
             if ruta.is_some() && p.texto.is_none() {
                 continue;
             }
             let mut d = match (&p.texto, &p.ruta) {
-                (Some(t), r) => Doc { texto: Texto::desde(t), ruta: r.as_ref().map(PathBuf::from), codif: p.codif, crlf: p.crlf, numero: p.numero, scroll: 0.0, scroll_x: 0.0, lengua: None },
+                (Some(t), r) => Doc { texto: Texto::desde(t), ruta: r.as_ref().map(PathBuf::from), codif: p.codif, crlf: p.crlf, numero: p.numero, scroll: 0.0, scroll_x: 0.0, lengua: None, rapida: None },
                 (None, Some(r)) => match archivo::leer(std::path::Path::new(r)) {
-                    Ok(l) => Doc { texto: Texto::desde(&texto_leido(&l.texto, std::path::Path::new(r))), ruta: Some(PathBuf::from(r)), codif: l.codif, crlf: l.fin == "\r\n", numero: 0, scroll: 0.0, scroll_x: 0.0, lengua: None },
+                    Ok(l) => Doc { texto: Texto::desde(&texto_leido(&l.texto, std::path::Path::new(r))), ruta: Some(PathBuf::from(r)), codif: l.codif, crlf: l.fin == "\r\n", numero: 0, scroll: 0.0, scroll_x: 0.0, lengua: None, rapida: None },
                     Err(_) => continue,
                 },
                 _ => continue,
@@ -325,8 +338,9 @@ fn guardar_sesion() {
         pestanas: a
             .docs
             .iter()
+            .filter(|d| d.rapida != Some(None))
             .map(|d| {
-                let sin_guardar = d.ruta.is_none() || d.texto.modificado();
+                let sin_guardar = d.rapida.is_none() && (d.ruta.is_none() || d.texto.modificado());
                 PestanaGuardada {
                     ruta: d.ruta.as_ref().map(|r| r.display().to_string()),
                     texto: if sin_guardar { Some(d.texto.a_string("\n")) } else { None },
@@ -335,6 +349,7 @@ fn guardar_sesion() {
                     linea: d.texto.cursor.l,
                     col: d.texto.cursor.c,
                     numero: d.numero,
+                    rapida: d.rapida.flatten(),
                 }
             })
             .collect(),
@@ -344,6 +359,61 @@ fn guardar_sesion() {
     });
     if let Some(s) = s {
         archivo::guardar_sesion(&s);
+    }
+}
+
+fn doc_rapido(n: &crate::notas::Nota) -> Doc {
+    Doc { texto: Texto::desde(&n.texto), ruta: None, codif: Codif::Utf8, crlf: true, numero: 0, scroll: 0.0, scroll_x: 0.0, lengua: Some(super::color::Lenguaje::Markdown), rapida: Some(Some(n.id)) }
+}
+
+/// Abre una nota rapida en su pestana (None: una nueva).
+fn abrir_rapida(id: Option<u64>) {
+    let d = match id {
+        Some(id) => crate::notas::rapidas().iter().find(|n| n.id == id).map(doc_rapido),
+        None => Some(Doc { rapida: Some(None), ..doc_rapido(&Default::default()) }),
+    };
+    con(|a| {
+        if let Some(i) = id.and_then(|id| a.docs.iter().position(|d| d.rapida == Some(Some(id)))) {
+            a.activa = i;
+        } else if let Some(d) = d {
+            a.docs.push(d);
+            a.activa = a.docs.len() - 1;
+        }
+        a.foco = Foco::Texto;
+    });
+    titulo();
+    pintar();
+}
+
+/// Las notas rapidas se guardan solas, y toman lo que se haya cambiado en la barra. `tambien`: las que
+/// se estan editando.
+fn sincronizar_rapidas() {
+    let hay = con(|a| a.docs.iter().any(|d| d.rapida.is_some())).unwrap_or(false);
+    if !hay {
+        return;
+    }
+    let ahora = crate::notas::rapidas();
+    let cambio = con(|a| {
+        let mut cambio = false;
+        for d in a.docs.iter_mut() {
+            let Some(id) = d.rapida else { continue };
+            if d.texto.modificado() {
+                d.rapida = Some(crate::notas::guardar_rapida(id, &d.texto.a_string("\n")));
+                d.texto.marcar_guardado();
+                cambio = true;
+            } else if let Some(n) = ahora.iter().find(|n| Some(n.id) == id && n.texto != d.texto.a_string("\n")) {
+                let c = d.texto.cursor;
+                d.texto = Texto::desde(&n.texto);
+                let c = d.texto.limitar(c);
+                d.texto.ir(c, false);
+                cambio = true;
+            }
+        }
+        cambio
+    });
+    if cambio == Some(true) {
+        titulo();
+        pintar();
     }
 }
 
@@ -360,7 +430,7 @@ fn titulo() {
 fn nueva() {
     con(|a| {
         let n = a.siguiente_numero();
-        a.docs.push(Doc { texto: Texto::default(), ruta: None, codif: Codif::Utf8, crlf: true, numero: n, scroll: 0.0, scroll_x: 0.0, lengua: None });
+        a.docs.push(Doc { texto: Texto::default(), ruta: None, codif: Codif::Utf8, crlf: true, numero: n, scroll: 0.0, scroll_x: 0.0, lengua: None, rapida: None });
         a.activa = a.docs.len() - 1;
         a.foco = Foco::Texto;
     });
@@ -424,6 +494,11 @@ fn abrir(ruta: PathBuf) {
             None => {}
         };
     }
+    if let Some(id) = ruta.to_str().and_then(|s| s.strip_prefix(crate::notas::PREFIJO)) {
+        // Desde el widget: esa nota, o la primera si no dice cual.
+        let id = id.parse::<u64>().ok().filter(|i| *i > 0).or_else(|| crate::notas::rapidas().first().map(|n| n.id));
+        return abrir_rapida(id);
+    }
     let ya = con(|a| a.docs.iter().position(|d| d.ruta.as_ref().map(|r| r.as_path() == ruta.as_path()).unwrap_or(false))).flatten();
     if let Some(i) = ya {
         con(|a| a.activa = i);
@@ -431,7 +506,7 @@ fn abrir(ruta: PathBuf) {
         match archivo::leer(&ruta) {
             Ok(l) => {
                 con(|a| {
-                    let d = Doc { texto: Texto::desde(&texto_leido(&l.texto, &ruta)), ruta: Some(ruta.clone()), codif: l.codif, crlf: l.fin == "\r\n", numero: 0, scroll: 0.0, scroll_x: 0.0, lengua: None };
+                    let d = Doc { texto: Texto::desde(&texto_leido(&l.texto, &ruta)), ruta: Some(ruta.clone()), codif: l.codif, crlf: l.fin == "\r\n", numero: 0, scroll: 0.0, scroll_x: 0.0, lengua: None, rapida: None };
                     // Si la unica pestana es una nota vacia sin nombre, se reemplaza.
                     if a.docs.len() == 1 && a.docs[0].ruta.is_none() && !a.docs[0].texto.modificado() && a.docs[0].texto.letras() == 0 {
                         a.docs[0] = d;
@@ -501,6 +576,12 @@ fn guardar(i: usize, como: bool) -> bool {
 
 /// Como `guardar`, pero sugiriendo otra extension (p. ej. "md" para Markdown).
 fn guardar_ext(i: usize, como: bool, ext: Option<&str>) -> bool {
+    if !como && con(|a| a.docs[i].rapida.is_some()).unwrap_or(false) {
+        sincronizar_rapidas();
+        con(|a| avisar(a, crate::i18n::tr("Las notas rápidas se guardan solas.").into()));
+        pintar();
+        return true;
+    }
     let (ruta, sugerido) = con(|a| (a.docs[i].ruta.clone(), a.docs[i].nombre())).unwrap_or((None, String::new()));
     let sugerido = match ext {
         Some(e) => format!("{}.{e}", std::path::Path::new(&sugerido).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or(sugerido.clone())),
@@ -526,6 +607,8 @@ fn guardar_ext(i: usize, como: bool, ext: Option<&str>) -> bool {
                 }
                 let d = &mut a.docs[i];
                 d.codif = usada;
+                // Guardada como archivo deja de ser nota rapida; la de la barra queda como estaba.
+                d.rapida = None;
                 d.ruta = Some(ruta.clone());
                 d.texto.marcar_guardado();
                 true
@@ -544,6 +627,7 @@ fn guardar_ext(i: usize, como: bool, ext: Option<&str>) -> bool {
 
 /// Cierra la pestana `i`, preguntando si tiene cambios. Devuelve false si se cancelo.
 fn cerrar_pestana(i: usize) -> bool {
+    sincronizar_rapidas();
     let (mod_, nombre, hwnd, vacia) = con(|a| {
         let d = &a.docs[i];
         (d.texto.modificado(), d.nombre(), a.hwnd, d.ruta.is_none() && d.texto.letras() == 0)
@@ -916,7 +1000,7 @@ fn dibujar(a: &mut App) {
     let px = |x: f32| x * dpi;
     let fuente_ui = crate::tema::letra(&a.cfg.barra.estilo, &a.cfg.barra.fuente);
     let f_ui = render::text_format(&a.gpu.dwrite, &fuente_ui, px(12.5), false).ok();
-    let f_sim = render::text_format(&a.gpu.dwrite, SIMBOLOS, px(10.0), false).ok();
+    let f_sim = render::text_format(&a.gpu.dwrite, crate::iconos::simbolos(), px(10.0), false).ok();
     let f_txt = a.formato();
     let f_num = render::text_format(&a.gpu.dwrite, a.fuente(), a.tam_letra() * 0.85, false).ok();
     let sim = |dc: &ID2D1DeviceContext, ch: char, r: D2D_RECT_F, col: D2D1_COLOR_F| {
@@ -1025,8 +1109,8 @@ fn dibujar(a: &mut App) {
             caja(&dc, rect(x, rm.top + px(10.0), x + px(1.0), rm.bottom - px(10.0)), 0.0, t(0.12));
             x += px(9.0);
             let f_neg = render::text_format(&a.gpu.dwrite, &fuente_ui, px(13.0), true).ok();
-            let f_ico = render::text_format(&a.gpu.dwrite, SIMBOLOS, px(14.0), false).ok();
-            let f_chev = render::text_format(&a.gpu.dwrite, SIMBOLOS, px(9.0), false).ok();
+            let f_ico = render::text_format(&a.gpu.dwrite, crate::iconos::simbolos(), px(14.0), false).ok();
+            let f_chev = render::text_format(&a.gpu.dwrite, crate::iconos::simbolos(), px(9.0), false).ok();
             // Lo que hay bajo el cursor: los botones se marcan solos (como en Pages o Notas de Apple).
             let (estilos, nivel) = {
                 let tx = &a.d().texto;
@@ -1099,7 +1183,7 @@ fn dibujar(a: &mut App) {
             let w_vis = f_ui.as_ref().map(|f| render::medir(&a.gpu.dwrite, f, s_vis)).unwrap_or(90.0) + px(40.0);
             let rv = boton(&dc, &mut zonas, Zona::Visual, w_vis, wf - px(48.0) - w_vis);
             caja(&dc, rv, px(crate::caracter::radio(6.0)), if a.visual { con_a(acento, 0.22) } else { t(0.06) });
-            if let Some(f) = render::text_format(&a.gpu.dwrite, SIMBOLOS, px(13.0), false).ok() {
+            if let Some(f) = render::text_format(&a.gpu.dwrite, crate::iconos::simbolos(), px(13.0), false).ok() {
                 render::draw_text(&dc, &f, if a.visual { "\u{E8D2}" } else { "\u{E943}" }, rect(rv.left + px(4.0), rv.top, rv.left + px(28.0), rv.bottom), t(0.85), DWRITE_TEXT_ALIGNMENT_CENTER);
             }
             if let Some(f) = f_ui.as_ref() {
@@ -1107,7 +1191,7 @@ fn dibujar(a: &mut App) {
             }
             // Ajustes de Notas, a la derecha.
             let r = boton(&dc, &mut zonas, Zona::Ajustes, px(32.0), wf - px(42.0));
-            if let Some(f) = render::text_format(&a.gpu.dwrite, SIMBOLOS, px(14.0), false).ok() {
+            if let Some(f) = render::text_format(&a.gpu.dwrite, crate::iconos::simbolos(), px(14.0), false).ok() {
                 render::draw_text(&dc, &f, "\u{E713}", r, t(0.85), DWRITE_TEXT_ALIGNMENT_CENTER);
             }
         }
@@ -1374,7 +1458,7 @@ fn dibujar(a: &mut App) {
                                 let r = rect(cx - lado / 2.0, cy - lado / 2.0, cx + lado / 2.0, cy + lado / 2.0);
                                 if on {
                                     caja(&dc, r, px(4.0), acento);
-                                    if let Some(fs) = render::text_format(&a.gpu.dwrite, SIMBOLOS, lado * 0.7, false).ok() {
+                                    if let Some(fs) = render::text_format(&a.gpu.dwrite, crate::iconos::simbolos(), lado * 0.7, false).ok() {
                                         render::draw_text(&dc, &fs, "\u{E73E}", r, rgba(0.05, 0.05, 0.05, 1.0), DWRITE_TEXT_ALIGNMENT_CENTER);
                                     }
                                 } else {
@@ -1428,7 +1512,7 @@ fn dibujar(a: &mut App) {
         }
 
         // ---- Menus visuales bajo la barra (tabla, estilo, lista) ----
-        let f_ico = render::text_format(&a.gpu.dwrite, SIMBOLOS, px(14.0), false).ok();
+        let f_ico = render::text_format(&a.gpu.dwrite, crate::iconos::simbolos(), px(14.0), false).ok();
         if let Some(k) = a.popup {
             let rb = zonas.iter().find(|(z, _)| *z == Zona::Desplegar(k)).map(|(_, r)| *r).unwrap_or(rect(px(300.0), 0.0, px(340.0), px(PESTANAS + MENU)));
             let fondo_p = if claro { rgba(0.99, 0.99, 0.995, 1.0) } else { rgba(0.17, 0.18, 0.19, 1.0) };
@@ -1578,6 +1662,8 @@ fn dibujar(a: &mut App) {
         }
         let _ = dc.EndDraw(None, None);
     }
+    crate::lector::cuadro(a.hwnd, || para_leer(a, &zonas));
+    decir_linea(a);
     if let Some(s) = a.surface.as_ref() {
         let _ = s.present();
     }
@@ -1991,6 +2077,19 @@ fn menu_barra(hwnd: HWND, k: u8, pt: POINT) {
             0 => {
                 item(20, tr("Nuevo\tCtrl+N"), true);
                 item(21, tr("Abrir…\tCtrl+O"), true);
+                if let Ok(sub) = CreatePopupMenu() {
+                    let _ = AppendMenuW(sub, MF_STRING, 71, &HSTRING::from(tr("Nueva nota rápida")));
+                    let _ = AppendMenuW(sub, MF_STRING, 72, &HSTRING::from(tr("Copiar esta a las notas rápidas")));
+                    let l = crate::notas::rapidas();
+                    if !l.is_empty() {
+                        let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
+                    }
+                    for (i, n) in l.iter().take(RAPIDAS).enumerate() {
+                        let t = format!("{}{}\t{}", if n.fijada { "★ " } else { "" }, crate::portapapeles::vista(&n.titulo(), 40).replace('&', "&&"), n.editada.split(' ').next().unwrap_or(""));
+                        let _ = AppendMenuW(sub, MF_STRING, ID_RAPIDA as usize + i, &HSTRING::from(t));
+                    }
+                    let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &HSTRING::from(tr("Notas rápidas")));
+                }
                 sep();
                 item(22, tr("Guardar\tCtrl+S"), true);
                 item(23, tr("Guardar como…\tCtrl+Shift+S"), true);
@@ -2054,8 +2153,24 @@ fn menu_barra(hwnd: HWND, k: u8, pt: POINT) {
     }
 }
 
+/// Notas rapidas que caben en el menu, y el id de la primera.
+const RAPIDAS: usize = 30;
+const ID_RAPIDA: i32 = 9000;
+
 fn accion_menu(id: i32) {
     match id {
+        i if (ID_RAPIDA..ID_RAPIDA + RAPIDAS as i32).contains(&i) => {
+            if let Some(n) = crate::notas::rapidas().get((i - ID_RAPIDA) as usize) {
+                abrir_rapida(Some(n.id));
+            }
+        }
+        71 => abrir_rapida(None),
+        72 => {
+            let t = con(|a| a.d().texto.a_string("\n")).unwrap_or_default();
+            let ok = crate::notas::guardar_rapida(None, &t).is_some();
+            con(|a| avisar(a, crate::i18n::tr(if ok { "Copiada: la ves en el widget Notas de la barra." } else { "La nota está vacía." }).into()));
+            pintar();
+        }
         20 => nueva(),
         21 => {
             if let Some(r) = dialogo(false, None) {
@@ -2146,6 +2261,63 @@ fn accion_menu(id: i32) {
             tras_cambio();
         }
         _ => {}
+    }
+}
+
+/// Las partes de la ventana para un lector de pantalla. El texto entero va como valor del documento.
+fn para_leer(a: &App, zonas: &[(Zona, D2D_RECT_F)]) -> Vec<crate::lector::Pieza> {
+    use crate::lector::{Pieza, Tipo};
+    thread_local!(static TEXTO: std::cell::RefCell<((usize, usize, usize), std::sync::Arc<str>)> = std::cell::RefCell::new(((usize::MAX, 0, 0), "".into())));
+    let mut v = Vec::new();
+    for (z, r) in zonas {
+        let n = texto_globo(z).map(|t| crate::i18n::tr(t).to_string()).unwrap_or_default();
+        v.push(match z {
+            Zona::Texto => {
+                let Some(d) = a.docs.get(a.activa) else { continue };
+                // Se arma de nuevo solo si cambio, y sin pasarse con un archivo enorme.
+                let firma = (a.activa, d.texto.lineas.len(), d.texto.letras());
+                let t = TEXTO.with(|t| {
+                    let mut t = t.borrow_mut();
+                    if t.0 != firma {
+                        *t = (firma, d.texto.lineas.iter().take(20_000).map(|l| l.as_str()).collect::<Vec<_>>().join("\n").into());
+                    }
+                    t.1.clone()
+                });
+                Pieza { nombre: d.nombre(), foco: a.foco == Foco::Texto, valor: Some(t), ..Pieza::nueva(*r, Tipo::Documento) }
+            }
+            Zona::Pestana(i) => Pieza { nombre: a.docs.get(*i).map(|d| d.nombre()).unwrap_or_default(), marcada: Some(*i == a.activa), ..Pieza::nueva(*r, Tipo::Pestana) },
+            Zona::Buscar => Pieza { nombre: if n.is_empty() { crate::i18n::tr("Buscar").into() } else { n }, foco: a.foco == Foco::Buscar, valor: Some(a.busq.as_str().into()), ..Pieza::nueva(*r, Tipo::Campo) },
+            Zona::Reemplazar => Pieza { nombre: if n.is_empty() { crate::i18n::tr("Reemplazar").into() } else { n }, foco: a.foco == Foco::Reemplazar, valor: Some(a.reemp.as_str().into()), ..Pieza::nueva(*r, Tipo::Campo) },
+            Zona::Celda(..) => continue,
+            Zona::Opcion(..) => Pieza { nombre: n, ..Pieza::nueva(*r, Tipo::Opcion) },
+            _ => Pieza { nombre: n, ..Pieza::nueva(*r, Tipo::Boton) },
+        });
+    }
+    v
+}
+
+/// Al moverse con las flechas dice la linea nueva, o la letra si sigue en la misma. Lo que se escribe ya lo
+/// dice el lector.
+fn decir_linea(a: &App) {
+    thread_local!(static ANTES: std::cell::Cell<(usize, usize, usize, usize)> = const { std::cell::Cell::new((usize::MAX, 0, 0, 0)) });
+    if !crate::lector::activo() || a.foco != Foco::Texto {
+        return;
+    }
+    let Some(t) = a.docs.get(a.activa).map(|d| &d.texto) else { return };
+    let ahora = (a.activa, t.cursor.l, t.cursor.c, t.letras());
+    let antes = ANTES.with(|c| c.replace(ahora));
+    if antes.0 != ahora.0 || antes == ahora || antes.3 != ahora.3 {
+        return;
+    }
+    let Some(l) = t.lineas.get(t.cursor.l) else { return };
+    if let Some((x, y)) = t.seleccion() {
+        return crate::lector::avisar(a.hwnd, &crate::i18n::fmt("Elegido: {}", &[&t.texto_entre(x, y).chars().take(300).collect::<String>()]));
+    }
+    if antes.1 != ahora.1 {
+        crate::lector::avisar(a.hwnd, if l.trim().is_empty() { crate::i18n::tr("línea vacía") } else { l });
+    } else {
+        let c = l.chars().nth(t.cursor.c);
+        crate::lector::avisar(a.hwnd, &c.map_or(crate::i18n::tr("fin de la línea").to_string(), |c| if c == ' ' { crate::i18n::tr("espacio").to_string() } else { c.to_string() }));
     }
 }
 
@@ -2301,6 +2473,9 @@ fn abajo(vk: VIRTUAL_KEY) -> bool {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(r) = crate::lector::responder(hwnd, msg, wp, lp) {
+        return r;
+    }
     match msg {
         WM_NCCALCSIZE if wp.0 != 0 => {
             if IsZoomed(hwnd).as_bool() {
@@ -2431,7 +2606,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     con(|a| a.cursor_vis = !a.cursor_vis);
                     pintar();
                 }
-                TIMER_SESION => guardar_sesion(),
+                TIMER_SESION => {
+                    sincronizar_rapidas();
+                    guardar_sesion();
+                }
                 _ => {
                     let _ = KillTimer(hwnd, wp.0);
                     pintar();
@@ -2895,14 +3073,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
+        WM_ACTIVATE => {
+            // Al irse a otra ventana lo escrito queda guardado; al volver, llega lo que cambio la barra.
+            sincronizar_rapidas();
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
         WM_CLOSE => {
             // Como el Bloc de notas de Windows 11: no pregunta, guarda la sesion
             // (incluido el texto sin guardar) y todo vuelve al abrir.
+            sincronizar_rapidas();
             guardar_sesion();
             let _ = DestroyWindow(hwnd);
             LRESULT(0)
         }
         WM_ENDSESSION => {
+            sincronizar_rapidas();
             guardar_sesion();
             LRESULT(0)
         }

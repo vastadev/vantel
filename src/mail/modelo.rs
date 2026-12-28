@@ -291,6 +291,9 @@ pub struct Nuevo {
 pub struct Cuerpos {
     pub texto: Option<ParteTexto>,
     pub html: Option<ParteTexto>,
+    /// Como darse de baja, segun el propio correo (List-Unsubscribe). Con «1 » adelante, basta un clic.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub baja: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -128,14 +128,18 @@ def tareas():
     L.guardar("tareas")
 
 
-def desinstalador():
-    L = Lienzo((155, 123, 255, 255))
-    L.trazo([(252, 340), (772, 340)])
-    L.trazo(redondear([(432, 340), (432, 262), (592, 262), (592, 340)], 30, cerrado=False))
-    L.trazo(redondear([(310, 340), (350, 776), (674, 776), (714, 340)], 52, cerrado=False))
-    for x in (444, 512, 580):
-        L.trazo([(x, 460), (x, 660)])
-    L.guardar("desinstalador")
+def cleaner():
+    # Una escoba en diagonal y dos destellos: limpiar y dejar como nuevo.
+    L = Lienzo((45, 212, 191, 255))
+    L.trazo([(772, 252), (566, 458)])
+    # El cabezal, atravesado al mango, y el fleco que se abre.
+    L.trazo(redondear([(488, 380), (644, 536)], 10, cerrado=False))
+    L.trazo(redondear([(488, 380), (250, 560), (464, 774), (644, 536)], 70, cerrado=False))
+    L.trazo([(500, 506), (356, 666)])
+    for x, y, r in ((330, 316, 62), (736, 706, 78)):
+        L.trazo([(x - r, y), (x + r, y)], w=40)
+        L.trazo([(x, y - r), (x, y + r)], w=40)
+    L.guardar("cleaner")
 
 
 def ajustes():
@@ -163,20 +167,6 @@ def punta(L, x, y, ang, largo=96):
     for d in (150, -150):
         a = math.radians(ang + d)
         L.trazo([(x + largo * math.cos(a), y + largo * math.sin(a)), (x, y)])
-
-
-def actualizador():
-    L = Lienzo((64, 196, 255, 255))
-    # Dos flechas en circulo (sincronizar) y una flecha hacia arriba al centro: "version nueva".
-    cx, cy, r = 512, 512, 268
-    for a0 in (-150, 30):
-        a1 = a0 + 120
-        L.trazo(arco(cx, cy, r, a0, a1))
-        x, y = cx + r * math.cos(math.radians(a1)), cy + r * math.sin(math.radians(a1))
-        punta(L, x, y, a1 + 90)
-    L.trazo([(512, 618), (512, 410)])
-    L.trazo([(430, 486), (512, 404), (594, 486)])
-    L.guardar("actualizador")
 
 
 def descargas():
@@ -239,6 +229,6 @@ if __name__ == "__main__":
         for n in sys.argv[1:]:
             globals()[n]()
         sys.exit()
-    for f in (explorador, notas, pdf, tareas, desinstalador, ajustes, actualizador, descargas, video, musica, mail, imagenes):
+    for f in (explorador, notas, pdf, tareas, cleaner, ajustes, descargas, video, musica, mail, imagenes):
         f()
     print("listo")

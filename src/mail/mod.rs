@@ -19,6 +19,7 @@ mod extras;
 mod filtros;
 mod fotos;
 mod html;
+mod invitacion;
 mod iconos;
 mod imap;
 mod impresion;
@@ -28,13 +29,14 @@ mod lista;
 mod mime;
 mod modelo;
 mod motor;
-mod oauth;
+pub(crate) mod oauth;
 mod opciones;
 mod panel;
 mod pintar_html;
 mod proveedores;
 #[cfg(test)]
 mod pruebas;
+mod recibido;
 mod recomendacion;
 mod red;
 mod redactor;
@@ -100,6 +102,8 @@ enum Pregunta {
     /// Un enlace que dice una cosa y abre otra.
     Enlace(String, String),
     ReenviarDudoso(i64),
+    /// Salir de una lista de correo (y de quien es).
+    Baja(recibido::Baja, String),
 }
 
 /// Un dato que se escribe en una ventana chica.
@@ -151,6 +155,8 @@ struct App {
     contactos: contactos::Libreta,
     opciones: opciones::Opciones,
     entrantes: crate::medios::Buzon<String>,
+    /// Como salieron las bajas pedidas: (aviso, si fallo).
+    bajas: crate::medios::Buzon<(String, bool)>,
 }
 
 fn abrir_motor() -> Result<Arc<Motor>, String> {
@@ -257,6 +263,7 @@ impl App {
             contactos: Default::default(),
             opciones: Default::default(),
             entrantes: Arc::default(),
+            bajas: Arc::default(),
         }
     }
 
@@ -569,6 +576,10 @@ impl App {
             Pregunta::BorrarCarpeta(_, n) => (tr("¿Borrar la carpeta?"), fmt("«{}» se borra también en el servidor. Solo se puede si está vacía.", &[n]), tr("Borrar")),
             Pregunta::Enlace(dice, u) => (tr("Este enlace no lleva a donde dice"), fmt("Dice «{}», pero abre:\n{}", &[dice, &pintar_html::corto(u)]), tr("Abrir de todos modos")),
             Pregunta::ReenviarDudoso(_) => (tr("¿Enviarlo de nuevo?"), tr("El primer envío se cortó al final y pudo haber llegado. Si lo envías de nuevo, la otra persona podría recibirlo dos veces.").into(), tr("Enviar de nuevo")),
+            Pregunta::Baja(b, de) => {
+                let (d, si) = recibido::explicar(b, de);
+                (tr("¿Cancelar esta suscripción?"), d, si)
+            }
         };
         let mut fin = false;
         let m = egui::Modal::new(egui::Id::unique("pregunta")).show(ctx, |ui| {
@@ -598,6 +609,7 @@ impl App {
                             }
                         }
                         Pregunta::Enlace(_, u) => crate::abrir(u, ""),
+                        Pregunta::Baja(b, _) => self.darse_de_baja(b),
                         Pregunta::ReenviarDudoso(id) => {
                             if let Some(b) = self.borradores.iter().find(|b| b.id == *id) {
                                 self.motor.pedir_envio(b.cuenta, b.id, ahora());
@@ -778,6 +790,11 @@ impl App {
         if !sola {
             egui::Panel::left("riel").exact_size(52.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 6, top: 12, bottom: 12 })).show(ui, |ui| self.riel(ui));
         }
+        // Un .eml se lee aunque no haya ninguna cuenta.
+        if self.cuentas.is_empty() && self.abierta.as_ref().is_some_and(|r| r.id < 0) {
+            egui::CentralPanel::default().frame(kit::centro()).show(ui, |ui| self.leer(ui, true));
+            return;
+        }
         if self.cuentas.is_empty() && !matches!(self.vista, Vista::Opciones(_)) {
             egui::CentralPanel::default().frame(kit::centro()).show(ui, |ui| {
                 kit::vacio(ui, "red", tr("Todo tu correo en un solo lugar"), tr("Conecta una cuenta para empezar. Tus contraseñas se guardan cifradas y solo en este equipo."));
@@ -833,7 +850,24 @@ impl App {
     }
 
     /// Otra copia que se abrio, o un aviso que se toco: «vantel-mail:123» o «mailto:ana@x.cl».
-    fn atender_pedidos(&mut self) {
+    fn atender_pedidos(&mut self, ctx: &egui::Context) {
+        for (t, mal) in crate::medios::vaciar(&self.bajas) {
+            self.avisar(t, mal);
+        }
+        let soltados: Vec<String> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_string_lossy().to_string()).filter(|p| p.to_lowercase().ends_with(".eml")).collect());
+        if self.redactor.is_none() && !soltados.is_empty() {
+            self.entrantes.lock().unwrap_or_else(|e| e.into_inner()).extend(soltados);
+        }
+        // Los correos guardados en un archivo se abren igual; lo demas necesita una cuenta.
+        let emls: Vec<String> = {
+            let mut l = self.entrantes.lock().unwrap_or_else(|e| e.into_inner());
+            let (si, no) = std::mem::take(&mut *l).into_iter().partition(|p| p.to_lowercase().ends_with(".eml") && std::path::Path::new(p).is_file());
+            *l = no;
+            si
+        };
+        if let Some(p) = emls.last() {
+            self.abrir_eml(ctx, std::path::Path::new(p));
+        }
         // Sin cuentas no hay con que escribir: lo pedido espera a que se conecte una.
         if self.cuentas.is_empty() {
             return;
@@ -851,6 +885,29 @@ impl App {
             }
         }
     }
+}
+
+/// Fecha y hora de este equipo: (año, mes, dia, hora, minuto).
+pub fn hora_local(t: i64) -> (i32, u32, u32, u32, u32) {
+    modelo::local(t)
+}
+
+/// Para el buscador de la barra: los correos que calzan, del mas nuevo al mas viejo (id, asunto, de quien).
+/// Lee la base sin tocarla, aunque Mail este abierto.
+pub fn buscar_rapido(t: &str, max: usize) -> Vec<(i64, String, String)> {
+    let p = crate::config::carpeta().join("mail").join("mail.db");
+    if t.chars().count() < 3 || !p.is_file() {
+        return Vec::new();
+    }
+    let f = || -> rusqlite::Result<Vec<(i64, String, String)>> {
+        let c = rusqlite::Connection::open_with_flags(&p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        c.busy_timeout(std::time::Duration::from_millis(300))?;
+        let (d, v) = busqueda::compilar(t);
+        let mut s = c.prepare(&format!("SELECT m.id, m.asunto, CASE WHEN m.de_nombre<>'' THEN m.de_nombre ELSE m.de_dir END FROM mensajes m WHERE m.carpeta IN (SELECT id FROM carpetas WHERE tipo NOT IN (4,5)) AND {d} ORDER BY m.orden DESC LIMIT {max}"))?;
+        let r = s.query_map(rusqlite::params_from_iter(v), |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?)))?.collect();
+        r
+    };
+    f().unwrap_or_default()
 }
 
 /// Un correo como texto, para «Enviar a…»: el asunto, de quien es y lo que dice.
@@ -872,7 +929,7 @@ fn titulo(ui: &mut Ui, t: &str) {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.atender_pedidos();
+        self.atender_pedidos(&ctx);
         self.teclas(&ctx);
         self.pintar(ui);
         self.encima(&ctx);

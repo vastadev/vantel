@@ -26,6 +26,9 @@ pub struct Paquete {
     pub archivos: Vec<PathBuf>,
     pub titulo: String,
     pub texto: String,
+    /// Para el calendario: cuando empieza y termina (segundos desde 1970; 0 = no dice).
+    pub desde: i64,
+    pub hasta: i64,
 }
 
 impl Paquete {
@@ -235,6 +238,9 @@ pub fn recibir(id: usize, a: isize) {
     } else if a == Destino::Calendario as isize {
         let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
         let mut b = crate::google::Borrador::nuevo((t.wYear as i32, t.wMonth as i32, t.wDay as i32));
+        if p.desde > 0 {
+            b.poner_horario(p.desde, p.hasta);
+        }
         b.titulo = p.resumen();
         b.descripcion = p.texto.chars().take(4000).collect();
         crate::con_app(|app| {
@@ -381,7 +387,7 @@ mod pruebas {
 
     #[test]
     fn el_sobre_se_abre_una_vez() {
-        let p = Paquete { archivos: vec!["C:\\a\\ñandú.pdf".into()], titulo: "Hola".into(), texto: "línea 1\nlínea 2".into() };
+        let p = Paquete { archivos: vec!["C:\\a\\ñandú.pdf".into()], titulo: "Hola".into(), texto: "línea 1\nlínea 2".into(), desde: 5, hasta: 9 };
         let id = cerrar_sobre(&p).unwrap();
         assert_eq!(de_argumento(&format!("{PREFIJO}{id:016x}")).as_ref(), Some(&p));
         assert!(abrir_sobre(id).is_none());

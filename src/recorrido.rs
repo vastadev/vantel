@@ -39,7 +39,7 @@ pub fn al_iniciar(nuevo: bool) {
     if nuevo || visto.is_none() {
         crate::asistente::abrir();
     } else if let Ok(exe) = std::env::current_exe() {
-        // Ya conoce Vantel: directo a lo nuevo, no a las catorce paradas desde el principio.
+        // Ya conoce Vantel: directo a lo nuevo, no a todas las paradas desde el principio.
         let _ = std::process::Command::new(exe).args(["--recorrido", "--novedades"]).spawn();
     }
 }
@@ -64,28 +64,32 @@ struct Parada {
     texto: &'static str,
     /// Tecla que lo abre, si tiene.
     teclas: &'static [&'static str],
-    datos: [&'static str; 2],
+    datos: &'static [&'static str],
     /// Que se gana frente a usar programas sueltos. Solo cosas que se puedan comprobar.
     ventaja: &'static str,
     probar: &'static [Probar],
     escena: fn(&Escena),
 }
 
-const PARADAS: [Parada; 14] = [
-    Parada { icono: "casa", nombre: "Bienvenida", titulo: "Esto es Vantel 2", texto: "Una barra, un dock y apps que trabajan juntas. Date una vuelta por las que te interesen.", teclas: &["←", "→"], datos: ["Recorre con las flechas o elige una parada a la izquierda.", "Puedes volver cuando quieras desde Ajustes > Inicio."], ventaja: "", probar: &[], escena: bienvenida },
-    Parada { icono: "cohete", nombre: "Novedades", titulo: "Lo nuevo de la 2.9", texto: "Tus apps se conectan: manda archivos, capturas y texto de una a otra con «Enviar a…».", teclas: &[], datos: ["Haz una captura y toca el aviso: puedes abrirla o mandarla por correo al tiro.", "Elige de qué color van los controles: el del tema, blanco o negro, o el que quieras."], ventaja: "Todo lo que tenías instalado sigue igual. Si no usas una app, ahora puedes quitarla sin perder tus datos.", probar: &[Probar::Ajustes("tema", "Elegir un tema"), Probar::Ajustes("aplicaciones", "Administrar aplicaciones")], escena: novedades },
-    Parada { icono: "rayo", nombre: "Por qué Vantel", titulo: "Una instalación en lugar de doce", texto: "Barra, dock, explorador, buscador, lector de PDF, descargas, música, video y más comparten un solo programa de unos 28 MB.", teclas: &[], datos: ["Hecho en Rust y dibujado por la tarjeta gráfica: las ventanas no cargan un navegador por dentro.", "Cada app corre solo mientras la usas. Al cerrarla, devuelve toda su memoria."], ventaja: "Con programas sueltos tendrías doce instaladores, doce actualizadores y doce diseños. Aquí hay uno, sin cuentas ni publicidad.", probar: &[], escena: por_que },
-    Parada { icono: "deslizadores", nombre: "Notch", titulo: "Todo a mano, arriba al centro", texto: "Wi-Fi, sonido, brillo, agenda, ventanas, música y lo que copiaste, en un solo lugar que se abre y se guarda.", teclas: &[], datos: ["Muestra la hora, lo que suena, el volumen y tus avisos.", "La tarjeta «Hoy» junta el clima, tu próximo evento, la alarma y los pendientes."], ventaja: "Reemplaza a varias utilidades que quedarían abiertas todo el día. Sus animaciones se detienen cuando nada se mueve.", probar: &[Probar::Ajustes("notch", "Configurar el notch")], escena: notch },
-    Parada { icono: "monitor", nombre: "Barra y dock", titulo: "Tu escritorio, a tu manera", texto: "Elige qué ves arriba y qué apps llevas abajo. Hay temas, íconos y fondos animados.", teclas: &[], datos: ["Arrastra el borde de abajo de un panel para cambiarle el tamaño.", "La barra puede tomar el color de tu fondo de pantalla."], ventaja: "Barra, dock y fondo animado viven en un mismo proceso. El fondo puede pausarse cuando no se ve, para cuidar la batería.", probar: &[Probar::Ajustes("tema", "Elegir un tema"), Probar::Ajustes("dock", "Configurar el dock")], escena: barra },
-    Parada { icono: "carpeta", nombre: "Archivos", titulo: "Un explorador más rápido", texto: "Pestañas, doble panel, vista previa y búsqueda al instante en todo el equipo.", teclas: &["Espacio"], datos: ["Espacio muestra el archivo sin abrirlo, también lo de adentro de un ZIP.", "Los comprimidos se abren como carpetas, y desde la papelera restauras lo borrado."], ventaja: "Explorador, compresor y vista previa en la misma ventana. Los íconos se cargan aparte para que la lista no se trabe.", probar: &[Probar::App("--explorador", "Abrir Vantel Archivos")], escena: archivos },
-    Parada { icono: "terminal", nombre: "Buscador", titulo: "Escribe y listo", texto: "Encuentra apps, archivos y ajustes, hace cuentas y convierte medidas.", teclas: &["Alt", "Espacio"], datos: ["Prueba con «15% de 80» o «10 km a millas».", "¿Otra app ya usa Alt + Espacio? Cambia el atajo en Ajustes."], ventaja: "Un buscador, una calculadora y un conversor de medidas en la misma tecla. Los archivos se buscan en tu equipo, no en internet.", probar: &[Probar::Ajustes("atajos", "Cambiar el atajo")], escena: buscador },
-    Parada { icono: "camara", nombre: "Captura y video", titulo: "Captura o graba tu pantalla", texto: "Una zona, una ventana o todo. Anota encima, copia el texto de la imagen o grábala en video.", teclas: &["Windows", "Shift", "S"], datos: ["Con la zona elegida, la tecla G la graba con sonido y micrófono.", "La pastilla para detener no sale en el video."], ventaja: "Captura, lector de texto y grabador sin instalar nada más. El video va de la tarjeta gráfica al codificador sin pasar por el procesador.", probar: &[], escena: captura },
-    Parada { icono: "bajada", nombre: "Descargas", titulo: "Baja todo desde un solo lugar", texto: "Archivos, torrents y carpetas de la nube, con varias conexiones a la vez.", teclas: &[], datos: ["Pausa y sigue cuando quieras, aunque reinicies el equipo.", "Antes de bajar una carpeta eliges qué archivos quieres."], ventaja: "Un solo gestor para enlaces directos, torrents y la nube, sin anuncios. Con la ventana cerrada no usa memoria.", probar: &[Probar::App("--descargas", "Abrir Vantel Descargas")], escena: descargas },
-    Parada { icono: "musica", nombre: "Música y video", titulo: "Para escuchar y para ver", texto: "Tu música con letras, listas y radios. Tus videos con subtítulos y controles que no estorban.", teclas: &[], datos: ["Lo que suena aparece en el notch y responde a las teclas multimedia.", "Cada video sigue donde lo dejaste."], ventaja: "Usa los decodificadores de Windows y la tarjeta gráfica: no necesitas paquetes de códecs ni dos reproductores distintos.", probar: &[Probar::App("--musica", "Abrir Vantel Música"), Probar::App("--video", "Abrir Vantel Video")], escena: medios },
-    Parada { icono: "hoja", nombre: "PDF y notas", titulo: "Lee, firma y anota", texto: "Edita, une, comprime y firma tus PDF. Y un bloc de notas con pestañas que abre al instante.", teclas: &[], datos: ["El modo oscuro del PDF descansa la vista de noche.", "El índice del documento te lleva directo a cada parte."], ventaja: "Sin suscripción, sin cuenta y sin subir tus documentos a ninguna página. Todo se procesa en tu equipo.", probar: &[Probar::App("--pdf", "Abrir Vantel PDF"), Probar::App("--notas", "Abrir Vantel Notas")], escena: pdf },
-    Parada { icono: "reiniciar", nombre: "Convertir", titulo: "De un formato a otro, sin subir nada", texto: "Imágenes, videos, música, tablas y documentos, muchos a la vez y en tu propio equipo.", teclas: &[], datos: ["Clic derecho en tus archivos y elige Convertir.", "También comprime en ZIP y 7z, con contraseña o en partes."], ventaja: "Las páginas de conversión te hacen subir archivos y esperar. Aquí no hay colas, marcas de agua ni límite de tamaño impuesto por un sitio.", probar: &[Probar::App("--explorador", "Abrir Vantel Archivos")], escena: convertir },
-    Parada { icono: "actividad", nombre: "Tu equipo", titulo: "Tu equipo al día y liviano", texto: "Mira qué consume, actualiza tus programas y quita los que no usas con sus restos.", teclas: &[], datos: ["Vantel Actualizador busca en winget, Scoop, Chocolatey y pip.", "Vantel Espacio muestra qué ocupa lugar y los archivos repetidos."], ventaja: "Tres herramientas de mantenimiento en una instalación. No deja servicios de Windows corriendo por detrás.", probar: &[Probar::App("--tareas", "Abrir Vantel Monitor"), Probar::App("--actualizador", "Abrir Vantel Actualizador")], escena: equipo },
-    Parada { icono: "estrella", nombre: "Listo", titulo: "Déjalo a tu gusto", texto: "Elige un perfil para empezar y decide qué abre Vantel al hacer doble clic.", teclas: &[], datos: ["Windows te pedirá confirmar cada app predeterminada.", "Todo se puede cambiar después."], ventaja: "Todo lo que viste viene incluido. Es gratis, de código abierto y no tiene versión de pago.", probar: &[Probar::Ajustes("inicio", "Elegir un perfil"), Probar::Ajustes("predeterminadas", "Apps predeterminadas")], escena: listo },
+const PARADAS: [Parada; 18] = [
+    Parada { icono: "casa", nombre: "Bienvenida", titulo: "Esto es Vantel 2", texto: "Una barra, un dock y apps que trabajan juntas. Date una vuelta por las que te interesen.", teclas: &["←", "→"], datos: &["Recorre con las flechas o elige una parada a la izquierda.", "Puedes volver cuando quieras desde Ajustes > Inicio.", "Está hecho para Windows 11. En Windows 10 podría funcionar, pero no está pensado para él."], ventaja: "", probar: &[], escena: bienvenida },
+    Parada { icono: "cohete", nombre: "Novedades", titulo: "Lo nuevo de la 2.10", texto: "Llega Vantel Cleaner, el buscador ahora también hace cosas y tus íconos se ven igual en todas las apps.", teclas: &[], datos: &["Desinstalador, Actualizador y Espacio se juntaron en Cleaner: cada uno es una página.", "Las notas rápidas de la barra ahora se abren en Vantel Notas, con tus demás notas.", "Archivos, PDF, Imágenes, Música, Video, Mail y Descargas traen funciones nuevas: están en sus paradas."], ventaja: "No perdiste nada: tus notas, tus pendientes y tu configuración siguen donde estaban.", probar: &[Probar::App("--cleaner", "Abrir Vantel Cleaner"), Probar::Ajustes("iconos", "Elegir los íconos")], escena: novedades },
+    Parada { icono: "rayo", nombre: "Por qué Vantel", titulo: "Una instalación en lugar de doce", texto: "Barra, dock, explorador, buscador, lector de PDF, descargas, correo, música, video y limpieza comparten un solo programa.", teclas: &[], datos: &["Hecho en Rust y dibujado por la tarjeta gráfica: las ventanas no cargan un navegador por dentro.", "Cada app corre solo mientras la usas. Al cerrarla, devuelve toda su memoria."], ventaja: "Con programas sueltos tendrías doce instaladores, doce actualizadores y doce diseños. Aquí hay uno, sin cuentas ni publicidad.", probar: &[], escena: por_que },
+    Parada { icono: "deslizadores", nombre: "Notch", titulo: "Todo a mano, arriba al centro", texto: "Wi-Fi, sonido, brillo, agenda, ventanas, música y lo que copiaste, en un solo lugar que se abre y se guarda.", teclas: &[], datos: &["Muestra cuánto lleva una descarga, una copia, una conversión o una grabación.", "Un punto verde avisa que una app usa la cámara; uno naranjo, el micrófono. Adentro dice cuál es.", "Antes de un evento te avisa, y con un clic entras a la reunión."], ventaja: "Reemplaza a varias utilidades que quedarían abiertas todo el día. Sus animaciones se detienen cuando nada se mueve.", probar: &[Probar::Ajustes("notch", "Configurar el notch")], escena: notch },
+    Parada { icono: "monitor", nombre: "Barra y dock", titulo: "Tu escritorio, a tu manera", texto: "Elige qué ves arriba y qué apps llevas en el dock, que ahora también va a la izquierda o a la derecha.", teclas: &[], datos: &["Junta apps en un grupo con clic derecho, y despliega una carpeta sin abrirla.", "Acomoda las ventanas lado a lado, en columnas o en cuadros desde el notch o el dock.", "Pon widgets en el escritorio o haz el tuyo, y deja que la barra se oculte sola."], ventaja: "Barra, dock y fondo animado viven en un mismo proceso. El fondo puede pausarse cuando no se ve, para cuidar la batería.", probar: &[Probar::Ajustes("propios", "Widgets propios"), Probar::Ajustes("dock", "Configurar el dock")], escena: barra },
+    Parada { icono: "carpeta", nombre: "Archivos", titulo: "Un explorador más rápido", texto: "Pestañas que vuelven al abrir, doble panel, columnas, grupos y búsqueda al instante en todo el equipo.", teclas: &["Espacio"], datos: &["Espacio muestra el archivo sin abrirlo, también lo de adentro de un ZIP.", "Agrega o quita cosas de un ZIP sin sacarlo, compara dos carpetas y comprueba tus copias.", "Ve el estado de Git y tus nubes en el panel de la izquierda."], ventaja: "Explorador, compresor y vista previa en la misma ventana. Los íconos se cargan aparte para que la lista no se trabe.", probar: &[Probar::App("--explorador", "Abrir Vantel Archivos")], escena: archivos },
+    Parada { icono: "terminal", nombre: "Buscador", titulo: "Escribe y listo", texto: "Encuentra apps, archivos, ventanas abiertas, notas y correos. También hace cuentas, cambia monedas y cumple órdenes.", teclas: &["Alt", "Espacio"], datos: &["Prueba con «100 usd a clp», «hora en tokio», «:fuego» o «vaciar la papelera».", "Busca por lo que dice un documento, no solo por su nombre.", "Guarda textos que repites y escríbelos con una abreviatura."], ventaja: "Un buscador, una calculadora y un conversor en la misma tecla. Tus archivos se buscan en tu equipo, no en internet.", probar: &[Probar::Ajustes("atajos", "Configurar el buscador")], escena: buscador },
+    Parada { icono: "camara", nombre: "Captura y video", titulo: "Captura o graba tu pantalla", texto: "Una zona, una ventana o una página larga entera. Anota encima, copia el texto o grábala en video o GIF.", teclas: &["Windows", "Shift", "S"], datos: &["Difumina o tapa lo que no quieres mostrar: lo tapado no se puede recuperar.", "Con la zona elegida, la tecla G la graba con sonido y micrófono.", "La pastilla para detener no sale en el video."], ventaja: "Captura, lector de texto y grabador sin instalar nada más. El video va de la tarjeta gráfica al codificador sin pasar por el procesador.", probar: &[], escena: captura },
+    Parada { icono: "bajada", nombre: "Descargas", titulo: "Baja todo desde un solo lugar", texto: "Archivos, torrents, FTP y carpetas de la nube, con varias conexiones a la vez.", teclas: &[], datos: &["Pausa y sigue cuando quieras, aunque reinicies el equipo, o baja solo a ciertas horas.", "Comprueba que un archivo llegó entero con su SHA-256.", "Con la extensión del navegador, lo que bajas pasa a Vantel."], ventaja: "Un solo gestor para enlaces directos, torrents y la nube, sin anuncios. Con la ventana cerrada no usa memoria.", probar: &[Probar::App("--descargas", "Abrir Vantel Descargas")], escena: descargas },
+    Parada { icono: "documento", nombre: "Mail", titulo: "Tu correo, sin ruido", texto: "Todas tus cuentas en una bandeja, con reglas, firmas y envíos programados.", teclas: &[], datos: &["Contesta invitaciones, cancela suscripciones con un clic y abre correos guardados.", "Bloquea las imágenes invisibles que avisan cuando lees un correo.", "Marca las faltas de ortografía mientras escribes."], ventaja: "Tus correos se guardan en tu equipo y tus claves van cifradas. Vantel no los lee ni los manda a ninguna parte.", probar: &[Probar::App("--mail", "Abrir Vantel Mail")], escena: mail },
+    Parada { icono: "musica", nombre: "Música y video", titulo: "Para escuchar y para ver", texto: "Tu música con letras, listas, radios y podcasts. Tus videos con subtítulos y capítulos.", teclas: &[], datos: &["Ecualizador, volumen parejo entre canciones y un reproductor chico para dejar encima.", "Pasa el mouse por la línea de tiempo para ver el momento, o repite un tramo.", "Lo que suena aparece en el notch y responde a las teclas multimedia."], ventaja: "Usa los decodificadores de Windows y la tarjeta gráfica: no necesitas paquetes de códecs ni dos reproductores distintos.", probar: &[Probar::App("--musica", "Abrir Vantel Música"), Probar::App("--video", "Abrir Vantel Video")], escena: medios },
+    Parada { icono: "hoja", nombre: "PDF y notas", titulo: "Lee, firma y anota", texto: "Marca, comenta, llena formularios, une, protege y firma tus PDF. Y un bloc de notas con pestañas que abre al instante.", teclas: &[], datos: &["Elige texto para copiarlo, resaltarlo o que Vantel te lo lea en voz alta.", "Tapa datos de verdad: lo que cubres se borra del archivo.", "Las notas rápidas de la barra viven junto a tus notas, en la misma app."], ventaja: "Sin suscripción, sin cuenta y sin subir tus documentos a ninguna página. Todo se procesa en tu equipo.", probar: &[Probar::App("--pdf", "Abrir Vantel PDF"), Probar::App("--notas", "Abrir Vantel Notas")], escena: pdf },
+    Parada { icono: "reiniciar", nombre: "Convertir", titulo: "De un formato a otro, sin subir nada", texto: "Imágenes, videos, música, tablas y documentos, muchos a la vez y en tu propio equipo.", teclas: &[], datos: &["Clic derecho en tus archivos y elige Convertir.", "También comprime en ZIP y 7z, con contraseña o en partes."], ventaja: "Las páginas de conversión te hacen subir archivos y esperar. Aquí no hay colas, marcas de agua ni límite de tamaño impuesto por un sitio.", probar: &[Probar::App("--explorador", "Abrir Vantel Archivos")], escena: convertir },
+    Parada { icono: "basura", nombre: "Cleaner", titulo: "Limpia justo lo que quieras", texto: "Archivos temporales, navegadores, programas que sobran, arranque y memoria, todo en Vantel Cleaner.", teclas: &[], datos: &["Elige de cuándo: los últimos minutos, horas, días, semanas o meses, un rango o todo.", "Antes de borrar te muestra qué es y cuánto ocupa. Nada se borra solo.", "Aquí también desinstalas, actualizas tus programas y ves qué llena el disco.", "Liberar memoria ayuda un rato: el número baja, pero tus programas vuelven a cargarla y pueden andar más lento."], ventaja: "Junta el desinstalador, el actualizador y el mapa del disco en una sola app. No deja servicios de Windows corriendo por detrás.", probar: &[Probar::App("--cleaner", "Abrir Vantel Cleaner")], escena: limpieza },
+    Parada { icono: "candado", nombre: "Colores de Cleaner", titulo: "Verde, naranjo y rojo", texto: "Cleaner también apaga publicidad, telemetría y apps que vienen con Windows. El color te dice qué conviene.", teclas: &[], datos: &["Verde: recomendado. Naranjo: con cuidado, algo puede dejar de funcionar. Rojo: mejor no tocar.", "En Windows Home y Pro la telemetría baja al mínimo, pero Microsoft no deja apagarla del todo.", "Algunos cambios piden permiso de administrador al aplicarlos. Cleaner no se queda con ese permiso.", "Tu antivirus puede preguntar, porque se cambian servicios de Windows. Cleaner no apaga el antivirus, el firewall, SmartScreen ni el control de cuentas."], ventaja: "Cada opción dice qué hace y qué pierdes. Los ajustes se pueden devolver a como estaban, y puedes crear un punto de restauración antes.", probar: &[Probar::App("--cleaner", "Abrir Vantel Cleaner")], escena: colores },
+    Parada { icono: "actividad", nombre: "Tu equipo", titulo: "Mira qué está pasando", texto: "Vantel Monitor muestra qué usa el procesador, la memoria, el disco y la red, programa por programa.", teclas: &[], datos: &["Cierra lo que se quedó pegado y mira los detalles de cada programa.", "Guarda un registro para ver después qué hizo lento al equipo."], ventaja: "Todo en una ventana, y al cerrarla no queda nada corriendo.", probar: &[Probar::App("--tareas", "Abrir Vantel Monitor")], escena: equipo },
+    Parada { icono: "volumen", nombre: "Para todos", titulo: "Se ve y se oye como lo necesitas", texto: "El estilo de íconos que elijas vale en todas las apps, y un lector de pantalla ya puede leer cada ventana.", teclas: &[], datos: &["Funciona con Narrador, NVDA y otros lectores: botones, archivos, resultados y textos.", "En Ajustes eliges un tema de alto contraste, el tamaño de todo y si las cosas se mueven."], ventaja: "Vantel respeta lo que ya elegiste en Windows: modo claro u oscuro, transparencia y animaciones.", probar: &[Probar::Ajustes("iconos", "Elegir los íconos"), Probar::Ajustes("tema", "Elegir un tema")], escena: para_todos },
+    Parada { icono: "estrella", nombre: "Listo", titulo: "Déjalo a tu gusto", texto: "Elige un perfil para empezar y decide qué abre Vantel al hacer doble clic.", teclas: &[], datos: &["Windows te pedirá confirmar cada app predeterminada.", "Todo se puede cambiar después."], ventaja: "Todo lo que viste viene incluido. Es gratis, de código abierto y no tiene versión de pago.", probar: &[Probar::Ajustes("inicio", "Elegir un perfil"), Probar::Ajustes("predeterminadas", "Apps predeterminadas")], escena: listo },
 ];
 
 struct App {
@@ -133,8 +137,8 @@ impl App {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
         kit::lienzo(ui);
-        egui::Panel::left("paradas").exact_size(210.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 16))).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 4.0;
+        egui::Panel::left("paradas").exact_size(210.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 12))).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
             for (i, p) in PARADAS.iter().enumerate() {
                 if kit::entrada(ui, p.icono, tr(p.nombre), None, i == self.paso).clicked() {
                     self.ir(i);
@@ -174,7 +178,7 @@ impl App {
         }
         let p = &PARADAS[self.paso];
         // El texto manda; el dibujo toma lo que queda.
-        let alto = (ui.available_height() - 300.0).clamp(200.0, 480.0);
+        let alto = (ui.available_height() - 300.0 - (p.datos.len().saturating_sub(2)) as f32 * 32.0).clamp(150.0, 480.0);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), alto), egui::Sense::hover());
         let pintor = ui.painter().with_clip_rect(r);
         pintor.rect_filled(r, CornerRadius::same(16), kit::mezcla(kit::fondo(), kit::acento(), 0.10));
@@ -195,7 +199,7 @@ impl App {
         });
         ui.label(RichText::new(tr(p.texto)).size(15.0).color(kit::texto()));
         ui.spacing_mut().item_spacing.y = 5.0;
-        for d in p.datos {
+        for d in p.datos.iter() {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("•").color(kit::tinta_acento()));
                 ui.label(RichText::new(tr(d)).color(kit::tenue()));
@@ -326,7 +330,7 @@ fn novedades(e: &Escena) {
         e.ico(240.0, y, ic, 18.0, if i < 2 { kit::acento() } else { kit::tenue() }.gamma_multiply(k));
         e.linea(260.0, y - 3.0, 120.0 - (i * 29 % 60) as f32, k);
     }
-    for (i, (ic, n)) in [("imagen", "Temas"), ("cuadricula", "Aplicaciones"), ("deslizadores", "Notch"), ("ajustes", "Ajustes")].iter().enumerate() {
+    for (i, (ic, n)) in [("basura", "Cleaner"), ("terminal", "Buscador"), ("estrella", "Íconos"), ("volumen", "Para todos")].iter().enumerate() {
         let k = e.k(0.4 + i as f32 * 0.1, 0.5);
         let lado = if i % 2 == 0 { -1.0 } else { 1.0 };
         let x = 320.0 + lado * (206.0 + 24.0 * (1.0 - k));
@@ -356,7 +360,7 @@ fn por_que(e: &Escena) {
     e.p.line_segment([e.pt(372.0 + w, 134.0), e.pt(364.0 + w, 126.0)], trazo);
     e.p.line_segment([e.pt(372.0 + w, 134.0), e.pt(364.0 + w, 142.0)], trazo);
     e.app(508.0, 134.0, "vantel", 70.0 + 46.0 * junta, junta);
-    e.txt(508.0, 254.0, Align2::CENTER_CENTER, "Vantel · 28 MB", 13.0, kit::texto().gamma_multiply(junta));
+    e.txt(508.0, 254.0, Align2::CENTER_CENTER, "Vantel · 30 MB", 13.0, kit::texto().gamma_multiply(junta));
 }
 
 fn notch(e: &Escena) {
@@ -592,7 +596,7 @@ fn equipo(e: &Escena) {
     }
     let k = e.k(0.25, 0.6);
     let x = 400.0 + 30.0 * (1.0 - k);
-    e.ventana(x, 60.0, 190.0, 176.0, "--actualizador", k);
+    e.ventana(x, 60.0, 190.0, 176.0, "--cleaner", k);
     for i in 0..4 {
         let visto = e.k(0.5 + i as f32 * 0.14, 0.35);
         let y = 108.0 + i as f32 * 31.0;
@@ -600,6 +604,103 @@ fn equipo(e: &Escena) {
         e.p.circle_filled(e.pt(x + 164.0, y), 8.0 * visto * e.s, kit::acento());
         e.p.add(egui::Shape::line(vec![e.pt(x + 160.5, y), e.pt(x + 163.0, y + 2.8), e.pt(x + 168.0, y - 2.8)], Stroke::new(1.6 * e.s, kit::sobre_acento().gamma_multiply(visto))));
     }
+}
+
+fn mail(e: &Escena) {
+    let k = e.k(0.0, 0.6);
+    e.ventana(90.0, 34.0, 460.0, 232.0, "--mail", k);
+    for i in 0..4 {
+        let k = e.k(0.2 + i as f32 * 0.1, 0.5);
+        let y = 84.0 + i as f32 * 44.0;
+        if i == 0 {
+            e.caja(100.0, y - 17.0, 170.0, 36.0, 8.0, kit::acento().gamma_multiply(0.18 * k));
+        }
+        e.p.circle_filled(e.pt(120.0, y + 1.0), 10.0 * e.s, kit::acento().gamma_multiply(k * (1.0 - i as f32 * 0.2)));
+        e.linea(140.0, y - 7.0, 90.0 - (i * 23 % 40) as f32, k);
+        e.linea(140.0, y + 4.0, 110.0 - (i * 31 % 50) as f32, k * 0.6);
+    }
+    // La invitacion, con sus respuestas.
+    let k = e.k(0.5, 0.6);
+    e.caja(292.0, 74.0 + 14.0 * (1.0 - k), 240.0, 118.0, 12.0, kit::acento().gamma_multiply(0.16 * k));
+    e.ico(320.0, 104.0, "calendario", 28.0, kit::acento().gamma_multiply(k));
+    e.linea(348.0, 92.0, 140.0, k);
+    e.linea(348.0, 106.0, 90.0, k * 0.6);
+    for (i, t) in ["Voy a ir", "Quizás", "No puedo"].iter().enumerate() {
+        let k = e.k(0.8 + i as f32 * 0.1, 0.4);
+        let x = 306.0 + i as f32 * 73.0;
+        e.caja(x, 146.0, 66.0, 28.0, 9.0, if i == 0 { kit::acento() } else { kit::control() }.gamma_multiply(k));
+        e.txt(x + 33.0, 160.0, Align2::CENTER_CENTER, tr(t), 11.0, if i == 0 { kit::sobre_acento() } else { kit::texto() }.gamma_multiply(k));
+    }
+}
+
+fn limpieza(e: &Escena) {
+    let k = e.k(0.0, 0.6);
+    e.ventana(70.0, 30.0, 330.0, 240.0, "--cleaner", k);
+    for (i, (ic, v)) in [("documento", 0.9), ("red", 0.6), ("basura", 0.75), ("imagen", 0.35)].iter().enumerate() {
+        let y = 86.0 + i as f32 * 44.0;
+        let k = e.k(0.2 + i as f32 * 0.1, 0.5);
+        e.ico(98.0, y, ic, 18.0, kit::tenue().gamma_multiply(k));
+        e.linea(120.0, y - 10.0, 110.0 - (i * 27 % 50) as f32, k);
+        // Lo que ocupa, y como se va.
+        let queda = v * (1.0 - 0.85 * e.k(0.8 + i as f32 * 0.12, 0.6));
+        e.caja(120.0, y + 3.0, 256.0, 7.0, 3.5, kit::control().gamma_multiply(k));
+        e.caja(120.0, y + 3.0, 256.0 * queda, 7.0, 3.5, kit::acento().gamma_multiply(k));
+    }
+    // De cuando.
+    for (i, t) in ["Última hora", "Hoy", "Esta semana", "Este mes", "Todo"].iter().enumerate() {
+        let k = e.k(0.3 + i as f32 * 0.08, 0.5);
+        let y = 44.0 + i as f32 * 44.0;
+        let x = 430.0 + 24.0 * (1.0 - k);
+        e.caja(x, y, 140.0, 34.0, 17.0, if i == 2 { kit::acento() } else { kit::tarjeta() }.gamma_multiply(k));
+        e.txt(x + 70.0, y + 17.0, Align2::CENTER_CENTER, tr(t), 12.5, if i == 2 { kit::sobre_acento() } else { kit::texto() }.gamma_multiply(k));
+    }
+}
+
+fn colores(e: &Escena) {
+    use crate::tema::{estado, Estado};
+    for (i, (c, ic, t)) in [(Estado::Bien, "estrella", "Recomendado"), (Estado::Alerta, "campana", "Con cuidado"), (Estado::Peligro, "candado", "Mejor no tocar")].into_iter().enumerate() {
+        let k = e.k(i as f32 * 0.16, 0.6);
+        let c = crate::ajustes::c32(estado(c));
+        let x = 62.0 + i as f32 * 178.0;
+        let y = 44.0 + 18.0 * (1.0 - k);
+        e.caja(x, y, 160.0, 212.0, 14.0, kit::tarjeta().gamma_multiply(k));
+        e.caja(x, y, 160.0, 6.0, 3.0, c.gamma_multiply(k));
+        e.p.circle_filled(e.pt(x + 80.0, y + 54.0), 26.0 * e.s, c.gamma_multiply(0.18 * k));
+        e.ico(x + 80.0, y + 54.0, ic, 24.0, c.gamma_multiply(k));
+        e.txt(x + 80.0, y + 98.0, Align2::CENTER_CENTER, tr(t), 14.0, kit::texto().gamma_multiply(k));
+        for j in 0..3 {
+            let y = y + 126.0 + j as f32 * 26.0;
+            e.linea(x + 18.0, y, 78.0 - ((i + j) * 17 % 30) as f32, k);
+            // El interruptor: prendido en lo verde, a medias en lo naranjo y quieto en lo rojo.
+            let on = i == 0 || i == 1 && j == 0;
+            let m = if on { e.k(0.7 + j as f32 * 0.12, 0.4) } else { 0.0 };
+            e.caja(x + 116.0, y - 5.0, 28.0, 16.0, 8.0, if on { c.gamma_multiply(k * (0.3 + 0.7 * m)) } else { kit::control().gamma_multiply(k) });
+            e.p.circle_filled(e.pt(x + 124.0 + 12.0 * m, y + 3.0), 5.5 * e.s, Color32::WHITE.gamma_multiply(k));
+        }
+    }
+}
+
+fn para_todos(e: &Escena) {
+    // Los mismos dibujos en varios estilos.
+    for (f, estilo) in ["phosphor", "mapple", "tabler", "fluent_fill"].into_iter().enumerate() {
+        for (i, ic) in ["casa", "carpeta", "musica", "camara", "ajustes"].iter().enumerate() {
+            let k = e.k(0.05 * (f + i) as f32, 0.5);
+            let (x, y) = (72.0 + i as f32 * 56.0, 62.0 + f as f32 * 58.0);
+            e.caja(x - 23.0, y - 23.0, 46.0, 46.0, 12.0, kit::tarjeta().gamma_multiply(k));
+            let g = crate::iconos::glifo(estilo, ic);
+            e.p.text(e.pt(x, y), Align2::CENTER_CENTER, g, FontId::new(24.0 * e.s, egui::FontFamily::Name(estilo.into())), kit::acento().gamma_multiply(k));
+        }
+    }
+    // Y lo que dice el lector.
+    let k = e.k(0.4, 0.6);
+    let x = 372.0 + 24.0 * (1.0 - k);
+    e.caja(x, 84.0, 212.0, 128.0, 16.0, kit::tarjeta().gamma_multiply(k));
+    e.ico(x + 36.0, 118.0, "volumen", 26.0, kit::acento().gamma_multiply(k));
+    for i in 0..9 {
+        let alto = 8.0 + 20.0 * (i as f32 * 1.7).sin().abs() * e.k(0.6 + i as f32 * 0.05, 0.5);
+        e.caja(x + 64.0 + i as f32 * 14.0, 118.0 - alto / 2.0, 7.0, alto, 3.5, kit::acento().gamma_multiply(0.7 * k));
+    }
+    e.txt(x + 20.0, 172.0, Align2::LEFT_CENTER, "informe.pdf, 2 MB", 14.0, kit::texto().gamma_multiply(k));
 }
 
 fn listo(e: &Escena) {
@@ -628,10 +729,10 @@ mod pruebas {
         assert!(serie("2.0.9") < serie("2.1.0"));
     }
 
-    /// Las paradas que cambiaron en la 2.1, en la ventana mas chica que se permite.
+    /// Todas las paradas, en la ventana mas chica que se permite.
     #[test]
     fn foto_recorrido() {
-        for (paso, w, h) in [(0, 1080, 780), (1, 1080, 780), (1, 940, 680), (3, 940, 680), (5, 940, 680), (6, 940, 680)] {
+        for (paso, w, h) in (0..PARADAS.len()).map(|p| (p, 940, 680)).chain([(0, 1080, 780), (13, 1080, 780)]) {
             let mut app = None;
             crate::kit_foto::foto(&format!("recorrido-{paso}-{w}"), w, h, "notched", |ui| {
                 let a = app.get_or_insert_with(|| App { paso, ..App::nueva(ui.ctx()) });

@@ -228,16 +228,34 @@ pub fn coleccion_inter(dw: &IDWriteFactory) -> Option<IDWriteFontCollection> {
     COLECCION_INTER.with(|c| {
         c.borrow_mut()
             .get_or_insert_with(|| unsafe {
-                let f5: IDWriteFactory5 = dw.cast().ok()?;
-                let loader = f5.CreateInMemoryFontFileLoader().ok()?;
-                f5.RegisterFontFileLoader(&loader).ok()?;
-                let file = loader.CreateInMemoryFontFileReference(&f5, INTER.as_ptr() as *const _, INTER.len() as u32, None).ok()?;
-                let b = f5.CreateFontSetBuilder().ok()?;
-                b.AddFontFile(&file).ok()?;
-                let set = b.CreateFontSet().ok()?;
-                f5.CreateFontCollectionFromFontSet(&set).ok()?.cast().ok()
+                coleccion_de(dw, INTER)
             })
             .clone()
+    })
+}
+
+unsafe fn coleccion_de(dw: &IDWriteFactory, datos: &'static [u8]) -> Option<IDWriteFontCollection> {
+    let f5: IDWriteFactory5 = dw.cast().ok()?;
+    let loader = f5.CreateInMemoryFontFileLoader().ok()?;
+    f5.RegisterFontFileLoader(&loader).ok()?;
+    let file = loader.CreateInMemoryFontFileReference(&f5, datos.as_ptr() as *const _, datos.len() as u32, None).ok()?;
+    let b = f5.CreateFontSetBuilder().ok()?;
+    b.AddFontFile(&file).ok()?;
+    let set = b.CreateFontSet().ok()?;
+    f5.CreateFontCollectionFromFontSet(&set).ok()?.cast().ok()
+}
+
+/// Los simbolos de las apps en un estilo (`iconos::APPS`). None si no es una de esas familias.
+fn coleccion_apps(dw: &IDWriteFactory, familia: &str) -> Option<IDWriteFontCollection> {
+    thread_local!(static C: std::cell::RefCell<Vec<(&'static str, Option<IDWriteFontCollection>)>> = const { std::cell::RefCell::new(Vec::new()) });
+    let a = crate::iconos::APPS.iter().find(|a| a.1 == familia)?;
+    C.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some(x) = c.iter().find(|x| x.0 == a.1) {
+            return x.1.clone();
+        }
+        c.push((a.1, unsafe { coleccion_de(dw, a.2) }));
+        c.last().and_then(|x| x.1.clone())
     })
 }
 
@@ -275,7 +293,7 @@ fn text_format_peso_nuevo(dw: &IDWriteFactory, font: &str, size: f32, peso: i32)
 fn text_format_nuevo(dw: &IDWriteFactory, font: &str, size: f32, bold: bool) -> Result<IDWriteTextFormat> {
     unsafe {
         let size = if font == crate::tema::INTER { size * crate::tema::INTER_ESCALA } else { size };
-        let col = if font == "Inter" || font == crate::tema::INTER { coleccion_inter(dw) } else { None };
+        let col = if font == "Inter" || font == crate::tema::INTER { coleccion_inter(dw) } else { coleccion_apps(dw, font) };
         let f = dw.CreateTextFormat(
             &HSTRING::from(font),
             col.as_ref(),
@@ -294,6 +312,12 @@ fn text_format_nuevo(dw: &IDWriteFactory, font: &str, size: f32, bold: bool) -> 
 pub fn draw_text(dc: &ID2D1DeviceContext, fmt: &IDWriteTextFormat, s: &str, r: D2D_RECT_F, color: D2D1_COLOR_F, align: DWRITE_TEXT_ALIGNMENT) {
     unsafe {
         let _ = fmt.SetTextAlignment(align);
+        if crate::lector::activo() {
+            // Lo que ocupa de verdad, no toda la caja: asi se sabe de que boton es.
+            let w = (s.chars().count() as f32 * fmt.GetFontSize() * 0.5).min(r.right - r.left);
+            let x = if align == DWRITE_TEXT_ALIGNMENT_TRAILING { r.right - w } else if align == DWRITE_TEXT_ALIGNMENT_CENTER { (r.left + r.right - w) / 2.0 } else { r.left };
+            crate::lector::anotar(dc, s, D2D_RECT_F { left: x, right: x + w, ..r }, s.chars().next().is_some_and(|c| ('\u{E000}'..='\u{F8FF}').contains(&c)));
+        }
         if let Ok(brush) = pincel(dc, &color) {
             let w: Vec<u16> = s.encode_utf16().collect();
             dc.DrawText(&w, fmt, &r, &brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
@@ -516,6 +540,7 @@ pub fn draw_icono(dc: &ID2D1DeviceContext, dw: &IDWriteFactory, fmt: &IDWriteTex
         let (il, it, ir, ib) = (-o.left, -o.top, caja + o.right, caja + o.bottom);
         let (cx, cy) = ((il + ir) / 2.0, (it + ib) / 2.0);
         let (rx, ry) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
+        crate::lector::anotar(dc, s, r, true);
         if let Ok(b) = dc.CreateSolidColorBrush(&color, None) {
             dc.DrawTextLayout(windows::Win32::Graphics::Direct2D::Common::D2D_POINT_2F { x: (rx - cx).round(), y: (ry - cy).round() }, &l, &b, D2D1_DRAW_TEXT_OPTIONS_NONE);
         }
@@ -655,22 +680,22 @@ fn a_unidad(r: D2D_RECT_F) -> windows::Foundation::Numerics::Matrix3x2 {
     windows::Foundation::Numerics::Matrix3x2 { M11: r.right - r.left, M12: 0.0, M21: 0.0, M22: r.bottom - r.top, M31: r.left, M32: r.top }
 }
 
-const QUIETO: windows::Foundation::Numerics::Matrix3x2 = windows::Foundation::Numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 };
-
 /// Base de un icono Mapple: sombra corta, degradado de arriba a abajo y un filo de luz.
 pub fn base_mapple(dc: &ID2D1DeviceContext, r: D2D_RECT_F, arriba: D2D1_COLOR_F, abajo: D2D1_COLOR_F, alfa: f32) {
     use windows::Win32::Graphics::Direct2D::Common::{D2D1_GRADIENT_STOP, D2D_POINT_2F};
     let Some(g) = superelipse(dc) else { return };
     let lado = (r.right - r.left).max(1.0);
     unsafe {
+        let mut base = Default::default();
+        dc.GetTransform(&mut base);
         for (baja, a) in [(0.030, 0.10), (0.016, 0.14)] {
             if let Ok(b) = pincel(dc, &D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: a * alfa }) {
                 let y = lado * baja;
-                dc.SetTransform(&a_unidad(D2D_RECT_F { top: r.top + y, bottom: r.bottom + y, ..r }));
+                dc.SetTransform(&crate::dock_lado::por(&a_unidad(D2D_RECT_F { top: r.top + y, bottom: r.bottom + y, ..r }), &base));
                 dc.FillGeometry(&g, &b, None);
             }
         }
-        dc.SetTransform(&a_unidad(r));
+        dc.SetTransform(&crate::dock_lado::por(&a_unidad(r), &base));
         let paradas = [D2D1_GRADIENT_STOP { position: 0.0, color: D2D1_COLOR_F { a: alfa, ..arriba } }, D2D1_GRADIENT_STOP { position: 1.0, color: D2D1_COLOR_F { a: alfa, ..abajo } }];
         if let Ok(rt) = dc.cast::<ID2D1RenderTarget>() {
             if let Ok(b) = rt.CreateGradientStopCollection(&paradas, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP).and_then(|c| rt.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: D2D_POINT_2F { x: 0.0, y: 0.0 }, endPoint: D2D_POINT_2F { x: 0.0, y: 1.0 } }, None, &c)) {
@@ -680,7 +705,7 @@ pub fn base_mapple(dc: &ID2D1DeviceContext, r: D2D_RECT_F, arriba: D2D1_COLOR_F,
         if let Ok(b) = pincel(dc, &D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.22 * alfa }) {
             dc.DrawGeometry(&g, &b, 1.0 / lado, None);
         }
-        dc.SetTransform(&QUIETO);
+        dc.SetTransform(&base);
     }
 }
 
@@ -689,19 +714,21 @@ pub fn icono_mapple(dc: &ID2D1DeviceContext, bmp: &ID2D1Bitmap1, src: D2D_RECT_F
     let Some(g) = superelipse(dc) else { return };
     unsafe {
         let Ok(b) = dc.CreateBitmapBrush(bmp, None, None) else { return };
+        let mut base = Default::default();
+        dc.GetTransform(&mut base);
         // Un poco mas grande que la forma: asi no asoman sus propias esquinas redondeadas.
         let k = 1.07;
         let (sw, sh) = ((src.right - src.left).max(1.0), (src.bottom - src.top).max(1.0));
         b.SetTransform(&windows::Foundation::Numerics::Matrix3x2 { M11: k / sw, M12: 0.0, M21: 0.0, M22: k / sh, M31: 0.5 - k / 2.0 - src.left * k / sw, M32: 0.5 - k / 2.0 - src.top * k / sh });
         b.SetOpacity(alfa);
         let _ = b.cast::<ID2D1BitmapBrush1>().map(|b| b.SetInterpolationMode1(D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC));
-        dc.SetTransform(&a_unidad(r));
+        dc.SetTransform(&crate::dock_lado::por(&a_unidad(r), &base));
         dc.FillGeometry(&g, &b, None);
         // Un pelo de luz: un icono negro no se pierde sobre un dock negro.
         if let Ok(b) = pincel(dc, &D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.16 * alfa }) {
             dc.DrawGeometry(&g, &b, 1.0 / (r.right - r.left).max(1.0), None);
         }
-        dc.SetTransform(&QUIETO);
+        dc.SetTransform(&base);
     }
 }
 

@@ -1,8 +1,7 @@
-//! Actualizador de Vantel: la app (ventana propia, como Tareas o el Desinstalador) para ver los
-//! programas con version nueva, elegir cuales actualizar, ignorar los que no interesan y volver a
-//! ofrecer los ignorados.
+//! La pagina «Actualizaciones» de Vantel Cleaner (hasta la 2.9 era una app aparte): los programas con
+//! version nueva, elegir cuales actualizar, ignorar los que no interesan y volver a ofrecerlos.
 //!
-//! Corre en su propio proceso con su propia copia de `paquetes`: revisa al abrir y guarda los
+//! Corre en el proceso de Cleaner con su propia copia de `paquetes`: revisa al abrir y guarda los
 //! ignorados en la config (la barra la relee sola). Despues de actualizar deja una marca para que
 //! la barra vuelva a revisar y su numero quede al dia.
 
@@ -12,17 +11,12 @@ use std::time::Duration;
 use eframe::egui;
 use egui::RichText;
 
-use crate::ajustes::{tenue, texto, verde};
+use crate::ajustes::{tenue, texto};
 use crate::kit;
 use crate::paquetes::{self as pq, Paquete, Resultado};
 
 fn tr(s: &'static str) -> &'static str {
     crate::i18n::tr(s)
-}
-
-/// Abre el actualizador en un proceso aparte (o trae al frente el que ya estaba abierto).
-pub(crate) fn abrir() {
-    crate::asociaciones::lanzar("--actualizador", &[]);
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -31,61 +25,14 @@ enum Pest {
     Ignorados,
 }
 
-struct App {
+/// La pagina «Actualizaciones» de Cleaner.
+pub(crate) struct App {
     pest: Pest,
     filtro: String,
     ayuda: bool,
     /// Lo que se ve de cada programa ignorado en esta sesion (para mostrar nombre y versiones).
     vistos: HashMap<String, Paquete>,
     ignorados: Vec<String>,
-}
-
-fn titulo() -> &'static str {
-    tr("Vantel Actualizador")
-}
-
-pub fn ejecutar() {
-    // De aqui salen el idioma y el nombre de su ventana.
-    let cfg = crate::config::cargar();
-    // Una sola ventana: si ya esta abierta, se trae al frente.
-    unsafe {
-        use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
-        use windows::Win32::System::Threading::CreateMutexW;
-        use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE};
-        if let Ok(m) = CreateMutexW(None, true, windows::core::w!("Local\\Vantel_actualizador")) {
-            if GetLastError() == ERROR_ALREADY_EXISTS {
-                if let Ok(h) = FindWindowW(windows::core::w!("Window Class"), &windows::core::HSTRING::from(titulo())) {
-                    let _ = ShowWindow(h, SW_RESTORE);
-                    let _ = SetForegroundWindow(h);
-                }
-                return;
-            }
-            std::mem::forget(m);
-        }
-    }
-    let mut c = cfg.paquetes.clone();
-    // Los avisos los da la barra; aqui no se instala nada sin que se pida.
-    c.avisar = false;
-    c.auto = false;
-    pq::configurar(&c, false);
-    pq::revisar_ahora();
-    let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(titulo())
-            .with_icon(egui::IconData { rgba: include_bytes!("../assets/logo/apps/rgba/vantel-actualizador-96.rgba").to_vec(), width: 96, height: 96 })
-            .with_inner_size([820.0, 600.0])
-            .with_min_inner_size([560.0, 380.0]),
-        ..Default::default()
-    };
-    let ignorados = c.ignorados.clone();
-    let _ = eframe::run_native(
-        "Vantel",
-        opts,
-        Box::new(move |cc| {
-            crate::ajustes::estilo(&cc.egui_ctx);
-            Ok(Box::new(App { pest: Pest::Pendientes, filtro: String::new(), ayuda: false, vistos: HashMap::new(), ignorados }))
-        }),
-    );
 }
 
 /// Separa "fuente:id" en (nombre de la fuente, id).
@@ -96,6 +43,25 @@ fn partes(clave: &str) -> (&'static str, &str) {
 }
 
 impl App {
+    pub(crate) fn nueva() -> Self {
+        let mut c = crate::config::cargar().paquetes.clone();
+        // Los avisos los da la barra; aqui no se instala nada sin que se pida.
+        c.avisar = false;
+        c.auto = false;
+        pq::configurar(&c, false);
+        pq::revisar_ahora();
+        App { pest: Pest::Pendientes, filtro: String::new(), ayuda: false, vistos: HashMap::new(), ignorados: c.ignorados }
+    }
+
+    /// Cuantos programas tienen version nueva.
+    pub(crate) fn cuantas() -> usize {
+        pq::leer(|e| e.lista.len())
+    }
+
+    pub(crate) fn ocupada(&self) -> bool {
+        pq::leer(|e| e.instalando)
+    }
+
     /// Guarda los ignorados en la config (la barra la relee sola) y los aplica aqui.
     fn guardar_ignorados(&mut self) {
         let mut cfg = crate::config::cargar();
@@ -277,36 +243,27 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+impl App {
+    /// El contenido de la pagina, dentro de la hoja de Cleaner.
+    pub(crate) fn pagina(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let ocupado = pq::leer(|e| e.revisando || e.instalando);
         ctx.request_repaint_after(Duration::from_millis(if ocupado { 250 } else { 1000 }));
-        kit::lienzo(ui);
-        kit::panel_lateral(ui, "--actualizador", |ui| {
-            let n = pq::leer(|e| e.lista.len());
-            if kit::entrada(ui, "subida", tr("Pendientes"), Some(n), self.pest == Pest::Pendientes).clicked() {
-                self.pest = Pest::Pendientes;
-            }
-            if kit::entrada(ui, "volumen_mute", tr("Ignorados"), Some(self.ignorados.len()), self.pest == Pest::Ignorados).clicked() {
-                self.pest = Pest::Ignorados;
-            }
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                if kit::entrada(ui, "ajustes", tr("Opciones"), None, false).on_hover_text(tr("Fuentes, cada cuánto revisar y actualizar solo")).clicked() {
+        {
+            kit::cabecera(ui, tr("Actualizaciones"), "", |ui| {
+                if crate::ayuda::boton(ui) {
+                    self.ayuda = !self.ayuda;
+                }
+                if kit::boton_icono(ui, "ajustes", tr("Fuentes, cada cuánto revisar y actualizar solo"), false).clicked() {
                     if let Ok(exe) = std::env::current_exe() {
                         let _ = std::process::Command::new(exe).args(["--configurar", "--seccion", "paquetes"]).spawn();
                     }
                 }
-            });
-        });
-        egui::CentralPanel::default().frame(kit::centro()).show(ui, |ui| {
-            let t = if self.pest == Pest::Pendientes { tr("Pendientes") } else { tr("Ignorados") };
-            kit::cabecera(ui, t, "", |ui| {
-                if crate::ayuda::boton(ui) {
-                    self.ayuda = !self.ayuda;
-                }
                 kit::buscar(ui, &mut self.filtro, tr("Buscar programa…"), 200.0);
             });
+            ui.add_space(4.0);
+            let nombres = [(Pest::Pendientes, format!("{}  {}", tr("Pendientes"), Self::cuantas())), (Pest::Ignorados, format!("{}  {}", tr("Ignorados"), self.ignorados.len()))];
+            kit::segmentos_de(ui, &mut self.pest, &nombres.each_ref().map(|x| (x.0, x.1.as_str())), ui.available_width().min(360.0));
             if self.ayuda {
                 let mut a = true;
                 crate::ayuda::ventana(
@@ -327,17 +284,14 @@ impl eframe::App for App {
                 Pest::Pendientes => self.pendientes(ui),
                 Pest::Ignorados => self.ignorados(ui),
             }
-        });
+        }
     }
 }
 
 #[cfg(test)]
-pub(crate) fn foto(tema: &str) {
+pub(crate) fn ejemplo() -> App {
     let p = |fuente, id: &str, nombre: &str, a: &str, n: &str| Paquete { fuente, id: id.into(), nombre: nombre.into(), actual: a.into(), nueva: n.into(), donde: String::new() };
     let l = vec![p(pq::Fuente::Winget, "Mozilla.Firefox", "Mozilla Firefox", "145.0", "146.0.1"), p(pq::Fuente::Winget, "Git.Git", "Git", "2.51.0", "2.52.0"), p(pq::Fuente::Scoop, "ripgrep", "ripgrep", "14.1.0", "15.0.0"), p(pq::Fuente::Pip, "requests", "requests", "2.31.0", "2.32.5")];
     pq::ejemplo(l.clone(), &[l[1].clave()]);
-    for (n, pest) in [("pendientes", Pest::Pendientes), ("ignorados", Pest::Ignorados)] {
-        let mut a = App { pest, filtro: String::new(), ayuda: false, vistos: l.iter().map(|p| (p.clave(), p.clone())).collect(), ignorados: vec![l[3].clave()] };
-        crate::kit_foto::foto(&format!("actualizador-{n}-{tema}"), 940, 620, tema, |ui| eframe::App::ui(&mut a, ui, &mut eframe::Frame::_new_kittest()));
-    }
+    App { pest: Pest::Pendientes, filtro: String::new(), ayuda: false, vistos: l.iter().map(|p| (p.clave(), p.clone())).collect(), ignorados: vec![l[3].clave()] }
 }

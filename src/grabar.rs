@@ -36,7 +36,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::convertir::medios;
 use crate::i18n::tr;
 
-const FPS: u32 = 30;
 const HZ: u32 = 48_000;
 /// El sonido se escribe con este atraso (en muestras): da tiempo a que lleguen los paquetes.
 const COLCHON: i64 = HZ as i64 / 10;
@@ -46,6 +45,13 @@ static PARAR: AtomicBool = AtomicBool::new(false);
 /// Que sonido se graba. Se recuerda hasta cerrar Vantel; el microfono parte apagado.
 pub static SONIDO: AtomicBool = AtomicBool::new(true);
 pub static MICROFONO: AtomicBool = AtomicBool::new(false);
+/// 60 cuadros por segundo en vez de 30.
+pub static SESENTA: AtomicBool = AtomicBool::new(false);
+/// Al terminar, la grabacion queda como GIF.
+pub static GIF: AtomicBool = AtomicBool::new(false);
+/// Un circulo donde se hace clic, que si sale en el video.
+pub static CLICS: AtomicBool = AtomicBool::new(false);
+static PAUSA: AtomicBool = AtomicBool::new(false);
 
 pub fn grabando() -> bool {
     GRABANDO.load(Ordering::SeqCst)
@@ -70,6 +76,7 @@ pub fn empezar(zona: RECT) {
         return;
     }
     PARAR.store(false, Ordering::SeqCst);
+    PAUSA.store(false, Ordering::SeqCst);
     std::thread::spawn(move || {
         // Que el recorte termine de irse de la pantalla.
         std::thread::sleep(Duration::from_millis(250));
@@ -83,8 +90,10 @@ pub fn empezar(zona: RECT) {
             r
         };
         GRABANDO.store(false, Ordering::SeqCst);
+        crate::avances::poner(crate::avances::Avance { clave: "grabar".into(), fin: true, ..Default::default() });
         match r {
             Ok(sin_mic) => {
+                let dest = if GIF.load(Ordering::Relaxed) { a_gif(&dest) } else { dest };
                 let ruta = dest.to_string_lossy().to_string();
                 let nota = if sin_mic { format!("{} {ruta}", tr("No se pudo usar el micrófono.")) } else { ruta.clone() };
                 crate::notificaciones::notificar_archivo(tr("Grabación guardada"), &nota, &ruta);
@@ -96,6 +105,20 @@ pub fn empezar(zona: RECT) {
             }
         }
     });
+}
+
+/// La grabacion como GIF. Si no se puede, queda el video.
+fn a_gif(video: &Path) -> PathBuf {
+    crate::notificaciones::notificar_propio(tr("Grabación"), tr("Convirtiendo a GIF…"));
+    let gif = video.with_extension("gif");
+    let o = medios::Opciones { salida: medios::Salida::Gif, calidad: 90, lado: 960, desde: 0.0, hasta: 0.0 };
+    match medios::convertir(video, &gif, &o, &|_| true) {
+        Ok(true) => {
+            let _ = std::fs::remove_file(video);
+            gif
+        }
+        _ => video.to_path_buf(),
+    }
 }
 
 fn destino() -> PathBuf {
@@ -133,6 +156,7 @@ unsafe fn grabar(zona: RECT, dest: &Path, son: bool, mic: bool, limite: Option<D
     let _ = GetMonitorInfoW(mon, &mut mi);
     let z = ajustar(zona, mi.rcMonitor);
     let (w, h) = ((z.right - z.left) as u32, (z.bottom - z.top) as u32);
+    let fps: u32 = if SESENTA.load(Ordering::Relaxed) { 60 } else { 30 };
 
     // Tarjeta grafica, compartida entre la captura y el codificador.
     let (mut dev, mut ctx) = (None, None);
@@ -158,8 +182,8 @@ unsafe fn grabar(zona: RECT, dest: &Path, son: bool, mic: bool, limite: Option<D
 
     // H.264 llega a 4096 de ancho: mas grande, HEVC.
     let hevc = w > 4096 || h > 2304;
-    let t = medios::cuadro(if hevc { &MFVideoFormat_HEVC } else { &MFVideoFormat_H264 }, w, h, FPS, 1)?;
-    let bits = (w as f64 * h as f64 * FPS as f64 * 0.08) as u32;
+    let t = medios::cuadro(if hevc { &MFVideoFormat_HEVC } else { &MFVideoFormat_H264 }, w, h, fps, 1)?;
+    let bits = (w as f64 * h as f64 * fps as f64 * 0.08) as u32;
     t.SetUINT32(&MF_MT_AVG_BITRATE, bits.clamp(3_000_000, 40_000_000))?;
     if !hevc {
         t.SetUINT32(&MF_MT_MPEG2_PROFILE, 100)?;
@@ -169,7 +193,7 @@ unsafe fn grabar(zona: RECT, dest: &Path, son: bool, mic: bool, limite: Option<D
     t.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32)?;
     t.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
     let pv = sal.AddStream(&t)?;
-    let ent = medios::cuadro(&MFVideoFormat_ARGB32, w, h, FPS, 1)?;
+    let ent = medios::cuadro(&MFVideoFormat_ARGB32, w, h, fps, 1)?;
     sal.SetInputMediaType(pv, &ent, None)?;
     let pa = if son || mic {
         let i = sal.AddStream(&medios::aac(HZ, 2, 90)?)?;
@@ -220,6 +244,7 @@ unsafe fn grabar(zona: RECT, dest: &Path, son: bool, mic: bool, limite: Option<D
 
     let entera = z == mi.rcMonitor;
     let pastilla = limite.is_none().then(|| Pastilla::abrir(&z, &mi.rcMonitor, entera));
+    let mut anillo = CLICS.load(Ordering::Relaxed).then(|| Anillo::abrir()).flatten();
     let mut fuentes: Vec<Fuente> = Vec::new();
     if son {
         fuentes.push(Fuente::nueva(true));
@@ -233,7 +258,7 @@ unsafe fn grabar(zona: RECT, dest: &Path, son: bool, mic: bool, limite: Option<D
     let espera = Instant::now();
     let mut n: u64 = 0;
     let mut emitido: i64 = 0;
-    let paso = 10_000_000 / FPS as i64;
+    let paso = 10_000_000 / fps as i64;
     let mut res: windows::core::Result<()> = Ok(());
     while !PARAR.load(Ordering::SeqCst) && limite.is_none_or(|l| !hay || ini.elapsed() < l) {
         let mut msg = MSG::default();
@@ -256,6 +281,20 @@ unsafe fn grabar(zona: RECT, dest: &Path, son: bool, mic: bool, limite: Option<D
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
+            continue;
+        }
+        if let Some(a) = anillo.as_mut() {
+            a.seguir();
+        }
+        // En pausa el reloj se corre: lo grabado sigue pegado a lo anterior.
+        if PAUSA.load(Ordering::SeqCst) {
+            let t = Instant::now();
+            std::thread::sleep(Duration::from_millis(20));
+            for f in fuentes.iter_mut() {
+                f.leer(0, 0);
+                f.cola.clear();
+            }
+            ini += t.elapsed();
             continue;
         }
         // Sin cuadros libres el codificador va atrasado: se salta este y sigue.
@@ -288,18 +327,20 @@ unsafe fn grabar(zona: RECT, dest: &Path, son: bool, mic: bool, limite: Option<D
             }
         }
         if let Some(p) = &pastilla {
-            p.tiempo(ini.elapsed().as_secs());
+            let s = ini.elapsed().as_secs();
+            p.tiempo(s);
+            crate::avances::poner(crate::avances::Avance { clave: "grabar".into(), app: "--grabar".into(), titulo: crate::i18n::tr("Grabando la pantalla").into(), detalle: format!("{}:{:02}", s / 60, s % 60), ..Default::default() });
         }
         // El cuadro siguiente, segun el reloj (si se atraso, no intenta recuperar los perdidos).
-        n = (n + 1).max((ini.elapsed().as_secs_f64() * FPS as f64) as u64);
-        let toca = ini + Duration::from_secs_f64(n as f64 / FPS as f64);
+        n = (n + 1).max((ini.elapsed().as_secs_f64() * fps as f64) as u64);
+        let toca = ini + Duration::from_secs_f64(n as f64 / fps as f64);
         std::thread::sleep(toca.saturating_duration_since(Instant::now()));
     }
     drop(pastilla);
     let _ = sesion.Close();
     let _ = pool.Close();
     if let (Some(pa), true) = (pa, hay && res.is_ok()) {
-        let fin = n as i64 * HZ as i64 / FPS as i64;
+        let fin = n as i64 * HZ as i64 / fps as i64;
         for f in fuentes.iter_mut() {
             f.leer((ini.elapsed().as_secs_f64() * HZ as f64) as i64, emitido);
         }
@@ -474,7 +515,7 @@ impl Pastilla {
         let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         let hwnd = CreateWindowExW(ex, w!("VantelGrabando"), PCWSTR::null(), WS_POPUP, m.left, m.top, 10, 10, None, None, hinst, None).unwrap_or_default();
         let s = GetDpiForWindow(hwnd) as f32 / 96.0;
-        let (pw, ph) = ((190.0 * s) as i32, (38.0 * s) as i32);
+        let (pw, ph) = ((222.0 * s) as i32, (38.0 * s) as i32);
         // Debajo de la zona si cabe; si no, abajo al centro por dentro.
         let aire = (12.0 * s) as i32;
         let y = if !entera && z.bottom + aire + ph < m.bottom { z.bottom + aire } else { z.bottom - ph - aire * 6 };
@@ -522,6 +563,47 @@ impl Drop for Pastilla {
     }
 }
 
+/// El circulo que muestra los clics. Es una ventana normal: por eso sale en el video.
+struct Anillo {
+    hwnd: HWND,
+    lado: i32,
+    hasta: Option<Instant>,
+}
+
+impl Anillo {
+    unsafe fn abrir() -> Option<Self> {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let wc = WNDCLASSW { lpfnWndProc: Some(proc_marco), hInstance: hinst.into(), lpszClassName: w!("VantelGrabandoClic"), hbrBackground: CreateSolidBrush(COLORREF(0x0000D7FF)), ..Default::default() };
+        RegisterClassW(&wc);
+        let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        let hwnd = CreateWindowExW(ex, w!("VantelGrabandoClic"), PCWSTR::null(), WS_POPUP, 0, 0, 10, 10, None, None, hinst, None).ok()?;
+        let lado = (44.0 * GetDpiForWindow(hwnd) as f32 / 96.0) as i32;
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 130, LWA_ALPHA);
+        let _ = SetWindowRgn(hwnd, CreateEllipticRgn(0, 0, lado + 1, lado + 1), false);
+        Some(Self { hwnd, lado, hasta: None })
+    }
+
+    unsafe fn seguir(&mut self) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+        if [VK_LBUTTON, VK_RBUTTON].iter().any(|k| GetAsyncKeyState(k.0 as i32) != 0) {
+            let mut p = POINT::default();
+            let _ = GetCursorPos(&mut p);
+            let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, p.x - self.lado / 2, p.y - self.lado / 2, self.lado, self.lado, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            self.hasta = Some(Instant::now() + Duration::from_millis(220));
+        } else if self.hasta.take_if(|t| Instant::now() > *t).is_some() {
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+    }
+}
+
+impl Drop for Anillo {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
 unsafe extern "system" fn proc_marco(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     DefWindowProcW(hwnd, msg, wp, lp)
 }
@@ -531,7 +613,16 @@ unsafe extern "system" fn proc_pastilla(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
         WM_ERASEBKGND => return LRESULT(1),
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONUP => {
-            parar();
+            let mut r = RECT::default();
+            let _ = GetClientRect(hwnd, &mut r);
+            // El boton de pausa esta entre el tiempo y «Detener».
+            let x = (lp.0 & 0xFFFF) as i16 as f32 / (r.bottom as f32 / 38.0);
+            if lp.0 != 0 && (76.0..108.0).contains(&x) {
+                PAUSA.fetch_xor(true, Ordering::SeqCst);
+                let _ = InvalidateRect(hwnd, None, false);
+            } else {
+                parar();
+            }
             return LRESULT(0);
         }
         WM_PAINT => {
@@ -558,8 +649,16 @@ unsafe fn pintar(dc: HDC, r: RECT) {
     let (va, vp) = (SelectObject(dc, rojo), SelectObject(dc, GetStockObject(NULL_PEN)));
     let _ = Ellipse(dc, px(16.0), px(14.0), px(27.0), px(25.0));
     // Boton rojo con «Detener».
-    let boton = RECT { left: px(84.0), top: px(5.0), right: r.right - px(5.0), bottom: r.bottom - px(5.0) };
+    let boton = RECT { left: px(112.0), top: px(5.0), right: r.right - px(5.0), bottom: r.bottom - px(5.0) };
     let _ = RoundRect(dc, boton.left, boton.top, boton.right + 1, boton.bottom + 1, boton.bottom - boton.top, boton.bottom - boton.top);
+    // Pausa (dos barras) o seguir (triangulo).
+    SelectObject(dc, GetStockObject(WHITE_BRUSH));
+    if PAUSA.load(Ordering::SeqCst) {
+        let _ = Polygon(dc, &[POINT { x: px(88.0), y: px(12.0) }, POINT { x: px(88.0), y: px(26.0) }, POINT { x: px(99.0), y: px(19.0) }]);
+    } else {
+        let _ = Rectangle(dc, px(87.0), px(12.0), px(92.0), px(26.0));
+        let _ = Rectangle(dc, px(95.0), px(12.0), px(100.0), px(26.0));
+    }
     SelectObject(dc, vp);
     SelectObject(dc, va);
     let _ = DeleteObject(rojo);
@@ -610,7 +709,7 @@ mod pruebas {
             let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             TIEMPO.with(|t| *t.borrow_mut() = "12:34".into());
-            crate::recorte::foto(&sale.join("pastilla.png"), 285, 57, |dc| pintar(dc, RECT { left: 0, top: 0, right: 285, bottom: 57 }));
+            crate::recorte::foto(&sale.join("pastilla.png"), 333, 57, |dc| pintar(dc, RECT { left: 0, top: 0, right: 333, bottom: 57 }));
             crate::recorte::foto_video(&sale.join("recorte.png"));
 
             let p = sale.join("clic.mp4");
