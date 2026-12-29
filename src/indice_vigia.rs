@@ -264,8 +264,11 @@ mod pruebas {
     #[test]
     fn nunca_appdata() {
         for (p, _) in carpetas() {
-            let r = p.to_string_lossy().to_lowercase();
-            assert!(!r.contains("\\appdata") && !r.contains("\\windows") && !r.contains("program files"), "{r}");
+            // Por nombre completo: «C:\WindowsAzure» o «D:\Windows viejo» son carpetas como cualquier otra.
+            for c in p.components() {
+                let c = c.as_os_str().to_string_lossy().to_lowercase();
+                assert!(!["appdata", "windows", "program files", "program files (x86)"].contains(&c.as_str()), "{}", p.display());
+            }
         }
     }
 }

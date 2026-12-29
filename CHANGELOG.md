@@ -1,5 +1,9 @@
 # Cambios
 
+## 2.10.5 - sin publicar
+
+- Solo pruebas del código, sin cambios en la app: la del índice ya no falla en equipos con una carpeta como `C:\WindowsAzure`, y la que reproduce sonido va con las que dependen del equipo.
+
 ## 2.10.4 - 2026-12-28
 
 - **Dock que se oculta solo**: aparece solo al llevar el mouse al borde justo donde está escondido, no en todo el borde de la pantalla. Se queda mientras el mouse está encima y se esconde poco después de salir. Ya no se abre y se cierra sin parar al pasar cerca mientras baja.

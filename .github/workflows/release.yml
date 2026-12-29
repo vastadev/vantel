@@ -77,7 +77,7 @@ jobs:
       # Estas tienen que pasar siempre.
       - name: Pruebas
         run: |
-          cargo test --locked -- --skip medios:: --skip musica:: --skip video:: --skip kit_foto:: --skip convertir:: --skip tareas:: --skip pdf::
+          cargo test --locked -- --skip medios:: --skip musica:: --skip video:: --skip kit_foto:: --skip convertir:: --skip tareas:: --skip pdf:: --skip suena_con_el_efecto
 
       # Estas usan sonido, tarjeta grafica o codecs que un servidor puede no tener. Si fallan se ve en el
       # resumen, pero no frenan la release: se corren completas en un PC antes de publicar.
@@ -85,7 +85,7 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          cargo test --locked -- medios:: musica:: video:: kit_foto:: convertir:: tareas:: pdf:: 2>&1 | Tee-Object -Variable salida
+          cargo test --locked -- medios:: musica:: video:: kit_foto:: convertir:: tareas:: pdf:: suena_con_el_efecto 2>&1 | Tee-Object -Variable salida
           $codigo = $LASTEXITCODE
           # Las que fallaron quedan como aviso en la pagina de la ejecucion.
           $salida | ForEach-Object { "$_" } | Where-Object { $_ -match '\.\.\. FAILED$|panicked at|^test result' } | ForEach-Object { "::warning::$_" }
