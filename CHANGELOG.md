@@ -1,5 +1,14 @@
 # Cambios
 
+## 2.10.4 - 2026-12-28
+
+- **Dock que se oculta solo**: aparece solo al llevar el mouse al borde justo donde está escondido, no en todo el borde de la pantalla. Se queda mientras el mouse está encima y se esconde poco después de salir. Ya no se abre y se cierra sin parar al pasar cerca mientras baja.
+
+## 2.10.3 - sin publicar
+
+- **Ventanas**: lo que se abre con las apps de Vantel aparece siempre delante y con el teclado, también desde el dock, el notch, un aviso u otra app. Convertir, Propiedades, Monitor, Ajustes y las demás quedaban atrás desde la 2.10.1.
+- **Descargas**: al cerrar y volver a abrir, una descarga a medias sigue desde lo último que bajó. A veces quedaba guardado un avance más viejo.
+
 ## 2.10.2 - sin publicar
 
 - **Notas**: las tablas quedan cuadradas con cualquier letra, no solo con las de ancho fijo. El encabezado va centrado en su fila y las tareas empiezan todas en el mismo lugar.

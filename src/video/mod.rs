@@ -243,6 +243,7 @@ pub fn ejecutar() {
             abrir_pedido(&p);
         }
         let _ = ShowWindow(hwnd, SW_SHOW);
+        crate::apps::al_frente(hwnd);
         crate::aspecto::seguir_ventana(hwnd);
         bucle();
     }

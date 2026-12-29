@@ -88,7 +88,7 @@ pub fn abrir_por_win_e() {
     std::thread::spawn(|| unsafe {
         let mut cmd = std::process::Command::new(crate::asociaciones::exe_para("--explorador"));
         if let Some(h) = abrir(cmd.arg("--explorador")) {
-            al_frente(h);
+            crate::apps::al_frente(h);
         }
     });
 }
@@ -240,7 +240,7 @@ unsafe fn reemplazar(h: HWND, exe: &Path) {
         mostrar(h);
         return;
     };
-    al_frente(nueva);
+    crate::apps::al_frente(nueva);
     let _ = PostMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0));
     let cerrada = esperar(2000, || (!IsWindow(h).as_bool() || !IsWindowVisible(h).as_bool()).then_some(()));
     if cerrada.is_none() {
@@ -370,16 +370,6 @@ unsafe fn ventana_de(pid: u32) -> Option<HWND> {
         }
     }
     None
-}
-
-/// Windows solo deja pasar al frente a quien recibio la ultima entrada: una tecla sin uso lo cumple.
-pub unsafe fn al_frente(h: HWND) {
-    if GetForegroundWindow() == h {
-        return;
-    }
-    let t = |f| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0xE8), dwFlags: f, ..Default::default() } } };
-    SendInput(&[t(Default::default()), t(KEYEVENTF_KEYUP)], std::mem::size_of::<INPUT>() as i32);
-    let _ = SetForegroundWindow(h);
 }
 
 #[cfg(test)]

@@ -202,6 +202,8 @@ struct Dock {
     escondido: f32,
     /// Hacia donde va: true = esconderse.
     esconder: bool,
+    /// Donde queda la ventana cuando esta a la vista (sin contar lo que se corre al esconderse).
+    reposo: RECT,
     /// Ultima vez que el mouse estuvo sobre el dock visible.
     visto: Instant,
 }
@@ -651,6 +653,7 @@ fn nuevo(hwnd: HWND, hmon: isize, dpi: f32, auto: bool) -> Dock {
         fmt_insignia: None,
         escondido: if auto { 1.0 } else { 0.0 },
         esconder: auto,
+        reposo: RECT::default(),
         visto: Instant::now(),
     }
 }
@@ -791,6 +794,12 @@ fn ubicar() {
         Lado::Izquierda => (borde - corre, mon.top, alto_v, mon.bottom - mon.top),
         Lado::Derecha => (borde - alto_v + corre, mon.top, alto_v, mon.bottom - mon.top),
     };
+    let (x0, y0) = match lado {
+        Lado::Abajo => (x, y - corre),
+        Lado::Izquierda => (x + corre, y),
+        Lado::Derecha => (x - corre, y),
+    };
+    con_dock(|k| k.reposo = RECT { left: x0, top: y0, right: x0 + w, bottom: y0 + h });
     unsafe {
         let mut r = RECT::default();
         let _ = GetWindowRect(hwnd, &mut r);
@@ -1699,10 +1708,11 @@ fn actualizar_region() {
             }
             // Oculto del todo: solo la franja del borde recibe el mouse.
             if m_t.ocultar_auto && k.escondido >= 1.0 {
+                // Y solo frente al dock: el resto del borde queda libre para lo que haya debajo.
                 let r = match k.lado {
-                    Lado::Abajo => (0, 0, rc.right, FRANJA),
-                    Lado::Izquierda => (rc.right - FRANJA, 0, rc.right, rc.bottom),
-                    Lado::Derecha => (0, 0, FRANJA, rc.bottom),
+                    Lado::Abajo => (f.left as i32, 0, f.right as i32, FRANJA),
+                    Lado::Izquierda => (rc.right - FRANJA, f.top as i32, rc.right, f.bottom as i32),
+                    Lado::Derecha => (0, f.top as i32, FRANJA, f.bottom as i32),
                 };
                 return if r == k.region { None } else { k.region = r; Some((k.hwnd, r)) };
             }
@@ -2797,31 +2807,37 @@ fn tick() {
     }
 }
 
-/// Dock que se oculta solo: aparece al tocar el borde de abajo y se esconde poco despues de que
-/// el mouse se va. No se esconde con el menu, la vista previa, el menu Inicio o un arrastre abiertos.
+/// Donde esta el mouse respecto de un dock que se oculta solo: (en el borde, frente a donde esta escondido;
+/// encima de donde queda a la vista). `ventana` y `fondo`: el dock en su lugar de reposo, no por donde va
+/// pasando. Lo primero siempre cumple lo segundo: si no, se abriria y cerraria sin parar.
+fn zonas_del_mouse(lado: Lado, ventana: &RECT, fondo: &D2D_RECT_F, mon: &RECT, p: POINT) -> (bool, bool) {
+    let f = RECT { left: ventana.left + fondo.left as i32, top: ventana.top + fondo.top as i32, right: ventana.left + fondo.right as i32, bottom: ventana.top + fondo.bottom as i32 };
+    let (a_lo_ancho, borde, encima) = match lado {
+        Lado::Abajo => (p.x >= f.left && p.x < f.right, p.y >= ventana.bottom - FRANJA && p.y < mon.bottom, p.y >= f.top && p.y < mon.bottom),
+        Lado::Izquierda => (p.y >= f.top && p.y < f.bottom, p.x < ventana.left + FRANJA && p.x >= mon.left, p.x < f.right && p.x >= mon.left),
+        Lado::Derecha => (p.y >= f.top && p.y < f.bottom, p.x >= ventana.right - FRANJA && p.x < mon.right, p.x >= f.left && p.x < mon.right),
+    };
+    (a_lo_ancho && borde, a_lo_ancho && (encima || borde))
+}
+
+/// Dock que se oculta solo: aparece al llevar el mouse al borde, justo donde esta escondido, y se queda
+/// mientras el mouse este encima. Al salir espera un momento y se esconde. No se esconde con el menu, la vista
+/// previa, el menu Inicio o un arrastre abiertos.
 fn revisar_oculto() {
-    let Some((hwnd, fondo, esconder, auto, lado)) = crate::con_app(|a| con_dock(|k| (k.hwnd, k.fondo_real(), k.esconder, a.cfg.barra_tareas.ocultar_auto, k.lado))).flatten() else { return };
+    let Some((auto, esconder, lado, reposo, fondo)) = crate::con_app(|a| con_dock(|k| (a.cfg.barra_tareas.ocultar_auto, k.esconder, k.lado, k.reposo, k.fondo_real()))).flatten() else { return };
     if !auto {
         return;
     }
     let (mon, _) = monitor();
-    let (mut p, mut wr) = (POINT::default(), RECT::default());
-    unsafe {
-        if GetCursorPos(&mut p).is_err() || GetWindowRect(hwnd, &mut wr).is_err() {
-            return;
-        }
+    let mut p = POINT::default();
+    if unsafe { GetCursorPos(&mut p) }.is_err() {
+        return;
     }
-    let en_monitor = p.x >= mon.left && p.x < mon.right && (!lado.costado() || p.y >= mon.top && p.y < mon.bottom);
-    // Cerca del borde del dock: `desde` es donde empieza lo que cuenta como encima.
-    let en_borde = |desde: i32| match lado {
-        Lado::Abajo => p.y >= desde && p.y < mon.bottom,
-        Lado::Izquierda => p.x <= desde,
-        Lado::Derecha => p.x >= desde,
-    };
+    let (en_borde, encima) = zonas_del_mouse(lado, &reposo, &fondo, &mon, p);
     if esconder {
-        // Escondido: aparece al llegar a la franja del borde, o al abrir el buscador (tecla Windows),
-        // para poder cerrar desde el dock las apps abiertas.
-        if (en_monitor && en_borde(match lado { Lado::Abajo => wr.top, Lado::Izquierda => mon.left + FRANJA, Lado::Derecha => mon.right - FRANJA })) || crate::menu_inicio::abierto() {
+        // Escondido o bajando: solo vuelve si se toca el borde donde se esconde, o al abrir el buscador (tecla
+        // Windows), para poder cerrar desde el dock las apps abiertas. Pasar por donde estaba no cuenta.
+        if en_borde || crate::menu_inicio::abierto() {
             con_dock(|k| {
                 k.esconder = false;
                 k.visto = Instant::now();
@@ -2830,15 +2846,16 @@ fn revisar_oculto() {
         }
         return;
     }
-    // Visible: cuenta como encima todo el ancho del monitor desde un poco arriba del fondo.
-    let encima = en_monitor && en_borde(match lado { Lado::Abajo => wr.top + fondo.top as i32 - 12, Lado::Izquierda => wr.left + fondo.right as i32 + 12, Lado::Derecha => wr.left + fondo.left as i32 - 12 });
     let ocupado = MENU.with(|m| m.get()) || vista_abierta().is_some() || ARRASTRE.with(|a| a.get()).is_some() || crate::menu_inicio::abierto();
-    if encima || ocupado || con_dock(|k| k.mouse.is_some()).unwrap_or(false) {
+    if encima || ocupado {
         con_dock(|k| k.visto = Instant::now());
         return;
     }
     if con_dock(|k| k.visto.elapsed().as_secs_f32() > 0.6).unwrap_or(false) {
-        con_dock(|k| k.esconder = true);
+        con_dock(|k| {
+            k.esconder = true;
+            (k.mouse, k.sobre, k.espera) = (None, None, None);
+        });
         pedir_cuadro();
     }
 }
@@ -2920,7 +2937,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             let vista = crate::con_app(|a| a.cfg.barra_tareas.vista_previa).unwrap_or(true);
             let nuevo = con_dock(|k| {
-                let dentro = dentro_dock(k, x, y);
+                // Mientras se esconde ya no responde al mouse: si no, crecia y mostraba nombres al irse.
+                let dentro = !k.esconder && dentro_dock(k, x, y);
                 if dentro && k.mouse.is_none() && k.k < 0.05 {
                     k.mx = x;
                 }
@@ -3349,6 +3367,36 @@ unsafe extern "system" fn proc_vista(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    /// Un monitor de 3840x2160 con el dock al centro de cada borde.
+    #[test]
+    fn el_dock_oculto_sale_solo_desde_su_lugar() {
+        let mon = RECT { left: 0, top: 0, right: 3840, bottom: 2160 };
+        let p = |x, y| POINT { x, y };
+        // Abajo: la ventana ocupa todo el ancho; el dock, de 1500 a 2300 y 60 de alto.
+        let (v, f) = (RECT { left: 0, top: 1994, right: 3840, bottom: 2160 }, D2D_RECT_F { left: 1500.0, top: 106.0, right: 2300.0, bottom: 166.0 });
+        let z = |x, y| zonas_del_mouse(Lado::Abajo, &v, &f, &mon, p(x, y));
+        assert_eq!(z(1900, 2159), (true, true));
+        // En el borde pero lejos del dock, no.
+        assert_eq!((z(300, 2159), z(1499, 2159), z(2300, 2159)), ((false, false), (false, false), (false, false)));
+        // Encima del dock lo mantiene, pero no lo abre; un poco mas arriba, nada.
+        assert_eq!((z(1900, 2110), z(1900, 2099)), ((false, true), (false, false)));
+        // El monitor de abajo o el de al lado no cuentan.
+        assert_eq!((z(1900, 2160), z(-5, 2159)), ((false, false), (false, false)));
+        // A los costados es lo mismo, girado.
+        let (v, f) = (RECT { left: 0, top: 0, right: 166, bottom: 2160 }, D2D_RECT_F { left: 0.0, top: 700.0, right: 60.0, bottom: 1400.0 });
+        let z = |x, y| zonas_del_mouse(Lado::Izquierda, &v, &f, &mon, p(x, y));
+        assert_eq!((z(0, 1000), z(0, 300), z(40, 1000), z(80, 1000)), ((true, true), (false, false), (false, true), (false, false)));
+        let (v, f) = (RECT { left: 3674, top: 0, right: 3840, bottom: 2160 }, D2D_RECT_F { left: 106.0, top: 700.0, right: 166.0, bottom: 1400.0 });
+        let z = |x, y| zonas_del_mouse(Lado::Derecha, &v, &f, &mon, p(x, y));
+        assert_eq!((z(3839, 1000), z(3839, 1500), z(3800, 1000), z(3700, 1000)), ((true, true), (false, false), (false, true), (false, false)));
+        // Flotando a 30 px del borde: el hueco de abajo tambien lo mantiene (se entra por ahi).
+        let (v, f) = (RECT { left: 0, top: 1964, right: 3840, bottom: 2160 }, D2D_RECT_F { left: 1500.0, top: 106.0, right: 2300.0, bottom: 166.0 });
+        for y in 2070..2160 {
+            let (borde, encima) = zonas_del_mouse(Lado::Abajo, &v, &f, &mon, p(1900, y));
+            assert!(encima && (!borde || y >= 2158));
+        }
+    }
 
     #[test]
     fn grupos_del_dock() {

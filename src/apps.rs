@@ -139,7 +139,41 @@ fn activar_hwnd(h: HWND) {
         if IsIconic(h).as_bool() {
             let _ = ShowWindow(h, SW_RESTORE);
         }
+    }
+    al_frente(h);
+}
+
+/// Pone una ventana delante de todas y con el teclado, aunque la haya abierto algo que no estaba al frente
+/// (el dock, el notch, un aviso, otra app). Windows no lo permite a quien no recibio la ultima entrada de la
+/// persona, y cualquier programa puede dejar ese bloqueo puesto para siempre: la app se abria atras.
+pub fn al_frente(h: HWND) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    unsafe {
+        let esta = || GetForegroundWindow() == h;
+        if esta() || !IsWindow(h).as_bool() {
+            return;
+        }
+        // Una tecla sin uso cuenta como entrada propia y alcanza casi siempre.
+        let t = |f| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0xE8), dwFlags: f, ..Default::default() } } };
+        SendInput(&[t(Default::default()), t(KEYEVENTF_KEYUP)], std::mem::size_of::<INPUT>() as i32);
+        if SetForegroundWindow(h).as_bool() && esta() {
+            return;
+        }
+        // Si no, se pide desde la entrada del programa que esta al frente.
+        let yo = GetCurrentThreadId();
+        let otro = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        let unido = otro != 0 && otro != yo && AttachThreadInput(yo, otro, true).as_bool();
+        let _ = BringWindowToTop(h);
         let _ = SetForegroundWindow(h);
+        if unido {
+            let _ = AttachThreadInput(yo, otro, false);
+        }
+        // Lo ultimo que queda: que al menos se vea encima, sin dejarla fija ahi.
+        if !esta() && GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0 {
+            for z in [HWND_TOPMOST, HWND_NOTOPMOST] {
+                let _ = SetWindowPos(h, z, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
     }
 }
 

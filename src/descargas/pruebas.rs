@@ -150,11 +150,36 @@ fn pausa_y_reanuda_tras_cerrar() {
     let antes = m.lista()[0].datos();
     assert!(antes.bajado > 1_000_000 && antes.bajado < 6_000_000, "{}", antes.bajado);
     let m = Motor::abrir(dir.join("lista.json"));
-    assert!(m.lista()[0].datos().bajado >= antes.bajado);
+    let ahora = m.lista()[0].datos().bajado;
+    assert!(ahora >= antes.bajado, "se perdió avance: {ahora} de {}", antes.bajado);
     m.poner_opciones(Opciones { carpeta: dir.clone(), ..Default::default() });
     let d = esperar(&m, id);
     assert_eq!(d.estado, Estado::Lista, "{}", d.error);
     assert!(std::fs::read(d.destino()).unwrap() == datos);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Guardan a la vez el reloj, cada descarga que termina y el cierre: en el disco queda siempre lo ultimo.
+#[test]
+fn guardar_a_la_vez_no_retrocede() {
+    let dir = carpeta("guardar");
+    let m = motor(&dir);
+    llave(&m.tareas).push(Tarea::nueva(Datos { id: 1, nombre: "a.zip".into(), carpeta: dir.clone(), estado: Estado::Pausada, ..Default::default() }));
+    let t = m.lista()[0].clone();
+    for vuelta in 1..=60u64 {
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    for _ in 0..3 {
+                        llave(&t.d).bajado += 1;
+                        m.guardar();
+                    }
+                });
+            }
+        });
+        let g: Guardado = serde_json::from_slice(&std::fs::read(dir.join("lista.json")).unwrap()).unwrap();
+        assert_eq!(g.tareas[0].bajado, vuelta * 12);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

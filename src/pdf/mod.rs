@@ -428,7 +428,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
                     if IsIconic(otra).as_bool() {
                         let _ = ShowWindow(otra, SW_RESTORE);
                     }
-                    let _ = SetForegroundWindow(otra);
+                    crate::apps::al_frente(otra);
                     return;
                 }
             }
@@ -498,6 +498,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
             abrir(r, String::new());
         }
         let _ = ShowWindow(hwnd, SW_SHOW);
+        crate::apps::al_frente(hwnd);
         crate::aspecto::seguir_ventana(hwnd);
         SetTimer(hwnd, TIMER_CURSOR, 530, None);
         let mut msg = MSG::default();

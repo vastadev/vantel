@@ -208,7 +208,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
                 if IsIconic(otra).as_bool() {
                     let _ = ShowWindow(otra, SW_RESTORE);
                 }
-                let _ = SetForegroundWindow(otra);
+                crate::apps::al_frente(otra);
                 return;
             }
         }
@@ -320,6 +320,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
         }
         let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
         let _ = ShowWindow(hwnd, SW_SHOW);
+        crate::apps::al_frente(hwnd);
         crate::aspecto::seguir_ventana(hwnd);
         SetTimer(hwnd, TIMER_CURSOR, 530, None);
         // La sesion se guarda sola cada 20 s: un apagon no pierde lo escrito.

@@ -427,6 +427,7 @@ pub fn sin_destello(ctx: &egui::Context) {
         if GetWindowTextLengthW(h) > 0 {
             let tapar = BOOL(l.0 as i32);
             let _ = DwmSetWindowAttribute(h, DWMWA_CLOAK, &tapar as *const _ as *const _, 4);
+            VENTANA.store(h.0 as isize, std::sync::atomic::Ordering::Relaxed);
         }
         TRUE
     }
@@ -444,6 +445,7 @@ pub fn sin_destello(ctx: &egui::Context) {
         std::thread::sleep(std::time::Duration::from_millis(1200));
         if !LISTA.swap(true, Relaxed) {
             poner(hilo, false);
+            crate::apps::al_frente(HWND(VENTANA.load(Relaxed) as *mut _));
         }
     });
     ctx.on_begin_pass("destello", std::sync::Arc::new(move |ui: &mut egui::Ui| {
@@ -453,6 +455,8 @@ pub fn sin_destello(ctx: &egui::Context) {
         if VAN.fetch_add(1, Relaxed) >= CUADROS {
             LISTA.store(true, Relaxed);
             poner(hilo, false);
+            // Tapada, Windows no le da el teclado al mostrarla y quedaba atras.
+            crate::apps::al_frente(HWND(VENTANA.load(Relaxed) as *mut _));
         } else {
             ui.ctx().request_repaint();
         }
@@ -517,6 +521,9 @@ pub fn pedidos_nuevos(nombre: &str) -> Option<Vec<String>> {
     v
 }
 
+/// La ventana de esta app, para los hilos que no la dibujan.
+static VENTANA: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
 /// Espera lo que dejen las otras copias y trae la ventana al frente.
 pub fn vigilar(nombre: &'static str, ctx: &egui::Context, donde: crate::medios::Buzon<String>) {
     let c = ctx.clone();
@@ -530,6 +537,12 @@ pub fn vigilar(nombre: &'static str, ctx: &egui::Context, donde: crate::medios::
             c.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             c.send_viewport_cmd(egui::ViewportCommand::Focus);
             c.request_repaint();
+            let h = VENTANA.load(std::sync::atomic::Ordering::Relaxed);
+            if h != 0 {
+                // Primero se restaura (lo hace el hilo de la ventana), despues pasa adelante.
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                crate::apps::al_frente(windows::Win32::Foundation::HWND(h as *mut _));
+            }
         }
     });
 }

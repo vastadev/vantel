@@ -185,13 +185,15 @@ impl Default for Opciones {
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
-struct Guardado {
+pub(super) struct Guardado {
     opciones: Opciones,
-    tareas: Vec<Datos>,
+    pub(super) tareas: Vec<Datos>,
 }
 
 pub struct Motor {
-    tareas: Mutex<Vec<Arc<Tarea>>>,
+    pub(super) tareas: Mutex<Vec<Arc<Tarea>>>,
+    /// Un guardado a la vez (`guardar`).
+    guardando: Mutex<()>,
     op: Mutex<Opciones>,
     archivo: PathBuf,
     /// Hasta cuando esta «gastado» el limite de velocidad.
@@ -207,6 +209,7 @@ impl Motor {
         let ultimo = g.tareas.iter().map(|t| t.id).max().unwrap_or(0);
         let m = Arc::new(Motor {
             tareas: Mutex::new(g.tareas.into_iter().map(Tarea::nueva).collect()),
+            guardando: Mutex::new(()),
             op: Mutex::new({
                 poner_proxy(&g.opciones.proxy);
                 g.opciones
@@ -295,7 +298,10 @@ impl Motor {
     pub fn activas(&self) -> usize {
         self.lista().iter().filter(|t| t.viva.load(Relaxed)).count()
     }
+    /// Guardan el reloj, cada descarga que termina y el cierre, desde hilos distintos. La copia se toma ya con el
+    /// turno: sin eso, uno que la tomo antes podia escribir despues y dejaba en el disco un avance mas viejo.
     pub fn guardar(&self) {
+        let _turno = llave(&self.guardando);
         let g = Guardado { opciones: self.opciones(), tareas: self.lista().iter().map(|t| t.datos()).collect() };
         let Ok(b) = serde_json::to_vec(&g) else { return };
         if let Some(d) = self.archivo.parent() {

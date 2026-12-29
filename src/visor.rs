@@ -543,6 +543,7 @@ pub fn ejecutar() {
             abrir(PathBuf::from(p));
         }
         let _ = ShowWindow(hwnd, SW_SHOW);
+        crate::apps::al_frente(hwnd);
         crate::aspecto::seguir_ventana(hwnd);
         SetTimer(hwnd, TIMER_MIRAR, 250, None);
         let mut msg = MSG::default();

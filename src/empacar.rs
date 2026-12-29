@@ -238,7 +238,7 @@ fn abrir(titulo: &str, modo: Modo, nombre: &str, foco: Option<Cual>) {
         let (x, y) = posicion(hwnd, an, al);
         let _ = SetWindowPos(hwnd, None, x, y, an, al, SWP_NOZORDER);
         let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = SetForegroundWindow(hwnd);
+        crate::apps::al_frente(hwnd);
         SetTimer(hwnd, TIMER, 120, None);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {

@@ -708,9 +708,7 @@ pub fn ejecutar(ruta: Option<PathBuf>) {
             cargar(id, false);
         }
         let _ = ShowWindow(hwnd, SW_SHOW);
-        if de_windows {
-            crate::explorador_windows::al_frente(hwnd);
-        }
+        crate::apps::al_frente(hwnd);
         crate::aspecto::seguir_ventana(hwnd);
         SetTimer(hwnd, TIMER_CURSOR, 530, None);
         let mut msg = MSG::default();

@@ -730,7 +730,7 @@ fn correr() -> Result<()> {
             if GetLastError() == ERROR_ALREADY_EXISTS {
                 if let Ok(h) = FindWindowW(w!("Window Class"), crate::i18n::w("Vantel Ajustes")) {
                     let _ = ShowWindow(h, SW_RESTORE);
-                    let _ = SetForegroundWindow(h);
+                    apps::al_frente(h);
                 }
                 return Ok(());
             }
